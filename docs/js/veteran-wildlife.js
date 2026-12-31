@@ -88,13 +88,18 @@
   }
   function rng(seed){let state=seed>>>0;return()=>{state=(state+0x6D2B79F5)>>>0;let t=Math.imul(state^(state>>>15),state|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
   const painted=new WeakMap(); // Source-specific bounded cache of composited scar canvases.
+  const MAX_SCAR_CANVAS_EDGE=1024; // Same display bound as genotype composites: native tzatzul art is 1617x1000 (~6.2MiB per slot retained).
+  const MAX_SCAR_CANVASES_PER_SOURCE=2; // LRU: current + previous veteran per role; daily wanderers must not accumulate ~18MiB each.
   function scarredCanvas(source,record,role='body'){
     const spec=tier(record);if(!spec||!source||typeof document==='undefined')return source;
-    const width=source.naturalWidth||source.width,height=source.naturalHeight||source.height;if(!width||!height)return source;
-    const key=record.rank+':'+record.seed+':'+role;let cache=painted.get(source);if(cache?.has(key))return cache.get(key);
+    const sourceWidth=source.naturalWidth||source.width,sourceHeight=source.naturalHeight||source.height;if(!sourceWidth||!sourceHeight)return source;
+    const key=record.rank+':'+record.seed+':'+role;let cache=painted.get(source);
+    if(cache?.has(key)){const hit=cache.get(key);cache.delete(key);cache.set(key,hit);return hit;} // Refresh LRU order on remount.
+    const scale=Math.min(1,MAX_SCAR_CANVAS_EDGE/Math.max(sourceWidth,sourceHeight)); // Paint at display size: less retained memory and a shorter synchronous paint on mount.
+    const width=Math.max(1,Math.round(sourceWidth*scale)),height=Math.max(1,Math.round(sourceHeight*scale));
     const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)return source;
-    ctx.drawImage(source,0,0);const base=ctx.getImageData(0,0,width,height),pixels=base.data;
+    ctx.drawImage(source,0,0,width,height);const base=ctx.getImageData(0,0,width,height),pixels=base.data;
     let left=width,right=-1,top=height,bottom=-1;
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4;if(pixels[i+3]>80){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}}
     if(right<left)return source;
@@ -116,7 +121,7 @@
       const a=marks[i+3]/255;for(let k=0;k<3;k++)pixels[i+k]=Math.round(pixels[i+k]*(1-a)+marks[i+k]*a);
     }
     ctx.putImageData(base,0,0);if(!cache){cache=new Map();painted.set(source,cache);}
-    if(cache.size>=8)cache.clear();cache.set(key,canvas);debug.painted++;return canvas;
+    cache.set(key,canvas);while(cache.size>MAX_SCAR_CANVASES_PER_SOURCE)cache.delete(cache.keys().next().value);debug.painted++;return canvas;
   }
   window.VeteranWildlife=Object.freeze({MIN_TOWN_VALUE,TIERS,valid,tier,roll,spawnOptions,definition,configure,fleeing,renderGenotypeFor,updateThreat,scarredCanvas,debugSnapshot:()=>({...debug})});
 })();

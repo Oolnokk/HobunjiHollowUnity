@@ -31,7 +31,7 @@ for (const file of [
 ]) {
   const source = fs.readFileSync(file, 'utf8');
   assert.match(source, /renderGenotypeFor\?\.\(/, file + ' requests frames via renderGenotypeFor');
-  assert.doesNotMatch(source, /setCreatureFrame\?\.\([^)]*,\s*(?:c|creature|companion)\.genotype\s*[,)]/,
+  assert.doesNotMatch(source, /setCreatureFrame(?:\?\.)?\([^)]*,\s*(?:c|creature|companion)\.genotype\s*[,)]/,
     file + ' never passes the plain genotype to setCreatureFrame');
 }
 
@@ -164,6 +164,7 @@ const scarredKey = 'nelk|run1|#775533|scar:2:7|o';
 async function testVoorgKick() {
   const composed = [];
   const frameCalls = [];
+  let composeFails = false; // Transient compositor failure must not cache raw fallback art under the scarred key.
   let kickDef = null;
   const window = {
     VeteranWildlife: { renderGenotypeFor: c => c?._veteranRenderGenotype || c?.genotype || null },
@@ -184,6 +185,7 @@ async function testVoorgKick() {
       },
       composeFrame: async (kind, frame, genotype) => {
         composed.push([kind, frame, genotype]);
+        if (composeFails) throw new Error('compositor unavailable');
         return { width: 128, height: 75 };
       },
     },
@@ -191,10 +193,10 @@ async function testVoorgKick() {
   };
   const ctx2d = { save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, clip() {}, drawImage() {}, rotate() {}, translate() {}, clearRect() {} };
   const sandbox = vm.createContext({
-    window, console, Math, Map, Promise,
+    window, console, Math, Map, Promise, queueMicrotask,
     document: { createElement: () => ({ getContext: () => ctx2d, toDataURL: () => 'data:image/png;base64,KICK' }) },
     performance: { now: () => 1000 },
-    Image: class {},
+    Image: class { set src(url) { this.width = 128; this.height = 75; queueMicrotask(() => this.onload()); } },
   });
   vm.runInContext(fs.readFileSync('docs/js/combat/combat-voorg-ass-rear-kick.js', 'utf8'), sandbox);
   assert.ok(kickDef, 'rear kick registers');
@@ -229,6 +231,19 @@ async function testVoorgKick() {
   await settle();
   assert.equal(composed.length, 4, 'different scar seed does not reuse the first veteran kick cache');
   assert.equal(composed[2][2], vet2._veteranRenderGenotype);
+
+  // Compositor failure: raw fallback frames are used for that kick but never
+  // cached under the scarred key, so the next kick recomposes with scars.
+  const vet3 = makeVeteran(11);
+  composeFails = true;
+  kickDef.start(vet3, {}, { target: { health: 10, x: 10, y: 0 } }, deps);
+  await settle(); await settle();
+  assert.equal(composed.length, 6, 'failed kick still attempted the scarred compose');
+  composeFails = false;
+  kickDef.start(vet3, {}, { target: { health: 10, x: 10, y: 0 } }, deps);
+  await settle();
+  assert.equal(composed.length, 8, 'fallback kick frames were not cached sticky under the scarred key');
+  assert.equal(composed[6][2], vet3._veteranRenderGenotype, 'retry composes the scarred genotype again');
 }
 
 // 6. Wandering veteran tzatzul shows scars: its flying rig body/wing art is
@@ -324,6 +339,136 @@ async function testTzatzulScars() {
   assert.equal(rigImages[2].perched, scarred.perched, 'remount reuses cached scarred perched canvas');
 }
 
-Promise.all([testVoorgKick(), testTzatzulScars()]).then(() => {
-  console.log('Veteran nelk sprite frame: scarred requests, anti-flash guard, fallback retry, voorg kick and tzatzul scars passed');
+
+// 7. Execute the real pounce frame lock (the original bug site): the leap
+//    frame request must carry the scarred render genotype, not c.genotype.
+function testPounceFrameLock() {
+  const frameCalls = [];
+  const window = {
+    Combat: { deps: {
+      TILE: 32,
+      players: [{ health: 10, x: 64, y: 0, areaId: 'wild' }],
+      companionObjects: [],
+      hostileObjects: [],
+      genotypeKindFor: () => 'nelk',
+      renderGenotypeFor: c => c?._veteranRenderGenotype || c?.genotype || null,
+      setCreatureFrame: (...args) => frameCalls.push(args),
+    } },
+    __farmLog() {},
+  };
+  const sandbox = vm.createContext({ window, console, Math, Map, Promise, performance: { now: () => 0 } });
+  vm.runInContext(fs.readFileSync('docs/js/combat/combat-animal-attacks.js', 'utf8'), sandbox);
+  const nelk = {
+    id: 'vet-nelk', creatureKey: 'nelk', x: 0, y: 0, health: 80, areaId: 'wild', stamina: 100, maxStamina: 100,
+    def: { attackRangePx: 64, attackHalfConeRad: 0.5, attackDamage: 5, sprites: { idle: 'idle.png', run: ['run1.png', 'run2.png'] } },
+    genotype: plainGenes,
+    _veteranRenderGenotype: scarredGenes,
+    avatarRef: {},
+  };
+  const target = window.Combat.deps.players[0];
+  assert.equal(window.Combat.animalAttacks.start(nelk, 'pounce', { target }), true, 'pounce starts');
+  window.Combat.animalAttacks.update(nelk, 0.6); // windup -> uncrouch
+  window.Combat.animalAttacks.update(nelk, 0.2); // uncrouch -> leap: frame lock fires
+  assert.equal(frameCalls.length, 1, 'pounce locks one leap frame');
+  assert.equal(frameCalls[0][3], 'run1');
+  assert.equal(frameCalls[0][4], scarredGenes, 'pounce frame lock requests the scarred render genotype');
+  window.Combat.animalAttacks.cancel(nelk);
+}
+
+// 8. Sleeping veterans keep scars: the sleep presenter composes its
+//    closed-eye frame from the scarred render genotype.
+async function testSleepingVeteranScars() {
+  const composeCalls = [];
+  class Vec3 { constructor(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;} set(x,y,z){this.x=x;this.y=y;this.z=z;return this;} copy(v){return this.set(v.x,v.y,v.z);} clone(){return new Vec3(this.x,this.y,this.z);} }
+  class Box3 { constructor(){this.min={y:0};} setFromObject(g){this.min.y=Number(g.position?.y||0)-Number(g.scale?.y||1);return this;} }
+  class CanvasTexture { constructor(canvas){this.canvas=canvas;this.repeat={set(){}};this.offset={set(){}};} dispose(){this.disposed=true;} }
+  const front = { name: 'nelk_front_plane', material: { map: { id: 'awake' } } };
+  const back = { name: 'nelk_back_plane', material: { map: { id: 'awake' } } };
+  const group = {
+    name: 'wild_nelk_1', userData: {}, visible: true,
+    parent: { getWorldScale(t){ t.set(1,1,1); return t; } },
+    scale: new Vec3(1,1,1), position: new Vec3(0,1,0), children: [front, back],
+    traverse(fn){ fn(this); for (const c of this.children) fn(c); },
+    updateMatrixWorld() {},
+  };
+  const window = {
+    THREE: { Box3, Vector3: Vec3, CanvasTexture, RepeatWrapping: 1000, SRGBColorSpace: 'srgb' },
+    VeteranWildlife: { renderGenotypeFor: c => c?._veteranRenderGenotype || c?.genotype || null },
+    CreatureGeneticsRender: {
+      SPECIES: { nelk: { base: { idle: 'idle.png', run2: 'run2.png' } } },
+      genotypeSignature: (kind, g) => g?.veteranScars ? `base|scar:${g.veteranScars.rank}:${g.veteranScars.seed}` : 'base',
+      composeFrame: async (kind, frame, genotype, eyesClosed) => { composeCalls.push([kind, frame, genotype, eyesClosed]); return { kind, frame }; },
+    },
+    RuntimeFrameScheduler: { register() {}, unregister() {} },
+  };
+  window.window = window;
+  const sandbox = vm.createContext({ window, globalThis: window, console, Math, Number, Object, Array, Set, Map, WeakMap, WeakSet, String, Date, Promise, performance: { now: () => 1000 } });
+  vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js', 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync('docs/js/animal-sleep-presentation.js', 'utf8'), sandbox);
+  const nelk = { id: 'vet-nelk', creatureKey: 'nelk', genotype: plainGenes, _veteranRenderGenotype: scarredGenes, avatarRef: { group } };
+  window.AnimalSleepPresentation.registerExternalSleeper(nelk, {
+    avatarRef: nelk.avatarRef, kind: 'nelk', genotype: plainGenes, sleeping: true,
+  });
+  window.AnimalSleepPresentation.beginExternalRenderScope('test');
+  await new Promise(resolve => setImmediate(resolve));
+  window.AnimalSleepPresentation.endExternalRenderScope();
+  assert.equal(composeCalls.length, 1, 'sleep frame composed once');
+  assert.equal(composeCalls[0][2], scarredGenes, 'sleeping veteran composes the scarred genotype, scars stay all night');
+  assert.ok(window.AnimalSleepPresentation.getDebug().cachedSleepFrames <= 96, 'sleep frame cache is bounded');
+}
+
+// 9. Veteran chathead portrait carries scars like the body.
+function testChatheadScars() {
+  const shown = [];
+  const window = {
+    VeteranWildlife: { renderGenotypeFor: c => c?._veteranRenderGenotype || c?.genotype || null },
+    AmbientDialogue: { show: (group, line, opts) => shown.push(opts) },
+  };
+  const sandbox = vm.createContext({ window, console, Math, Map, WeakMap, Set, Promise, Date, performance: { now: () => 0 } });
+  vm.runInContext(fs.readFileSync('docs/js/animal-vocalizations.js', 'utf8'), sandbox);
+  window.AnimalVocalizations.init({
+    random: () => 0,
+    hasVoice: () => true,
+    renderUtterance: (c, opts) => { opts.onStarted(); return true; },
+  });
+  window.AnimalVocalizations.setAuthoredProfiles({ nelk: { growl: { textLines: ['Grr.'] } } });
+  const nelk = { id: 'vet-nelk', creatureKey: 'nelk', health: 80, genotype: plainGenes, _veteranRenderGenotype: scarredGenes, avatarRef: { group: {} } };
+  assert.equal(window.AnimalVocalizations.threatGrowl(nelk, 'test'), true);
+  assert.equal(shown.length, 1, 'chathead shown');
+  assert.equal(shown[0].profile.creatureGenotype, scarredGenes, 'chathead genotype is scarred like the body');
+}
+
+// 10. Tzatzul scar canvases: painted at the display bound and LRU-capped per
+//     source, so daily wandering veterans cannot accumulate native-size art.
+function testScarCanvasBound() {
+  class FakeCanvas {
+    constructor(){ this.width = 0; this.height = 0; }
+    getContext(){ const canvas = this; return {
+      drawImage(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){},
+      getImageData: () => { const data = new Uint8ClampedArray(canvas.width * canvas.height * 4);
+        for (let i = 0; i < data.length; i += 4) { data[i] = 200; data[i+1] = 190; data[i+2] = 180; data[i+3] = 255; }
+        return { data }; },
+      putImageData(){},
+    }; }
+  }
+  const window = { TownMine: { getTownValue: () => 5 }, CreatureGenetics: { creatureSizeClass: () => 'large' }, CreatureGeneticsRender: { SPECIES: {} } };
+  const sandbox = vm.createContext({ window, console, Math, Map, WeakMap, document: { createElement: () => new FakeCanvas() }, performance: { now: () => 0 } });
+  vm.runInContext(fs.readFileSync('docs/js/veteran-wildlife.js', 'utf8'), sandbox);
+  const source = { width: 1617, height: 1000, naturalWidth: 1617, naturalHeight: 1000 };
+  const first = window.VeteranWildlife.scarredCanvas(source, { rank: 2, seed: 1 }, 'body');
+  assert.ok(first.width <= 1024 && first.height <= 1024, 'scar canvas painted at display bound, not native 1617x1000');
+  assert.equal(window.VeteranWildlife.scarredCanvas(source, { rank: 2, seed: 1 }, 'body'), first, 'remount reuses cached canvas');
+  window.VeteranWildlife.scarredCanvas(source, { rank: 2, seed: 2 }, 'body');
+  window.VeteranWildlife.scarredCanvas(source, { rank: 2, seed: 3 }, 'body');
+  const paintedBefore = window.VeteranWildlife.debugSnapshot().painted;
+  window.VeteranWildlife.scarredCanvas(source, { rank: 2, seed: 1 }, 'body');
+  assert.equal(window.VeteranWildlife.debugSnapshot().painted, paintedBefore + 1,
+    'oldest scar canvas evicted beyond the per-source LRU cap');
+}
+
+testPounceFrameLock();
+testChatheadScars();
+testScarCanvasBound();
+Promise.all([testVoorgKick(), testTzatzulScars(), testSleepingVeteranScars()]).then(() => {
+  console.log('Veteran nelk sprite frame: scarred requests, anti-flash guard, fallback retry, voorg kick, tzatzul scars, pounce lock, sleep/chathead scars passed');
 }).catch(error => { console.error(error); process.exit(1); });

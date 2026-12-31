@@ -100,7 +100,7 @@
 
   async function buildKickFrame(creature, rest) {
     const renderer = window.CreatureGeneticsRender;
-    let idle = null, run1 = null;
+    let idle = null, run1 = null, composed = false; // Fallback raw-sprite frames must never be cached under a scarred key.
     if (typeof renderer?.composeFrame === 'function') {
       try {
         const genotype = renderGenotypeFor(creature); // Scarred for veterans, so scars persist through kick hold/recovery.
@@ -108,6 +108,7 @@
           renderer.composeFrame('voorg-ass', 'idle', genotype, false),
           renderer.composeFrame('voorg-ass', 'run1', genotype, false),
         ]);
+        composed = !!(idle && run1);
       } catch (_) { idle = null; run1 = null; }
     }
     if (!idle || !run1) {
@@ -129,6 +130,7 @@
       clipFrame(ctx, idle, width, height, rest, false); // Front/head remains visually anchored throughout recovery.
       frames.push(canvas.toDataURL('image/png'));
     }
+    frames.cacheable = composed; // A transient compositor failure must not permanently un-scar this veteran's kick.
     return frames;
   }
 
@@ -143,7 +145,7 @@
     }
     if (spritePromises.has(key)) return spritePromises.get(key);
     const promise = buildKickFrame(creature, rest).then(frames => {
-      if (frames?.length) {
+      if (frames?.length && frames.cacheable !== false) {
         spriteCache.set(key, frames);
         while (spriteCache.size > MAX_CACHED_KICK_FRAMES) spriteCache.delete(spriteCache.keys().next().value); // Evicts stale data URLs, never live avatar textures.
       }
@@ -365,7 +367,7 @@
         state.t = 0;
         const fallback = creature.def?.sprites?.run?.[0]; // Missing/failed compositing cannot prevent a combat strike indefinitely.
         if (fallback && creature.avatarRef) {
-          deps.setCreatureFrame?.(creature.avatarRef, fallback, creature.genotype ? 'voorg-ass' : null, 'run1', deps.renderGenotypeFor?.(creature) ?? creature.genotype);
+          deps.setCreatureFrame?.(creature.avatarRef, fallback, creature.genotype ? 'voorg-ass' : null, 'run1', renderGenotypeFor(creature) /* one genotype owner for every kick path */);
           creature.currentFrameUrl = fallback;
         }
       }

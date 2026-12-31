@@ -191,6 +191,14 @@
   function shoulderFrameMap(plane) {
     return (window.PNGPlaneAvatar?.meshBudget?.originalPortraitMaterial?.(plane) || plane?.material)?.map || null;
   }
+  function renderGenotypeFor(companion, combatDeps) {
+    // Veteran owner: shoulder compose/signature paths must use the scarred
+    // render genotype like ordinary animation, or scars vanish on the perch
+    // (latent today: veterans cannot be companions yet).
+    return combatDeps?.renderGenotypeFor?.(companion)
+      ?? window.VeteranWildlife?.renderGenotypeFor?.(companion)
+      ?? companion?.genotype ?? null;
+  }
 
   function shoulderTextureIsBound(companion, url, binding) {
     const avatar = companion?.avatarRef; // Compare actual rendered maps, not just a URL string that animation may leave unchanged.
@@ -210,7 +218,7 @@
       }
     }
     // setCreatureFrame binds a shared source texture synchronously. Its false result only means a genotype composite was not used.
-    combatDeps.setCreatureFrame(companion.avatarRef, url, null, 'idle', null);
+    combatDeps.setCreatureFrame(companion.avatarRef, url, null, 'idle', null, false, { keepGenotypePin: true }); // Custom composite built from the bound genotype: don't unpin its frame set.
     companion.currentFrameUrl = url;
     binding.url = url;
     binding.avatar = companion.avatarRef;
@@ -252,7 +260,7 @@
     if (previous?.kind === kind && previous?.genotype === companion?.genotype && previous?.frameName === frameName
         && now < previous.refreshAt) return previous.key;
     const renderer = window.CreatureGeneticsRender, warp = window.BabyAnimalHeadWarp;
-    const signature = renderer?.genotypeSignature?.(kind, companion?.genotype) || JSON.stringify(companion?.genotype || {});
+    const signature = renderer?.genotypeSignature?.(kind, renderGenotypeFor(companion, combatDeps)) || JSON.stringify(renderGenotypeFor(companion, combatDeps) || {});
     const frame = warp?.frameForKind?.(kind);
     const key = [kind, frameName, signature, warp?.scaleForKind?.(kind) || 1,
       warp?.shorteningForKind?.(kind) ?? 0, warp?.maskModeForKind?.(kind) || 'idle-alpha',
@@ -335,7 +343,7 @@
           if (!mask) throw new Error(warp?.debugSnapshot?.()?.lastMaskError || 'No opaque head pixels in the idle frame');
         }
       })();
-      const composeWork=Promise.resolve().then(()=>renderer?.composeFrame?.(kind, frameName, companion.genotype, false, { priority: 'shoulder-initial', distanceSquared: 0 }));
+      const composeWork=Promise.resolve().then(()=>renderer?.composeFrame?.(kind, frameName, renderGenotypeFor(companion, combatDeps), false, { priority: 'shoulder-initial', distanceSquared: 0 }));
       let composed = null;
       // Begin genotype composition immediately, rather than waiting for idle mask image I/O.
       const [maskResult,composeResult]=await Promise.allSettled([maskWork,composeWork]);
@@ -400,8 +408,8 @@
     if (kind && typeof renderer?.composeFrame === 'function') {
       try {
         const options={priority:'shoulder-initial',distanceSquared:0}; // Queue both required poses at once; the compositor still runs one job at a time.
-        const idle=renderer.composeFrame(kind,'idle',companion.genotype,false,options);
-        [idleSource,rightSource]=await Promise.all([idle,rightUsesIdle?idle:renderer.composeFrame(kind,'run1',companion.genotype,false,options)]);
+        const idle=renderer.composeFrame(kind,'idle',renderGenotypeFor(companion,combatDeps),false,options);
+        [idleSource,rightSource]=await Promise.all([idle,rightUsesIdle?idle:renderer.composeFrame(kind,'run1',renderGenotypeFor(companion,combatDeps),false,options)]);
       } catch (error) {
         if (renderer?.SPECIES?.[kind]) throw error; // Preserve painted split layers; retry temporary compositor failures.
         idleSource = null;
@@ -483,7 +491,7 @@
     const kind = genotypeKindFor(companion, combatDeps);
     const smallHead = needsSmallPetHead(companion, combatDeps) ? smallPetVisualKey(companion, combatDeps, 'split') : 'normal-head';
     const genotypeKey = companion.genotype
-      ? window.CreatureGeneticsRender?.genotypeSignature?.(kind, companion.genotype) ?? JSON.stringify(companion.genotype)
+      ? window.CreatureGeneticsRender?.genotypeSignature?.(kind, renderGenotypeFor(companion, combatDeps)) ?? JSON.stringify(renderGenotypeFor(companion, combatDeps))
       : 'no-genotype'; // A naturally Small adult's split frame still needs recoloring when its genes change.
     return `${kind || ''}|${idle}|${right}|${rightUsesIdle ? 'idle-right' : 'run1-right'}|${split}|zr${rotation}|${genotypeKey}|${smallHead}`;
   }
@@ -608,7 +616,7 @@
     companion.__hobunjiShoulderSplitFrame = null;
     const geneticRenderer = window.CreatureGeneticsRender; // Determines whether this shoulder frame needs a composed CanvasTexture, not merely a loaded plain PNG.
     const expectsGenotype = !!(companion.genotype && geneticRenderer?.SPECIES?.[selected.genotypeKind]); // Only species with a registered compositor need a ready check.
-    const signature = expectsGenotype ? geneticRenderer.genotypeSignature?.(selected.genotypeKind, companion.genotype) : null; // Color Pools/pattern mutations invalidate the same-URL shoulder frame.
+    const signature = expectsGenotype ? geneticRenderer.genotypeSignature?.(selected.genotypeKind, renderGenotypeFor(companion, combatDeps)) : null; // Color Pools/pattern mutations invalidate the same-URL shoulder frame.
     const currentMap = shoulderFrameMap(companion.avatarRef?.frontPlane); // The actual display texture, not the requested source sprite URL.
     const currentBackMap = shoulderFrameMap(companion.avatarRef?.backPlane); // Prevent an independent back-card overwrite from going unnoticed.
     const composedReady = !expectsGenotype || (currentMap?.isCanvasTexture === true && companion._shoulderPresentedSignature === signature);
@@ -617,7 +625,7 @@
       && companion._shoulderPresentedBackMap === (currentBackMap || null);
     if (companion.currentFrameUrl === frameUrl && composedReady && mapsUnchanged) return true;
     if (expectsGenotype && Date.now() < (companion._shoulderGenotypeRetryAt || 0)) return true; // Retry cold genotypes at a bounded cadence, not every render frame.
-    const applied = combatDeps.setCreatureFrame(companion.avatarRef, frameUrl, selected.genotypeKind, frameName, combatDeps.renderGenotypeFor?.(companion) ?? companion.genotype, false, composedReady ? 'pet' : 'shoulder-initial');
+    const applied = combatDeps.setCreatureFrame(companion.avatarRef, frameUrl, selected.genotypeKind, frameName, renderGenotypeFor(companion, combatDeps), false, composedReady ? 'pet' : 'shoulder-initial');
     const actualMap = shoulderFrameMap(companion.avatarRef?.frontPlane); // Refresh after the authoritative game texture swap.
     const fullAppearance = !expectsGenotype || (applied !== false && actualMap?.isCanvasTexture === true); // A declined swap may leave an older tinted canvas bound; it is not proof the requested genotype arrived.
     companion._shoulderGenotypeRetryAt = expectsGenotype && !fullAppearance ? Date.now() + 150 : 0; // Plain fallbacks are temporary even when setCreatureFrame returned success.
@@ -636,7 +644,7 @@
     companion.avatarRef?.setShoulderSplitOverlayEnabled?.(false);
     const idle = shoulderIdleFrame(companion, combatDeps);
     if (idle.url && typeof combatDeps?.setCreatureFrame === 'function' && companion.avatarRef && companion.currentFrameUrl !== idle.url) {
-      const applied = combatDeps.setCreatureFrame(companion.avatarRef, idle.url, idle.genotypeKind, 'idle', combatDeps.renderGenotypeFor?.(companion) ?? companion.genotype, false, 'pet');
+      const applied = combatDeps.setCreatureFrame(companion.avatarRef, idle.url, idle.genotypeKind, 'idle', renderGenotypeFor(companion, combatDeps), false, 'pet');
       if (applied !== false) companion.currentFrameUrl = idle.url; // Never mark a failed post-shoulder restore as complete.
     }
     companion.__hobunjiShoulderFrame = null;
@@ -739,7 +747,7 @@
       const kind=shoulderIdleFrame(companion,combatDeps).genotypeKind;
       const renderer=window.CreatureGeneticsRender;
       if(!companion.genotype||!renderer?.SPECIES?.[kind])return true;
-      return companion._shoulderPresentedAvatar===companion.avatarRef&&companion._shoulderPresentedSignature===renderer.genotypeSignature(kind,companion.genotype)&&shoulderFrameMap(companion.avatarRef.frontPlane)?.isCanvasTexture===true;
+      return companion._shoulderPresentedAvatar===companion.avatarRef&&companion._shoulderPresentedSignature===renderer.genotypeSignature(kind,renderGenotypeFor(companion,combatDeps))&&shoulderFrameMap(companion.avatarRef.frontPlane)?.isCanvasTexture===true;
     },
     getDebug() {
       const handDebug = window.ProceduralHandAttachments?.getActiveDebug?.().find(entry => entry?.speciesId) || null;
