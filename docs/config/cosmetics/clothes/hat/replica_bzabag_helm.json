@@ -781,7 +781,7 @@
           "layers": {
             "front_cap": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -799,12 +799,12 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
               }
             },
             "front": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -822,7 +822,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
               }
             }
           }
@@ -835,7 +835,7 @@
           "layers": {
             "front_cap": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -853,12 +853,12 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
               }
             },
             "front": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -876,7 +876,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
               }
             }
           }
