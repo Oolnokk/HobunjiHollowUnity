@@ -537,7 +537,8 @@
           const wallTop=floor.y+(Number(meta.floorSurfaceY)||0)+(Number(meta.wallHeight)||3),gapBottom=surfaceY+gateHeight;
           if(wallTop-gapBottom>.01){
             const across=door.axis==='x',w=across?.8:span,d=across?span:.8;
-            const lintel=primitive(group,'v50-native-lintel-'+item.floor+'-'+i,
+            const engraved=new THREE.Group();engraved.name='ruin-door-lintel-walls';engraved.userData.ruinFeatureWalls=true;group.add(engraved);
+            const lintel=primitive(engraved,'ruin-door-lintel-wall',
               new THREE.BoxGeometry(w,wallTop-gapBottom,d),material,x,(gapBottom+wallTop)/2,z);
             root.HobunjiSurfaceStretchUV?.mapMesh?.(lintel,{label:'ruin-door-lintel',maxPatchWorldSize:6});
             if(root.WorldCollision?.registerCollider)lintelColliders.push(root.WorldCollision.registerCollider({

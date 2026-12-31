@@ -152,6 +152,7 @@
     const brazierMat=tintedStone('#665346',0x665346);
     const cameraWalls=[]; // Detached geometry is only visible to the camera boom's raycasts.
     const lintelColliders=[]; // Disposers for the solid stone above room doors.
+    const lintelWalls=new Map(); // Story root -> its engravable group of door lintels.
     const cameraWallMaterial=new THREE.MeshBasicMaterial();
     const materials=[material,wallMaterial,plateMat,gateMat,brazierMat,cameraWallMaterial]; // Disposed together with the geometry and owned interactive controls.
     const wingFlameVisuals=[]; // Owns the player's campfire particle emitters for every ignited wing brazier.
@@ -395,8 +396,14 @@
           roomDoors.set(room.id,door);
           // The doorway is cut to the full 3.6 ceiling but the door stands 2.4: close the gap with stone.
           const across=doorPlan.axis==='x',lx=Math.floor(doorPlan.x)+.5,lz=Math.floor(doorPlan.z)+.5;
-          const lintel=mesh('ruin-room-door-lintel-'+room.id,
+          const lintel=mesh('ruin-door-lintel-wall', // No floor/room id in the name: the engraving rules skip names containing "floor".
             new THREE.BoxGeometry(across?1:3,WALL_HEIGHT-2.4,across?3:1),wallMaterial,lx,room.y+(2.4+WALL_HEIGHT)/2,lz);
+          let engraved=lintelWalls.get(activeRoot); // The style pass engraves every group flagged ruinFeatureWalls.
+          if(!engraved){
+            engraved=new THREE.Group();engraved.name='ruin-door-lintel-walls';engraved.userData.ruinFeatureWalls=true;
+            activeRoot.add(engraved);lintelWalls.set(activeRoot,engraved);
+          }
+          engraved.add(lintel);lintel.userData.ruinRoomId=room.id;
           root.HobunjiSurfaceStretchUV?.mapMesh?.(lintel,{label:'ruin-door-lintel',maxPatchWorldSize:6});
           lintel.userData.devRuinFootprintIgnore=true;
           if(rec.occlusionMeshes){ // Detached world-space copy, like the wall boundaries: keeps the follow camera in front of it.
