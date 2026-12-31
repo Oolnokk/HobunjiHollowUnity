@@ -54,27 +54,71 @@ assert.equal(migrated.family.phaseScales.toddler.height, .4, 'old applied toddle
 assert.equal(migrated.png.childScaleMultiplier, .63, 'independent child override survives the preset upgrade');
 assert.equal(JSON.parse(storage.get(oldAppliedKey)).presetVersion, initial.api.presetVersion, 'migration persists its new version');
 migrated.api.restoreRepositoryOnThisDevice();
-for (const mode of ['baby', 'toddler']) {
-  const rows = initial.api.repositoryProfiles()[mode];
-  assert.equal(Object.keys(rows).length, 26);
-  for (const row of Object.values(rows)) assert.equal(row.head, .65, mode + ': every authored head is 65% of its adult equivalent');
+{
+  const profiles = initial.api.repositoryProfiles();
+  assert.equal(Object.keys(profiles.baby).length, 26);
+  assert.equal(Object.keys(profiles.toddler).length, 26);
+  assert.equal(Object.keys(profiles.child).length, 26);
+  assert.equal(profiles.toddler['kenkari::male'].head, .866, 'exported toddler heads are no longer reset to a shared young head');
+  for (const [key, toddler] of Object.entries(profiles.toddler)) {
+    const baby = profiles.baby[key];
+    for (const axis of ['width', 'head', 'hand', 'foot'])
+      assert.equal(baby[axis], toddler[axis] * .9, key + ' baby ' + axis + ' is 90% of toddler');
+    assert.equal(baby.height, toddler.height * .8, key + ' baby height is 80% of toddler');
+  }
+  // Mao'ao is the child standard: its child values are exactly the shared
+  // child globals it used before individual child profiles existed (the
+  // export's child tables are empty), identical before and after.
+  const childGlobal = initial.api.repositoryDefaults().child;
+  const maoChildBefore = { width: .5, height: .5, head: .72, hand: 1, foot: 1 };
+  for (const gender of ['male', 'female'])
+    assert.deepEqual(plain(profiles.child['mao-ao::' + gender]), maoChildBefore,
+      'mao-ao ' + gender + ' child values are unchanged');
+  // Child rows are interpolated between toddler and adult in
+  // species+gender-multiplier space at mao'ao's fraction (recomputed from
+  // the real globals and adult rig owner below); here the baked child
+  // species+gender multiplier (baked / global) must recompose each profile.
+  for (const key of Object.keys(profiles.toddler)) {
+    for (const axis of ['width', 'height', 'head', 'hand', 'foot']) {
+      const speciesGenderMultiplier = profiles.child[key][axis] / childGlobal[axis];
+      assert.ok(Math.abs(childGlobal[axis] * speciesGenderMultiplier - profiles.child[key][axis]) < 1e-12,
+        key + ' child ' + axis + ' global x species+gender multiplier equals the baked profile');
+      assert.ok(Number.isFinite(profiles.child[key][axis]) && profiles.child[key][axis] >= .01 && profiles.child[key][axis] <= 20,
+        key + ' child ' + axis + ' stays inside profile bounds');
+    }
+  }
+  for (const gender of ['male', 'female']) for (const axis of ['width', 'height', 'head', 'hand', 'foot'])
+    assert.equal(profiles.child['mao-ao::' + gender][axis] / childGlobal[axis], 1,
+      'mao-ao ' + gender + ' child ' + axis + ' species+gender multiplier is exactly 1');
 }
-const v2Row = { width: .44, height: .37, head: .97, hand: 1.4, foot: 1.2, adultReference: { x: 1.2, y: 1.5, head: 1.1 } };
-const v2Profiles = { baby: { 'mao-ao::male': v2Row }, toddler: { 'mao-ao::male': v2Row }, child: { 'mao-ao::male': v2Row } };
-storage.set(oldAppliedKey, JSON.stringify({ schema: initial.api.schema, presetVersion: 2, modifiers: override, profiles: v2Profiles }));
-const v3 = start();
+const oldRow = { width: .44, height: .37, head: .97, hand: 1.4, foot: 1.2, adultReference: { x: 1.2, y: 1.5, head: 1.1 } };
+const oldProfiles = { baby: { 'mao-ao::male': oldRow }, toddler: { 'mao-ao::male': oldRow }, child: { 'mao-ao::male': oldRow } };
+storage.set(oldAppliedKey, JSON.stringify({ schema: initial.api.schema, presetVersion: 3, modifiers: override, profiles: oldProfiles, convergenceBasis: {} }));
+const v4 = start();
 for (const mode of ['baby', 'toddler']) {
-  const row = plain(v3.api.profileFor(mode, 'mao-ao', 'male'));
-  assert.deepEqual(row, { ...v2Row, head: .65, adultReference: { x: 1.2, y: 1.5 } });
-  assert.equal(v3.api.relativeProfile(row, { x: .6, y: .75, head: .7 }).head, .65, 'old adult head reference cannot enlarge migrated head');
-  const relative = v3.api.relativeProfile(row, { x: .6, y: .75, head: .7 });
-  assert.ok(Math.abs(relative.width - .88) < 1e-12, 'frozen body width survives');
-  assert.ok(Math.abs(relative.height - .74) < 1e-12, 'frozen body height survives');
-  assert.deepEqual(plain(v3.api.effectiveValues()[mode]), { ...override[mode], head: .65, widthConvergence: 0, heightConvergence: 0 });
+  assert.deepEqual(plain(v4.api.profileFor(mode, 'mao-ao', 'male')),
+    plain(initial.api.repositoryProfiles()[mode]['mao-ao::male']),
+    'pre-V5 ' + mode + ' profiles adopt the installed preset');
+  assert.deepEqual(plain(v4.api.effectiveValues()[mode]), plain(initial.api.repositoryDefaults()[mode]),
+    'pre-V4 ' + mode + ' globals still adopt the installed stage multipliers');
 }
-assert.deepEqual(plain(v3.api.profileFor('child', 'mao-ao', 'male')), v2Row, 'older child profile untouched');
-assert.equal(start().api.profileFor('toddler', 'mao-ao', 'male').head, .65, 'migration survives reload');
-v3.api.restoreRepositoryOnThisDevice();
+assert.deepEqual(plain(v4.api.profileFor('child', 'mao-ao', 'male')),
+  plain(initial.api.repositoryProfiles().child['mao-ao::male']),
+  'pre-V5 child profiles adopt the mao-ao-standard child preset');
+assert.deepEqual(plain(v4.api.effectiveValues().child), { ...override.child, widthConvergence: 0, heightConvergence: 0 },
+  'child globals (mao-ao unchanged child values) survive the preset');
+assert.equal(start().api.profileFor('toddler', 'mao-ao', 'male').head, .866, 'preset migration survives reload');
+assert.equal(JSON.parse(storage.get(oldAppliedKey)).presetVersion, initial.api.presetVersion, 'preset migration persists its version');
+v4.api.restoreRepositoryOnThisDevice();
+// A V4 save keeps its baby/toddler authoring; only its child stage adopts V5.
+storage.set(oldAppliedKey, JSON.stringify({ schema: initial.api.schema, presetVersion: 4, modifiers: override, profiles: oldProfiles, convergenceBasis: {} }));
+const v5 = start();
+assert.deepEqual(plain(v5.api.profileFor('baby', 'mao-ao', 'male')), oldRow, 'V4 baby authoring survives the V5 child preset');
+assert.deepEqual(plain(v5.api.profileFor('toddler', 'mao-ao', 'male')), oldRow, 'V4 toddler authoring survives the V5 child preset');
+assert.deepEqual(plain(v5.api.profileFor('child', 'mao-ao', 'male')),
+  plain(initial.api.repositoryProfiles().child['mao-ao::male']),
+  'V4 child stage adopts the mao-ao-standard child preset');
+v5.api.restoreRepositoryOnThisDevice();
 const applied = plain(initial.api.applyOnThisDevice(override));
 assert.deepEqual(applied, Object.fromEntries(Object.entries(override).map(([mode, values]) => [mode, { ...values, widthConvergence: 0, heightConvergence: 0 }])), 'valid global authoring values must be persisted unchanged');
 assert.equal(initial.family.phaseScales.basket.width, .36, 'baby width reaches the family record');
@@ -128,6 +172,127 @@ assert.equal(initial.family.phaseScales.basket.foot, 1.2, 'missing foot values f
 storage.set(initial.api.appliedStorageKey, 'not-json');
 assert.equal(start().api.snapshot().applied, false, 'corrupt local storage must not corrupt gameplay');
 
+{
+  // The checked-in configs carry the exported toddler globals, the derived baby
+  // globals, the exported PNG child settings and convergence basis.
+  const romanceWindow = {};
+  vm.runInNewContext(fs.readFileSync('docs/config/romance-config.js', 'utf8'), { window: romanceWindow });
+  const configWindow = {}; configWindow.window = configWindow;
+  vm.runInNewContext(fs.readFileSync('docs/config/scratchbones-config.js', 'utf8'), { window: configWindow, console });
+  const realFamily = plain(romanceWindow.HobunjiRomanceConfig.family);
+  const realPng = plain(configWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar);
+  assert.equal(realPng.childScaleMultiplier, .5);
+  assert.equal(realPng.childWidthScaleMultiplier, .5, 'exported child width installed');
+  assert.equal(realPng.childHeadScaleMultiplier, .72);
+  assert.equal(realPng.childWidthConvergence, 0);
+  assert.equal(realPng.childHeightConvergence, 0);
+  assert.equal(Object.keys(realPng.ageConvergenceBasis).length, 25, 'exported convergence basis installed as authored');
+  assert.deepEqual(realPng.ageConvergenceBasis['kenkari::male'], { width: 0.9696224616179756, height: 0.5550434381505425 });
+  assert.deepEqual(realFamily.childLimbModifiers, { hand: 1, foot: 1 }, 'child limb modifiers unchanged');
+  const globals = { baby: realFamily.phaseScales.basket, toddler: realFamily.phaseScales.toddler };
+  const profiles = initial.api.repositoryProfiles();
+  const factors = { width: .9, height: .8, head: .9, hand: .9, foot: .9 };
+  for (const axis of Object.keys(factors))
+    assert.ok(Math.abs(globals.baby[axis] - globals.toddler[axis] * factors[axis]) < 1e-12,
+      'baby global ' + axis + ' derives from the toddler global');
+  for (const [key, toddler] of Object.entries(profiles.toddler)) {
+    for (const axis of Object.keys(factors)) {
+      const toddlerRatio = toddler[axis] / globals.toddler[axis]; // Effective = global x species+gender ratio.
+      const babyRatio = profiles.baby[key][axis] / globals.baby[axis];
+      assert.ok(Math.abs(globals.toddler[axis] * toddlerRatio - toddler[axis]) < 1e-12, key + ' toddler ' + axis + ' ratio/baked agreement');
+      assert.ok(Math.abs(babyRatio - toddlerRatio) < 1e-12, key + ' baby ' + axis + ' ratio matches the toddler ratio');
+      assert.ok(Number.isFinite(profiles.baby[key][axis]) && profiles.baby[key][axis] >= .01 && profiles.baby[key][axis] <= 20,
+        key + ' baby ' + axis + ' stays inside profile bounds');
+    }
+  }
+  // Spot-check ratios exactly as exported in speciesGenderMultipliers.toddler.
+  const ratio = (key, axis) => profiles.toddler[key][axis] / globals.toddler[axis];
+  assert.ok(Math.abs(ratio('kenkari::male', 'width') - 1.252) < 1e-12, 'exported kenkari toddler width ratio');
+  assert.ok(Math.abs(ratio('kenkari::male', 'height') - 1.2135177649793587) < 1e-12, 'exported kenkari toddler height ratio');
+  assert.ok(Math.abs(ratio('longoran::female', 'head') - 0.735) < 1e-12, 'exported longoran toddler head ratio');
+  assert.ok(Math.abs(ratio('mashtzarr::female', 'foot') - 0.9) < 1e-12, 'exported mashtzarr toddler foot ratio');
+  assert.ok(Math.abs(ratio('mammakhbuur::male', 'hand') - 0.955) < 1e-12, 'exported mammakhbuur toddler hand ratio');
+  // Child globals are mao'ao's unchanged child values, taken from the real
+  // exported PNG child multipliers and child limb modifiers.
+  const childGlobal = { width: realPng.childWidthScaleMultiplier, height: realPng.childScaleMultiplier,
+    head: realPng.childHeadScaleMultiplier, hand: realFamily.childLimbModifiers.hand, foot: realFamily.childLimbModifiers.foot };
+  assert.deepEqual(childGlobal, { width: .5, height: .5, head: .72, hand: 1, foot: 1 });
+  assert.equal(Object.keys(profiles.child).length, 26);
+  for (const gender of ['male', 'female'])
+    assert.deepEqual(plain(profiles.child['mao-ao::' + gender]), childGlobal,
+      'mao-ao ' + gender + ' child equals the real child globals, unchanged');
+  // Child interpolation in species+gender-multiplier space: adult stage
+  // global is 1, so the adult rig owner's field (x/y/head/handScale/
+  // footScale) is the adult ratio; mao'ao's child ratio is 1 and its
+  // toddler ratio is the exported toddler over the toddler global.
+  const adultWindow = {}; adultWindow.window = adultWindow;
+  vm.runInNewContext(fs.readFileSync('docs/config/character-rig-scale-defaults.js', 'utf8'),
+    { window: adultWindow, console });
+  const adultRig = adultWindow.HobunjiCharacterRigScaleDefaults.uploadedScaleRestoreValues;
+  assert.equal(Object.keys(adultRig).length, 26, 'adult rig owner carries every toddler identity');
+  const adultRatio = (key, axis) => ({ width: adultRig[key].x, height: adultRig[key].y, head: adultRig[key].head,
+    hand: adultRig[key].handScale, foot: adultRig[key].footScale })[axis];
+  const interpolationT = {};
+  for (const gender of ['male', 'female']) {
+    interpolationT[gender] = {};
+    for (const axis of Object.keys(childGlobal)) {
+      const maoToddlerRatio = ratio('mao-ao::' + gender, axis);
+      const denominator = adultRatio('mao-ao::' + gender, axis) - maoToddlerRatio;
+      // Degenerate adult == toddler ratio: t is undefined and read as 0
+      // (keep the toddler ratio); no current mao'ao axis is degenerate.
+      interpolationT[gender][axis] = Math.abs(denominator) < 1e-12 ? 0 : (1 - maoToddlerRatio) / denominator;
+    }
+  }
+  assert.ok(Math.abs(interpolationT.male.width - .6806760744675145) < 1e-12, 'mao-ao male width interpolation fraction');
+  assert.ok(Math.abs(interpolationT.male.height - .5038922875929466) < 1e-12, 'mao-ao male height interpolation fraction');
+  assert.ok(Math.abs(interpolationT.female.width - .7663573391770776) < 1e-12, 'mao-ao female width interpolation fraction');
+  assert.ok(Math.abs(interpolationT.female.height - -.18256153249538473) < 1e-12, 'mao-ao female height interpolation fraction');
+  for (const gender of ['male', 'female']) for (const axis of ['head', 'hand', 'foot'])
+    assert.ok(interpolationT[gender][axis] === 0,
+      'mao-ao ' + gender + ' ' + axis + ' toddler ratio is already 1, so child keeps the toddler ratio');
+  for (const key of Object.keys(profiles.toddler)) {
+    const gender = key.endsWith('::female') ? 'female' : 'male';
+    for (const axis of Object.keys(childGlobal)) {
+      const toddlerRatio = ratio(key, axis);
+      const childRatio = profiles.child[key][axis] / childGlobal[axis];
+      const span = adultRatio(key, axis) - toddlerRatio;
+      if (Math.abs(span) < 1e-12)
+        assert.ok(Math.abs(childRatio - toddlerRatio) < 1e-12,
+          key + ' child ' + axis + ' degenerate adult==toddler ratio keeps the toddler ratio');
+      else
+        assert.ok(Math.abs((childRatio - toddlerRatio) / span - interpolationT[gender][axis]) < 1e-12,
+          key + ' child ' + axis + ' sits at the mao-ao ' + gender + ' interpolation fraction between toddler and adult');
+      assert.ok(Math.abs(childGlobal[axis] * childRatio - profiles.child[key][axis]) < 1e-12,
+        key + ' child ' + axis + ' global x species+gender multiplier equals the baked profile');
+    }
+  }
+  // A pre-V5 applied save on the real configs adopts the preset and the
+  // installed convergence basis instead of wiping it with its empty basis.
+  const family = plain(realFamily), png = plain(realPng);
+  storage.set(oldAppliedKey, JSON.stringify({ schema: initial.api.schema, presetVersion: 3,
+    modifiers: override, profiles: oldProfiles, convergenceBasis: {} }));
+  const realWindow = { HobunjiRomanceConfig: { family }, SCRATCHBONES_CONFIG: { game: { assets: { pngPlaneAvatar: png } } } };
+  vm.runInNewContext(source, { window: realWindow, localStorage: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  }, console });
+  assert.equal(family.phaseScales.toddler.head, .866, 'real toddler global reaches the family record after migration');
+  assert.equal(family.phaseScales.basket.head, .7794, 'derived baby global reaches the family record after migration');
+  assert.equal(Object.keys(png.ageConvergenceBasis).length, 25, 'pre-V5 empty basis cannot wipe the installed convergence reference');
+  assert.equal(png.childScaleMultiplier, override.child.height, 'child global override still survives on the real configs');
+  assert.deepEqual(plain(realWindow.HobunjiCharacterAgeRigConfig.profileFor('child', 'mao-ao', 'female')),
+    { width: .5, height: .5, head: .72, hand: 1, foot: 1 },
+    'migrated mao-ao child reproduces its existing child values on the real configs');
+  assert.ok(Math.abs(realWindow.HobunjiCharacterAgeRigConfig.profileFor('child', 'kenkari', 'male').height
+    - profiles.child['kenkari::male'].height) < 1e-12,
+    'migrated kenkari child adopts the derived child preset on the real configs');
+  realWindow.HobunjiCharacterAgeRigConfig.restoreRepositoryOnThisDevice();
+  // Extreme or malformed profile values clamp/fall back instead of poisoning rigs.
+  const extreme = plain(initial.api.sanitizeProfiles({ baby: { 'wide::male': { width: 999, height: -1, head: NaN, hand: 0, foot: Infinity } } }));
+  assert.deepEqual(extreme.baby['wide::male'], { width: 20, height: .32, head: .65, hand: 1.2, foot: 1.2 },
+    'extreme profile axes clamp and malformed axes fall back to stage defaults');
+}
 assert.match(pngSource, /const child = childScaleFor\(options\);[\s\S]{0,45}if \(child\) scale \*= child\.body;/,
   'PNGPlaneAvatar must actually build the child body size into its dimensions');
 assert.match(pngSource, /headFactor: head \/ height, headFactorX: head \/ width/, 'runtime head bone must compensate child width and height independently');

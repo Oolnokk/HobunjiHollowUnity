@@ -167,7 +167,7 @@ assert.match(gameSource,
   /function activeSurfaceYAtWorld\(worldX, worldZ\)[\s\S]{0,220}currentArea === 'farm'\) return farmSurfaceYAtWorld/,
   'seated camera and other active-surface consumers use the exact farm hill');
 assert.match(gameSource,
-  /function npcSurfaceY\(area, c, r\)[\s\S]{0,650}area === 'farm'[\s\S]{0,120}farmSurfaceYAtWorld/,
+  /function cardTerrainYAt\(area,x,z\)[\s\S]{0,300}area==='farm'\)return farmSurfaceYAtWorld/,
   'farm NPC surface queries share the corrected farmhouse/barn height');
 
 assert.match(gameSource,

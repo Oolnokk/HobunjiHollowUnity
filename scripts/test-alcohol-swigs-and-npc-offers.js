@@ -85,6 +85,13 @@ assert.equal(inventory.wine, 1, 'the inventory stack decrements only on the fina
 assert.equal(bridge.getBottleSwigStatus('wine', wine, inventory).remaining, 4,
   'the next unopened bottle starts full');
 
+vm.runInNewContext(read('docs/js/npc-interaction-policy.js'), context);
+const sleeper = { rec: { id: 'kzubug', name: 'Kzubug' }, _bedLieActive: true }; // Real policy and held bottle, before any accepted swigs.
+assert.equal(bridge.getNpcSwigOfferAction(sleeper), null);
+assert.equal(bridge.offerNpcSwig(sleeper), false);
+assert.equal(bridge.getBottleSwigStatus('wine', wine, inventory).remaining, 4);
+sleeper._bedLieActive = false;
+assert(bridge.getNpcSwigOfferAction(sleeper));
 for (let i = 0; i < 4; i++) assert.equal(bridge.offerNpcSwig({ rec: { id: 'kzubug', name: 'Kzubug' } }), true);
 const npcState = bridge.getDebug().npcAlcoholState.kzubug;
 assert.equal(npcState.sobriety, 0, 'four full-strength wine swigs deplete NPC sobriety');

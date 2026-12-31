@@ -538,7 +538,13 @@ player.x = veteran.x; player.y = veteran.y;
 w.Music.isNightTime = () => false;
 w.TzatzulFlightRuntime.update(.1);
 assert.equal(veteran._animalSleeping, false, 'dawn wakes the outdoor sleeper');
+let wagonReleased = 0, mountReleased = 0; // Grabbed from reins/mount: seat/ride state (and its camera) must release.
+w.WagonPrototype = { forceLeave: () => { wagonReleased++; return true; } };
+w.Mounts = { forceDismount: () => { mountReleased++; return true; } };
 assert(w.TzatzulFlightRuntime.__test.capture(veteran, player), 'a wandering bird can carry the player without any nest');
+assert.equal(wagonReleased, 1, 'player capture releases the wagon seat so the reins camera restores');
+assert.equal(mountReleased, 1, 'player capture releases the mount so the mounted camera restores');
+delete w.WagonPrototype; delete w.Mounts;
 assert(w.TzatzulFlightRuntime.__test.returnHome(veteran));
 for (let frame = 0; frame < 50 && veteranDrops.length < 2; frame++) w.TzatzulFlightRuntime.update(.1);
 assert.equal(veteranDrops.length, 2, 'player drop enters the same landing owner exactly once');

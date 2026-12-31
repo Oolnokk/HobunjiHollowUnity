@@ -11,7 +11,7 @@
     'scratchbones.controllerInvertY.v1', 'hobunjiTapHoldExtraDelayMs.v1',
     'hobunji.qolHotkeys.v1', 'hobunji.lyreNoteKeys.v1', 'musicSystemDemoSettingsV13',
     'hobunji.kurrayaPuzzleSettings.v1', 'hobunjiMobileAutoTargetEnabled',
-    'hobunjiScreenShake', 'hobunjiRuinTracker', 'hobunjiVitalsAnimations',
+    'hobunjiScreenShake', 'hobunji.reinsCamera.v1', 'hobunjiRuinTracker', 'hobunjiVitalsAnimations',
     'hobunjiVitalsNames', 'hobunjiCombatAfterimages', 'hobunji.dungeonMist.enabled',
     // Audio.
     'hobunji.audioMix.v1', 'hobunjiMusicTrackGains.v2', 'hobunjiMusicTrackGains.v1',

@@ -178,7 +178,7 @@
 
   function shouldSuspendDynamicScan() {
     const debug = window.__climbDebug;
-    return debug?.isPaused?.() || debug?.isMenuOpen?.() || debug?.isDialogueOpen?.(); // Used to prevent combat framing from fighting scripted/menu/dialogue camera behavior.
+    return debug?.isPaused?.() || debug?.isMenuOpen?.() || debug?.isDialogueOpen?.() || !!window.WagonPrototype?.driving; // Driving framing belongs to the reins camera profile; don't rewrite regular zoom underneath it.
   }
 
   function dependenciesReady() {

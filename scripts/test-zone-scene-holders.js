@@ -131,13 +131,15 @@ function slice(source, from, to) {
 // ---- Shattercasks.releaseZone ----------------------------------------------
 {
   const releaseFn = slice(read('docs/js/shattercasks.js'), 'function releaseZone(mapId) {', 'function recordFor(mapId, targetScene) {');
-  const context = vm.createContext({});
+  const releasedCargoZones = []; // Verify live wagon registry repair is notified on eviction.
+  const context = vm.createContext({window:{WagonPrototype:{cargoRegistryReset:area=>releasedCargoZones.push(area)}}});
   vm.runInContext(`
     const records = new Map([['zoneA', { scene: 'sceneA' }], ['zoneB', { scene: 'sceneB' }]]);
     const placementCache = new Map([['zoneA', { scene: 'sceneA' }], ['zoneB', { scene: 'sceneB' }]]);
     ${releaseFn}
     this.api = { releaseZone, records, placementCache };`, context);
   context.api.releaseZone('zoneA');
+  assert.deepEqual(releasedCargoZones,['zoneA'],'wagon cargo registry is invalidated for the evicted zone');
   assert.deepEqual([...context.api.records.keys()], ['zoneB'], 'the zone\'s record (which holds its scene) is released');
   assert.deepEqual([...context.api.placementCache.keys()], ['zoneB'], 'and its placement cache');
   assert.match(read('docs/js/shattercasks.js'), /Object\.freeze\(\{\s*init,releaseZone,/, 'releaseZone is exported');

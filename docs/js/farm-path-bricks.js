@@ -15,7 +15,10 @@
   const ENTRANCE_BORDER_DEPTH = 18; // Used to carry the road across the complete procedural farm border.
   const RETRY_DELAYS_MS = Object.freeze([0, 80, 220, 600, 1400, 3000]); // Used to bridge parser/init/layout ordering without adding a frame-loop task.
   const patchedApis = new WeakSet(); // Used to avoid wrapping the same module API twice.
-  const grassSuppressionTiles = new Set(); // Used by VegetationCropRendering to omit grass blades beneath the current paved farm corridor.
+  const grassSuppressionTiles = new Set(FALLBACK_PATH_TILES.map(([col, row]) => row * 10000 + col));
+  // Numeric tile keys (row * 10000 + col) of the paved farm corridor: grass suppression and the wagon
+  // road predicate share it. Seeded with the fallback entrance strip so pavedAt works before the
+  // first async paving build lands; updateGrassSuppression replaces it with the live corridor.
 
   let terrainDeps = null; // Captured from TerrainGeometry.init; provides the existing path WallBuilder and exact tile enum.
   let vegetationDeps = null; // Captured from VegetationCropRendering.init; provides the current farm grid, scene, and dimensions.
@@ -134,7 +137,7 @@
   function updateGrassSuppression(splineData, cols, rows) {
     grassSuppressionTiles.clear();
     for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
-      if (splineData.containsPoint(col + 0.5, row + 0.5)) grassSuppressionTiles.add(`${col},${row}`);
+      if (splineData.containsPoint(col + 0.5, row + 0.5)) grassSuppressionTiles.add(row * 10000 + col);
     }
     stats.grassSuppressedTiles = grassSuppressionTiles.size;
     window.VegetationCropRendering?.rebuildFarmBillboards?.();
@@ -310,7 +313,11 @@
   window.FarmPathBricks = {
     installed: true,
     rebuild: () => requestBuild('manual-debug-rebuild'),
-    suppressesGrassAt: (col, row) => grassSuppressionTiles.has(`${col},${row}`),
+    suppressesGrassAt: (col, row) => grassSuppressionTiles.has(row * 10000 + col),
+    // The farm exit corridor is paved visually but deliberately not PATH tiles (the legacy
+    // entrance cleanup reverts those), so tile-type road checks miss it. The wagon's road
+    // predicate asks here instead; world x/z in tiles, O(1), no allocation.
+    pavedAt: (x, z) => grassSuppressionTiles.has(Math.floor(z) * 10000 + Math.floor(x)),
     snapshot: () => ({ ...stats, cachedLayoutRouteCount: cachedLayoutRoutes.length, liveFarmRouteCount: farmRoutes().length }),
   };
 

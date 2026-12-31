@@ -1149,7 +1149,7 @@
       // Pushed back without getting any closer (a corner in the way): go to the assigned spot instead of bunching up there.
       if (gap > 0.01 && (safe.x !== root.position.x || safe.z !== root.position.z) && Math.hypot(target.x - safe.x, target.z - safe.z) >= gap - 1e-4) safe = target;
       root.position.x = safe.x; root.position.z = safe.z;
-      root.position.y = num(deps.npcSurfaceY?.(area, Math.floor(root.position.x), Math.floor(root.position.z)), root.position.y);
+      root.position.y = num(deps.npcSurfaceYAt?.(area, root.position.x, root.position.z, root.position.y), root.position.y); // Actual XZ: formation members side by side must share one elevation rule, not their tiles' centres.
       let facing = null;
       if (gap > 0.05) facing = -Math.atan2(dz, dx) + Math.PI / 2;
       else if (playerTile && Math.hypot(playerTile.col - root.position.x, playerTile.row - root.position.z) < 4) {
@@ -1289,6 +1289,7 @@
   }
   function isTraderWalker(walker) { return !!walker?._slagothimTrader; }
   function actionButtonFor(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return null;
     const caravan = caravanForWalker(walker);
     if (!caravan) return null;
     return { icon: '⚖', label: 'Trade', action: TRADE_ACTION, style: 'primary', allowed: true, worldInteraction: true };
@@ -1320,6 +1321,7 @@
     openCaravanId = null;
   }
   function openTrade(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return false;
     const caravan = caravanForWalker(walker) || state.caravans.find(c => c.id === openCaravanId);
     if (!caravan) return false;
     if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Covers legacy visits before the first escort poll.

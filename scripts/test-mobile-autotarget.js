@@ -266,6 +266,7 @@ const wheelEnd=game.indexOf("      window.addEventListener('wheel'",wheelStart);
 assert(wheelStart>=0 && wheelEnd>wheelStart,'wheel router exists');
 const wheelCycles=[]; // Captures wheel-driven target direction.
 let wheelZoomCalls=0; // Counts normal zoom fallback for selectors that block target selection.
+const reinsZoomCalls=[]; // Captures reins-profile zoom values from the wheel while driving.
 const wheelScope={
   heldOverflowSelection:null,
   window:{_desktopSelectionArc:{heldSelectionKind:()=>null,isOpen:()=>false},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
@@ -274,6 +275,7 @@ const wheelScope={
   cutscenePreviewActive:false,dialogueZoomActive:()=>false,mobileAutoTargetEnabled:()=>true,
   cycleAutoTarget:direction=>wheelCycles.push(direction),cameraModeConfig:()=>({}),activeCameraMode:'default',
   desktopControlsConfig:()=>({wheelZoomStep:0.05}),setCameraZoomScale:()=>{wheelZoomCalls++;},s_zoomScale:1,
+  reinsCameraActive:()=>false,s_reinsCamera:{zoom:1},setReinsZoomScale:value=>reinsZoomCalls.push(value),
 }; // Minimal test of the real wheel logic, not a reimplementation.
 vm.createContext(wheelScope);
 vm.runInContext(game.slice(wheelStart,wheelEnd),wheelScope);
@@ -286,6 +288,13 @@ wheelScope.handleGameWheel(wheelEvent(120),false);
 assert.deepEqual(wheelCycles,[1,-1],'open selection arch prevents target cycling');
 assert.equal(wheelZoomCalls,1,'blocked target cycling follows the preexisting zoom fallback');
 assert.equal(wheelScope.handleGameWheel(wheelEvent(120),true),false,'capture-phase wheel does not double-consume target cycling');
+// While the reins camera profile is active, wheel zoom edits the reins zoom, not the regular one.
+wheelScope.window._desktopSelectionArc.isOpen=()=>false;
+wheelScope.mobileAutoTargetEnabled=()=>false;
+wheelScope.reinsCameraActive=()=>true;
+assert.equal(wheelScope.handleGameWheel(wheelEvent(120),false),true);
+assert.deepEqual(reinsZoomCalls,[0.95],'wheel while driving adjusts the reins zoom profile');
+assert.equal(wheelZoomCalls,1,'wheel while driving leaves the regular zoom untouched');
 console.log('controller target cycling, wheel precedence and hostile succession checks passed');
 
 console.log('mobile autotarget preference, acquisition, switching, and gesture checks passed');

@@ -158,7 +158,7 @@
   }
 
   function blockedDodge(entity) {
-    return !entity || entity.health <= 0 || entity._battleTrapHeld || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+    return !entity || entity.health <= 0 || entity._wagonAboard || entity._wagonBoarding || entity._battleTrapHeld || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
   }
 
   function beginDodge(entity, threat, directed=null) {

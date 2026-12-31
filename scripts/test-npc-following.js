@@ -89,3 +89,23 @@ assert.equal(W.NpcFollowing.setMode(newborn,'follow'),true);
 W.RomanceFamily.isBasketBaby=()=>true;
 assert.equal(override(newborn.rec),null,'stale session is cleared if newborn regains basket stage');
 console.log('Basket-stage following guard passed.');
+
+
+// Wagon seating: unified follower list (date first), version bumps, and the
+// seated-ride schedule target that keeps followers on a moving cart.
+W.RomanceFamily=null;W.RomanceSystem={isOnDateWith:id=>id==='datey',activeDate:()=>({npcId:'datey',mode:'follow'})};
+W.NpcRapport={get:()=>0};area='town';friend.area='town';
+const versionBefore=W.NpcFollowing.followersVersion;
+assert(W.NpcFollowing.setMode(friend,'follow'));
+assert(W.NpcFollowing.followersVersion>versionBefore,'follow changes bump the version for event-driven seating');
+assert.equal(W.NpcFollowing.followers().map(f=>f.id+':'+f.kind).join(','),'datey:date,friend:companion',
+  'date partner first, then companions in follow order');
+W.WagonPrototype={passengerSeatFor:id=>id==='friend'
+  ? {area:'town',c:8,r:3,pose:'sit',activity:'riding in the wagon',stationId:'wagon-seat:partner',run:false}
+  : null};
+assert.equal(override(friend.rec).activity,'riding in the wagon','seated follower schedule reports the ride');
+assert.equal(override(friend.rec).pose,'sit');
+W.WagonPrototype=null;
+W.NpcFollowing.setMode(friend,'dismiss');
+assert.equal(W.NpcFollowing.followers().map(f=>f.id).join(','),'datey','dismissal leaves the follower list');
+console.log('Wagon follower enumeration and seated-ride target passed.');

@@ -194,11 +194,18 @@
   function available(w, allowTravel = false) {
     const rec=w?.rec;
     return !!rec?.id && !rec.dead && !rec.deceased && !w._doorstepVisitor && !!w.root && (allowTravel || (w.area===areaId && !!w.root.parent))
-      && !w.combatTutorialSuspended && !w._npcUpdateError && !window.FamilyBabyBurdens?.isProxyActive?.(rec.id)
+      && !w.combatTutorialSuspended && !w._npcUpdateError && !window.FamilyBabyBurdens?.isProxyActive?.(rec.id) && !window.NpcInteractionPolicy?.isSleeping?.(w)
       && (!w.currentScheduleTarget?.overrideOwner || ['festivals','festival-duels','fight-club'].includes(w.currentScheduleTarget.overrideOwner));
   }
   function canInvite(w) {
     return open() && deps.canAcquire?.()!==false && !!arena() && rosterSet.has(w?.rec?.id) && available(w) && deps.canFight?.(w.rec)!==false;
+  }
+  // Sleep is revalidated for the whole approach, not just at invitation:
+  // a fighter who falls asleep on the way to the ring (or while its combat
+  // rig loads) cancels the bout instead of fighting as a lying rig. The
+  // sleeper is never woken; cleanup releases the reservation and any rig.
+  function fighterAsleep(m) {
+    return m.walkers.some(w=>window.NpcInteractionPolicy?.isSleeping?.(w));
   }
   function autonomousBlocked() {
     return deps.blocked?.() || window.NpcCommandWheel?.isOpen?.();
@@ -282,6 +289,7 @@
     else if(m.winner)window.__farmLog?.('[festival duels] '+m.winner.npcId+' won','social');
   }
   async function begin(m) {
+    if(fighterAsleep(m)) { cleanup(m,'fighter-asleep'); return; } // Fell asleep at the ring: no rig, no borrowed gear, no wake.
     m.phase='loading'; m.startedAt=time();
     try {
       for(const w of m.walkers) {
@@ -290,16 +298,17 @@
         pendingRigLoads++;
         try { actor=await window.NpcCombatProfiles?.spawn?.(w.rec.id,{area:areaId,c:target.c+.5,r:target.r+.5,festivalDuel:true}); }
         finally { pendingRigLoads--; }
-        if(match!==m||!open()||deps.day()!==m.day||((m.slot||m.signup)&&!watching(m.arena))||deps.paused?.()||deps.blocked?.()){
+        if(match!==m||!open()||deps.day()!==m.day||((m.slot||m.signup)&&!watching(m.arena))||deps.paused?.()||deps.blocked?.()||fighterAsleep(m)){
           releaseActor(actor);
-          if(match===m)cleanup(m,'loading-interrupted');
+          if(match===m)cleanup(m,fighterAsleep(m)?'fighter-asleep':'loading-interrupted');
           return;
-        } // Asset loading is asynchronous: revalidate attendance and modal ownership before activation.
+        } // Asset loading is asynchronous: revalidate attendance, modal ownership and sleep before activation.
         if(!actor)throw Error('Combat rig unavailable: '+w.rec.id);
         actor._festivalDuel=true; actor.maxHealth=100;actor.health=100;actor.stamina=actor.maxStamina;actor.footing=actor.maxFooting;
         actor.facing=(target.rotY===90?0:Math.PI)+Math.atan2(m.arena.sin,m.arena.cos); // Replaced below by exact opponent bearing.
         actor.attackCooldownT=1;actor.afflictions={};m.actors.push(actor);
       }
+      if(fighterAsleep(m)) { cleanup(m,'fighter-asleep'); return; } // Last check before borrowing the player's equipment / entering combat.
       if(m.playerBout) {
         if(!playerReady(m.arena.west)||deps.blocked?.()||deps.canStartPlayer?.()===false) { cleanup(m,'player-left-start');return; }
         m.original=deps.capturePlayer();
@@ -362,6 +371,7 @@
         ((m.phase!=='approach'||(m.playerBout&&!m.signup))&&(w.area!==areaId||!w.root?.parent)))){cleanup(m,'festival-or-area-changed');return;}
       if(m.slot && !watching(a)){cleanup(m,'player-left-arena');return;} // Away from the ring the programme advances abstractly, without simulating hidden combat.
       if(m.signup && m.phase==='approach' && !watching(a)){cleanup(m,'player-left-approach');return;} // Preserve the reservation without an invisible or remote fight.
+      if((m.phase==='approach'||m.phase==='loading')&&fighterAsleep(m)){cleanup(m,'fighter-asleep');return;} // Fell asleep approaching/loading: release reservation and any rig, never wake them into combat.
       if(deps.paused?.()){
         // SimClock is a synchronized wall-time clock. Pausing must not burn the approach or fight timer.
         if(m.pausedAt==null)m.pausedAt=now;

@@ -48,8 +48,8 @@
   "js/creature-genetics-render.js?v=20261213coatInversion3",
   "config/modular-weapons.js?v=20261230h1819bce",
   "js/modular-weapons.js?v=20261224h354c66f",
-  "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261230h82be0d8"
+  "js/rig-transform-layers.js?v=20261230hab452af",
+  "js/held-action-animations.js?v=20261230hfcaabf7"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

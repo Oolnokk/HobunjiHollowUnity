@@ -387,7 +387,7 @@
       for (let i = 0; i < splits; i++) {
         const nx = c.x + dx / splits, ny = c.y + dy / splits;
         const petAtDoor = c.isCompanion && !c.banditCompanion && window.InteriorDoorTiles?.blocksBox(c.areaId, nx / deps.TILE, ny / deps.TILE, state.lungeCollideRadiusPx / deps.TILE); // Pets never lunge through a shut door.
-        if (petAtDoor || (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx))) {
+        if (petAtDoor || (!c._wagonAboard && deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx))) { // Aboard, the wagon boards contain the pounce (pinBoarders).
           if (motion?.wind) rs.commitMovement?.(c, motion, i / splits, window.Combat?.deps?.movementFootingDepleted);
           return 'blocked';
         }

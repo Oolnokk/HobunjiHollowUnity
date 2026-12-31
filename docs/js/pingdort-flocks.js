@@ -506,6 +506,7 @@
       const root=new THREE.Group();
       const stone=new THREE.Mesh(boulderArt.geometry,boulderArt.material);
       stone.name='pingdort_boulder';Object.assign(stone.userData,boulderArt.userData);
+      stone.userData.hobunjiSharedBurdenArt=true; // Geometry/material are the cached boulderArt shared by every boulder; burden teardown must not dispose them.
       window.FacetedRocks?.styleMesh?.(stone);
       root.add(stone);
       return {group:root,displayName:'Boulder',onImpact:boulderImpact,noHang:true};

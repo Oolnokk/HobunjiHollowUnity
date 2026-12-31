@@ -26,7 +26,7 @@ class Q {
 const cut= (source,a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a))); // Extract owning closures without mirroring their implementation.
 // Real travel method drives the gait of every humanoid, with floor grounding and current displacement speed.
 const gait=[];
-const travel={entities:new Map(),actorStates:new Map(),area:'forest',npcSurfaceY:()=>3,window:{NpcHeldEquipment:{updateCutsceneWalker(){}}},THREE:{MathUtils:{radToDeg:r=>r*180/Math.PI}}};
+const travel={entities:new Map(),actorStates:new Map(),area:'forest',npcFootingYAt:()=>3,window:{NpcHeldEquipment:{updateCutsceneWalker(){}}},THREE:{MathUtils:{radToDeg:r=>r*180/Math.PI}}};
 vm.runInNewContext(cut(game,'        const advanceActorToward =','        const finish =')+'\nadvance=advanceActorToward;',travel);
 for(const id of ['spearhead','jubmir','player']) {
  const root={position:new V()},walker={rot:0,moveToward(){root.position.x+=.1;return false;},legs:{update:(dt,speed,suppressed)=>gait.push({id,dt,speed,suppressed})}};
