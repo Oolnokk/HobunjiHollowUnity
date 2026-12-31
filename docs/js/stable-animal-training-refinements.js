@@ -199,7 +199,7 @@
     affliction: { label: 'Afflict (+50% buildup, -20% damage / Footing / knockback)', damage: 0.8, footing: 0.8, affliction: 1.5, knockback: 0.8 },
   });
   const ATTACK_LABELS = Object.freeze({ // Names shared with the Stable loadout and mobile diagnostics.
-    guardCharge: 'Guard Charge', mootCharge: 'Running Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
+    guardCharge: 'Guard Charge', mootCharge: 'Running Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick', hipGrip: 'Hip Grip',
     grehlrBurrow: 'Burrow Ambush', grehlrStink: 'Stink Spray', causticPellet: 'Caustic Pellet',
     pingdortBoulderBomb: 'Boulder Drop', flyingCompanionDive: 'Dive Attack',
   });
@@ -207,7 +207,7 @@
 
   function abilityDefs(entry, actor) {
     const species = canonicalSpecies(entry?.kind); // Resolves species-specific aliases before exposing existing moves.
-    const def = actor?._stableTrainingBaseDef || actor?.def || currentDeps()?.CREATURE_DB?.[entry?.kind] || window.CREATURE_DB?.[entry?.kind] || {};
+    const rawDef = actor?._stableTrainingBaseDef || actor?.def || currentDeps()?.CREATURE_DB?.[entry?.kind] || window.CREATURE_DB?.[entry?.kind] || {}; const def = window.HipGrip?.withDefinition?.(entry?.kind, rawDef) || rawDef;
     const ids = new Set(['guardCharge']); // Every fighting companion already has the guard-charge fallback.
     const flying=def.isFlyingSpecies===true;
     const canBomb=window.PingdortFlocks?.canBomb?.(entry.kind,entry.genotype,def)
@@ -225,7 +225,7 @@
   function effectIds(attackId) {
     if (attackId === 'grehlrStink') return ['balanced', 'affliction'];
     if (attackId === 'guardCharge') return ['balanced', 'drive']; // Zero-damage charges apply knockback, but ResourceSystem does not apply damage-derived afflictions.
-    if (attackId === 'swarm') return ['balanced', 'power', 'affliction']; // Attached ticks explicitly suppress Footing damage and knockback.
+    if (attackId === 'swarm' || attackId === 'hipGrip') return ['balanced', 'power', 'affliction']; // Attached ticks explicitly suppress Footing damage and knockback.
     if (attackId === 'causticPellet') return ['balanced', 'power', 'drive', 'affliction']; // Ranged pellets explicitly have zero Footing damage.
     if (attackId === 'rearKick') return ['balanced', 'stagger', 'drive', 'power'];
     return Object.keys(EFFECTS);
@@ -234,8 +234,8 @@
   function effectLabel(attackId, effect) {
     if (attackId === 'grehlrStink' && effect === 'affliction') return 'Concentrated (+50% Winded Stamina)';
     if (attackId === 'guardCharge' && effect === 'drive') return 'Drive (+60% knockback)';
-    if ((attackId === 'swarm' || attackId === 'causticPellet') && effect === 'power') return 'Power (+35% damage, -25% afflictions)';
-    if (attackId === 'swarm' && effect === 'affliction') return 'Afflict (+50% buildup, -20% damage)';
+    if ((attackId === 'swarm' || attackId === 'hipGrip' || attackId === 'causticPellet') && effect === 'power') return 'Power (+35% damage, -25% afflictions)';
+    if ((attackId === 'swarm' || attackId === 'hipGrip') && effect === 'affliction') return 'Afflict (+50% buildup, -20% damage)';
     if (attackId === 'causticPellet' && effect === 'drive') return 'Drive (+60% knockback, -20% damage / afflictions)';
     if (attackId === 'causticPellet' && effect === 'affliction') return 'Afflict (+50% buildup, -20% damage / knockback)';
     return EFFECTS[effect].label;
@@ -279,7 +279,7 @@
     return Object.hasOwn(TEMPOS, entry?.companionTactics?.tempo) ? TEMPOS[entry.companionTactics.tempo] : TEMPOS.steady;
   }
 
-  function chooseAttack(actor) {
+  function chooseAttack(actor, target) {
     const entry = entryForActor(actor); // Called once per committed action, never during movement frames.
     if (!entry) return null;
     const tactics = tacticsForEntry(entry, actor); // One normalized snapshot for selection and its eventual hit payload.
@@ -287,7 +287,7 @@
     let selected = null; // Highest accrued move priority wins this action.
     let total = 0; // Only ready moves contribute weight; rear kicks keep their existing hard cooldown.
     for (const [id, settings] of Object.entries(tactics.abilities)) {
-      if (!settings.frequency || (id === 'rearKick' && window.VoorgAssRearKick?.canUse?.(actor) === false)) { schedule[id] = 0; continue; }
+      if (!settings.frequency || (id === 'rearKick' && window.VoorgAssRearKick?.canUse?.(actor) === false) || (id === 'hipGrip' && target && !window.HipGrip?.canStart?.(actor, target))) { schedule[id] = 0; continue; }
       total += settings.frequency;
       schedule[id] = (schedule[id] || 0) + settings.frequency;
       if (!selected || schedule[id] > schedule[selected]) selected = id;
