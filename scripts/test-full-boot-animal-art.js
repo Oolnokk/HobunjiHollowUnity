@@ -5,7 +5,7 @@ const game=fs.readFileSync('docs/game.js','utf8'); // Execute the actual full-bo
 const start=game.indexOf('      async function prepareFullBootCreatureArt(');
 const end=game.indexOf('      async function prepareCutsceneAssets(',start);
 assert(start>=0&&end>start);
-const make=new Function('deps', 'const {window,player,currentArea,shoulderPetObjects,companionObjects,hostileObjects,syncCompanionFromWhistle,fullBootArtPins,_genotypeTextureResidency,_genotypeTexCache,_genotypeTexPending,_getGenotypeTextures}=deps;\n'+game.slice(start,end)+'\nreturn prepareFullBootCreatureArt;');
+const make=new Function('deps', 'const {window,player,currentArea,shoulderPetObjects,companionObjects,hostileObjects,syncCompanionFromWhistle,fullBootArtPins,_genotypeTextureResidency,_genotypeTexCache,_genotypeTexPending,_getGenotypeTextures,renderGenotypeFor}=deps;\n'+game.slice(start,end)+'\nreturn prepareFullBootCreatureArt;');
 
 function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null,artBudgetBytes}={}){
   let active=true; // Generation lifetime controlled by the fake loader.
@@ -38,6 +38,7 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null,artBudgetB
     fullBootArtPins:pins,_genotypeTexCache:cache,_genotypeTexPending:pending,
     _genotypeTextureResidency:{snapshot:()=>({estimatedBytes:cache.front.size*cost}),
       retain:(pin,key)=>held.set(pin,key),release:pin=>{if(held.has(pin))released.push(held.get(pin));held.delete(pin);},releaseWarm:pin=>{warm.add(held.get(pin));held.delete(pin);}},
+    renderGenotypeFor:c=>c._veteranRenderGenotype||c.genotype, // Same owner contract as game.js deps.
     _getGenotypeTextures(kind,frame,g,eye,priority){
       const key=kind+'|'+frame+'|'+g.sig+'|'+eyeStateKey(eye);
       calls.push({key,priority});assert([...held.values()].includes(key),'reserve before composition');

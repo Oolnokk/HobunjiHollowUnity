@@ -198,7 +198,7 @@
         const frameUrl = c.def.sprites?.run?.[0];
         if (frameUrl) {
           const genotypeKind = deps.genotypeKindFor ? deps.genotypeKindFor(c) : null;
-          deps.setCreatureFrame?.(c.avatarRef, frameUrl, genotypeKind, 'run1', c.genotype);
+          deps.setCreatureFrame?.(c.avatarRef, frameUrl, genotypeKind, 'run1', deps.renderGenotypeFor?.(c) ?? c.genotype);
           c.currentFrameUrl = frameUrl;
         }
       }

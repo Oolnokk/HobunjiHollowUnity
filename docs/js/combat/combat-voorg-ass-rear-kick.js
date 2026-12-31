@@ -359,7 +359,7 @@
         state.t = 0;
         const fallback = creature.def?.sprites?.run?.[0]; // Missing/failed compositing cannot prevent a combat strike indefinitely.
         if (fallback && creature.avatarRef) {
-          deps.setCreatureFrame?.(creature.avatarRef, fallback, creature.genotype ? 'voorg-ass' : null, 'run1', creature.genotype);
+          deps.setCreatureFrame?.(creature.avatarRef, fallback, creature.genotype ? 'voorg-ass' : null, 'run1', deps.renderGenotypeFor?.(creature) ?? creature.genotype);
           creature.currentFrameUrl = fallback;
         }
       }

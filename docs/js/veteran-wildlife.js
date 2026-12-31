@@ -50,6 +50,7 @@
     window.__farmLog?.('[veteran wildlife] '+JSON.stringify(debug.last),'wildlife');
   }
   function fleeing(actor){return !!actor?.veteran&&(actor.state==='fleeing-low-health'||actor._veteranRetreat===true);}
+  function renderGenotypeFor(actor){return actor?._veteranRenderGenotype||actor?.genotype||null;} // Single owner: every frame request must use the scarred render genotype, or its cache signature mismatches ordinary animation and the plain sprite binds.
   function updateThreat(actor,dt,actors,players,walkers,ctx,npcProxy){
     if(!actor.veteran)return false;if(actor.health<=0)return true;
     if(actor.health/Math.max(1,actor.maxHealth)<=.20)actor._veteranRetreat=true;
@@ -117,5 +118,5 @@
     ctx.putImageData(base,0,0);if(!cache){cache=new Map();painted.set(source,cache);}
     if(cache.size>=8)cache.clear();cache.set(key,canvas);debug.painted++;return canvas;
   }
-  window.VeteranWildlife=Object.freeze({MIN_TOWN_VALUE,TIERS,valid,tier,roll,spawnOptions,definition,configure,fleeing,updateThreat,scarredCanvas,debugSnapshot:()=>({...debug})});
+  window.VeteranWildlife=Object.freeze({MIN_TOWN_VALUE,TIERS,valid,tier,roll,spawnOptions,definition,configure,fleeing,renderGenotypeFor,updateThreat,scarredCanvas,debugSnapshot:()=>({...debug})});
 })();
