@@ -162,7 +162,7 @@ const member={alchemyFavoriteRecipes:window.AlchemySystem.serializeFavorites()};
 const savedWorld={id:'farm',ownerCharacterId:'member'};
 const startup={window:{},_selCharId:'member',_selWorldId:'farm',_saveMeta:{characters:[{id:'member',playerId:'player',stats:{},gearInventory:{},skillLevels:{}}]},
   _el:{classList:{add(){}}},worldsForCharacter:()=>[savedWorld],ensureWorldMember:()=>member,
-  ensureCharacterStarterFlute(){},saveSaveMeta(){},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({}),
+  ensureCharacterStarterFlute(){},saveSaveMeta(){return true;},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({}),
   document,CustomEvent:context.CustomEvent,setTimeout(){},removeOnboardingOverlay(){}};
 vm.runInNewContext(fs.readFileSync('docs/js/farm-membership.js','utf8')+'\n'+playSave+'\n_playSaveSelect();',startup);
 assert.deepEqual([...startup.window.__hobunjiPlayerProfile.alchemyFavoriteRecipes],member.alchemyFavoriteRecipes);

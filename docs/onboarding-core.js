@@ -649,7 +649,7 @@
   }
 
   function saveSaveMeta(m) {
-    try { localStorage.setItem(SAVE_META_KEY, JSON.stringify(m)); } catch (_) {}
+    try { localStorage.setItem(SAVE_META_KEY, JSON.stringify(m)); return true; } catch (_) { return false; }
   }
 
   function uid(pfx) {
@@ -1550,10 +1550,16 @@
     _el.querySelectorAll('[data-sl-world-join]').forEach(btn => btn.addEventListener('click', () => {
       if (!_saveMeta || !_selCharId) return;
       const worldId = btn.dataset.slWorldJoin;
-      const world = (_saveMeta.worlds || []).find(w => w.id === worldId);
+      // Join against a detached candidate so a failed browser write cannot create a phantom visitor card.
+      const candidate = JSON.parse(JSON.stringify(_saveMeta));
+      const world = (candidate.worlds || []).find(w => w.id === worldId);
       if (!world) return;
       window.FarmMembership.joinVisitor(world, _selCharId, makeDefaultMemberState); // Visiting never creates a farmhand grant or cabin.
-      saveSaveMeta(_saveMeta);
+      if (!saveSaveMeta(candidate)) {
+        alert('Could not save your visit. Free up browser save space or check your save folder, then try Join again.');
+        return;
+      }
+      _saveMeta = candidate;
       _selWorldId = worldId;
       rerenderSaveSelect();
     }));
@@ -1620,18 +1626,18 @@
 
   function _playSaveSelect() {
     if (!_selCharId || !_saveMeta) return;
-    const char = (_saveMeta.characters || []).find(c => c.id === _selCharId);
+    const candidate = JSON.parse(JSON.stringify(_saveMeta)); // A rejected Play must retain the menu's last saved membership and new-world draft.
+    const char = (candidate.characters || []).find(c => c.id === _selCharId);
     if (!char) return;
     if (!char.playerId) char.playerId = genPlayerId();     // migrate pre-existing characters
     if (!char.stats)    char.stats    = makeDefaultStats();
 
-    const worlds = worldsForCharacter(_saveMeta, char.id);
+    const worlds = worldsForCharacter(candidate, char.id);
     let world, isNewWorld;
     if (_selWorldId === 'new' || (!_selWorldId && worlds.length === 0)) {
       world = makeDefaultWorld(char.id);
       world.label = _newWorldName.trim().slice(0, 40) || window.FarmWorldSettings.randomName();
-      _newWorldName = '';
-      _saveMeta.worlds.push(world);
+      candidate.worlds.push(world);
       isNewWorld = true;
     } else {
       world = worlds.find(w => w.id === _selWorldId);
@@ -1642,7 +1648,12 @@
     const memberState = ensureWorldMember(world, char.id);
     char.lastPlayed = Date.now();
     ensureCharacterStarterFlute(char); // Persist the flute before constructing the live player snapshot; no dependency on Gear UI opening.
-    saveSaveMeta(_saveMeta);
+    if (!saveSaveMeta(candidate)) {
+      alert('Could not save this session. Free up browser save space or check your save folder, then try Play again.');
+      return;
+    }
+    _saveMeta = candidate;
+    if (isNewWorld) _newWorldName = '';
 
     const playerData = {
       nickname:          char.nickname || 'Farmer',

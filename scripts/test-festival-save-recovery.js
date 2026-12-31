@@ -47,7 +47,7 @@ const world = {id:'world_test',ownerCharacterId:char.id,label:'Test Farm',member
 const meta = {characters:[char],worlds:[world]};
 const boot = {_selCharId:char.id,_selWorldId:world.id,_saveMeta:meta,_el:{classList:{add(){}}},window:{},
   document:{dispatchEvent(){}},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},
-  setTimeout(){},removeOnboardingOverlay(){},saveSaveMeta(){},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({})};
+  setTimeout(){},removeOnboardingOverlay(){},saveSaveMeta(){return true;},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({})};
 vm.createContext(boot);
 vm.runInContext(fs.readFileSync('docs/js/farm-membership.js','utf8'),boot);
 for (const name of ['worldsForCharacter','ensureWorldMember','ensureCharacterStarterFlute','_playSaveSelect'])

@@ -913,6 +913,21 @@ without peer scans or new rigs. The existing lifecycle prunes groups;
 the Dev Companion resident-family social panel and explicit romance
 snapshot expose group membership, observed targets and cached village visits. No added frame loop or separate social registry.
 
+**Stage 24 (implemented; draft):** A failed canonical working-copy write
+during Join or Play no longer publishes the attempted change in the
+save-selection menu. The selected character/world mutations are prepared
+in a detached candidate; only a successful metadata write publishes
+them, or emits the playable profile. The existing storage/quota and
+primary-folder staging policy is unchanged. A visible retry message
+appears on failure. A failed new-world Play also preserves the typed name
+and cannot leave a phantom world or duplicate it on retry. No extra
+save reads or frame work. The real join/play handlers are tested with
+injected storage failures, retries, and owner acceptance failure before
+the existing two-character, two-world marriage regression. Full
+rendered-world testing remains unverified: this checkout lacks art
+assets and the installed Playwright package has no runnable Chromium.
+Do not treat the module-level reload fixtures as a live game playtest.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

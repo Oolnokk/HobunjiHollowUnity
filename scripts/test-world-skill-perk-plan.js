@@ -140,7 +140,7 @@ function testWorldProgression(read, check) {
   const select = new Function('window', '_saveMeta', '_selCharId', '_selWorldId', 'worldsForCharacter', 'ensureWorldMember', 'ensureCharacterStarterFlute', 'saveSaveMeta', 'saveProfile', 'isWorldOwner', 'getFarmhandPermissions', '_el', 'setTimeout', 'removeOnboardingOverlay', 'document', 'CustomEvent', selectCode + ';_playSaveSelect();');
   function play(worldId) {
     select(boot, legacyMeta, 'legacy', worldId, m => m.worlds, (w,id) => (w.members[id] ||= {}),
-      () => {}, () => {}, () => {}, () => true, () => ({}), {classList:{add(){}}}, () => {}, () => {},
+      () => {}, () => true, () => {}, () => true, () => ({}), {classList:{add(){}}}, () => {}, () => {},
       {dispatchEvent(){}}, class {});
     return boot.__hobunjiPlayerProfile;
   }

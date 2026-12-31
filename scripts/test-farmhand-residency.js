@@ -16,15 +16,17 @@ setMeta({
     members: { owner: { npcRelationships: {}, romanceState: { spouse: { npcId: 'taken' }, engagement: null } } } },
     { id: 'other', label: 'Other farm', ownerCharacterId: 'guest', farmhands: [], members: {} }],
 });
+let failWrites = false; // Inject browser quota errors only during explicit join/play operations.
 let reads = 0; // Prove command wheel eligibility avoids repeated world-meta parsing.
-const localStorage = { getItem: key => { if (key === saveKey) reads++; return backing.get(key) ?? null; }, setItem: (key, value) => backing.set(key, String(value)) };
+const localStorage = { getItem: key => { if (key === saveKey) reads++; return backing.get(key) ?? null; }, setItem: (key, value) => { if (key === saveKey && failWrites) throw Error('QuotaExceededError'); backing.set(key, String(value)); } };
 
-function boot(characterId, worldId, join = false) {
+function boot(characterId, worldId, join = false, deferPlay = false) {
   let ready;
-  const W = { FarmWorldSettings: { normalize: () => ({}) }, CalendarSystem: { getHour: () => 12, getRawDay: () => 7 },
+  const alerts = []; // Browser-facing failure feedback captured without a console.
+  const W = { FarmWorldSettings: { normalize: () => ({}), randomName: () => 'Generated Farm', initializeWorld: world => world }, CalendarSystem: { getHour: () => 12, getRawDay: () => 7 },
     NpcFavorBalance: { relationshipHeartsForNpc: () => 10 } };
   const context = vm.createContext({ window: W, localStorage, console, setTimeout() {}, setInterval: () => 1,
-    document: { dispatchEvent: event => { ready = event.detail; } },
+    document: { dispatchEvent: event => { ready = event.detail; } }, alert: message => alerts.push(message),
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
   });
   const load = path => vm.runInContext(read(path), context, { filename: path });
@@ -37,7 +39,7 @@ function boot(characterId, worldId, join = false) {
   assert.ok(source.includes(hook));
   vm.runInContext(source.replace(hook, `
     window.__offlineTest = {
-      open(char, worldId, shouldJoin) {
+      open(char, worldId) {
         _saveMeta = loadSaveMeta();
         migrateSaveMeta(_saveMeta);
         _selCharId = char;
@@ -46,12 +48,18 @@ function boot(characterId, worldId, join = false) {
         _el = { classList: {add() {}}, querySelector() { return null; },
           querySelectorAll(selector) { return selector === '[data-sl-world-join]' ? [joinButton] : []; } };
         rerenderSaveSelect = () => {}; // No DOM portraits in this isolated test.
-        if (shouldJoin) { attachWorldListeners(); joinButton.click(); }
-        _playSaveSelect();
+        attachWorldListeners();
+        this.join = () => joinButton.click();
       },
+      play: () => _playSaveSelect(),
+      name: value => { _newWorldName = value; },
+      menu: () => ({ meta: _saveMeta, worldId: _selWorldId, newName: _newWorldName }),
     };
   ` + hook), context);
-  W.__offlineTest.open(characterId, worldId, join);
+  W.__offlineTest.open(characterId, worldId);
+  if (join) W.__offlineTest.join();
+  if (deferPlay) return { W, alerts, profile: () => ready };
+  W.__offlineTest.play();
   assert.ok(ready, 'real save-select emits a playable profile');
   W.FarmAccess.init({ getWorldId: () => ready.worldId, getPlayerData: () => ready });
   W.HousePieces = { cabinForHome: id => JSON.parse(backing.get(W.FarmMembership.farmLayoutKey(worldId)) || '{}').housePieces?.find(piece => piece.homeId === id) || null };
@@ -67,6 +75,50 @@ function boot(characterId, worldId, join = false) {
   W.RomanceSystem.restore(ready.romanceState);
   return { W, ready, walkers };
 }
+
+// A rejected write must neither add a phantom member to the live menu nor
+// emit a ready profile. The exact same listeners can be retried immediately.
+const originalSave = backing.get(saveKey);
+const blocked = boot('guest', 'farm', false, true);
+failWrites = true;
+blocked.W.__offlineTest.join();
+assert.match(blocked.alerts[0], /Could not save your visit/);
+assert.equal(blocked.W.__offlineTest.menu().meta.worlds[0].members.guest, undefined);
+assert.equal(backing.get(saveKey), originalSave);
+blocked.W.__offlineTest.play();
+assert.equal(blocked.profile(), undefined, 'failed join cannot enter the owner world');
+failWrites = false;
+blocked.W.__offlineTest.join();
+assert.equal(getMeta().worlds[0].members.guest.visiting, true);
+const visitedSave = backing.get(saveKey);
+const visitedMenu = JSON.stringify(blocked.W.__offlineTest.menu().meta);
+failWrites = true;
+blocked.W.__offlineTest.play();
+assert.match(blocked.alerts[1], /Could not save this session/);
+assert.equal(blocked.profile(), undefined, 'rejected Play does not dispatch the gameplay startup event');
+assert.equal(backing.get(saveKey), visitedSave);
+assert.equal(JSON.stringify(blocked.W.__offlineTest.menu().meta), visitedMenu, 'failed Play retains the prior menu snapshot');
+failWrites = false;
+blocked.W.__offlineTest.play();
+assert.equal(blocked.profile().membershipRole, 'visitor');
+assert.equal(getMeta().worlds[0].farmhands.length, 0, 'successful retry does not promote a visitor');
+assert.equal(getMeta().worlds[0].members.guest.residence, undefined);
+backing.set(saveKey, originalSave);
+const fresh = boot('guest', 'new', false, true);
+fresh.W.__offlineTest.name('Retry Farm');
+failWrites = true;
+fresh.W.__offlineTest.play();
+assert.match(fresh.alerts[0], /Could not save this session/);
+assert.equal(fresh.profile(), undefined);
+assert.equal(getMeta().worlds.length, 2);
+assert.equal(fresh.W.__offlineTest.menu().meta.worlds.length, 2);
+assert.equal(fresh.W.__offlineTest.menu().newName, 'Retry Farm', 'retry retains the typed farm name');
+failWrites = false;
+fresh.W.__offlineTest.play();
+assert.equal(fresh.profile().worldLabel, 'Retry Farm');
+assert.equal(fresh.profile().membershipRole, 'owner');
+assert.equal(getMeta().worlds.length, 3, 'retry creates exactly one world');
+backing.set(saveKey, originalSave); // Restore the untouched fixture for the full two-world lifecycle below.
 
 let visitor = boot('guest', 'farm', true);
 assert.equal(visitor.ready.membershipRole, 'visitor');
@@ -87,6 +139,12 @@ const owner = boot('owner', 'farm');
 assert.equal(owner.ready.membershipRole, 'owner');
 assert.equal(owner.ready.residence.kind, 'farmhouse');
 assert.equal(owner.W.FarmAccess.addFarmhand('third', {}).ok, false, 'unvisited character cannot be accepted');
+const preGrant = backing.get(saveKey);
+failWrites = true;
+assert.equal(owner.W.FarmAccess.addFarmhand('guest', {}).ok, false);
+assert.equal(owner.W.FarmAccess.cabinEntitlement('guest'), null);
+assert.equal(backing.get(saveKey), preGrant, 'a failed owner acceptance grants no cabin');
+failWrites = false;
 assert.equal(owner.W.FarmAccess.addFarmhand('guest', {}).ok, true);
 assert.equal(owner.W.FarmAccess.addFarmhand('guest', { harvest: true, wagon: true }).ok, true);
 assert.equal(getMeta().worlds[0].farmhands.length, 1);
