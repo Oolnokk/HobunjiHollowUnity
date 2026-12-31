@@ -6,6 +6,7 @@
   const lastDecision = new Map(); // Baby ID -> latest care plan for mobile debugging, not an animation tick.
 
   const residentCarries = new Map(); // Child ID -> visible, disposable care copy; saved household records stay read-only.
+  const residentTrips = new Map(); // Child ID -> logical nursery-to-farm trip; no rig references or durable custody writes.
 
   function context() { return window.RomanceFamily?.careContext?.() || null; }
   function isNewborn(child, ctx) { return ctx?.phaseOf?.(child) === 'basket'; }
@@ -80,21 +81,79 @@
     return household?.romance?.family?.children?.find(c => c?.id && c.otherParentId === rec?.id && isNewborn(c, ctx)
       && !c.carryBy && !c.followPlayer && !window.NpcFollowing?.isCompanion?.(c.id));
   }
-  function residentBasket(child, homeId, H) {
-    return (H.deps()?.getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId && obj.key === 'babyBasket');
+  function residentBasket(child, homeId, D) {
+    return (D.getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId && obj.key === 'babyBasket');
   }
 
-  // Logical nursery schedule for another resident, sharing the physical care policy below.
-  function offlineSpouseTarget(rec, household, hour) {
-    if (!rec?.id || !household || !careShift(hour).stayHome) return null;
-    const ctx = context();
+  function residentCarrierSpot(parent, homeId, D) {
+    const pos = parent?.root?.position; // Actual carrier position, never the chore's destination.
+    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return null;
+    const c = Math.floor(pos.x), r = Math.floor(pos.z), area = parent.area;
+    if (area === 'farm' || (area === 'interior' && D?.homeAtInteriorCell?.(c, r) === homeId))
+      return { area, c, r };
+    return null;
+  }
+  function observedSpot(spot, homeId, D) {
+    if (!spot || D?.getCurrentArea?.() !== spot.area || D.isAreaSettled?.() === false
+        || window.__hobunjiGameStarted === false) return false;
+    if (spot.area !== 'interior') return true;
+    const player = D.getPlayerTilePosition?.();
+    return !!player && D.homeAtInteriorCell?.(Math.floor(player.x), Math.floor(player.z)) === homeId;
+  }
+  function tripFor(child, household) {
+    const trip = residentTrips.get(child.id); // Membership and home identity survive roster object replacements.
+    return trip?.characterId === household.characterId && trip.homeId === household.homeId ? trip : null;
+  }
+  function residentPlan(rec, household, hour, ctx = context(), reservedOverride) {
+    const H = ctx?.helpers, D = H?.deps?.(), homeId = household?.homeId;
+    if (!rec?.id || !H || !D || (homeId && !window.HousePieces?.cabinForHome?.(homeId))
+        || rec.id === ctx.romance?.getSpouse?.()?.npcId) return null;
     const child = residentNewborn(rec, household, ctx);
-    if (!child) return null;
-    const H = ctx.helpers, homeId = household.homeId;
-    const basket = residentBasket(child, homeId, H);
-    const anchor = basket ? { area:'interior', c:basket.col, r:basket.row } : H.bedSpot(homeId);
-    return anchor ? { area:anchor.area, c:anchor.c, r:anchor.r, stationId:'spouse_newborn_care', activity:'caring for the baby',
-      wanderMode:'radius', wanderRadiusTiles:1 } : null;
+    if (!child || ctx.family?.children?.some(c => c.id === child.id)) return null;
+    const fixture = residentBasket(child, homeId, D);
+    const basket = fixture && D.homeAtInteriorCell?.(fixture.col, fixture.row) === homeId ? fixture : null;
+    const parent = H.findWalker(rec.id), spot = residentCarrierSpot(parent, homeId, D);
+    const record = parent?.rec || rec; // Use the real NPC identity when it is resident in the scheduler.
+    const shift = careShift(hour), pregnancy = household.romance.family?.pregnancy;
+    const egg = pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '');
+    const reserved = reservedOverride ?? !!(egg || window.FamilyMeals?.inactiveTargetFor?.(record, household)
+      || window.FamilyAgenda?.weeklyEvent?.(record, household));
+    // Only the committed, unfinished paid farm job can take a newborn onto the farm.
+    // An ordinary village shift is not a childcare trip.
+    const work = !!basket && !reserved && !shift.sleeping && !shift.stayHome && household.lastInactiveTask?.worker === rec.id
+      && !!window.NpcFarmPlots?.inactiveTargetFor?.(record, household);
+    const trip = basket ? tripFor(child, household) : null;
+    const fallback = basket ? null : H.bedSpot(homeId); // Preserve nursery rest when durable fixture reconciliation is pending.
+    const anchor = basket ? { area:'interior', c:basket.col, r:basket.row }
+      : fallback ? { area:fallback.area, c:fallback.c, r:fallback.r } : null;
+    const holding = shift.stayHome && !reserved && H.hashInt(child.id + ':' + Math.floor(H.hourStamp() * 2) + ':holding-break') % 4 !== 0;
+    return { child, basket, parent, spot, anchor, trip, work, holding, reserved, shift, homeId, D };
+  }
+
+  // The same nursery-to-farm plan drives both actors. Fetch at the real
+  // nursery before leaving, even if the parent is already on the farm.
+  // Offscreen pickup is logical; return before a meal, event or sleep.
+  function offlineSpouseTarget(rec, household, hour, reserved) {
+    const ctx = context(), plan = residentPlan(rec, household, hour, ctx, reserved);
+    if (!plan?.anchor) return null;
+    const { trip, work, anchor, shift, D, homeId } = plan;
+    const returning = trip && !work;
+    const fetching = work && !trip;
+    if (!returning && !fetching && (!shift.stayHome || plan.reserved)) return null;
+    const adjacent = (returning || fetching) && ctx.helpers.nearestWalkable?.('interior', anchor.c, anchor.r, 1);
+    const destination = adjacent && D.homeAtInteriorCell?.(adjacent.c, adjacent.r) === homeId
+      ? { ...anchor, c:adjacent.c, r:adjacent.r } : anchor; // Use the ordinary collision-aware stand tile by the actual cup.
+    return { ...destination, stationId:'spouse_newborn_care', activity:returning ? 'bringing the baby home' : fetching ? 'getting the baby ready for work' : 'caring for the baby',
+      wanderMode:'radius', wanderRadiusTiles: returning || fetching ? 0 : 1 };
+  }
+
+  function offlineChildTarget(child, household, hour) {
+    const spouse = household?.romance?.spouse?.npcId;
+    if (!spouse || child.otherParentId !== spouse || !tripFor(child, household)) return null;
+    const plan = residentPlan({ id:spouse }, household, hour);
+    if (plan?.child.id !== child.id || !plan.spot || !plan.trip) return null;
+    // This is a placement for the hidden source rig, not independent walking.
+    return { ...plan.spot, residentCarry:true, activity:plan.work ? 'riding on a parent’s back' : 'being carried home' };
   }
 
   function releaseResident(id, basket = null) {
@@ -104,60 +163,75 @@
     window.FamilyBabyBurdens?.discardResident?.(id);
     residentCarries.delete(id);
   }
+  function nearBasket(parent, basket) {
+    const pos = parent?.root?.position;
+    return !!pos && Math.hypot(pos.x - (basket.col + .5), pos.z - (basket.row + .5)) <= 2.4;
+  }
 
-  // Called by the existing family lifecycle even in a visitor session. Only
-  // the observed nursery can create an attachment; no saved-state mutation,
-  // off-map rig build, custody change, extra frame loop or storage write.
+  // The normal family lifecycle owns trip decisions; only settled, observed
+  // carrier/baby pairs can allocate the original disposable visual attachment.
   function tickInactive() {
-    const ctx = context(), H = ctx?.helpers, D = H?.deps?.();
-    const api = window.FamilyBabyBurdens;
-    const player = D?.getPlayerTilePosition?.();
-    const observed = D?.getCurrentArea?.() === 'interior' && player && D.isAreaSettled?.() !== false
-      && window.__hobunjiGameStarted !== false && D.homeAtInteriorCell;
-    if (!observed || !api) {
-      for (const id of residentCarries.keys()) releaseResident(id);
-      return;
-    }
-    const homeId = D.homeAtInteriorCell(Math.floor(player.x), Math.floor(player.z)) ?? null;
-    const inHome = walker => {
-      const pos = walker?.root?.position;
-      return walker?.area === 'interior' && pos && walker.root.parent
-        && D.homeAtInteriorCell(Math.floor(pos.x), Math.floor(pos.z)) === homeId;
-    };
-    const hour = H.clockHour(), slot = Math.floor(H.hourStamp() * 2);
-    const retained = new Set(); // Only actually attached children survive this lifecycle tick.
-    for (const household of window.FarmAccess?.otherHouseholds?.() || []) {
-      if (household.homeId !== homeId || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
+    const ctx = context(), H = ctx?.helpers, D = H?.deps?.(), api = window.FamilyBabyBurdens;
+    if (!H || !D || !api) { clearResident(); return; }
+    const households = window.FarmAccess?.otherHouseholds?.() || [];
+    if (!households.length) { clearResident(); return; }
+    const hour = H.clockHour(), shift = careShift(hour), nurseryObserved = D.getCurrentArea?.() === 'interior' && shift.stayHome;
+    const retained = new Set(), trips = new Set(); // One bounded logical trip and at most one observed proxy per child.
+    for (const household of households) {
       const spouseId = household.romance?.spouse?.npcId;
-      if (!spouseId || spouseId === ctx.romance?.getSpouse?.()?.npcId) continue;
-      const parent = H.findWalker(spouseId);
-      if (!inHome(parent)) continue;
-      const child = residentNewborn(parent.rec, household, ctx);
-      if (!child || ctx.family?.children?.some(c => c.id === child.id)) continue;
-      const baby = ctx.walkerFor(child), basket = residentBasket(child, homeId, H);
-      if (!inHome(baby) || !basket || D.homeAtInteriorCell(basket.col, basket.row) !== homeId) continue;
+      if (!spouseId) continue;
+      // Most ticks outside a nursery have no infant work, no live
+      // attachment and no trip to reconcile: skip furniture/actor lookups.
+      if (!nurseryObserved && !residentCarries.size && !residentTrips.size
+          && (shift.stayHome || shift.sleeping || household.lastInactiveTask?.worker !== spouseId)) continue;
+      const plan = residentPlan({ id:spouseId }, household, hour, ctx);
+      if (!plan?.spot || !plan.basket) continue;
+      const { child, basket, parent, spot, homeId, work, holding } = plan;
+      let trip = plan.trip;
+      if (trip && !work && spot.area === 'interior' && nearBasket(parent, basket) && D.isAreaSettled?.() !== false) {
+        if (!holding) releaseResident(child.id, basket);
+        residentTrips.delete(child.id); trip = null; // Off-duty care can keep the existing arms attachment without rebuilding it.
+      }
+      if (!trip && work && spot.area === 'interior' && nearBasket(parent, basket)
+          && !observedSpot(spot, homeId, D) && D.isAreaSettled?.() !== false && window.__hobunjiGameStarted !== false) {
+        // Logical pickup only upon reaching the actual unobserved nursery.
+        // No farm-side teleport, off-area child rig or saved custody mutation.
+        trip = { characterId:household.characterId, homeId };
+        residentTrips.set(child.id, trip);
+      }
+      if (trip) trips.add(child.id);
+      if (!observedSpot(spot, homeId, D) || !parent.root.parent) continue;
+      const baby = ctx.walkerFor(child);
+      const babySpot = residentCarrierSpot(baby, homeId, D);
+      if (!baby?.root?.parent || babySpot?.area !== spot.area) continue;
       const old = residentCarries.get(child.id);
       if (old && (old.characterId !== household.characterId || old.homeId !== homeId || old.baby !== baby || old.parent !== parent
         || old.babyRoot !== baby.root || old.parentRoot !== parent.root)) releaseResident(child.id);
-      const pregnancy = household.romance.family?.pregnancy;
-      const egg = pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '');
-      const reserved = egg || window.FamilyMeals?.inactiveTargetFor?.(parent.rec, household)
-        || window.FamilyAgenda?.weeklyEvent?.(parent.rec, household);
-      const holding = careShift(hour).stayHome && !reserved && H.hashInt(child.id + ':' + slot + ':holding-break') % 4 !== 0;
-      if (!holding) { releaseResident(child.id, basket); continue; }
+      const carrying = !!trip || ((work || holding) && spot.area === 'interior');
+      if (!carrying) { releaseResident(child.id, spot.area === 'interior' ? basket : null); continue; }
       let live = residentCarries.get(child.id);
       if (!live) {
         const dx = parent.root.position.x - baby.root.position.x, dz = parent.root.position.z - baby.root.position.z;
-        if (Math.hypot(dx, dz) > 2.4) continue;
-        live = { child: { ...child }, characterId: household.characterId, homeId, baby, parent,
-          babyRoot: baby.root, parentRoot: parent.root }; // Runtime copy only, discarded when observation ends.
+        if (!trip && Math.hypot(dx, dz) > 2.4) continue; // Observed pickup must reach the real infant.
+        live = { child:{ ...child }, characterId:household.characterId, homeId, baby, parent,
+          babyRoot:baby.root, parentRoot:parent.root }; // Runtime copy only.
       }
-      if (api.spouseCarry?.(live.child, baby, parent, 'arms', null, true)) {
+      if (api.spouseCarry?.(live.child, baby, parent, work ? 'back' : 'arms', null, true)) {
         residentCarries.set(child.id, live);
         retained.add(child.id);
-      } else api.discardResident?.(child.id); // Failed rig/pickup cannot strand any partially created proxy.
+        if (work && !trip) {
+          residentTrips.set(child.id, { characterId:household.characterId, homeId });
+          trips.add(child.id);
+        }
+      } else api.discardResident?.(child.id);
     }
     for (const id of residentCarries.keys()) if (!retained.has(id)) releaseResident(id);
+    for (const id of residentTrips.keys()) if (!trips.has(id)) residentTrips.delete(id);
+  }
+
+  function clearResident() {
+    for (const id of residentCarries.keys()) releaseResident(id);
+    residentTrips.clear();
   }
 
   function commandOptionsFor(walker) {
@@ -187,10 +261,11 @@
     return options;
   }
 
-  function clear() { for (const id of residentCarries.keys()) releaseResident(id); lastDecision.clear(); }
+  function clear() { clearResident(); lastDecision.clear(); }
   window.FamilyBabyCare = Object.freeze({
-    tick, tickInactive, spouseTarget, offlineSpouseTarget, commandOptionsFor, planFor, clear,
+    tick, tickInactive, spouseTarget, offlineSpouseTarget, offlineChildTarget, releaseResident, commandOptionsFor, planFor, clear,
     snapshot: () => [...[...lastDecision].map(([id, value]) => ({ id, ...value })),
-      ...[...residentCarries].map(([id, live]) => ({ id, pose:live.child.carryPose, homeId:live.homeId, residentOnly:true }))],
+      ...[...residentCarries].map(([id, live]) => ({ id, pose:live.child.carryPose, homeId:live.homeId, area:live.parent.area, residentOnly:true, farmTrip:residentTrips.has(id) })),
+      ...[...residentTrips].filter(([id]) => !residentCarries.has(id)).map(([id, trip]) => ({ id, homeId:trip.homeId, residentOnly:true, farmTrip:true, pose:'unobserved' }))],
   });
 })();

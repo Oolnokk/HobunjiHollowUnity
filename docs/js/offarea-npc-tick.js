@@ -44,7 +44,7 @@
   function eligible(w) {
     const area = w.area, current = deps.getCurrentArea?.();
     if (typeof area !== 'string' || !area || observed(area)) return false; // Every player's simulation map is protected.
-    if (w.animalDef || w._familyBabyFollowing || w._npcCliffClimb || w.pause === Infinity) return false;
+    if (w.animalDef || w._familyBabyFollowing || w._residentBabyCarried || w._npcCliffClimb || w.pause === Infinity) return false;
     if (w._wildlifeThreatUntil > (deps.now ? deps.now() : performance.now())) return false;
     if (deps.isDialogueOrCutsceneWalker?.(w)) return false;
     return true;
@@ -281,7 +281,7 @@
   }
   function ordinary(w) {
     if (!canParkRecord(w?.rec)
-        || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._npcCliffClimb
+        || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._residentBabyCarried || w._npcCliffClimb
         || w.pause === Infinity || w.combatTutorialSuspended || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())
         || deps.isDialogueOrCutsceneWalker?.(w)
         || window.CharacterActionLocks?.isLocked?.('npc:'+w.rec.id,'movement')
@@ -384,7 +384,7 @@
     // Recheck only cheap explicit ownership flags between shared boundaries.
     if (!dormant.has(w) || (batchReady && observed(w.area))) return false;
     if (w.rec?.dead || w.rec?.deceased || w.rec?.visitorPresence || w._doorstepVisitor || w.pause === Infinity
-        || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
+        || w._familyBabyFollowing || w._residentBabyCarried || w._npcCliffClimb || w.combatTutorialSuspended
         || (w.currentScheduleTarget && !supportedTarget(w.currentScheduleTarget))
         || (w._wildlifeThreatUntil && w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())) || deps.isDialogueOrCutsceneWalker?.(w)
         || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) {

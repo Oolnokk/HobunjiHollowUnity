@@ -155,3 +155,76 @@ roster=[resident]; policy.tickInactive(); policy.clear();
 assert.equal(policy.snapshot().length,0,'world restore clears both active decisions and resident carries');
 assert.equal(persisted,0,'all resident presentation is read-only');
 console.log('Observed inactive household newborn care, privacy, interruption, and cleanup: PASS');
+
+// Paid chores take the newborn from their OWN nursery to the farm and back.
+// Only the disposable presentation is attached; the frozen saved record and
+// occupied player burden must never be altered by the detached care path.
+roster=[resident]; hour=12; observedArea='interior'; playerX=16; settled=true;
+residentParent.area=residentBaby.area='interior';
+residentParent.root.position={x:16.5,z:16.5};
+residentBaby.root.position={x:17.5,z:16.5};
+resident.lastInactiveTask={worker:'other-spouse'};
+let paidWork=true, siteCalls=0;
+W.NpcFarmPlots.inactiveTargetFor=(_rec,_household)=>{siteCalls++;return paidWork?{area:'farm',c:3,r:5,inactiveFarmwork:true}:null;};
+const fetchTarget=policy.offlineSpouseTarget(residentParent.rec,resident,hour);
+assert.equal(fetchTarget.activity,'getting the baby ready for work');
+assert.equal(fetchTarget.wanderRadiusTiles,0);
+assert.equal(policy.offlineChildTarget(residentChild,resident,hour),null,'before actual nursery pickup infant stays in basket');
+policy.tickInactive();
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'back','paid task frees the parent’s hands');
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).farmTrip,true);
+assert.equal(policy.offlineSpouseTarget(residentParent.rec,resident,hour),null,'pickup releases ordinary chore movement');
+assert.equal(policy.offlineChildTarget(residentChild,resident,hour).residentCarry,true);
+assert.equal(policy.offlineChildTarget(residentChild,resident,hour).c,16,'source follows actual parent, not work-site coordinates');
+// Parent transfers first; a disconnected source walker must not be mounted.
+observedArea='farm'; residentParent.area='farm'; residentParent.root.position={x:3.5,z:5.5};
+let before=calls.length;
+policy.tickInactive();
+assert.equal(calls.length,before,'no attachment bridges the old nursery scene and farm');
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'unobserved','logical trip survives visual disposal');
+assert.equal(policy.offlineChildTarget(residentChild,resident,hour).area,'farm');
+residentBaby.area='farm';residentBaby.root.position={x:3.5,z:5.5};
+policy.tickInactive();
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'back');
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).area,'farm');
+paidWork=false;
+policy.tickInactive();
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'arms','the completed paid action returns infant to arms');
+assert.equal(policy.offlineSpouseTarget(residentParent.rec,resident,hour).activity,'bringing the baby home');
+meal=true;
+assert.equal(policy.offlineSpouseTarget(residentParent.rec,resident,hour,true).area,'interior','meal cannot abandon a carried infant');
+meal=false;
+observedArea='interior';residentParent.area=residentBaby.area='interior';
+residentParent.root.position={x:12.5,z:16.5};residentBaby.root.position={x:12.5,z:16.5};
+policy.tickInactive();
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'arms','return trip continues until parent reaches their cradle');
+residentParent.root.position={x:16.5,z:16.5};residentBaby.root.position={x:16.5,z:16.5};
+policy.tickInactive();
+assert.equal(policy.snapshot().some(x=>x.id===residentChild.id),false);
+assert.equal(policy.offlineChildTarget(residentChild,resident,hour),null,'after return the ordinary nursery schedule resumes');
+// A parent already out on the farm must fetch from the actual nursery;
+// they cannot materialize an infant on the plot. Unseen pickup creates
+// a logical trip without allocating a proxy.
+paidWork=true;observedArea='town';residentParent.area='farm';residentBaby.area='interior';
+residentParent.root.position={x:3.5,z:5.5};
+before=calls.length;policy.tickInactive();
+assert.equal(calls.length,before);
+assert.equal(policy.snapshot().some(x=>x.id===residentChild.id),false);
+assert.equal(policy.offlineSpouseTarget(residentParent.rec,resident,hour).activity,'getting the baby ready for work');
+residentParent.area='interior';residentParent.root.position={x:16.5,z:16.5};
+settled=false;policy.tickInactive();
+assert.equal(policy.snapshot().some(x=>x.id===residentChild.id),false,'unsettled maps do not infer a pickup');
+settled=true;policy.tickInactive();
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'unobserved');
+assert.equal(calls.length,before);
+residentParent.area='farm';residentParent.root.position={x:3.5,z:5.5};
+assert.equal(policy.offlineChildTarget(residentChild,resident,hour).area,'farm');
+observedArea='farm';residentBaby.area='farm';residentBaby.root.position={x:3.5,z:5.5};
+policy.tickInactive();
+assert.equal(policy.snapshot().find(x=>x.id===residentChild.id).pose,'back');
+roster=[];policy.tickInactive();
+assert.equal(policy.snapshot().length,0,'removing the household retires both trip and attachment');
+assert.equal(residentChild.carryBy,null);
+assert.equal(persisted,0);
+assert(siteCalls>0);
+console.log('Paid resident nursery pickup, observed/off-area trip, back-stow, return, and ownership cleanup: PASS');

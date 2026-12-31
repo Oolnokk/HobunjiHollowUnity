@@ -30,7 +30,7 @@ const recipes=[
   {id:'stew',name:'Stew',description:'',outputTags:[],slots:[{id:'root',label:'Root',accepts:['root'],required:true}]},
   {id:'rare',name:'Rare stew',description:'',outputTags:[],lockedByDefault:true,slots:[{id:'rare',label:'Rare',accepts:['rare'],required:true}]}
 ];
-function session(id, withPlots = false, withProduction = false) {
+function session(id, withPlots = false, withProduction = false, withCare = false) {
   const member=state().members[id];
   const profile={characterId:id,worldId:'world',isWorldOwner:id==='owner',membershipRole:id==='owner'?'owner':id==='hand'?'farmhand':'visitor',residence:member.residence,farmhandPermissions:state().farmhands.find(h=>h.characterId===id)?.permissions};
   const inventory={}, defs={
@@ -62,7 +62,26 @@ function session(id, withPlots = false, withProduction = false) {
   for(const f of ['farm-membership','farm-access','world-meta-store','cooking-system','work-budget','family-agenda','romance-family','romance-system','family-meals','farm-animals','npc-farm-plots'])
     vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
   W.FarmAccess.init({getWorldId:()=>profile.worldId,getPlayerData:()=>profile});
-  W.RomanceSystem.init({npcWalkers:[],getCurrentArea:()=> 'town'});
+  const careWalkers = []; // Real family lifecycle uses this NPC roster in the paid-trip fixture.
+  if(withCare){
+    vm.runInContext(fs.readFileSync('docs/js/family-baby-care.js','utf8'),ctx,{filename:'family-baby-care'});
+    W.fixtureCareWalkers=careWalkers;
+    W.fixtureCareSpawns=[]; W.fixtureCareDespawns=[]; W.fixtureCareTransfers=[];
+    W.fixtureNurseries=[];
+  }
+  W.RomanceSystem.init({npcWalkers:careWalkers,getCurrentArea:()=> withCare ? (W.fixtureArea||'town') : 'town',
+    ...(withCare?{
+      getPlayerTilePosition:()=>({x:16,z:16}),homeAtInteriorCell:(c,r)=>c>=10&&r>=10?home:null,
+      getInteriorFurniture:h=>h===home?W.fixtureNurseries:[],
+      isAreaSettled:()=>W.fixtureSettled!==false,
+      spawnNpcRecord:async(rec,target)=>{
+        const walker={rec,area:target.area,root:{parent:{},position:{x:target.c+.5,z:target.r+.5}},
+          transferToArea(area,spot){W.fixtureCareTransfers.push({id:rec.id,area});this.area=area;this.root.position={x:spot.c+.5,z:spot.r+.5};}};
+        careWalkers.push(walker);W.fixtureCareSpawns.push({id:rec.id,area:target.area});return walker;
+      },
+      despawnNpcWalker:walker=>{const i=careWalkers.indexOf(walker);if(i>=0)careWalkers.splice(i,1);W.fixtureCareDespawns.push(walker.rec.id);walker.root.parent=null;}
+    }:{})
+  });
   // Treat the visitor as a real visitor, not their corrupt historical romance record.
   W.RomanceSystem.restore(id==='visitor'?null:member.romanceState);
   W.CookingSystem.init({ITEM_DEFS:defs,inventory,inventoryItems:[],clampInventoryStack(){},refreshItemScroll(){},buildInventoryGrid(){},refreshActionBar(){},showToast(){},saveMemberWorldData(){},random:()=>.5});
@@ -686,3 +705,74 @@ hour=10;
 assert.equal(projected(childSession,'grown'),null,'expired receipt cannot make a worker repeat a prior hour');
 assert.equal(session('hand',true).FarmAccess.otherHouseholdNpc('grown'),null,'active child follows only the ordinary current household path');
 console.log('Inactive job presentation: durable validated receipts, owner/visitor/child schedule, real sites, native tools, no replay or pay, and stale route cleanup passed.');
+
+// Verify the production family schedule, actual paid task, child rig transfer,
+// off-map disposal and reappearance all agree on the same household trip.
+(async()=>{
+  const revised=state(); day++;hour=9;
+  const family=revised.members.hand.romanceState.family;
+  const infant={id:'trip-baby',name:'Fern',speciesId:'kenkari',gender:'female',bornRawDay:day,otherParentId:'spouseHand',basketId:'trip-cup'};
+  family.children=[infant];family.farmChores={};family.pregnancy=null;
+  revised.farmhands[0].permissions={plant:true,storage:true};
+  revised.members.hand.npcFarmPlotState.work.energy.spouseHand=50;
+  raw=JSON.stringify({worlds:[revised],characters:[]});
+  extraStorage.set(layoutKey,JSON.stringify({version:3,tiles:[],water:[],farmPlots:[
+    {id:'parent-field',kind:'till',crop:'root',tiles:[[0,0]],workers:['spouseHand']}
+  ]}));
+  const W=session('visitor',true,false,true);
+  W.fixtureArea='interior';
+  W.fixtureNurseries=[{id:'trip-cup',key:'babyBasket',col:17,row:16,area:'interior'}];
+  const parent={rec:{id:'spouseHand'},area:'interior',root:{parent:{},position:{x:16.5,z:16.5}}};
+  W.fixtureCareWalkers.push(parent);W.fixtureWalkers=new Map([['spouseHand',parent]]);
+  const calls=[], released=[]; // The real carry renderer is separately exercised by test-family-baby-burdens.
+  W.FamilyBabyBurdens={spouseCarry(c,b,p,pose,persist,residentOnly){
+    assert.equal(residentOnly,true);assert.equal(persist,null);assert.equal(b.area,p.area);
+    c.carryBy='spouse';c.carryPose=pose;calls.push({id:c.id,area:p.area,pose});return true;
+  },returnToBasket(c,b,residentOnly){assert.equal(residentOnly,true);assert.equal(b.id,'trip-cup');return true;},
+  discardResident:id=>released.push(id)};
+  const update=()=>W.RomanceFamily._test.updateOfflineChildren();
+  const schedule=()=>W.RomanceSystem._test.offlineSpouseTarget(parent.rec);
+  const childTarget=()=>W.RomanceFamily._test.offlineChildTarget(infant,W.FarmAccess.otherHouseholdNpc(infant.id).household);
+  const find=()=>W.fixtureCareWalkers.find(w=>w.rec.id===infant.id);
+  const flush=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve();await Promise.resolve();};
+  workEdge(W,9);
+  assert.equal(W.FarmAccess.otherHouseholdNpc(infant.id).household.lastInactiveTask.worker,'spouseHand','trip derives from a real committed paid task');
+  const receipt=raw, writesBefore=writes;
+  assert.equal(schedule().activity,'getting the baby ready for work');
+  assert.equal(childTarget().c,17);
+  update();await flush();
+  assert.equal(W.fixtureCareSpawns.length,1);assert.equal(find().area,'interior');
+  W.FamilyBabyCare.tickInactive();
+  assert.equal(calls.at(-1).pose,'back');
+  assert.equal(schedule().inactiveFarmwork,true,'parent now takes the paid route');
+  assert.equal(childTarget().residentCarry,true);
+  W.fixtureArea='farm';parent.area='farm';parent.root.position={x:1.5,z:.5};
+  update();W.FamilyBabyCare.tickInactive();
+  assert.equal(find().area,'farm');
+  assert.equal(W.fixtureCareTransfers.at(-1).area,'farm');
+  assert.equal(calls.at(-1).area,'farm');assert.equal(calls.at(-1).pose,'back');
+  // The child source stays one identity. On completed work, the actual
+  // choreography ends and the parent temporarily schedules a nursery return.
+  const target=schedule();
+  parent.root.position={x:target.c+.5,z:target.r+.5};parent.currentScheduleTarget=target;
+  for(let i=0;i<8;i++)W.NpcFarmPlots.tick();
+  W.FamilyBabyCare.tickInactive();
+  assert.equal(calls.at(-1).pose,'arms');
+  assert.equal(schedule().activity,'bringing the baby home');
+  parent.area='interior';parent.root.position={x:12.5,z:16.5};
+  update();W.FamilyBabyCare.tickInactive();
+  assert.equal(find(),undefined,'while farm is observed no inactive baby rig survives in the unobserved home');
+  assert.equal(W.fixtureCareDespawns.at(-1),infant.id);
+  assert.equal(W.FamilyBabyCare.snapshot().find(x=>x.id===infant.id).pose,'unobserved');
+  W.fixtureArea='interior';
+  update();await flush();W.FamilyBabyCare.tickInactive();
+  assert.equal(find().area,'interior');assert.equal(calls.at(-1).pose,'arms');
+  parent.root.position={x:17.5,z:16.5};W.FamilyBabyCare.tickInactive();
+  assert.equal(W.FamilyBabyCare.snapshot().some(x=>x.id===infant.id),false);
+  assert.equal(childTarget().c,17,'after returning, newborn uses its own actual basket again');
+  assert.equal(raw,receipt,'rendered nursery trips never mutate the transaction, family save, or household storage');
+  assert.equal(writes,writesBefore);
+  assert(W.fixtureCareSpawns.every(s=>s.area==='interior'),'no unnecessary off-map child rig builds');
+  assert(released.includes(infant.id));
+  console.log('Actual paid-work + inactive family route, native area transfer, observed-only rig lifetime and read-only return: PASS');
+})().catch(error=>{console.error(error);process.exitCode=1;});

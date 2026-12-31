@@ -895,6 +895,8 @@
     const homeId = household.homeId, phase = phaseOf(child), hour = H.clockHour();
     if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) return null;
     if (phase === 'basket') {
+      const carried = window.FamilyBabyCare?.offlineChildTarget?.(child, household, hour);
+      if (carried) return carried; // The other parent's actual arrival, never the selected player's position.
       const basket = (deps().getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId);
       if (basket) return { area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' };
     } else {
@@ -955,8 +957,17 @@
           const position = walker.root?.position; // Do not retain an inactive rig behind another household's walls.
           const visible = walker.area === area && (area !== 'interior' || (position && deps().homeAtInteriorCell?.(Math.floor(position.x), Math.floor(position.z)) === observedHome));
           const phase = phaseOf(child);
-          if ((!visible && !observed) || walker.rec?.childGrowthStage !== (phase === 'basket' ? 'baby' : phase)) {
-            if (!deps().isDialogueOpen?.()) deps().despawnNpcWalker?.(walker);
+          if (target?.residentCarry && observed && !visible && walker.area !== area && phase === 'basket') {
+            // Reuse the existing NPC's native map transfer when the carrier is observed.
+            // The proxy will attach in the following care tick, not travel independently.
+            window.FamilyBabyCare?.releaseResident?.(child.id);
+            walker.transferToArea?.(area, target);
+          } else if ((target?.residentCarry && (!observed || !visible)) || (!visible && !observed)
+              || walker.rec?.childGrowthStage !== (phase === 'basket' ? 'baby' : phase)) {
+            if (!deps().isDialogueOpen?.()) {
+              window.FamilyBabyCare?.releaseResident?.(child.id); // Drop the grip before the source avatar/texture is disposed.
+              deps().despawnNpcWalker?.(walker);
+            }
           }
           continue;
         }
@@ -965,7 +976,10 @@
         registerChildDialogue(child); // Neutral greetings use the current world roster, not a stale saved copy.
         spawning.add(child.id);
         Promise.resolve(deps().spawnNpcRecord(childRecord(child, household), target))
-          .then(walker => { if (!walker) spawnRetryAt.set(child.id, performance.now() + 10000); })
+          .then(walker => {
+            if (!walker) spawnRetryAt.set(child.id, performance.now() + 10000);
+            else if (target.residentCarry) window.FamilyBabyCare?.tickInactive?.(); // Attach immediately when the async portrait becomes ready.
+          })
           .catch(() => spawnRetryAt.set(child.id, performance.now() + 10000))
           .finally(() => spawning.delete(child.id));
       }

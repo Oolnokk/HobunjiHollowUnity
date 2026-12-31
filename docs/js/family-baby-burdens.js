@@ -8,7 +8,7 @@
   const npcHeldMeshOwners = new Map(); // Bounded mesh-to-carrier lookup for actor sorting; cleared at hand-off, stow and disposal.
   const proxySources = new WeakMap(); // Proxy group -> source model/geometry, kept OUT of serializable Object3D.userData.
   const areas = new Set(['interior', 'farm', 'town']); // Settlement maps plus the real exterior zone registry.
-  const debug = { latestChange: 'Observed resident newborns share the parent carry pose without player burden slots', lastError: null }; // Mobile-facing failures.
+  const debug = { latestChange: 'Resident newborns follow paid farm trips using shared arms/back-stow poses without player burden slots', lastError: null }; // Mobile-facing failures.
 
   function isAllowedArea(value) {
     const area = String(value || ''); // Farmhouse and barn interior maps share the home policy.
@@ -256,7 +256,10 @@
     if (entry) {
       if (entry.residentOnly !== residentOnly) return null; // An absent household cannot acquire the player's registered burden (or vice versa).
       entry.child = child;
-      if (walker?.root && walker.root !== entry.walker?.root) showWalker(entry, true); // Restore the old NPC visibility before adopting a newly spawned walker.
+      if (walker?.root && walker.root !== entry.walker?.root) {
+        showWalker(entry, true); // Restore the old NPC visibility before adopting a newly spawned walker.
+        if (entry.residentOnly && entry.walker) entry.walker._residentBabyCarried = false;
+      }
       entry.walker = walker || entry.walker;
       entry.persist = persist;
       refreshProxyArt(entry, entry.walker);
@@ -436,6 +439,7 @@
   }
   function spouseCarry(child, walker, spouse, pose, persist, residentOnly = false) {
     if (!spouse?.root?.parent || spouse.area !== currentArea()) return false;
+    if (residentOnly && (!walker?.root?.parent || walker.area !== spouse.area)) return false; // Attachment must follow the observed carrier, never bridge two scenes.
     // Do not overwrite another infant's grip on this parent.
     const occupiedBy = spouse.avatarGroup?.userData?.proceduralHeldItemTarget?.familyBabyId;
     if (residentOnly && occupiedBy && occupiedBy !== child.id) return false;
@@ -447,6 +451,7 @@
         || api?.backCarriedInfo?.()?.id === entry.burden.id) return false;
     const back = pose === 'back';
     entry.burden.carried = true;
+    if (residentOnly) entry.burden.mapId = spouse.area; // Detached visuals have no Shattercasks location registry to update.
     if (!residentOnly && entry.burden.mapId !== spouse.area && spouse.area === currentArea())
       api?.transferCarriedBurdenToArea?.(spouse.area, entry.burden);
     if (!solveNpcCarry(entry, spouse, back)) { // Shattercasks without the shared solver: keep the old fixed placement.
@@ -472,7 +477,8 @@
     const next = back ? 'back' : 'arms';
     const changed = child.carryBy !== 'spouse' || child.carryPose !== next;
     child.carryBy = 'spouse'; child.carryPose = next; child.carrySpot = null; child.followPlayer = false;
-    if (!residentOnly) window.FamilyBabyFollow?.clearWalker?.(walker);
+    if (residentOnly) walker._residentBabyCarried = true; // Hidden source rig must not independently follow a schedule while attached.
+    else window.FamilyBabyFollow?.clearWalker?.(walker);
     if (changed) entry.persist?.();
     return true;
   }
@@ -507,6 +513,7 @@
     clearNpcGrip(entry);
     if (!entry.residentOnly) window.RomanceFamily?.resetCarryRapportFor?.(id); // Growth or a world reset retires any live session immediately.
     showWalker(entry, true);
+    if (entry.residentOnly && entry.walker) entry.walker._residentBabyCarried = false;
     if (!entry.residentOnly) window.Shattercasks?.discardBurden?.(entry.burden); // Shared registry cleans the actor's real physical burden.
     disposeProxy(entry); // Remove one shared mesh and its two materials, leaving the portrait texture alive.
     entry.child.carryBy = null; entry.child.carryPose = null;

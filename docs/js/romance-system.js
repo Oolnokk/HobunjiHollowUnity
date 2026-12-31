@@ -709,17 +709,15 @@
     const sleep = scfg.sleepHours || { start: 22, end: 7 };
     const pregnancy = romance.family?.pregnancy;
     const egg = pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '');
-    if (egg) {
-      const bed = bedSpot(homeId);
-      if (bed) return { ...bed, activity: 'keeping the egg warm in bed', stationId: 'spouse_bed' };
-    }
-    const meal = window.FamilyMeals?.inactiveTargetFor?.(rec, resident.household);
+    const eggBed = egg ? bedSpot(homeId) : null;
+    const meal = eggBed ? null : window.FamilyMeals?.inactiveTargetFor?.(rec, resident.household);
+    const event = eggBed || meal ? null : window.FamilyAgenda?.weeklyEvent?.(rec, resident.household);
+    const nursery = window.FamilyBabyCare?.offlineSpouseTarget?.(rec, resident.household, hour, !!(eggBed || meal || event)); // A carried infant must get home before a conflicting commitment.
+    if (nursery) return nursery;
+    if (eggBed) return { ...eggBed, activity: 'keeping the egg warm in bed', stationId: 'spouse_bed' };
     if (meal) return meal;
-    const event = window.FamilyAgenda?.weeklyEvent?.(rec, resident.household);
     if (event?.festival) return rec.id === 'jubmir' ? window.SpouseSocialLife?.destinationFor?.('festival') || null : null;
     if (event) return event;
-    const nursery = window.FamilyBabyCare?.offlineSpouseTarget?.(rec, resident.household, hour); // Same newborn home hours without borrowing the loaded player's care state.
-    if (nursery) return nursery;
     if (inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
       const bed = bedSpot(homeId);
       if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };

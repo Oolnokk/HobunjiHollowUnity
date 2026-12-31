@@ -16253,6 +16253,7 @@
           update(dt) {
             window.RigTransformLayers?.clear(root, 'npc-move-bob'); // Remove last frame's visual bounce before any movement mode or early return.
             this._lastUpdateDt = dt; // Animal-facing deadzone/smoothing consumes the same real dt as updateCreatureMesh.
+            if (this._residentBabyCarried) return; // The parent's existing body mount owns this infant's movement.
             if (this._familyBabyFollowing && window.FamilyBabyFollow?.updateWalker?.(this, dt)) return;
             if (this._wagonSeatIndex != null && window.WagonPrototype?.updatePassengerWalker?.(this, dt)) return; // Seated follower: the wagon owns the root/pose.
             if (window.NpcPathfinding?.updateCliffClimb?.(this, dt)) return; // A selected cliff crossing owns all three world coordinates during its hops.

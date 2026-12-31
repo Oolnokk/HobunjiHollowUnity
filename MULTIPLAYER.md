@@ -841,6 +841,36 @@ or a requirement that the player watch the worker finish. Live visual
 verification (especially animals and processor gestures), cross-area
 newborn transport/back-stow and meal service remain follow-ups.
 
+**Stage 21 (implemented; draft):** A paid farm-chore receipt assigned to an
+inactive spouse can create a bounded nursery-to-farm childcare trip.
+The same resident care policy first directs the parent to their own
+actual basket, then releases the paid work route after a nearby observed
+pickup or a logical arrival at an unobserved nursery. An infant never
+appears in a parent's arms merely because the parent is already on the
+farm. The existing torso mount stows the infant on the back while the
+paid work remains unfinished and frees the hands for normal tools.
+Completion, expiry, a conflicting meal/event, or a revoked task returns
+the parent to their own cup; the existing arms pose is used on the way
+back. The baby follows the carrier's actual tile and area, not the
+active player or job destination. Ordinary village shifts are not
+childcare trips. A missing or removed nursery prevents a new trip.
+
+Only the observed, settled map may instantiate the infant source rig and
+resident-only carry proxy. The original NPC map transfer is used when the
+source follows a carrier into view; if observation moves away the grip
+is cleared before the invisible rig is retired. An unobserved parent
+retains only the lightweight trip identity, and a later observed map
+reconstructs the disposable proxy. Native NPC movement and off-area
+schedule relocation are suppressed for the attached source; its existing
+portrait and limb renderer remains shared. No extra frame loop, authored
+pose, burden-registration slot, inventory effect or saved custody write.
+Membership, changed home, growth, or world restore release the grip and
+logical trip. The active household's physical burden ownership stays
+independent; ordinary safe nursery restore remains the reload fallback.
+Dev Companion family care reports the pose, map and logical farm trip.
+Physical meal service, arbitrary village outings and full live visual
+and offline save-switch playtesting remain pending.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
