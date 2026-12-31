@@ -140,9 +140,9 @@ window.HobunjiCharacterRigScaleDefaults={uploadedScaleRestoreValues:{[entry.key]
 window.HobunjiCharacterDimensions={dimensionsFor(species){return {body:{width:species==='mashtzarr'?2:1},height:species==='mashtzarr'?1.6:1,factors:{modelHeight:1}};}};
 api.configure([entry,other],entry);
 api.setAgeMode('baby');
-assert.equal(api.individualAgeValues(other).head,.65,'the editor uses the shared 65% baby head preset');
+assert.equal(api.individualAgeValues(other).head,.5802200000000001*.9,'baby head derives from the exported toddler head');
 api.setAgeMode('toddler');
-assert.equal(api.individualAgeValues(other).head,.65,'the editor uses the shared 65% toddler head preset');
+assert.equal(api.individualAgeValues(other).head,.5802200000000001,'the editor uses the exported toddler head preset');
 api.setAgeMode('baby');
 const otherBefore=api.individualAgeValues(other).width;
 api.editIndividualAge('width','123.4');
@@ -151,7 +151,7 @@ assert.equal(api.individualAgeValues(other).width,otherBefore,'another species/g
 api.choose(other);
 api.editIndividualAge('head','52');
 assert.equal(api.individualAgeValues(other).head,.52);
-assert.equal(api.individualAgeValues(entry).head,.65);
+assert.equal(api.individualAgeValues(entry).head,.866*.9,'editing one identity leaves the derived baby head of another intact');
 api.applyAgeModifiers('widthConvergence','45');
 api.applyAgeModifiers('heightConvergence','30');
 const beforeBake=[entry,other].map(e=>api.previewAgeValues(e));
@@ -180,13 +180,41 @@ api.choose(entry);
 api.setAgeMode('toddler');
 const toddlerWidth=window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].width;
 assert.equal(api.individualAgeValues(entry).width,toddlerWidth,'baby bake leaves toddler proportions alone');
-assert.equal(api.individualAgeValues(entry).height,window.HobunjiCharacterAgeRigConfig.repositoryProfiles().baby[entry.key].height+.2);
+assert.equal(api.individualAgeValues(entry).height,window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].height,'baby bakes leave the exported toddler height alone');
+assert.ok(Math.abs(window.HobunjiCharacterAgeRigConfig.repositoryProfiles().baby[entry.key].height/window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].height-.8)<1e-12,'repository baby height is 80% of toddler height');
 const otherToddler = api.individualAgeValues(other);
 api.previewOverall('125');api.bakeOverall();
 assert.deepEqual(api.individualAgeValues(other), otherToddler, 'toddler bake preserves other identities');
 assert.equal(api.individualAgeValues(entry).width,toddlerWidth*1.25);
 api.setAgeMode('child');
 assert.equal(api.individualAgeValues(entry).width,.5,'toddler bake leaves child proportions alone');
+// Mao'ao (the selected entry) is the child standard: unchanged child values
+// and a species+gender multiplier of exactly 1 on every axis; every other
+// identity's child row sits at mao'ao's gender-matched fraction between its
+// toddler and adult rigs, and global x ratio recomposes the bake.
+{
+  const repository = window.HobunjiCharacterAgeRigConfig.repositoryProfiles();
+  assert.deepEqual({width:api.individualAgeValues(entry).width,height:api.individualAgeValues(entry).height,
+    head:api.individualAgeValues(entry).head,hand:api.individualAgeValues(entry).hand,foot:api.individualAgeValues(entry).foot},
+    {width:.5,height:.5,head:.72,hand:1,foot:1},'mao-ao child values are unchanged in the editor');
+  for (const axis of ['width','height','head','hand','foot'])
+    assert.equal(api.speciesGenderAgeMultipliers(entry)[axis],1,'mao-ao child '+axis+' species+gender multiplier is exactly 1');
+  const otherChild = api.individualAgeValues(other);
+  assert.deepEqual({width:otherChild.width,height:otherChild.height,head:otherChild.head,hand:otherChild.hand,foot:otherChild.foot},
+    {width:.473369258932557,height:.4769844357372115,head:.4824,hand:.9,foot:.9},
+    'other child row is the toddler-to-adult interpolation at the mao-ao female fraction');
+  for (const axis of ['width','height','head','hand','foot']) {
+    assert.equal(otherChild[axis], repository.child[other.key][axis],
+      'other child '+axis+' matches the baked repository profile');
+    assert.ok(Math.abs(api.ageValues()[axis] * api.speciesGenderAgeMultipliers(other)[axis] - otherChild[axis]) < 1e-12,
+      'other child '+axis+' global x species+gender multiplier equals the baked profile');
+  }
+  const savedChild = JSON.parse(stored.get('hobunjiFullCharacterScale.ageModes.v1'));
+  assert.equal(Object.keys(savedChild.profiles.child).length,26,'child preset persists in the age autosave');
+  assert.equal(Object.keys(savedChild.speciesGenderMultipliers.child).length,26,'child species+gender multipliers persist in the age autosave');
+  assert.ok(Math.abs(savedChild.speciesGenderMultipliers.child[other.key].height
+    - api.speciesGenderAgeMultipliers(other).height) < 1e-12,'persisted child ratio matches the editor ratio');
+}
 api.previewOverall('115');
 assert.equal(api.overall, 1.15);
 api.setAgeMode('adult');

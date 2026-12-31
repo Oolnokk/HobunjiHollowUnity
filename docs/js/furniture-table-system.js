@@ -671,7 +671,14 @@
   // and no precise part query replaces the circle for non-solid pieces, so
   // exempting anything taller (arch posts, wall ornaments, nonColliding loot)
   // would silently delete its only jump-phase collision.
-  const AGGREGATE_EXEMPT_KEYS = new Set(['festivalStage','festivalDanceFloor','festivalDuelArena','rug']);
+  // Single owner of the walkable festival-deck key list: town placement
+  // (town-zone-buildings.js) asks isFestivalDeckKey instead of restating
+  // the keys, so a new deck cannot get a support here but no deck id
+  // there (or vice versa). This module loads before town placement.
+  const FESTIVAL_DECK_KEYS = Object.freeze(['festivalStage','festivalDanceFloor','festivalDuelArena']);
+  const FESTIVAL_DECK_KEY_SET = new Set(FESTIVAL_DECK_KEYS);
+  function isFestivalDeckKey(key) { return FESTIVAL_DECK_KEY_SET.has(key); }
+  const AGGREGATE_EXEMPT_KEYS = new Set([...FESTIVAL_DECK_KEYS,'rug']);
   function hasPreciseRoot(root,x,z,half=0) {
     const relation=root?.userData?.furnitureRelationship;
     const entry=relation&&playerEntry(relation.area,relation.id);
@@ -981,5 +988,5 @@
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats,playerOnlyPlacements:playerOnlyEntries(area).size},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };
   }
-  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, registerPlayerPlacement, unregisterPlayerPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, blocksPlayerBox, playerSupportAt, hasPrecisePlacement, hasPreciseRoot, playerCanUseTile, ownsPlacement, refreshPlayerGeometry, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
+  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, registerPlayerPlacement, unregisterPlayerPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, blocksPlayerBox, playerSupportAt, hasPrecisePlacement, hasPreciseRoot, playerCanUseTile, ownsPlacement, refreshPlayerGeometry, grassFootprintKeys, focusedTarget, npcDistance, companionSeat, festivalDeckKeys: FESTIVAL_DECK_KEYS, isFestivalDeckKey };
 })();

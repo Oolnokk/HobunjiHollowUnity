@@ -218,7 +218,7 @@
       // Walkable festival decks own their floor/rail collision precisely; their
       // aggregate cover circle (rail-height, oversized radius) must never block
       // movement or supply phantom support. Sight/projectile cover is retained.
-      if (d.key === 'festivalStage' || d.key === 'festivalDanceFloor' || d.key === 'festivalDuelArena') {
+      if (window.FurnitureTableSystem?.isFestivalDeckKey?.(d.key)) { // Deck keys are owned by FurnitureTableSystem; do not restate the list here.
         result.mesh.userData.townFestivalDeckId = 'festival-deck:town:' + (d.id || `${d.key}:${d.col},${d.row}`); // Independent of the base-map support scan; coordinate fallback keeps editor records without ids from sharing one deck id.
       }
       window.FestivalProps?.decorate(result.mesh, d);

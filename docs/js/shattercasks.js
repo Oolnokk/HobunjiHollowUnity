@@ -1658,12 +1658,53 @@
     refreshMeshBounds(burden);
     return burden;
   }
+  // Suspend is terminal for the live object: every caller keeps only the
+  // saved snapshot and restoreWagonBurden rebuilds through the factory, so
+  // the detached group's GPU resources must be released here or each
+  // wagon send-home/rehome leaks a full authored model. Producers mark
+  // borrowed/shared art on the node (wall-torch cache, shared canvas
+  // sprites, boulder art, shingles, foliage, tool geometry) and shared
+  // part textures self-protect (furnitureShared/statueSharedTexture, with
+  // no-op dispose in ProceduralFurniture); those are never disposed.
+  // Only material.map is considered, matching FestivalProps/
+  // FurnitureVesselRuntime teardown: other texture slots in this pipeline
+  // are cache-owned. Suspend-time only; no per-frame cost.
+  function disposeSuspendedBurdenVisual(burden) {
+    const group = burden?.group;
+    if (!group?.traverse) return;
+    const geometries = new Set(), materials = new Set(), textures = new Set(); // Dedupe parts sharing one geometry/material within the group.
+    const sharedGeometries = new Set(), sharedMaterials = new Set(), sharedTextures = new Set(); // A resource borrowed by any marked node survives, even if an unmarked sibling also uses it.
+    const nodeMaterials = node => (Array.isArray(node.material) ? node.material : [node.material]).filter(Boolean);
+    group.traverse(node => {
+      const ud = node.userData || {};
+      if (!(ud.hobunjiSharedWallTorchArt || ud.hobunjiSharedSurfaceSprite || ud.hobunjiSharedBurdenArt
+        || ud.sharedShingle || ud.sharedToolGeometry || ud.festivalSharedFoliage)) return;
+      if (node.geometry) sharedGeometries.add(node.geometry);
+      for (const material of nodeMaterials(node)) { sharedMaterials.add(material); if (material.map) sharedTextures.add(material.map); }
+    });
+    group.traverse(node => {
+      if (node.isInstancedMesh) node.dispose?.(); // Instance buffers are instance-owned even when geometry/material are shared.
+      if (node.geometry && !sharedGeometries.has(node.geometry)
+        && !node.geometry.userData?.devRuinSharedPrimitive) geometries.add(node.geometry);
+      for (const material of nodeMaterials(node)) {
+        if (sharedMaterials.has(material) || materials.has(material)) continue;
+        materials.add(material);
+        const map = material.map;
+        if (map && !sharedTextures.has(map) && !map.userData?.furnitureShared && !map.userData?.statueSharedTexture) textures.add(map);
+      }
+    });
+    for (const texture of textures) texture.dispose?.();
+    for (const material of materials) material.dispose?.();
+    for (const geometry of geometries) geometry.dispose?.();
+    burden.meshColliders = []; // Drop references so the retired group can be collected with the burden.
+  }
   function suspendWagonBurden(burden) {
     if (!burden) return;
     const rec = records.get(burden.mapId);
     if (rec?.vases.get(burden.id) === burden) rec.vases.delete(burden.id);
     disposeEmitters(burden);
     burden.group.parent?.remove(burden.group);
+    disposeSuspendedBurdenVisual(burden);
   }
   function rehomeWagonBurden(burden, mapId) {
     if (!burden || burden.exploded || mapId !== area()) return false;

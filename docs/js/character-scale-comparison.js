@@ -163,14 +163,14 @@
     try { saved = JSON.parse(localStorage.getItem(AGE_SAVE_KEY) || 'null'); }
     catch (error) { console.warn('[full-character-scale] invalid age-mode autosave', error); }
     ageModifiers = defaults;
-    ageProfiles = window.HobunjiCharacterAgeRigConfig?.repositoryProfiles?.() || {}; // New authoritative uploaded baby values replace old global-only baby drafts once.
+    ageProfiles = window.HobunjiCharacterAgeRigConfig?.repositoryProfiles?.() || {}; // Installed toddler preset, babies derived from it, and child profiles interpolated between toddler and adult at mao'ao's fraction; pre-V5 drafts migrate to it once.
     overallDrafts.clear(); stageBasisCache = null;
     const ageApi = window.HobunjiCharacterAgeRigConfig;
     if (saved?.schema === 'hobunji.character-age-rig-modifiers.v1' && ageApi?.upgradePresetProfiles) ageProfiles = ageApi.upgradePresetProfiles(saved.profiles,saved.presetVersion);
     else if (saved?.profiles) ageProfiles = ageApi?.sanitizeProfiles?.(saved.profiles) || saved.profiles;
     ageSpeciesGenderMultipliers = sanitizeAgeSpeciesGenderMultipliers(saved?.speciesGenderMultipliers); // Additive field; absent in old saves.
     if (saved?.schema !== 'hobunji.character-age-rig-modifiers.v1') { deriveAgeSpeciesGenderMultipliers(); return; }
-    const savedModifiers = ageApi?.upgradePresetModifiers?.(saved.modifiers, saved.presetVersion) || saved.modifiers; // Same head-only migration as gameplay; preserve other V2 authoring.
+    const savedModifiers = ageApi?.upgradePresetModifiers?.(saved.modifiers, saved.presetVersion) || saved.modifiers; // Same preset migration as gameplay; pre-V4 baby/toddler globals adopt the installed preset, child globals (mao'ao's unchanged child values) survive.
     for (const mode of AGE_MODES.filter(value => value !== 'adult')) for (const axis of AGE_AXES) {
       if (saved.profiles && axis.endsWith('Convergence')) continue; // Preview strength is not durable.
       ageModifiers[mode][axis] = clampAgeModifier(savedModifiers?.[mode]?.[axis] ?? ((axis === 'width' || axis === 'height') ? savedModifiers?.[mode]?.body : null), axis, defaults[mode][axis]); // Legacy body autosaves map to both axes.

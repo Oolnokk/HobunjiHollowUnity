@@ -440,6 +440,9 @@ Object.assign(gorkunash,oldDate);
   const win = { ProceduralFurniture: {}, StructurePreload: { ensureReady: () => Promise.resolve({ ready: false }) },
     NearbyVolumeCollision: { invalidate() { invalidations++; } } };
   const ctx = vm.createContext({ window: win, console });
+  // Production load order: FurnitureTableSystem owns the festival-deck key
+  // list (isFestivalDeckKey) and loads before town placement asks it.
+  vm.runInContext(fs.readFileSync('docs/js/furniture-table-system.js', 'utf8'), ctx, { filename: 'furniture-table-system.js' });
   vm.runInContext(fs.readFileSync('docs/js/town-zone-buildings.js', 'utf8'), ctx, { filename: 'town-zone-buildings.js' });
   win.TownZoneBuildings.init({
     getTownScene: () => scene, getTownZone: () => townMap, NORMAL_TOP: 0, PLATEAU_UNIT: 1,

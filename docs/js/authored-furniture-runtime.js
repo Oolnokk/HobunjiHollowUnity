@@ -259,7 +259,7 @@
     const previous = group.userData.authoredItemPlacements; // Disposed only on donation/rebuild, never per frame.
     if (previous) {
       group.remove(previous);
-      previous.traverse(node => { node.geometry?.dispose?.(); if (node.userData?.isSurfaceItemSprite) node.material?.map?.dispose?.(); node.material?.dispose?.(); });
+      previous.traverse(node => { if (node.userData?.hobunjiSharedSurfaceSprite) return; node.geometry?.dispose?.(); if (node.userData?.isSurfaceItemSprite) node.material?.map?.dispose?.(); node.material?.dispose?.(); }); // Shared canvas sprites keep their cached geometry/material/texture for other heaps.
     }
     const layer = new THREE.Group(); // Separate from authored parts so displays cannot alter their collision geometry.
     layer.name = 'authored_surface_items';
@@ -299,7 +299,7 @@
         const shared = sharedCanvasSprite(png, record.canvas);
         const sprite = new THREE.Mesh(shared.geometry, shared.material);
         if (record.placementPreset === 'tall') sprite.position.y = .5;
-        Object.assign(sprite.userData, { isSurfaceItemSprite: true, itemKey: record.itemKey, itemName: record.itemName });
+        Object.assign(sprite.userData, { isSurfaceItemSprite: true, hobunjiSharedSurfaceSprite: true, itemKey: record.itemKey, itemName: record.itemName }); // Geometry/material/texture are the sharedCanvasSprite cache's; instance teardown must not dispose them.
         holder.add(sprite); layer.add(holder);
         continue;
       }

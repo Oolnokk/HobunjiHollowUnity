@@ -20,6 +20,7 @@ assert.equal(C.eligible({ ...hound, def: { ...hound.def, isFlyingSpecies: true }
 assert.equal(C.eligible({ ...hound, def: { ...hound.def, canSwim: true } }), false, 'swimmers stay out');
 assert.equal(C.eligible({ ...hound, def: { ...hound.def, modelWidth: 3.1 } }), false, 'too wide for the bed');
 assert.equal(C.eligible({ ...hound, prone: true }), false, 'prone enemies do not board');
+assert.equal(C.eligible({ ...bandit, tzatzulCapturedBy: 'bird' }), false, 'captured enemies do not board');
 assert.equal(C.eligible({ ...hound, isCompanion: true }), false, 'companions never board as enemies');
 assert.equal(C.eligible({ health: 10, def: { hostile: false, attackRangePx: 50 } }), false, 'passive wildlife stays out');
 

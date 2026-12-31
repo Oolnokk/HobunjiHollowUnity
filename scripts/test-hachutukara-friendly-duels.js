@@ -18,6 +18,7 @@ const win={
   NpcCombatProfiles:{async spawn(id,p){if(delayedSpawn)await delayedSpawn;const actor={npcId:id,x:p.c*32,y:p.r*32,health:10000,maxHealth:10000,maxStamina:100,maxFooting:100};spawned.add(actor);return actor;},activate(a,on){a.combatTutorialHostile=on;return true;},release(a){spawned.delete(a);return true;}}};
 const context={window:win,Math,performance:{now:()=>now}};
 win.VegetationCropRendering={mbRng(seed){seedCreations++;return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);}};
+vm.runInNewContext(fs.readFileSync('docs/js/npc-interaction-policy.js','utf8'),context); // Real sleep predicate.
 vm.runInNewContext(fs.readFileSync('docs/js/festival-duels.js','utf8'),context);
 const api=win.FestivalDuels;
 const cfg={tile:32,now:()=>now,hour:()=>hour%24,representedHour:()=>hour,weekday:()=>weekday,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,save:()=>{signupSaves++;return !saveFails;},toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
@@ -311,6 +312,27 @@ follow();api.update();await flush();assert.equal(api.diagnostics().phase,'fighti
 resetDay();win.CombatTutorial={active:()=>false,originalEquipment:()=>({})};
 api.update();assert.equal(api.diagnostics().phase,'idle','festival also respects an in-transit tutorial');
 delete win.CombatTutorial;api.update();assert.equal(api.diagnostics().phase,'approach');api.clear();
+// #2990: sleep is revalidated at duel execution, not just when the wheel was built.
+resetDay();
+const sleepy=walkers[0];
+sleepy.area='town';sleepy.root.parent={};
+sleepy.root.position.x=player.x/32;sleepy.root.position.z=player.y/32;
+assert(api.canInvite(sleepy),'awake fighter can be invited');
+sleepy._bedLieActive=true; // Fell asleep after the wheel option was built.
+assert(!api.canInvite(sleepy),'sleeping fighter cannot be invited');
+assert(!api.challenge(sleepy).ok,'stale duel invitation refuses a sleeper at execution');
+assert.equal(api.diagnostics().phase,'idle');
+assert.equal(api.targetFor(sleepy.rec),null,'sleeper holds no duel reservation');
+assert.equal(spawned.size,0);
+sleepy._bedLieActive=false;
+assert(api.challenge(sleepy).ok,'waking fighter accepts again');
+follow();atWest();
+sleepy._bedLieActive=true; // Falls asleep on the way to the ring.
+api.update();await flush();
+assert.notEqual(api.diagnostics().phase,'fighting','a fighter who fell asleep approaching never enters combat');
+assert.equal(spawned.size,0,'no combat rig spawned for a sleeper');
+assert(!loan,'player equipment not borrowed for a sleeper');
+sleepy._bedLieActive=false;api.clear();
 testRealClubClock();
 console.log('Shared duel scheduler: Hachutukara, Watch House overnight calendar, independent saves, attendance, tutorial exclusion and lifecycle passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

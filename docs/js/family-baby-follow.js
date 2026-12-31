@@ -129,6 +129,7 @@
         if (!arrival) { entry.arrivalRetry = 0.5; return true; } // Never scan a blocked entry every frame.
         walker.transferToArea?.(area, arrival);
         entry.actor = null; entry.heading = null; entry.movedLastFrame = false;
+        entry._footingY = undefined; entry._footingArea = null; // The old area's height must not ceiling the arrival surface.
         recordPosition(entry, walker);
         window.FamilyBabyBurdens?.syncFollowingWalker?.(entry.child.id);
         deps.scheduleMemberSave?.();
@@ -155,8 +156,9 @@
     const recovered = !tumbling && nav.tickRecovery(actor, deps.player, goal, dt); // Exact animal companion unseen-stall timing and safe candidate search.
     const p = walker.root.position;
     p.x = actor.x / deps.TILE; p.z = actor.y / deps.TILE;
-    const surface = deps.surfaceY(area, p.x, p.z, recovered ? undefined : (entry._footingY ?? p.y)); // Actual XZ + tracked footing; recovery is a placement.
-    if (Number.isFinite(surface)) entry._footingY = surface;
+    const trackedFooting = entry._footingArea === area ? entry._footingY : undefined; // Footing sampled in another area is not this area's ceiling.
+    const surface = deps.surfaceY(area, p.x, p.z, recovered ? undefined : (trackedFooting ?? p.y)); // Actual XZ + tracked footing; recovery is a placement.
+    if (Number.isFinite(surface)) { entry._footingY = surface; entry._footingArea = area; }
     if (Number.isFinite(surface)) p.y = recovered ? surface : p.y + (surface - p.y) * (1 - Math.exp(-13.4 * dt));
     const distanceMoved = recovered ? 0 : Math.hypot(actor.x - beforeX, actor.y - beforeY); // Shared motion threshold and gait speed.
     const moved = distanceMoved > 0.001;

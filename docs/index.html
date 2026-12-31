@@ -342,7 +342,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261228h6fc7475"></script>
-  <script src="config/scratchbones-config.js?v=20261229h9a2aa02"></script>
+  <script src="config/scratchbones-config.js?v=20261231h5cbf1be"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -471,7 +471,7 @@
   <script src="js/furniture-table-system.js?v=20261230h9e0edce"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261227h6794d7f"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261231hbb73f7b"></script>
   <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
   <script src="js/statue-rig-snapshot.js?v=20261215sharedCarving1"></script>
   <script src="js/statue-carving.js?v=20261225h38fc0f3"></script>
@@ -1158,7 +1158,7 @@
   <script src="js/shattercasks.js?v=20261230h0a74e17"></script>
   <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
   <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
-  <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
+  <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/rope-core.js?v=20261222hf810594"></script>
@@ -3438,8 +3438,8 @@
   <!-- Dating / marriage / children + the hold-Action-1 NPC command wheel.
        romance-family.js must load before romance-system.js (whose init()
        wires the family module in); game.js calls both init()s. -->
-  <script src="config/romance-config.js?v=20261127infantHead65"></script>
-  <script src="js/character-age-rig-config.js?v=20261127infantHead65"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
+  <script src="config/romance-config.js?v=20261231h536388a"></script>
+  <script src="js/character-age-rig-config.js?v=20261231ha7e3702"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
   <script src="config/family-baby-carry-pose.js?v=20261123babyMidpoint7"></script>
   <script src="js/family-baby-limbs.js?v=20261202rigAnimal1"></script> <!-- Kicking hands/feet cloned from the hidden baby walker onto the carried proxy. -->
   <script src="js/family-baby-burdens.js?v=20261213heldChildDepth3"></script>
