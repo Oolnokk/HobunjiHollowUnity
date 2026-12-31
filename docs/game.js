@@ -9634,7 +9634,7 @@
             // default underneath it.
             const evasiveOrbitActive = c._stage?.mode === 'active' && c._stage.stages[c._stage.idx] === 'evasiveOrbit';
             if (combatTarget && !c.prone && c._gazeVisible === true && (!window.EnemyTargetGaze || window.EnemyTargetGaze.guardsClear(c))
-                && window.RangedWeapons?.hasLineOfSight?.(c, combatTarget) !== false) { _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined); c._gazeActive = true; }
+                && window.EnemyTargetGaze?.seesTarget?.(c, combatTarget, performance.now()) !== false) { _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined); c._gazeActive = true; }
             else { _restoreCompanionHead(c, entityDt); c._gazeActive = false; }
           }
           const attackBusyNow = enemyAttackBusy(c); // Compared with the prior frame to start the shared turn-recovery ramp for every enemy attack system.

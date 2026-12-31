@@ -34,6 +34,10 @@ and seat swaps all refuse an occupied seat, the wagon pins a seated follower's r
 and exits (player leaves the reins, dismissal/wait/date end, combat at a stop) queue until the wagon settles
 — never an ejection at speed. Seated followers travel through road crossings with the wagon.
 
+**Drawing.** `wagon-batches.js` bakes each rigid piece (bed, wheel, shafts) into one mesh per look once it is built, and
+shares finished materials between wagons. Whatever needs separate parts (the solid body, camera obstacles) takes them
+in `buildModel` before that; a new consumer must do the same. Painted overlays still draw per part.
+
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
 and shots all collide with the cart's actual shape. A body off the ground may vault an edge up to `VAULT_REACH` above it
