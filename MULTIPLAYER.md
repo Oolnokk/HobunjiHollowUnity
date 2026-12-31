@@ -723,10 +723,26 @@ successful additions, empty-room demolition, save failure and reload.
 Preview still checks ground and connectivity; exact fixture validation runs
 on committing the edit, with no new per-frame work.
 
+**Stage 16 (implemented; draft):** Window interior alignment now supports
+cabins through the existing furniture menu. A one-tile shift either way
+leaves the exterior frame and cut unchanged; the full indoor aperture must
+fit the room's canonical wall without crossing an edge, doorway, adjacent
+window, fireplace or another wall-mount contact. Confirmation of a new cabin
+window checks those same constraints before inventory consumption. The
+primary link, derived peer and layout save commit together; failed layout
+writes retain the original window. Ordinary authored exterior wall mounts
+use the same piece-local compact wall-slot reservation, retain their aimed
+height, and are editable only by the authorized household resident. They
+follow room and whole-cabin edits without creating a second furnishing or
+brick opening. Covered slots and conflicting architectural fixtures are
+rejected; a failed structural save rolls back all affected mounts. Existing
+ordinary-wall free aiming is unchanged. Exact cabin mounting checks run
+during aiming/confirmation or structural edits, with no new idle frame loop.
+Interactive visual checks remain pending.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
-- Add checked cabin interior window offsets and generic exterior cabin wall mounts.
 - Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC

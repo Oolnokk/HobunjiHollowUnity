@@ -63,6 +63,13 @@ async function main() {
     window: { FarmEditor: { saveFarmLayout() { saves++; } }, HudUpdate: { refreshItemScroll: noop } },
   });
   vm.runInContext(functionSource('confirmPlayerReticlePlacement'), confirmation);
+  confirmation.window.HouseWindowLinkage = {validateExteriorWindowCommit: () => false};
+  assert.equal(confirmation.confirmPlayerReticlePlacement(),false,'an obstructed cabin window is rejected at confirmation');
+  assert.equal(stock,1);
+  assert.equal(discarded,0);
+  assert.equal(placed,0);
+  assert.equal(saves,0);
+  delete confirmation.window.HouseWindowLinkage;
   assert.equal(confirmation.confirmPlayerReticlePlacement(), false);
   assert.equal(discarded, 1);
   assert.equal(placed, 0);

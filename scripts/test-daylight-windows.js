@@ -582,7 +582,7 @@ async function runLinkedWindowReloadRegression() {
   assert.deepEqual(Array.from(cabinOpening.center),[45.5,0.875,108]);
   assert.equal(cabinOpening.width,0.96); assert.equal(cabinOpening.height,1.16);
   assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',raw),null,'already owned slot cannot acquire a second window');
-  assert.equal((await api.shiftInteriorWindow(cabinPrimary.id,1)).ok,false,'cabin slot currently remains centered');
+  assert.equal((await api.shiftInteriorWindow(cabinPrimary.id,1)).ok,false,'a cabin offset requires the canonical interior layout and wall panels');
   assert.equal(api.canEditWindow(cabinPrimary),true);
   activeHome = 'home:b';
   assert.equal(api.canEditWindow(cabinPrimary),false);

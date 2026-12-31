@@ -7,9 +7,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.WallOrnamentPlacement?.version) >= 7) return;
+  if (Number(window.WallOrnamentPlacement?.version) >= 8) return;
 
-  const VERSION = 7; // Structural layout edits stage their wall records until the authoritative farm save commits.
+  const VERSION = 8; // Structural layout edits stage their wall records until the authoritative farm save commits.
   const DEG = Math.PI / 180; // Shared degree/radian conversion for authored and map yaw values.
   const PLAYER_STORE_PREFIX = 'hobunji_wall_ornaments_v1:'; // Namespaces logical wall placement separately from the ordinary farm layout save.
   const PLAYER_STORE_SCHEMA_VERSION = 1; // Persisted placement schema is intentionally decoupled from runtime VERSION so code revisions never invalidate mounted furniture.
@@ -741,7 +741,9 @@
     const windowKey = isHouseWindowKey(playerObject.key);
     playerPlacement = windowKey
       ? window.HouseWindowLinkage?.snapExteriorPlayerPlacement?.(playerObject.key, rawPlacement, playerObject.id || null, pieceRoot?.userData?.housePieceId || null)
-      : (playerObject.area === 'farm' && pieceRoot?.userData?.householdHomeId ? null : rawPlacement); // Generic exterior ornaments lack a movable cabin binding; do not mount them on cabin walls yet.
+      : (playerObject.area === 'farm' && pieceRoot?.userData?.householdHomeId
+        ? window.HouseWindowLinkage?.snapCabinOrnamentPlacement?.(playerObject.key,rawPlacement,playerObject.id||null,pieceRoot.userData.housePieceId)
+        : rawPlacement); // Cabin ornaments share the house wall-slot binding; ordinary wall mounts retain free aim.
     if (!playerPlacement) {
       playerPreviewValid = false;
       if (playerObject.mesh) playerObject.mesh.visible = false;
@@ -852,6 +854,11 @@
     updatePlayerReticlePreview();
     if (!playerPreviewValid || !playerPlacement) {
       toast(isHouseWindowKey(playerObject.key) ? 'Aim at an unused exterior window slot in your household.' : 'Aim at an actual wall surface first.', false);
+      return false;
+    }
+    if (isHouseWindowKey(playerObject.key)
+        && window.HouseWindowLinkage?.validateExteriorWindowCommit?.(playerObject.key,playerPlacement,playerObject.id) === false) {
+      toast('That window would obstruct the cabin interior. Choose another slot.', false);
       return false;
     }
     const placement = clone(playerPlacement), area = playerObject.area || farmDeps?.getCurrentArea?.();
