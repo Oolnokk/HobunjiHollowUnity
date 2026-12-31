@@ -5986,7 +5986,7 @@
         const sourceDef = opts.def || CREATURE_DB[creatureKey];
         const originalDef = window.HipGrip?.withDefinition(creatureKey,sourceDef)||sourceDef; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
-        const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
+        const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, {...opts, creatureKey}, TILE) || veteranDef;
         if (!wildlifeDef) return null;
         const def = window.CompanionOffense?.authoredDefinition(creatureKey, wildlifeDef, opts) || wildlifeDef; // Select authored companion stats, never calculate them from the owner.
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
@@ -9225,7 +9225,7 @@
                 if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget || c._animalAttack?.id === 'radialThrow') && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
-                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
+                } else if (!defensiveKick&&!isCreatureSwimming(c)&&((rnd()<1/3&&window.HipGrip?.tryWildlife(c,prey,pdist))||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
                   aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
@@ -9611,7 +9611,8 @@
             // separately capped back down to the tighter ordinary-chase
             // default underneath it.
             const evasiveOrbitActive = c._stage?.mode === 'active' && c._stage.stages[c._stage.idx] === 'evasiveOrbit';
-            if (combatTarget && !c.prone) _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined);
+            c._gazeVisible = window.EnemyTargetGaze ? window.EnemyTargetGaze.visible(c, window.OffscreenRigLod?.inView?.(c.x/TILE, (c.group?.position?.y||0)+1, c.y/TILE), Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)/TILE) : true;
+            if (combatTarget && !c.prone && c._gazeVisible && (!window.EnemyTargetGaze || window.EnemyTargetGaze.guardsClear(c))) _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined);
             else _restoreCompanionHead(c, entityDt);
           }
           const attackBusyNow = enemyAttackBusy(c); // Compared with the prior frame to start the shared turn-recovery ramp for every enemy attack system.
@@ -9665,6 +9666,7 @@
           }
           window.WildlifeFoodWeb?.applyPose?.(c, entityDt); // Burrow-first-phase reversal and staggered chewing applied before final creature mesh placement.
           updateCreatureMesh(c, entityDt, aimAngle);
+          if (c._warningDisplay && c.group) { const _wd = c._warningDisplayOut || (c._warningDisplayOut = {hopY:0,shakeDeg:0}); if (window.EnemyTargetGaze?.stepWarningDisplay(c, _wd, performance.now()/1000, c.def?.modelHeight || c.modelHeight)) { c.group.position.y += _wd.hopY; if (typeof c.avatarRef?.setHeadAdditiveRotation === 'function') c.avatarRef.setHeadAdditiveRotation(_wd.shakeDeg); else if (c.avatarRef?.updateHeadYaw) c.avatarRef.updateHeadYaw(_wd.shakeDeg, entityDt); } }
           // Runs AFTER updateCreatureMesh, not before -- during an active
           // swing, updateBanditToolMesh leans the avatar body's own rotation
           // into the same bodyYaw the weapon uses (see its own comment),
@@ -9677,7 +9679,7 @@
           if (c.isBandit) {
             // Combat-head tracking wins during engagement; outside combat, moving
             // humanoids get the same hidden forward carrot as town NPCs.
-            const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle); // A travel gaze owns the neck instead of fighting the idle reset.
+            const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle) || (c.state !== 'chase' && window.BanditCombat?.updateSpeechLook?.(c, entityDt, performance.now()));
             if (c.state !== 'chase' && !hasMovementGaze) window.BanditCombat?.restNeckLook?.(c, entityDt); // Clear only after there is neither combat nor movement gaze.
             window.BanditCombat.updateToolMesh(c);
             window.BanditCombat.updateTrailArc(c, entityDt);
@@ -10840,7 +10842,8 @@
                     c._behaviorActionCount = (c._behaviorActionCount || 0) + 1;
                     const useRealAttack = def.attacks?.length > 0 && (c._behaviorActionCount % (def.realAttackEvery || 4) === 0); // Species whose signature attack is not a lunge (honeyfuzzle Swarm) set realAttackEvery: 1.
                     const kickSpecies = window.VoorgAssRearKick?.isVoorgAss?.(c) && def.attacks?.includes('rearKick'); // Only Voorg-Ass companions use a distinct special cooldown.
-                    const attackId = tacticalAttack?.id || (kickSpecies
+                    const ownedHoundGrip = c.creatureKey === 'dabinggi-hound' && (c.banditCompanion || c.npcCompanionOwnerId) && def.attacks?.includes('hipGrip') && window.HipGrip?.canStart?.(c, target) && rnd() < 1/3;
+                    const attackId = tacticalAttack?.id || (ownedHoundGrip ? 'hipGrip' : kickSpecies
                       ? (window.VoorgAssRearKick.canUse(c) ? 'rearKick' : 'guardCharge')
                       : (useRealAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : 'guardCharge')); // Legacy cadence remains the fallback for enemy pets or unavailable training.
                     const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,attackId,{target},companionAttackCost * (window.AnimalAttackMastery?.stat(c,attackId,'staminaCostMul') ?? 1)); // Generic and extra costs share one funding decision.
