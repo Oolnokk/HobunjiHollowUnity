@@ -207,10 +207,14 @@ test('side boards are climbed from inside the bed, not from the ground', () => {
     let meshY = null;
     w.api.pinRider({ position: { set: (x, y) => { meshY = y; } } });
     assert.ok(Math.abs(meshY - 0.86) < 1e-9, 'body lifted at side ' + side);
-    w.sim.speed = 2;
-    assert.equal(w.api.sideFootingAt(w.player.x, w.player.y), null, 'no peek from a moving cart');
+    for (const speed of [0.7, 2, 4, -2]) { // Getting up and walking to the board while it rolls still peeks.
+      w.sim.speed = speed;
+      assert.ok(Math.abs(w.api.sideFootingAt(w.player.x, w.player.y) - 0.86) < 1e-9, 'peek while moving at speed ' + speed + ', side ' + side);
+    }
     w.sim.speed = 0;
-    assert.ok(w.api.sideFootingAt(w.player.x, w.player.y) !== null, 'peek returns when it stops');
+    w.sim.roll = 0.4;
+    assert.equal(w.api.sideFootingAt(w.player.x, w.player.y), null, 'no peek while tipped/braced');
+    w.sim.roll = 0;
   }
 
   // Mid-bed there is nothing to climb, and a seated rider does not peek either.
@@ -222,6 +226,8 @@ test('side boards are climbed from inside the bed, not from the ground', () => {
   seatExit.player.x = 10; seatExit.player.y = 10.27; // Where intoBed leaves a rider standing up from a seat.
   assert.equal(seatExit.api.landAboard(), true);
   assert.equal(seatExit.api.sideFootingAt(seatExit.player.x, seatExit.player.y), null, 'standing up from a seat does not trigger the peek');
+  seatExit.sim.speed = 3;
+  assert.equal(seatExit.api.sideFootingAt(seatExit.player.x, seatExit.player.y), null, 'standing up from a seat on a moving cart still does not trigger the peek');
   const seated = setup();
   assert.equal(seated.api.takeSeat(seated.driver).ok, true);
   assert.equal(seated.api.sideFootingAt(seated.player.x, seated.player.y), null, 'no peek from a seat');
@@ -294,6 +300,24 @@ test('driving camera distance/lift come from the reins profile, not hidden wagon
   assert.equal(w.api.takeSeat(w.driver).ok, true);
   assert.equal(w.api.cameraDistanceScale, 1, 'no hidden 1.55 pull-back while driving');
   assert.equal(w.api.cameraLiftTiles, 0, 'no hidden +0.5 lift while driving');
+});
+
+test('forceLeave releases reins/passenger/bed state in place for involuntary exits', () => {
+  for (const from of ['reins', 'passenger', 'bed']) {
+    const w = setup();
+    if (from === 'reins') assert.equal(w.api.takeSeat(w.driver).ok, true);
+    else if (from === 'passenger') assert.equal(w.api.takeSeat(1).ok, true);
+    else { w.player.x = 10; w.player.y = 10.42; assert.equal(w.api.landAboard(), true); }
+    const px = w.player.x, py = w.player.y;
+    assert.equal(w.api.forceLeave(), true, 'forceLeave from ' + from);
+    assert.equal(w.api.driving, false, 'not driving after forceLeave from ' + from);
+    assert.equal(w.api.passenger, null);
+    assert.equal(w.api.standing, false);
+    assert.equal(w.api.cameraTarget, null, 'camera target released from ' + from);
+    assert.equal(w.player.x, px, 'player not teleported by forceLeave');
+    assert.equal(w.player.y, py);
+    assert.equal(w.api.forceLeave(), false, 'forceLeave is idempotent when not aboard');
+  }
 });
 
 test('followers seat on reins take in order; extras follow on foot; occupied seats are refused', () => {

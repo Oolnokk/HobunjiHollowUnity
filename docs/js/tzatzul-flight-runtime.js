@@ -386,6 +386,12 @@
       pickupX, pickupY, state: prey.state,
       areaId: isPlayer ? bird.areaId : prey.areaId }); // Preserve original actor identity, clothing and safe exterior return position.
     bird._tzFlight.captive = prey; bird.tzatzulCarrying = true; // Select authored grip pose on real bird.
+    if (isPlayer) {
+      // Swiped from the reins or a mount is fine; staying "aboard" is not — seat/ride state drives the
+      // wagon/mount camera, so release it now and regular framing returns while the talons carry on.
+      window.WagonPrototype?.forceLeave?.();
+      window.Mounts?.forceDismount?.();
+    }
     stabilizeCaptive(prey); // Apply the same movement handoff to bandits and tribe hunters as to the player.
     window.KnockbackCollisionImpact?.cancel?.(prey); // The swoop's own damage can leave a pending ground-impact trajectory.
     if (!isPlayer) {

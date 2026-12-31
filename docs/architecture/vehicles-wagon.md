@@ -322,8 +322,18 @@ paved visually but deliberately not PATH tiles, so the wagon road predicate also
 `FarmPathBricks.pavedAt` (via the `isPavedRoadAt` dep) — driving north out of the farm crosses like any
 other road end.
 
-**Looking over the side.** From inside the bed, walking to a side board of a standing wagon climbs it like a
-barricade's back ramp — the body rises until the hips are just over the boards — and pulls the camera in. The
+**Looking over the side.** From inside the bed, walking to a side board climbs it like a
+barricade's back ramp — the body rises until the hips are just over the boards — and pulls the camera in.
+Speed does not gate it: getting up from a seat and walking to the board while the cart rolls still peeks
+(only a tipped, braced cart suppresses the climb). The
 outside of the boards is plain solid wagon: no climb or peek from the ground. Walking and dodging never cross the
 side; a knockback or melee lunge that would carry past it throws the player out of the bed over it (`thrownOut`
 in `wagon-prototype.js`, launching through `js/wall-tumble.js`), and an intentional jump clears it.
+
+**Camera collision in the bed.** While the local player stands unseated in the bed, the chassis sides and
+bottom (bed group plus the hull underside, cached on the model at build time) join the shoulder/aim camera
+boom's obstacle list (`WagonPrototype.addCameraObstacles`, the `BattleBarricades` pattern), so aiming a
+ranged weapon cannot sink the boom through the far board or under the bed. Seated/reins framing is
+unchanged, the follow camera stays outside the boards (its minimum-distance-plus-lift solve would zoom
+overhead; the peek frames that view instead), and the boards stay out of the enemy-sight/auto-target
+lists, whose centre-to-centre rays the front board would otherwise eat.

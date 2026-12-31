@@ -205,7 +205,9 @@
       return response.json();
     }).then(setChassis).catch(error => console.error('[Wagon] chassis did not load:', error));
   }
-  function buildChassis(wagon, record) {
+  // `cameraMeshes` collects the sides and bottom (bed + hull underside) for the camera boom while the local
+  // player stands in the bed (addCameraObstacles below); tagged here, cached on the model, never rescanned.
+  function buildChassis(wagon, record, cameraMeshes) {
     for (const authored of chassisParts) {
       const finished = authored.wagonFinish !== false;
       const group = authored.wagonGroup || (authored.wagonSide ? 'sides' : 'bed');
@@ -219,6 +221,8 @@
         ...authored, color, ...(finished && stain ? { materialFillColor: stain } : {}),
         ...(decals.length ? { patternSurfaces: decals } : {}),
       }, parseInt(String(color).slice(1), 16));
+      (mesh.userData ||= {}).wagonCameraGroup = group;
+      if (group === 'sides' || group === 'bed' || group === 'hull') cameraMeshes?.push(mesh);
       wagon.add(mesh);
     }
   }
@@ -251,7 +255,8 @@
     const L = def().hitchToAxle;
     const wheelPart = finisher(record, 'wheels'), hitch = finisher(record, 'hitch');
     // Wagon group origin is the axle.
-    if (withChassis) buildChassis(wagon, record);
+    const cameraObstacles = [];
+    if (withChassis) buildChassis(wagon, record, cameraObstacles);
     hitch(wagon, 'drawbar', [(1.0 + L) / 2, shaftY - 0.05, 0], [Math.max(0.05, L - 1.0), 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
     hitch(wagon, 'hingePin', [L, shaftY, 0], [0.12, 0.22, 0.12], WHEEL);
     const axleY = Math.min(0.45, (window.WagonDeck?.TOP ?? 1) - 0.055); // Under the planks, never through a low bed.
@@ -267,7 +272,7 @@
     group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     const body = window.WagonBody.fromMeshes(wagon.children.filter(o => o.isMesh))
       .concat(wheels.map(wheel => window.WagonBody.wheel(wheel.position.x, wheel.position.z, wheel.position.y, radius + 0.05)));
-    return { group, wagon, wheels, radius, body, drop: def().wheel.radius - radius };
+    return { group, wagon, wheels, radius, body, cameraObstacles, drop: def().wheel.radius - radius };
   }
 
   // Shafts and their crossbar hinge at the hitch and point at the animal, so they turn with it rather than the wagon.
@@ -1277,6 +1282,17 @@
     return true;
   }
 
+  // Involuntary exit (tzatzul grab, death): clear seat/deck state in place without moving the player —
+  // whoever took them owns their position now. The reins camera profile, camera target, peek zoom and
+  // camera colliders all derive from aboard state each frame, so clearing it here restores regular
+  // framing on the next camera solve with no separate bookkeeping. The cart carries on its course.
+  function forceLeave() {
+    if (!aboard()) return false;
+    seat = null; passenger = null; deck = null; sideZoom = 0;
+    syncClaims(); refreshHud();
+    return true;
+  }
+
   // The mount button: up from the reins, or down from the bed. Getting on is the seats' and the jump's business.
   function handleToggleMount() {
     if (riding()) { standUp(); return true; }
@@ -1583,11 +1599,13 @@
     return (rig.parts.sides = { face, top });
   }
   // The peek from the bed, or null: not standing in it (seated, or outside the wagon entirely), mid-bed, or the
-  // cart is tipped or rolling. Early-outs before touching anything whenever the player is not in the bed, which
-  // is every per-frame call from the ground, so those allocate nothing.
+  // cart is tipped (braced riders hang on instead). Speed does not gate it: getting up from a seat and walking
+  // to a board while the cart rolls under its own course is exactly when the peek is wanted. Early-outs before
+  // touching anything whenever the player is not in the bed, which is every per-frame call from the ground, so
+  // those allocate nothing.
   function sideClimb() {
     if (!standing() || rig.area !== deps.getCurrentArea()) return null;
-    if (Math.abs(rig.sim.roll) > 0.3 || Math.abs(rig.sim.speed) > 0.6) return null; // No peeking from a moving cart.
+    if (Math.abs(rig.sim.roll) > 0.3) return null; // Tipped through a gap: braced, not climbing.
     const bed = window.WagonDeck.BED, ramp = Math.min(SIDE_RAMP, bed.halfW);
     const share = ramp > 0 ? clamp((Math.abs(deck.w) - (bed.halfW - ramp)) / ramp, 0, 1) : 0;
     if (!share) return null;
@@ -1604,6 +1622,18 @@
   function sideFootingAt() {
     const climb = sideClimb();
     return climb ? climb.bedY + climb.rise : null;
+  }
+  // Camera-boom collision for the boards around a rider standing unseated in the bed, so aiming a ranged
+  // weapon (shoulder camera) cannot sink the boom through the far side or under the bed: game.js appends
+  // these to its occlusion list for the boom only, the BattleBarricades.addCameraObstacles pattern. Scoped
+  // to standing() in this area — seated/reins cameras keep their own framing, and a showroom wagon (no rig)
+  // never contributes. The meshes ride rig.parts.wagon, so raycasts track a moving/turning cart for free;
+  // this only pushes cached refs. The peek composes: sideZoom shortens the boom and the climb raises the
+  // look target, and a boom that still reaches the far board simply pulls in front of it.
+  function addCameraObstacles(area, meshes) {
+    if (!standing() || rig.area !== area) return meshes;
+    for (const mesh of rig.parts.cameraObstacles || []) meshes.push(mesh);
+    return meshes;
   }
   // Up in the bed, a knockback or a melee lunge that would carry past a side throws the player over it.
   function thrownOut() {
@@ -1689,6 +1719,9 @@
 
   // Called from updateMovement. Returns true while the player is aboard (walking is skipped).
   function update(dt) {
+    // Safety net for involuntary exits that bypass the capture hook: a grabbed or dead rider is not aboard,
+    // whatever the seat state still says, and the camera must not stay with the wagon.
+    if (aboard() && (deps.player.tzatzulCapturedBy || deps.player.health <= 0)) forceLeave();
     if (rig && rig.world !== deps.worldId()) unload(); // Never carry a previous world's live objects into its successor.
     if (rig?.pendingUnhitch) {
       if (performance.now() >= rig.cargoRetryAt && flushCargoBeforeUnloading()) {
@@ -1801,7 +1834,7 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, forceLeave, nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor,
     get seatOccupants() { return def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, kind: occupants[i].kind, phase: occupants[i].phase, queued: occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
@@ -1811,7 +1844,7 @@
     get passenger() { return passenger; },
     get riderFacingRad() { return seated() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seatIndex()].yaw || 0) : null; },
     get cameraDistanceScale() { return driving() ? 1 : 1 - SIDE_ZOOM * sideZoom; }, // Driving distance is the reins camera profile's zoom now (js/camera-profiles.js), no hidden pull-back.
-    sideFootingAt,
+    sideFootingAt, addCameraObstacles,
     get crossing() { return crossing?.to || null; },
     get cameraLiftTiles() { return 0; }, // Driving lift folded into the reins profile's vertical offset (default 0.35).
     // The driving view stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only
