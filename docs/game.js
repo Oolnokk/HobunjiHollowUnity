@@ -6498,8 +6498,11 @@
         // freeze below and letting it resume where it left off once knockback
         // decays.
         if (dmgOpts?.noStagger || window.Combat?.attach?.suppressesStagger(c)) { c.lastAttackReceivedAt = window.SimClock?.now?.() ?? performance.now(); return true; } // Damage-over-time ticks and an attached rider take the damage without being staggered, knocked back or scared off.
-        window.Combat?.telegraph?.cancel(c);
-        window.Combat?.animalAttacks?.cancel(c);
+        const bossRadialActive = window.BossRadialThrow?.isActive?.(c); // Radial windup is not interruptible by hits; counterplay is leaving the radius. Footing-break prone/death below still cancel it.
+        if (!bossRadialActive) {
+          window.Combat?.telegraph?.cancel(c);
+          window.Combat?.animalAttacks?.cancel(c);
+        }
         // Getting hit breaks a bandit's in-progress ability the same way it
         // cancels any other mid-attack state above, rather than letting a
         // combo silently resume its step count once it recovers.
@@ -6507,8 +6510,8 @@
           const groundY = knockbackSurfaceAtPixel(c.x, c.y);
           const hopY = Number(c._banditLungeHopCurrent) || 0; // Snapshot used if this hit also causes knockdown after cancelLunge clears the hop.
           c._proneAirFallStartY = Number.isFinite(groundY) && hopY > KNOCKBACK_LEDGE_HEIGHT_EPSILON ? groundY + hopY : null;
-          c._banditAction?.cancel(); c._banditAction = null;
-          window.RangedWeapons?.cancelBanditAction?.(c); c.telegraphState = null; c._banditComboIndex = 0;
+          if (!bossRadialActive) { c._banditAction?.cancel(); c._banditAction = null; window.RangedWeapons?.cancelBanditAction?.(c); c.telegraphState = null; }
+          c._banditComboIndex = 0;
           window.BanditCombat?.cancelLunge?.(c);
         }
         // Referenced by wildlife-territorial.js's own attackedDuringWarning
@@ -6562,6 +6565,7 @@
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
+        if (bossRadialActive && c.prone) window.BossRadialThrow?.cancel?.(c); // Footing break topples the boss out of its radial windup; routine stagger does not.
         const footingLost = Math.max(0, footingBefore - (Number(c.footing) || 0)) +
           Math.max(0, reserveBefore - (window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0));
         if (footingLost > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, footingLost);
@@ -7857,6 +7861,7 @@
         const resolvedVelocity = dt > 0 && (motion?.wind || localRoute || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
         c.vx = resolvedVelocity ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = resolvedVelocity ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
         if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), moved);
+        window.BossRadialThrow?.noteMovement?.(c, dt, step, moved, blockedX, blockedY, movementOptions?.bossRadialIntent || null); // Wall-pinned boss tracking at the locomotion choke point.
         if (moved > 0) {
           window.DevRandomRuin?.syncShaftCreatureFloor?.(c);
           if (c.ruinSkeletonTheme === 'kanthic') window.MinionCombat?.trailMovement?.(c, prevX, prevY, c.x, c.y, 'move', TILE); // Accepted walking, including wander and return-home; no render-dependent sampling.
@@ -8164,7 +8169,7 @@
             grp.position.y += Math.sin(performance.now() / 120) * (MOVE_BOB_WALK_AMP + (MOVE_BOB_RUN_AMP - MOVE_BOB_WALK_AMP) * bobEffort);
           }
         }
-        const breathScaleY = kickPoseHeld ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Keep the whole held kick silhouette truly still, without idle breathing.
+        const breathScaleY = kickPoseHeld || c._bossRadialCrouch ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Fury crouch hold stays still like the kick pose. // Keep the whole held kick silhouette truly still, without idle breathing.
         const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
           ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
         const petShoulderScale = authoredPetPerchScale ? window.CreatureGenetics.creatureShoulderScale(c.creatureKey) : 1; // Per-species shoulder-only size (eye-line fit); ground size is untouched.
@@ -8205,7 +8210,10 @@
         // Prism (group) tracks the raw aim angle freely — deadzone only governs
         // the interior PNG plane, not the prism's spatial orientation or the
         // movement/targeting logic that drives aimAngle.
+        const furySpinYaw = Number.isFinite(c._furySpinYaw) ? c._furySpinYaw : null; // Boss radial spin owns facing unwrapped through the perp deadzone.
+        if (furySpinYaw !== null) c.groupRot = furySpinYaw;
         if (headtakerOwnsFacing) { /* Skyfall/grapple already authored groupRot parallel to the target portrait, including its 15-degree forward lean. */ }
+        else if (Number.isFinite(c._furySpinYaw)) { /* Boss radial spin already authored groupRot above. */ }
         else if (c._enemyDodge?.animal) c.groupRot = rawTargetRotY; // Turn the body into the committed headward roll before pitching it.
         else if (kickPoseHeld) c.groupRot = rawTargetRotY; // Finish the 180° turn at impact rather than leaving the render rig slowly rotating through the held pose.
         else c.groupRot += angleDiff(rawTargetRotY, c.groupRot) * Math.min(1, dt * 10);
@@ -8229,7 +8237,9 @@
         c.perpState.correctiveYawOffset = -(c.def.aimAngleOffset || 0); // Convert world-bearing hints into this creature's sprite yaw convention.
         window.PerpRotation.setMovementHint(c.perpState, creatureIsMoving ? Math.atan2(creatureMoveX, creatureMoveY) : null);
         const shoulderPetBypassesPlaneDeadzone = c.stableRole === 'shoulderPet';
-        if (headtakerOwnsFacing) {
+        if (Number.isFinite(c._furySpinYaw)) {
+          c.pngRot = c._furySpinYaw; // Sprite planes rotate with the spin instead of halting edge-on in the deadzone.
+        } else if (headtakerOwnsFacing) {
           c.pngRot = c.groupRot; // Portrait, legs, and hands stay in the grapple frame even while the victim turns or moves.
         } else if (c._enemyDodge?.animal) {
           c.pngRot = c.groupRot; // Keep the side plane aligned to the physical roll axis during the somersault.
@@ -9092,6 +9102,7 @@
             advanceKnockbackLedgeFall(c, entityDt);
             if (c._deathTransitionStarted) continue; // Corpse playback owns the rest of this frame.
           } else if (c.prone) {
+            if (c._animalAttack?.id === 'radialThrow') window.BossRadialThrow?.cancel?.(c); // Prone cancels the fury telegraph; ordinary hits do not.
             // The dedicated throw channel survives the general prone-motion
             // cleanup adapters and moves through the same swept terrain test
             // as ordinary knockback. ImpactRagdollPlayback simultaneously
@@ -9172,8 +9183,11 @@
                 c._voorgRearKickThreat = null;
                 c.targetCreature = null;
               } else {
+                if (c.veteran && !window.Combat?.animalAttacks?.isBusy(c) && window.BossRadialThrow?.tryStartVeteran?.(c, prey)) {
+                  aimAngle = c.facing; // Same wall-pinned radial throw against a creature opponent.
+                } else {
                 const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Preserve existing Voorg-Ass defense.
-                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
+                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget || c._animalAttack?.id === 'radialThrow') && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
                 } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
@@ -9200,6 +9214,7 @@
                   }
                 }
               }
+                }
             }
           } else if (c.state === 'searching') {
             aimAngle = updateEnemySearch(c, entityDt, targetPlayer);
@@ -9239,6 +9254,8 @@
               // scale, and sprite frame for its full duration.
               window.Combat.animalAttacks.update(c, entityDt);
               aimAngle = c.facing;
+            } else if (c.veteran && window.BossRadialThrow?.tryStartVeteran?.(c, targetPlayer)) {
+              aimAngle = c.facing; // Wall-pinned veteran crouches, glows, and spins instead of dying against the wall.
             } else if (c._voorgRearKickThreat && window.VoorgAssRearKick?.isVoorgAss?.(c)
               && (targetPlayer.health <= 0 || c.stamina < def.attackStaminaCost || isCreatureSwimming(c))) {
               c._voorgRearKickSpent = true; // Match creature-target retaliation: an unavailable kick ends the defense instead of chasing forever.
@@ -23135,11 +23152,11 @@
       // Full-circle burst at the player's position with an explicit color —
       // used for non-attack feedback like shield blocks. halfConeRad = π gives
       // a full 360° fan in weaponTrailParticleSeeds.
-      function spawnBurstEffect({ color, rangePx }) {
+      function spawnBurstEffect({ color, rangePx, x, y }) {
         const fx = {
           isCone: true,
-          x: player.x / TILE,
-          z: player.y / TILE,
+          x: Number.isFinite(x) ? x / TILE : player.x / TILE,
+          z: Number.isFinite(y) ? y / TILE : player.y / TILE,
           y: weaponTrailCenterY(),
           angle: 0,
           halfConeRad: Math.PI,
@@ -34715,6 +34732,8 @@
         }, // One ordinary undoubled combo step; queried only when starting a lunge.
         hostileObjects,
         companionObjects,
+        npcWalkers, // Boss radial throw friendly-fire roster.
+        creatureCanEnterTile, // Boss radial throw bearing-confirmation probe.
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
         visualCompanionObjects,
         getCurrentArea: () => currentArea,
