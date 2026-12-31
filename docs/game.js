@@ -918,10 +918,13 @@
             const impactHealth = Math.min(4, Math.max(0, (Number.isFinite(currentHealth) ? currentHealth : 1) - 1));
             const healthLost = impactHealth > 0 ? window.ResourceSystem?.applyDamage?.(target, impactHealth, { tag: 'blunt', source: 'fell from branch' }) : 0; // Actual branch impact loss.
             const footingLost = window.ResourceSystem?.spendFooting?.(target, 47.5, 'fell from branch'); // Actual branch impact Footing.
+            let popupShown = false;
             if (popupCredit) {
               const healthPopup = window.WorldPopupText?.showCombatEffect?.(target, 'health', healthLost, true, 'impact'); // Actual branch-landing Health popup, if visible.
-              const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact'); if (healthPopup != null || footingPopup != null) window.WorldPopupText?.showImpactCallout?.(target);
+              const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact');
+              popupShown = healthPopup != null || footingPopup != null;
             }
+            if (healthLost > 0 || footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(target, TILE, null, popupShown); // IMPACT!!! from any source, nearby.
             if (target === player) { _nestHoldT = 0; target._nestTakeActive = false; window.DenNestSystem?.interruptNestHold?.(); }
             if (target.lunging) {
           if (target === player && !Number.isFinite(target.lungeFlightWorldY)
@@ -12183,6 +12186,7 @@
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
         player.dodgeT = DODGE_DUR_S;
         window.FeyIllusions?.onDodgeStarted?.(player); // Panic multiplies the full authored roll time before the first swept movement step.
+        player._conditionLease = window.ConditionVisuals?.beginAction?.(player, 'dodge', { payment: dodgeSpendResult, durationMs: player.dodgeT * 1000 }); // Panicked/Current/storm streaks follow the roll.
         player._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Input already includes the current steering offset.
         player.dodgeDirX = dirX;
         player.dodgeDirY = dirY;
@@ -22317,6 +22321,7 @@
               remainingPx: DODGE_SPEED_PX * Math.max(0, player.dodgeT) * heavyDistanceMul,
             })) {
               window.FeyIllusions?.endDodge?.(player);
+              window.ConditionVisuals?.endLease?.(player._conditionLease); player._conditionLease = null;
               player.dodging = false; player.dodgeT = 0;
               player.vx = 0; player.vy = 0;
               return; // The physical impact owner may already have killed/respawned the actor; do not overwrite that state.
@@ -22328,6 +22333,7 @@
           if (player.prone) return; // The normal depletion path cancelled the action.
           if (player.dodgeT <= 0) {
             window.FeyIllusions?.endDodge?.(player);
+            window.ConditionVisuals?.endLease?.(player._conditionLease); player._conditionLease = null;
             player.dodging = false;
             player.vx = 0; player.vy = 0;
             window.AudioSystem?.playHeavyLandingSfx(currentArea, window.AudioSystem?.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid()));
