@@ -704,7 +704,7 @@
     const resident = window.FarmAccess?.otherHouseholdNpc?.(rec.id);
     if (!resident || resident.child) return null;
     const { homeId, romance } = resident.household;
-    if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) return null;
+    if (homeId && window.HousePieces?.cabinForHome?.(homeId)?.stage !== 'built') return null;
     const hour = clockHour(), scfg = cfg().spouse || {};
     const sleep = scfg.sleepHours || { start: 22, end: 7 };
     const pregnancy = romance.family?.pregnancy;
@@ -716,7 +716,7 @@
     if (nursery) return nursery;
     if (eggBed) return { ...eggBed, activity: 'keeping the egg warm in bed', stationId: 'spouse_bed' };
     if (meal) return meal;
-    if (event?.festival) return rec.id === 'jubmir' ? window.SpouseSocialLife?.destinationFor?.('festival') || null : null;
+    if (event?.festival) return rec.id === 'jubmir' ? window.SpouseSocialLife?.destinationFor?.('festival', resident.household) || null : null;
     if (event) return event;
     if (inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
       const bed = bedSpot(homeId);
@@ -725,7 +725,8 @@
     const chore = window.NpcFarmPlots?.inactiveTargetFor?.(rec, resident.household);
     if (chore) return chore; // Paid resident jobs precede ordinary town shifts, not meals, nursery care or sleep.
     if (ordinarySpouseWorkWindow(rec.id, hour)) return null;
-    return spouseHomeRoutine(rec, homeId, scfg);
+    const outing = window.FamilyAgenda?.residentOuting?.(resident.household);
+    return outing || spouseHomeRoutine(rec, homeId, scfg);
   }
   function scheduleOverride(rec) {
     if (window.RomanceWedding?.holds?.(rec?.id)) return null; // Seated guest / spouse at the reception: the wedding's own override places them.
@@ -934,7 +935,7 @@
         motion: window.SpouseKissMotion?.diagnostics?.() || null,
         statProviderRegistered: kissBuffStatsRegistered, hudProviderRegistered: kissBuffHudRegistered,
       },
-      family: window.RomanceFamily?.snapshot?.() || null,
+      family: window.RomanceFamily?.snapshot?.({ includeSocial:true }) || null,
       debug: { ...debug },
       followerSafety: window.NpcFollowing?.snapshot?.() || null, // Mobile-friendly combat cover and follower diagnostics.
     };

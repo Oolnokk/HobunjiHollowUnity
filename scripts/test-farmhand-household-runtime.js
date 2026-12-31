@@ -31,20 +31,21 @@ const furniture=[
   {id:'hand-other-table',key:'tableLong',area:'interior',col:14,row:108,homeId},
   {id:'hand-other-chair',key:'chair',area:'interior',col:14,row:109,homeId,tableId:'hand-other-table'},
 ];
-function session(id) {
-  const saved=world.members[id], profile={characterId:id,worldId:'world',isWorldOwner:id==='owner',
+function session(id, worldMetadata = metadata) {
+  const saved=JSON.parse(worldMetadata).worlds[0].members[id], profile={characterId:id,worldId:'world',isWorldOwner:id==='owner',
     membershipRole:id==='owner'?'owner':id==='hand'?'farmhand':'visitor',residence:saved.residence,appearance:characters.find(c=>c.id===id)?.appearance};
   const walkers=[], feeds=[], spawns=[], previews=[], seatClaims=new Map();
   const W={__hobunjiPlayerProfile:profile,__hobunjiGameStarted:true,
     addEventListener(){}, CalendarSystem:{getRawDay:()=>200,getHour:()=>hour,currentWeekdayName:()=>weekday},
     SCRATCHBONES_CONFIG:{game:{romance:{family:{childTown:{visitPercent:100,stationRoles:['play']}}}}},
-    SocialGroups:{create:()=>({groupOf:()=>null,clear(){},snapshot:()=>[]})},
     NpcScheduling:{registerTargetOverride(){},invalidateTargetDecisions(){},getTargetRevision:()=>0,findStationsByRole(role,opts){
       if (role==='play' && opts.area==='town') {townStationReads++;return [{id:'town-play',area:'town',c:12,r:13}];}
+      if (role==='spirit_communion' && opts.area==='map_i_temple') return [{id:'temple-night',area:'map_i_temple',c:9,r:9}];
+      if (role==='sit' && opts.area==='map_i_inn') return [{id:'inn-seat',area:'map_i_inn',c:15,r:8}];
       return [];
     }},
     FestivalSystem:{festivalHours:()=>festival},NpcCommunitySchedules:{resolveTarget:()=>community},
-    SpouseSocialLife:{destinationFor:kind=>kind==='communion'?{area:'map_i_temple',c:9,r:9}:{area:'town',c:16,r:17}},
+    FestivalCalendar:{current:()=>festival?{name:'Test festival'}:null},
     FurnitureTableSystem:{setSeatTarget(id,target){if(target)seatClaims.set(id,target);else seatClaims.delete(id);},
       isSeatTaken(_area,target,id){return [...seatClaims].some(([who,seat])=>who!==id && seat.furnitureId===target.furnitureId && seat.seatIndex===target.seatIndex);}},
     HousePieces:{cabinForHome:id=>id===homeId?{homeId,stage:'built'}:null,debugPieceFeatures:()=>[
@@ -59,8 +60,8 @@ function session(id) {
     },
   };
   const ctx=vm.createContext({window:W,console,performance:{now:()=>10000},setTimeout(){},clearTimeout(){},setInterval:()=>1,
-    localStorage:{getItem(){reads++;return metadata;}}});
-  for(const file of ['farm-membership','farm-access','family-agenda','family-kid-clique','family-baby-care','romance-family','romance-system','family-meals'])
+    localStorage:{getItem(){reads++;return worldMetadata;}}});
+  for(const file of ['farm-membership','farm-access','social-groups','spouse-social-life','family-agenda','family-kid-clique','family-baby-care','romance-family','romance-system','family-meals'])
     vm.runInContext(fs.readFileSync('docs/js/'+file+'.js','utf8'),ctx,{filename:file});
   W.FarmAccess.init({getWorldId:()=>profile.worldId,getPlayerData:()=>profile});
   const access=W.FarmAccess;
@@ -173,6 +174,8 @@ function session(id) {
   assert.equal(ownerRomance._test.scheduleOverride({id:'hand_spouse'}),null,'ordinary spouse uses shared festival agenda');
   assert.equal(owner.W.RomanceFamily._test.offlineChildTarget(handChild,handHousehold).area,'town');
   festival=false;hour=19;
+  visitor.W.SCRATCHBONES_CONFIG.game.romance.family.residentOuting={visitPercent:100};
+  assert.equal(visitor.W.FamilyAgenda.residentOuting(visitor.W.FarmAccess.otherHouseholdNpc('owner_spouse').household),null,'a newborn rules out optional leisure trips');
   assert.equal(visitor.W.RomanceSystem._test.scheduleOverride({id:'owner_spouse'}).stationId,'spouse_newborn_care');
   assert.equal(visitor.W.RomanceSystem._test.scheduleOverride({id:'owner_spouse'}).c,4);
   const before=reads;
@@ -200,5 +203,87 @@ function session(id) {
   assert.equal(store['__pantry:'+homeId].root,1);
   assert.equal(owner.feeds[0].id,'owner_spouse');
   assert.notEqual(store.__meals.fed,store['__meals:'+homeId].fed);
+  // Real shared proximity groups and real spouse destination owner, with
+  // two absent families and a visitor who owns neither of them.
+  const socialWorld=JSON.parse(metadata);
+  const familyOf=id=>socialWorld.worlds[0].members[id].romanceState.family;
+  familyOf('owner').children=[{...ownerChild,bornRawDay:10,basketId:null},{...ownerChild,id:'owner_sibling',bornRawDay:12,basketId:null}];
+  familyOf('hand').children=[handChild,{...handChild,id:'hand_sibling',name:'Hand Sibling',bornRawDay:12},{...handChild,id:'hand_toddler',name:'Hand Toddler',bornRawDay:110}];
+  const socialSession=session('visitor',JSON.stringify(socialWorld)), V=socialSession.W;
+  const F=V.RomanceFamily, C=V.FamilyKidClique;
+  V.SCRATCHBONES_CONFIG.game.romance.family.residentOuting={visitPercent:100};
+  const resident=id=>V.FarmAccess.otherHouseholdNpc(id);
+  const childTarget=id=>{ const r=resident(id); return F._test.offlineChildTarget(r.child,r.household); };
+  const spouseTarget=id=>V.RomanceSystem._test.scheduleOverride({id});
+  hour=10;area='farm';weekday='Hronu';
+  F._test.updateOfflineChildren();await new Promise(setImmediate);
+  assert.equal(socialSession.spawns.length,5,'all and only free-play children are represented on this map');
+  socialSession.walkers.forEach((walker,i)=>{walker.root.position={x:20+i*.2,z:20};});
+  F._test.updateOfflineChildren();F._test.updateOfflineChildren();
+  const groups=C.snapshot();
+  assert.equal(groups.length,2,'nearby siblings form groups without merging separate households');
+  const handGroup=groups.find(g=>g.household==='resident:hand');
+  assert.equal(handGroup.members.length,3);
+  assert.notEqual(handGroup.leader,'hand_toddler','older child leads their toddler sibling');
+  const leaderTarget=childTarget(handGroup.leader);
+  assert.equal(leaderTarget.area,'farm');
+  assert(leaderTarget.c>=2 && leaderTarget.c<=12,'leader plays around their actual cabin door, not the owner entrance');
+  const follower=handGroup.members.find(id=>id!==handGroup.leader && id!=='hand_toddler');
+  assert.equal(childTarget(follower).groupLeaderId,handGroup.leader);
+  V.NpcFarmPlots={inactiveTargetFor:rec=>rec.id===handGroup.leader?{area:'farm',stationId:'paid',inactiveFarmwork:true}:null};
+  assert.equal(childTarget(handGroup.leader).stationId,'paid');
+  assert(!C.snapshot().some(g=>g.members.includes(handGroup.leader)),'paid work immediately releases a group member');
+  delete V.NpcFarmPlots;
+
+  hour=13;
+  const oldTownReads=townStationReads;
+  const a=childTarget('child_hand'), b=childTarget('hand_sibling');
+  assert.equal(a.area,'town');assert.equal(b.area,'town');
+  assert.equal(a.c,b.c);assert.equal(a.r,b.r);assert.notEqual(a.stationId,b.stationId);
+  assert.equal(townStationReads,oldTownReads+1,'siblings share a cached logical rendezvous');
+  assert.equal(childTarget('hand_toddler').area,'farm','toddler never follows older sibling on an unsupervised town visit');
+  assert(!C.snapshot().some(g=>g.members.includes('child_hand')&&g.members.includes('hand_toddler')));
+  const friend={rec:{id:'gantami_ginju',name:'Gantami',isChild:true},area:'town',root:{position:{x:32,z:40}}};
+  socialSession.walkers.push(friend);
+  assert.equal(childTarget('child_hand').stationId,'family_child_town_child_hand','unobserved friend cannot change a logical visit');
+  area='town';
+  assert.equal(childTarget('child_hand').stationId,'family_child_peer_child_hand_gantami_ginju');
+  assert.match(childTarget('hand_sibling').activity,/Gantami/);
+  C.prune();
+  assert.equal(C.snapshot().length,0,'off-area sibling groups release immediately');
+
+  // Use the real destination resolver, not a stub that ignores the selected
+  // member's traditions. A visitor may attend neither family's romance.
+  hour=1;weekday='Anan';area='map_i_temple';
+  assert.equal(spouseTarget('hand_spouse').familyEvent,'communion');
+  assert.equal(childTarget('hand_toddler').area,'map_i_temple','toddlers may attend a family event');
+  assert.equal(spouseTarget('owner_spouse').activity,'sleeping','visitor does not lend a tradition to another household');
+  assert(!V.FarmAccess.canRomance());
+  hour=19;weekday='Hronu';area='map_i_inn';
+  assert.equal(spouseTarget('hand_spouse').familyOuting,'inn');
+  assert.equal(childTarget('child_hand').area,'map_i_inn');assert.equal(childTarget('hand_toddler').area,'map_i_inn');
+  const target=V.FamilyAgenda.residentOuting(resident('hand_spouse').household);
+  assert.equal(target,V.FamilyAgenda.residentOuting(resident('hand_spouse').household),'one cached authored destination per evening');
+  V.WaterSystem={isTownFloodEmergency:()=>true};
+  assert.equal(V.FamilyAgenda.residentOuting(resident('hand_spouse').household),null,'emergency outranks leisure');
+  delete V.WaterSystem;
+  const nashkaHousehold={...resident('hand_spouse').household,romance:{spouse:{npcId:'nashka_khibu'},family:{children:[]}}};
+  assert.equal(V.SpouseSocialLife.destinationFor('family',nashkaHousehold).area,'map_i_carpenters','resident visits own relatives rather than active spouse relatives');
+  assert.equal(V.SpouseSocialLife.destinationFor('family'),null,'visitor gets no personal invitation');
+  V.NpcFarmPlots={inactiveTargetFor:rec=>rec.id==='hand_spouse'?{area:'farm',stationId:'paid-adult'}:rec.id==='child_hand'?{area:'farm',stationId:'paid-child'}:null};
+  assert.equal(spouseTarget('hand_spouse').stationId,'paid-adult');
+  assert.equal(childTarget('child_hand').stationId,'paid-child');
+  assert.equal(childTarget('hand_sibling').area,'farm','spouse with paid work cannot lead an optional outing');
+  delete V.NpcFarmPlots;
+  festival=true;
+  assert.equal(spouseTarget('hand_spouse'),null,'festival agenda wins over voluntary outing');
+  assert.equal(childTarget('child_hand').area,'town');
+  festival=false;hour=20;
+  assert.equal(childTarget('child_hand').activity,'sleeping');
+  assert.equal(V.FamilyAgenda.residentOuting(resident('hand_spouse').household),null,'optional visits end before sleep');
+  assert(F.snapshot({includeSocial:true}).residentTownVisits.length,'mobile diagnostic exposes the resident plan');
+  V.RomanceSystem.restore(null);
+  assert.equal(C.snapshot().length,0);assert.equal(F.snapshot({includeSocial:true}).residentTownVisits.length,0,'character/world restore clears proximity and destination state');
+  console.log('Resident social schedules: scoped sibling groups, actual peer visits, traditions, family outings, work priority and restore passed.');
   console.log('Independent household runtime: active and inactive spouse beds, child aging/visibility, private pantry and meal state passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

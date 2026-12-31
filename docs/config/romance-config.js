@@ -162,6 +162,7 @@
         stationRoles: ['play', 'socialize', 'sit', 'freeTime'],
         wanderRadiusTiles: 3,
       },
+      residentOuting: { startHour: 19, endHour: 20, visitPercent: 35 }, // Optional resident evening leisure after work/dinner, before children sleep.
       announceAfterDays: 3 * DAYS_PER_MONTH,
       birthAfterDays: 4 * DAYS_PER_MONTH, // Pregnancy/egg lasts one month after the three-month announcement.
       babyAmbientNoises: [ // Player's newborn: short phonetic utterances only; no adult dialogue until the toddler stage.

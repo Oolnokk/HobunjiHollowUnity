@@ -804,30 +804,38 @@
     const chance = clamp(num(town.visitPercent, 65), 0, 100);
     return H.hashInt(`${child.id}:${H.rawDay()}:town-visit`) % 100 < chance; // Stable all day; no per-frame rerolls.
   }
-  function childTownTarget(child, stationary = false) {
-    if (!childVisitDay(child)) return null;
+  function peerTownTarget(child, excluded, seed = child.id, resident = false) {
     const town = cfg().childTown || {};
     const friendIds = Array.isArray(town.friendNpcIds) ? town.friendNpcIds : ['gantami_ginju'];
-    const childIds = stationary ? null : new Set(fam.children.map(entry => entry.id)); // Detached visits choose stable places; active siblings aren't moving anchors.
-    const peers = stationary ? [] : (deps().npcWalkers || []).filter(walker => walker?.area === 'town' && walker.root?.position && !childIds.has(walker.rec?.id)
+    const peers = (deps().npcWalkers || []).filter(walker => walker?.area === 'town' && walker.root?.position && walker.root.visible !== false
+      && !walker._doorstepVisitor && !walker.rec?.dead && !walker.rec?.deceased && !excluded.has(walker.rec?.id)
+      // Resident children use authored peers, not one another's moving endpoints;
+      // otherwise two absent households can continuously chase each other.
+      && (!resident || (!walker.rec?.offlineHouseholdChild && !walker.rec?.tags?.includes?.('family')))
       && (friendIds.includes(walker.rec?.id) || walker.rec?.isChild || walker.rec?.tags?.includes?.('child')))
-      .sort((a, b) => String(a.rec.id).localeCompare(String(b.rec.id)));
+      .sort((a,b) => String(a.rec.id).localeCompare(String(b.rec.id)));
     const preferred = peers.filter(walker => friendIds.includes(walker.rec.id));
-    const roll = H.hashInt(`${child.id}:${H.rawDay()}:friend-visit`) % 100;
+    const roll = H.hashInt(`${seed}:${H.rawDay()}:friend-visit`) % 100;
     const peerPool = preferred.length && roll < clamp(num(town.peerMeetPercent, 85), 0, 100) ? preferred : peers;
-    if (peerPool.length) {
-      const peer = peerPool[H.hashInt(`${child.id}:${H.rawDay()}:peer`) % peerPool.length];
-      const pos = peer.root.position;
-      const spot = H.nearestWalkable('town', Math.floor(pos.x) + 1, Math.floor(pos.z), 3);
-      if (spot) return { area: 'town', c: spot.c, r: spot.r, activity: `visiting friends near ${peer.rec.name || 'the square'}`,
-        stationId: `family_child_peer_${child.id}_${peer.rec.id}`, wanderMode: 'radius', wanderRadiusTiles: Math.max(1, num(town.wanderRadiusTiles, 3)) };
+    if (!peerPool.length) return null;
+    const peer = peerPool[H.hashInt(`${seed}:${H.rawDay()}:peer`) % peerPool.length], pos = peer.root.position;
+    const spot = H.nearestWalkable('town', Math.floor(pos.x)+1, Math.floor(pos.z), 3);
+    return spot ? { area:'town', c:spot.c, r:spot.r, peerId:peer.rec.id, activity:`visiting friends near ${peer.rec.name || 'the square'}`,
+      stationId:`family_child_peer_${child.id}_${peer.rec.id}`, wanderMode:'radius', wanderRadiusTiles:Math.max(1,num(town.wanderRadiusTiles,3)) } : null;
+  }
+  function childTownTarget(child, stationary = false, seed = child.id) {
+    if (!childVisitDay(child)) return null;
+    const town = cfg().childTown || {};
+    if (!stationary) {
+      const peer = peerTownTarget(child, new Set(fam.children.map(entry=>entry.id)));
+      if (peer) return peer;
     }
     const roles = Array.isArray(town.stationRoles) ? town.stationRoles : ['play', 'socialize', 'sit']; // Reuse known safe locations; don't invent town coordinates.
     const stations = roles.flatMap(role => window.NpcScheduling?.findStationsByRole?.(role, { area: 'town', deferUnoccupied: stationary }) || [])
       .filter(station => Number.isFinite(station.c) && Number.isFinite(station.r));
     if (!stations.length) return null; // When no town anchors exist, let the child safely stay at the farm.
     const block = Math.floor(H.clockHour() / 2);
-    const station = stations[H.hashInt(`${child.id}:${H.rawDay()}:${block}:town-station`) % stations.length];
+    const station = stations[H.hashInt(`${seed}:${H.rawDay()}:${block}:town-station`) % stations.length];
     const spot = H.nearestWalkable('town', station.c, station.r, 3);
     return spot ? { area: 'town', c: spot.c, r: spot.r, activity: 'playing around the village',
       stationId: `family_child_town_${child.id}`, wanderMode: 'radius', wanderRadiusTiles: Math.max(1, num(town.wanderRadiusTiles, 3)) } : null;
@@ -835,24 +843,25 @@
   function childTarget(child) {
     const phase = phaseOf(child);
     const hour = H.clockHour();
+    const notPlaying = target => { window.FamilyKidClique?.leave?.(child.id); return target; };
     const atTable = phase === 'basket' && window.FamilyMeals?.babyTarget?.(child.id); // Set in a chair for the household meal.
-    if (atTable) return atTable;
+    if (atTable) return notPlaying(atTable);
     if (phase === 'basket' || isCarryFollowing(child.id) || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) {
       const following = window.FamilyBabyFollow?.scheduleTarget?.(child, phase);
-      if (following) return following;
+      if (following) return notPlaying(following);
       const carry = child.carrySpot; // Saved safe landing spot: a put-down or thrown baby does not teleport to the basket on reload.
       if (carry && window.FamilyBabyBurdens?.isAllowedArea?.(carry.area)
           && Number.isFinite(carry.c) && Number.isFinite(carry.r)) {
-        return { area: carry.area, c: carry.c, r: carry.r, activity: 'resting after being carried' };
+        return notPlaying({ area: carry.area, c: carry.c, r: carry.r, activity: 'resting after being carried' });
       }
-      if (phase !== 'basket') return null; // A carried child has no independent farm or vat schedule.
+      if (phase !== 'basket') return notPlaying(null); // A carried child has no independent farm or vat schedule.
       const basket = basketObject(child);
-      if (basket) return { area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' };
+      if (basket) return notPlaying({ area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' });
       const anchor = interiorAnchor();
-      return anchor ? { ...anchor, activity: 'napping' } : null;
+      return notPlaying(anchor ? { ...anchor, activity: 'napping' } : null);
     }
     const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Meals come first (js/family-agenda.js).
-    if (meal) return meal;
+    if (meal) return notPlaying(meal);
     const vat = vatObject(child);
     // Daily squeezing starts at the 06:00 rollover. A real unfinished batch
     // takes priority over sleep/free time so the child can actually reach it.
@@ -860,15 +869,15 @@
     // offscreen job that has not yet been collected by processor VFX.
     if (vat && ((hour >= 8 && hour < 18) || vatJobActive(vat)) && Number.isFinite(vat.col) && Number.isFinite(vat.row)) {
       const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
-      if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id };
+      if (spot) return notPlaying({ area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id });
     }
     if (hour >= 20 || hour < 7) {
       const anchor = interiorAnchor();
-      return anchor ? { ...anchor, activity: 'sleeping' } : null;
+      return notPlaying(anchor ? { ...anchor, activity: 'sleeping' } : null);
     }
     if (!child.vatId) {
       const chore = window.NpcFarmPlots?.targetFor?.({ id: child.id }, { familyOnly: true }); // Toddlers may work on the farm, but never visit town.
-      if (chore) return chore;
+      if (chore) return notPlaying(chore);
       const clique = window.FamilyKidClique?.playTarget?.(child, childTownTarget); // Kids near each other form a temporary follow-the-leader group (js/family-kid-clique.js).
       if (clique) return clique;
       if (phase === 'child') {
@@ -881,54 +890,68 @@
     const anchor = interiorAnchor();
     return anchor ? { ...anchor, activity: 'at home' } : null;
   }
-  const offlineTownTargets = new Map(); // Stable station per visit block; no repeated village station scan on lifecycle ticks.
-  function offlineTownTarget(child) {
+  const offlineTownTargets = new Map(); // One rendezvous per resident household/day/block; sibling visits share the station query.
+  function offlineTownTarget(child, household) {
     if (!childVisitDay(child)) return null;
     const key = H.rawDay() + ':' + Math.floor(H.clockHour() / 2) + ':' + (window.NpcScheduling?.getTargetRevision?.() || 0);
-    const cached = offlineTownTargets.get(child.id);
-    if (cached?.key === key) return cached.target;
-    const target = childTownTarget(child, true);
-    offlineTownTargets.set(child.id, { key, target });
-    return target;
+    const owner = household.characterId, seed = 'resident:' + owner;
+    let cached = offlineTownTargets.get(owner);
+    if (cached?.key !== key || cached.homeId !== household.homeId) {
+      cached = { key, homeId:household.homeId, target:childTownTarget(child, true, seed), peer:null, peerAt:-Infinity };
+      offlineTownTargets.set(owner,cached);
+    }
+    // No offscreen rig or peer scan. An observed town can use the existing
+    // authored friend behavior; refresh at most once per second per household.
+    let target = cached.target;
+    if (deps().getCurrentArea?.() === 'town' && deps().isAreaSettled?.() !== false) {
+      const now = performance.now();
+      if (now-cached.peerAt >= 1000) {
+        cached.peer = peerTownTarget(child, new Set((household.romance.family?.children || []).filter(Boolean).map(entry=>entry.id)), seed, true);
+        cached.peerAt = now;
+      }
+      if (cached.peer) target = cached.peer;
+    } else { cached.peer = null; cached.peerAt = -Infinity; }
+    return target && { ...target, stationId: target.peerId ? `family_child_peer_${child.id}_${target.peerId}` : `family_child_town_${child.id}` };
   }
   function offlineChildTarget(child, household) {
     const homeId = household.homeId, phase = phaseOf(child), hour = H.clockHour();
-    if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) return null;
+    const notPlaying = target => { window.FamilyKidClique?.leave?.(child.id); return target; }; // A conflicting commitment releases the temporary clique immediately.
+    if (homeId && window.HousePieces?.cabinForHome?.(homeId)?.stage !== 'built') return notPlaying(null);
     if (phase === 'basket') {
       const carried = window.FamilyBabyCare?.offlineChildTarget?.(child, household, hour);
-      if (carried) return carried; // The other parent's actual arrival, never the selected player's position.
+      if (carried) return notPlaying(carried); // The other parent's actual arrival, never the selected player's position.
       const basket = (deps().getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId);
-      if (basket) return { area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' };
+      if (basket) return notPlaying({ area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' });
     } else {
       const meal = window.FamilyMeals?.inactiveTargetFor?.({ id: child.id }, household);
-      if (meal) return meal;
+      if (meal) return notPlaying(meal);
       const occasion = window.FamilyKidClique?.offlineEventTarget?.(child, household);
-      if (occasion) return occasion;
+      if (occasion) return notPlaying(occasion);
+      const protectedChild = child.carryBy || child.followPlayer || window.FamilyBabyBurdens?.isProxyActive?.(child.id) || window.NpcFollowing?.isCompanion?.(child.id);
       // A real paid batch directs the absent household's child to the same farm
       // station as an active worker. No rig is spawned on an unobserved map.
-      const vat = child.vatId && !child.carryBy && !child.followPlayer && vatObject(child);
+      const vat = child.vatId && !protectedChild && vatObject(child);
       const job = vat?.getJob?.();
-      if (job?.source === 'family' && job.familyVatOwnerId === household.characterId && job.familyVatWorkerId === child.id
-          && vatJobActive(vat) && !window.NpcFollowing?.isCompanion?.(child.id)) {
+      if (job?.source === 'family' && job.familyVatOwnerId === household.characterId && job.familyVatWorkerId === child.id && vatJobActive(vat)) {
         const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
-        if (spot) return { area: 'farm', ...spot, activity: 'working the squeezing vat', vatId: vat.id };
+        if (spot) return notPlaying({ area: 'farm', ...spot, activity: 'working the squeezing vat', vatId: vat.id });
       }
       const chore = window.NpcFarmPlots?.inactiveTargetFor?.({ id:child.id, isChild:true }, household);
-      if (chore) return chore;
-      if (hour >= 7 && hour < 20) {
+      if (chore) return notPlaying(chore);
+      if (hour >= 7 && hour < 20 && !protectedChild) {
         const chores = household.romance.family?.farmChores;
         const assigned = window.NpcFarmPlots?.hasPlotAssignment?.(child.id) || chores?.livestock === child.id
           || Object.values(chores?.processing || {}).some(entry => entry?.workerId === child.id);
-        if (phase === 'child' && !assigned && !child.vatId && !child.carryBy && !child.followPlayer && !window.NpcFollowing?.isCompanion?.(child.id)) {
-          const town = offlineTownTarget(child);
-          if (town) return town;
-        }
-        const door = H.farmhouseDoorAnchor(homeId);
-        if (door) return { area: 'farm', ...door, activity: 'playing outside', stationId: 'child_play_' + child.id, wanderMode: 'radius', wanderRadiusTiles: phase === 'toddler' ? 3 : 7 };
+        const outing = window.FamilyKidClique?.offlineOutingTarget?.(child, household);
+        if (outing) return notPlaying(outing); // Optional outing follows actual work, not a high-priority event override.
+        const town = phase === 'child' && !assigned && !child.vatId && offlineTownTarget(child, household);
+        const door = !town && H.farmhouseDoorAnchor(homeId);
+        const planned = town || (door && { area: 'farm', ...door, activity: 'playing outside', stationId: 'child_play_' + child.id, wanderMode: 'radius', wanderRadiusTiles: phase === 'toddler' ? 3 : 7 });
+        if (planned) return window.FamilyKidClique?.offlinePlayTarget?.(child, household, planned) || planned;
       }
     }
     const bed = H.bedSpot(homeId);
-    return bed ? { area: 'interior', c: bed.c, r: bed.r, activity: phase === 'basket' ? 'napping' : 'sleeping' } : null;
+    return notPlaying(bed ? { area: 'interior', c: bed.c, r: bed.r, activity: phase === 'basket' ? 'napping' : 'sleeping' } : null);
   }
   function scheduleOverride(rec) {
     if (!rec?.isChild) return null;
@@ -1647,6 +1670,8 @@
     if (!R || !H) return;
     registerDoorstep();
     updateOfflineChildren();
+    window.FamilyKidClique?.prune?.(); // Existing lifecycle cadence; stale proximity groups cannot retain absent rigs.
+    syncChildFriendships(); // Visitors also see roster changes after another household's birth or growth.
     window.FamilyBabyCare?.tickInactive?.(); // Visitors also observe the other residents' nursery care.
     if (window.FarmAccess?.hasHousehold?.() === false) return;
     const day = H.rawDay();
@@ -1659,7 +1684,6 @@
     ensurePlan();
     maybeAnnounce();
     if (fam.pendingBaby && !pendingBabyPromptScheduled && !uiOverlay && !deps().isDialogueOpen?.()) promptPendingBaby();
-    syncChildFriendships();
     pruneVatWorkerPoses();
     for (const child of fam.children) updateChild(child);
     window.FamilyBabyCare?.tick?.(); // One lightweight family update, not a new per-frame character behavior.
@@ -1675,7 +1699,7 @@
     unsubscribeObservationXp = window.SkillSystem?.onAward?.(awardObservationXp) || null;
     window.NpcScheduling?.registerTargetOverride?.('romance-family-vat', activeVatScheduleOverride, 20); // Below festival ceremony priority (100).
     window.NpcScheduling?.registerTargetOverride?.('romance-family', scheduleOverride);
-    window.FamilyKidClique?.init?.({ family: () => fam, helpers: H, phaseOf });
+    window.FamilyKidClique?.init?.({ family: () => fam, helpers: H, phaseOf, observedArea: () => deps().isAreaSettled?.() === false ? undefined : deps().getCurrentArea?.() });
     window.addEventListener('hobunji-time-passage', onTimePassage);
     registerDoorstep();
     registerDevCompanionPanel();
@@ -1697,6 +1721,8 @@
   }
   function restore(saved) {
     offlineTownTargets.clear(); // Station identities never cross world/character restores.
+    window.FamilyKidClique?.clear?.(); // Nor do temporary proximity groups.
+    window.FamilyAgenda?.clearResidentOutings?.();
     for (const vatId of vatWorkerPoses.keys()) clearVatWorkerPose(vatId);
     closeUi(); // A naming/dream dialog belongs to the former character/world, not the one being loaded.
     window.FamilyBabyBurdens?.clear?.(); // A new world gets its own baby burden handles.
@@ -1739,7 +1765,7 @@
     syncChildFriendships();
     for (const child of fam.children) registerChildDialogue(child);
   }
-  function snapshot() {
+  function snapshot(options) {
     return {
       pregnancy: fam.pregnancy ? { ...fam.pregnancy } : null,
       inactiveLifecycle: inactiveLifecycleDebug, // Existing mobile family diagnostics expose detached day results and pending layout recovery.
@@ -1750,6 +1776,10 @@
       lastUsefulnessPopup,
       carryRapport: { minutesPerPoint: CARRY_RAPPORT_MINUTES / CARRY_RAPPORT_POINTS, minutesPerAward: CARRY_RAPPORT_MINUTES, pointsPerAward: CARRY_RAPPORT_POINTS, lastGain: lastCarryRapportGain, active: [...carryRapport].map(([id, session]) => ({ id, minutes: session.minutes })) },
       babyFollow: window.FamilyBabyFollow?.snapshot?.() || null,
+      ...(options?.includeSocial ? { // Only the explicit romance diagnostic needs these allocations; ordinary family queries don't.
+        kidGroups: window.FamilyKidClique?.snapshot?.() || [],
+        residentTownVisits: [...offlineTownTargets].map(([id, entry]) => ({ characterId:id, block:entry.key, target:entry.target, peer:entry.peer })),
+      } : {}),
       babyCare: window.FamilyBabyCare?.snapshot?.() || [], // Mobile debug rows show arms/back/basket and current shift.
       babyBurdens: window.FamilyBabyBurdens?.snapshot?.() || null, // Mobile shows proxy geometry, reverse-art policy and parent scene without devtools.
       children: fam.children.map(child => ({ id: child.id, name: child.name, speciesId: child.speciesId, gender: child.gender, origin: child.origin, ageDays: ageDays(child), phase: phaseOf(child), carrySpot: child.carrySpot || null, carrying: window.FamilyBabyBurdens?.carrying?.(child.id) || false, toddlingFooting: toddlingFooting(child), vatId: child.vatId, vatStomping: vatWorkerPoses.get(child.vatId)?.childId === child.id, usefulness: usefulnessInfo(child.id) || (phaseOf(child) === 'basket' ? { level: num(child.usefulnessLevel, 1), xp: num(child.usefulnessXp, 0), observationRate: BABY_OBSERVATION_XP_RATE } : null), spawned: !!walkerFor(child) })), 

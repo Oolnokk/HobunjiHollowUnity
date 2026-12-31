@@ -889,6 +889,30 @@ meal snapshots report resident orders, paid receipt and delivered bowls.
 Owner outdoor tables continue using the logical fallback; real-device
 visual and cross-character save-switch playtesting remain outstanding.
 
+**Stage 23 (implemented; draft):** Inactive walking children use the same
+temporary proximity-group owner as active siblings. A group is scoped to
+the saved household; only currently observed resident children with a
+free-play target on that map participate. Older children lead younger
+siblings near their own cabin; paid work, meals, sleep, events, observed
+map changes and restores release membership. Each eligible older child
+retains the authored daily visit roll, but siblings use one cached
+household rendezvous per visit block. Only in the observed village may
+they redirect toward real authored peers, using the existing reciprocal
+child play planner. Toddlers never join independent town visits.
+The actual Spirit Communion/festival destination resolver now accepts
+the resident's identity rather than relying on the loaded player's
+traditions. Optional evening inn visits or visits to the Khibu relatives
+use a deterministic, configurable 35% daily chance, 19:00–20:00 after
+dinner/work and before children sleep. Actual paid work, weekly events,
+weather emergencies, newborn/egg care and weddings take precedence.
+These are family destinations, not player dates, and create no new saved
+romance, food or payment. Walking children use separated family stops;
+physical side-by-side escort between maps and newborn leisure outings
+are not implemented. Off-area families use stable logical schedules
+without peer scans or new rigs. The existing lifecycle prunes groups;
+mobile romance diagnostics expose group membership and cached village
+visits. No added frame loop or separate social registry.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
