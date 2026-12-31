@@ -431,4 +431,36 @@ renderer.passes = [];
 PM.renderOverlay(renderer, scene, camera);
 assert.equal(renderer.passes.length, 0, 'closed modes leave no stale highlight pass');
 
+// Boss radial fury merges ahead of Sense/Farmwork without toggling Sense.
+{
+  let furyAlpha = 0.9;
+  sandbox.window.BossRadialThrow = { hasFury: () => true, furyTargets: () => [{ root: wolf.avatarRef.group, category: 'fury', alpha: furyAlpha, creature: wolf }] };
+  PM.setActive(false);
+  PM.update(12000);
+  assert.equal(PM.isActive(), false, 'fury does not toggle Sense');
+  assert.equal(PM.speedMultiplier(), 1, 'fury has no speed penalty');
+  assert.deepEqual(JSON.parse(JSON.stringify(PM.debugSnapshot().byCategory)), { fury: 1 }, 'fury-only collect');
+  renderer.passes = [];
+  renderer.render = function(renderScene) {
+    if (renderScene === scene) {
+      const mat = wolf.avatarRef.group.children[0].material;
+      assert.equal(mat.args[0].color, PM.COLORS.fury, 'fury pure-red mask');
+      assert.ok(mat.args[0].opacity > 0.9 && mat.args[0].opacity <= 0.99, 'fury alpha encoded in mask alpha');
+    }
+    this.passes.push(renderScene === scene ? 'mask' : 'composite');
+  };
+  PM.renderOverlay(renderer, scene, camera);
+  assert.deepEqual(renderer.passes, ['mask', 'composite'], 'fury renders without Sense');
+  // Sense on: fury still wins the wolf root over hostile red.
+  PM.setActive(true);
+  PM.update(13000);
+  assert.equal(PM.debugSnapshot().byCategory.fury, 1, 'fury merged with Sense');
+  renderer.passes = [];
+  PM.renderOverlay(renderer, scene, camera);
+  assert.deepEqual(renderer.passes, ['mask', 'composite']);
+  sandbox.window.BossRadialThrow = { hasFury: () => false, furyTargets: () => null };
+  PM.setActive(false);
+  PM.update(14000);
+}
+
 console.log('perception mode: ok');

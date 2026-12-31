@@ -186,7 +186,7 @@
   <script src="js/render-hooks.js?v=20261208perfIntegration2"></script>
   <script src="js/renderer-build-counters.js?v=20261209smoothstride02c4"></script>
   <script src="js/renderer-backend.js?v=20261210smoothstrideMerge1"></script>
-  <script src="js/node-material-ports.js?v=20261205nodePorts1"></script>
+  <script src="js/node-material-ports.js?v=20261231hac9f974"></script>
   <script src="js/substance-cover-shell.js?v=20261102coverShell4"></script> <!-- Shared static-mesh surface covering; must load after THREE and before gameplay modules. -->
   <script src="js/audio-mix.js?v=20261222h8139d11"></script> <!-- Master/Music/Effects volume; must load before any audio code creates an AudioContext or <audio>. -->
   <script src="js/sprite-raycast-guard.js?v=20261205hd808c7d"></script> <!-- Skips Sprite hit tests for camera-less world rays (r128 otherwise logs + throws per ray). -->
@@ -1202,9 +1202,9 @@
   <script src="js/crop-growth.js?v=20261218h16b4aec"></script>
   <!-- Perception Mode: toggleable eagle-vision highlights + crop/livestock
        info lists (window.PerceptionMode; game.js calls init/update/renderOverlay). -->
-  <script src="js/perception-mask-renderer.js?v=20261229h77dce39"></script>
+  <script src="js/perception-mask-renderer.js?v=20261231h4e8ef33"></script>
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
-  <script src="js/perception-mode.js?v=20261226hf15e298"></script>
+  <script src="js/perception-mode.js?v=20261231h318382b"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
   <script src="js/world-portrait-life.js?v=20261229h304e887"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
@@ -3437,7 +3437,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261230h84e095c"></script>
+  <script src="game.js?v=20261231hf548b5a"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

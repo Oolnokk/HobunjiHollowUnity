@@ -1889,6 +1889,10 @@
       lich.facing = aimAngle; // Hold target facing while the existing Light Weapon Windup→Strike animation completes.
       return { aimAngle, moving: false, handled: true };
     }
+    if (window.BossRadialThrow?.tryStartLich?.(lich, deps)) {
+      lich.facing = aimAngle; // Wall-pinned lich curls into a ball, then fans out with a radial blast.
+      return { aimAngle, moving: false, handled: true };
+    }
 
     if (lich._lichSummonCooldownS <= 0 && (!lich.lichRaiseDead || lich.lichRaiseDead.canRaise?.(lich))) { // Raise-dead liches only cast when someone lies dead.
       if (beginLichCast(lich, target, 'summon')) {
@@ -1903,9 +1907,9 @@
     let moving = false; // Returned to shared hostile locomotion/animation state.
     if (dist < minRange) {
       const away = aimAngle + Math.PI; // Retreat vector keeps ranged lich from face-tanking.
-      moving = !!deps.moveCreatureToward?.(lich, lich.x + Math.cos(away) * tile * 1.5, lich.y + Math.sin(away) * tile * 1.5, lich.def.chaseSpeed, dt, { pursuit: false }); // Repositioning away from an approaching player is not a pursuit-speed-floor event.
+      moving = !!deps.moveCreatureToward?.(lich, lich.x + Math.cos(away) * tile * 1.5, lich.y + Math.sin(away) * tile * 1.5, lich.def.chaseSpeed, dt, { pursuit: false, bossRadialIntent: 'retreat' }); // Repositioning away from an approaching player is not a pursuit-speed-floor event.
     } else if (dist > maxRange) {
-      moving = !!deps.moveCreatureToward?.(lich, target.x, target.y, lich.def.chaseSpeed, dt);
+      moving = !!deps.moveCreatureToward?.(lich, target.x, target.y, lich.def.chaseSpeed, dt, { bossRadialIntent: 'chase' }); // Advancing into a wall pins a lich just like retreating into one.
     } else if (lich._lichPrimaryCooldownS > 0.4) {
       const side = (lich.id?.length || 1) % 2 ? 1 : -1; // Stable per-entity strafe side avoids random frame-to-frame shivering.
       const strafeAngle = aimAngle + side * Math.PI / 2; // Gentle casting-ring movement while waiting on cooldown.
@@ -1942,7 +1946,7 @@
     lich._lichHoverOffsetWorld = (hoverHeight + aerialOffset + bob) * lich._specialHoverBlend;
     const kneel = lich.lichType === 'tothal' && lich.isSpecialLich ? Math.max(0, Math.min(1, Number(lich._specialKneelBlend) || 0)) : 0; // Nanahi's head/torso descends toward the sanctum floor during the deadly barrage.
     const crouch = modelHeight * .20 * kneel; // Visual-only crouch; combat collision and damage hitbox retain their normal authoritative size.
-    lich.groundLift = baseGroundLift + lich._lichHoverOffsetWorld - crouch; // Existing creature renderer applies this lift without changing X/Z simulation.
+    lich.groundLift = baseGroundLift + lich._lichHoverOffsetWorld - crouch + (window.BossRadialThrow?.lichCurlLift?.(lich) || 0); // Radial curl rises as it balls up, settles at the fan-out. // Existing creature renderer applies this lift without changing X/Z simulation.
     if (kneel > .12 && !legs?.hasExternalFootTargets?.() && legs?.getRestStance && legs?.applyWorldFootTargets && window.THREE?.Vector3) {
       const stance = legs.getRestStance(); // Actual per-species knee/ankle rig, not an independent fake limb mesh.
       const root = legs.group; // Pose solver owns these same thigh/calf bones for normal walking and pants.
