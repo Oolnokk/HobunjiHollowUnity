@@ -34937,6 +34937,7 @@
       });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WallTumble?.init({ player, TILE, getCurrentArea: () => currentArea });
+      window.EnemyWagons?.init({ player, TILE, hostileObjects, getCurrentArea: () => currentArea, despawnCreature, closeMenu, showToast }); // js/vehicles/enemy-wagons.js
       window.WagonPrototype?.init({
         roadExits: () => { // Travel spots a road can run off this map through (js/vehicles/wagon-road-crossing.js).
           const area = _travelAreaOf(currentArea);

@@ -971,8 +971,9 @@
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
   <script src="js/vehicles/wagon-upgrades.js?v=20261231h6be73b6"></script> <!-- Upgrade catalog, blast health, repair rules. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231h68875e3"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=20261231h993b8d4"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/enemy-wagons.js?v=1"></script> <!-- Bandit crews that hunt on wagons. -->
+  <script src="js/vehicles/wagon-garage.js?v=20261231h8d8fab4"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
   <script src="js/vehicles/wagon-workshop.js?v=20261231h91779dd"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
@@ -2906,6 +2907,13 @@
             </div>
             <button type="button" id="devDrivenWagonBtn" class="settings-small-btn">Add</button>
             <button type="button" id="devDrivenWagonClearBtn" class="settings-small-btn">Clear</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Bandit Wagon</div>
+              <div class="settings-desc">Send for a bandit wagon with a driver and two fighters. Jump into its bed to fight aboard, knock the driver off, or blast its wheels.</div>
+            </div>
+            <button type="button" id="devEnemyWagonBtn" class="settings-small-btn">Spawn</button>
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
