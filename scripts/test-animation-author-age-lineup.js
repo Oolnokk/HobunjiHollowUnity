@@ -318,4 +318,12 @@ assert.equal(api.ageIdentityOverall(entry), -.5, 'identity overall clamps to -50
 api.editAgeStageOverall('0');
 api.editAgeIdentityOverall('0');
 assert.ok(Math.abs(api.individualAgeValues(entry).width - beforeOverall.width) < 1e-10, 'returning overalls to 0 restores authored effective values');
+// Negative additive excursion that clamps baked values must not destroy ratios.
+const beforeNegative = api.individualAgeValues(entry);
+api.editAgeStageOverall('-50');
+api.editAgeIdentityOverall('-50');
+api.editAgeStageOverall('0');
+api.editAgeIdentityOverall('0');
+assert.deepEqual(api.individualAgeValues(entry), beforeNegative, 'clamped negative additive excursion restores authored values at 0');
+assert.ok(Math.abs(api.speciesGenderAgeMultipliers(entry).width - 1.5) < 1e-10, 'ratio survives clamped negative excursion');
 console.log('Animation Author age-wide lineup, dropdown selection, runtime sharing, and autosave checks passed.');

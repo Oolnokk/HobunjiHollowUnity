@@ -744,5 +744,14 @@
     "reason": "Steps one cutscene prop beat (paper throw, burn, slide) and stops rescheduling when its duration elapses or the scene stops running.",
     "migrationStage": "not-planned",
     "line": 129
+  },
+  {
+    "file": "docs/js/ambient-dialogue.js",
+    "owner": "AmbientDialogue chathead dispose",
+    "classification": "one-shot",
+    "function": "disposePart afterFrames",
+    "reason": "Defers chathead geometry/material/texture disposal by two frames plus submitted-work completion so WebGPU never destroys a texture used in an in-flight submit; bounded, non-recursive beyond the two-frame countdown.",
+    "migrationStage": "not-planned",
+    "line": 654
   }
 ]
