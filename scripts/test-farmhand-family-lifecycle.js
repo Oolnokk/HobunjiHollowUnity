@@ -60,9 +60,18 @@ function session(id) {
   W.RomanceSystem.init({npcWalkers:walkers,getNpcRecord:id=>npcs[id],getCurrentArea:()=>area,
     getPlayerTilePosition:()=>position,spawnNpcRecord(rec,target){walkers.push({rec,area:target.area,root:{position:{x:target.c,z:target.r}}});return Promise.resolve(walkers.at(-1));},getInteriorFurniture:(target=W.FarmAccess.householdHomeId())=>furniture.filter(f=>f.homeId===target),
     homeAtInteriorCell:(c,r)=>roomAt(c,r)?.homeId ?? null,furniture:fixture,
+    despawnNpcWalker(walker){const i=walkers.indexOf(walker);if(i>=0)walkers.splice(i,1);},
     saveMemberWorldData(){const meta=JSON.parse(raw);meta.worlds[0].members[id].romanceState=W.RomanceSystem.serialize();raw=JSON.stringify(meta);},
     showToast(){}});
   W.RomanceSystem.restore(id==='visitor'?null:m.romanceState);
+  W.installSchedule=()=>{ // Real station/timing resolver, without constructing unobserved buildings.
+    vm.runInContext(fs.readFileSync('docs/js/npc-scheduling.js','utf8'),ctx,{filename:'npc-scheduling.js'});
+    W.CalendarSystem.currentWeekdayName=()=> 'Anan';
+    W.NpcScheduling.init({npcWalkers:walkers,getCurrentArea:()=>area,getSharedSchedules:()=>[],getWorldNpcPaths:()=>[],
+      normalizeNpcArea:a=>a==='map_hobunji_town'?'town':a,isBuildingArea:a=>a.startsWith('map_i_'),buildingScenes:new Map(),
+      loadBuildingScene(){throw Error('displaced family must not warm unobserved rooms');}});
+    return W.NpcScheduling;
+  };
   W.fixture=furniture;
   W.social={trees,walkers,graph,invalidations:()=>invalidations,observe(next,pos){area=next;position=pos;}};
   return W;
@@ -267,19 +276,84 @@ assert.equal(displaced('missing').children[0].id,townBaby.id);
 
 // Reuse the authored Gantami play place and the actual parent's home rule;
 // displaced child routing cannot use the working farm household's stations.
+const schedule=W.installSchedule();
+const sourceDb=JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json','utf8'));
+npcs.gantami_ginju=clone(sourceDb.npcs.find(rec=>rec.id==='gantami_ginju'));
 npcs.missingSpouse.homeId='authoredHome';
-npcs.missingSpouse.scheduleHooks={rules:[{stationId:'parentBed',activity:'sleeping at home'}]};
-npcs.gantami_ginju={id:'gantami_ginju',scheduleHooks:{rules:[{stationId:'gantamiPlay',activity:'playing'}]}};
-const stations={parentBed:{area:'map_i_parent_home',c:5,r:6},gantamiPlay:{area:'town',c:20,r:21}};
-W.NpcScheduling={resolveNpcStationTarget:id=>stations[id]};
+// Real authored station and position redirect resolution. A work/home-like
+// rule cannot outrank the parent's actual bed.
+npcs.missingSpouse.scheduleHooks={rules:[
+  {stationId:'parentWork',activity:'at home business',from:'08:00',to:'18:00'},
+  {stationId:'parentBed',activity:'sleeping at home',from:'18:00',to:'08:00'}]};
+const townMap=JSON.parse(fs.readFileSync('docs/config/maps/hobunji_hollow_town.map.json','utf8'));
+schedule.registerNpcStations([
+  townMap.npcStations.find(station=>station.id==='station_gantami_play'),
+  {id:'parentWork',c:5,r:6,area:'town'}],'town');
+schedule.replaceLogicalMapStations([{area:'map_i_parent_home',stations:[{id:'parentBed',c:5,r:6}]},
+  {area:'map_i_gantami_home',stations:[{id:'station_ginju_bed_gantami',c:5,r:6}]}]);
 const projected=W.FarmAccess.displacedHouseholdNpc(townBaby.id);
 assert.ok(projected?.household.displaced);
 assert.equal(W.FarmAccess.otherHouseholdNpc(townBaby.id),null);
-assert.equal(W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household).area,'map_i_parent_home');
+const target=()=>W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household);
+assert.equal(target().area,'map_i_parent_home');
+assert.equal(target().pose,'lie','baby naps instead of wandering by itself');
 day=d0+400;hour=12;
-assert.equal(W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household).area,'town');
+assert.equal(target().area,'town');
+assert.match(target().activity,/playing/);
 hour=22;
-assert.equal(W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household).area,'map_i_parent_home');
+assert.equal(target().area,'map_i_parent_home');
+assert.equal(target().pose,'lie');
+hour=7.99;
+assert.equal(target().area,'map_i_parent_home');
+hour=8;
+assert.equal(target().area,'town');
+hour=19;
+assert.equal(target().area,'map_i_parent_home');
+// Schedule-editor edits apply immediately, rather than a copied 08–19 test.
+const play=npcs.gantami_ginju.scheduleHooks.rules.find(rule=>rule.activity==='playing');
+play.start='09:00';play.end='18:00';
+const sleep=npcs.gantami_ginju.scheduleHooks.rules.find(rule=>rule.activity==='sleeping');
+sleep.start='18:00';sleep.end='09:00';
+hour=8.5;assert.equal(target().area,'map_i_parent_home');
+hour=9;assert.equal(target().area,'town');
+hour=18;assert.equal(target().area,'map_i_parent_home');
+const bedRule=npcs.missingSpouse.scheduleHooks.rules[1];
+delete bedRule.stationId;Object.assign(bedRule,{area:'map_i_redirected_bedroom',c:7,r:8});
+assert.equal(target().area,'map_i_redirected_bedroom','raw-position redirects also define an authored home');
+assert.equal(target().c,7,'off-area route uses authored logical anchor, not unchecked offsets');
+bedRule.contentIncomplete=true;
+assert.equal(target(),null,'unfinished bedroom is not a spawn coordinate');
+delete bedRule.contentIncomplete;Object.assign(bedRule,{area:'map_i_parent_home',c:5,r:6});
+// An observed town schedule change should spawn at a real door, not pop
+// directly into the square. The native door graph adapter is exercised across hops.
+let routeQueries=0;
+W.NpcPathfinding={findNpcAreaLink(from,to,opts){
+  assert.equal(opts.warmBuildings,false);
+  routeQueries++;
+  if(from==='map_i_parent_home')return {toArea:'map_i_parent_hall',exit:{c:1,r:1},spawn:{c:2,r:2}};
+  if(from==='map_i_parent_hall')return {toArea:'town',exit:{c:2,r:2},spawn:{c:11,r:12}};
+  return null;
+},isNpcTileWalkable:()=>true};
+hour=8.9;W.RomanceFamily._test.updateOfflineChildren();
+assert.equal(W.social.walkers.some(w=>w.rec.id===townBaby.id),false,'no rig while the child is elsewhere');
+hour=9;W.RomanceFamily._test.updateOfflineChildren();
+const arrived=W.social.walkers.find(w=>w.rec.id===townBaby.id);
+assert.ok(arrived);
+assert.equal(arrived.root.position.x,11);
+assert.equal(arrived.root.position.z,12);
+assert.equal(arrived.rec.displacedHouseholdChild,true);
+assert.equal(routeQueries,2,'one two-hop trip, not a new offscreen simulation');
+W.RomanceFamily._test.updateOfflineChildren();
+assert.equal(routeQueries,2,'existing rig follows normal navigation');
+// An in-flight portrait cannot survive a restore that changed which family
+// may be projected. The mocked build is already resolved but its callback
+// has not run, just like an image build finishing during a profile switch.
+W.RomanceFamily.restore(null);
+Promise.resolve().then(()=>new Promise(resolve=>setImmediate(resolve))).then(()=>{
+  assert.equal(W.social.walkers.some(w=>w.rec.id===townBaby.id),false,'stale child rig retired after restore');
+  console.log('Displaced child arrival on authored door graph and in-flight restore guard passed.');
+}).catch(err=>{console.error(err);process.exitCode=1;});
+
 
 // Returning and rehousing a still-married player resumes the remaining
 // gestation/adoption duration, not the original overdue deadline.

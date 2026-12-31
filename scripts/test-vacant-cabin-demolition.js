@@ -22,6 +22,7 @@ load('docs/js/HousePieceGen.js');
 load('docs/js/farmhouse-room-planner.js');
 load('docs/js/house-pieces-core.js');
 load('docs/js/farm-editor.js');
+load('docs/js/farm-layout-editor.js');
 const { THREE, FarmAccess: access, FarmMembership: membership, HousePieces: house, FarmhouseRoomPlanner: planner, FarmEditor: editor } = ctx;
 const world = { id: 'world', ownerCharacterId: 'owner', farmhands: [], members: {} };
 for (const id of ['a','b','c']) { membership.joinVisitor(world, id, () => ({})); membership.acceptFarmhand(world, id, {}, () => ({})); }
@@ -72,6 +73,7 @@ const shared = {
 };
 house.init(shared);
 editor.init(shared);
+ctx.FarmLayoutEditor.init(shared);
 house.seedStarter(26,2);
 
 const key = membership.farmLayoutKey('world');
@@ -98,6 +100,39 @@ update(w => {
 });
 assert.equal(access.ownsHome('home:a'),true,'owner may clear furnishings in an unassigned cabin');
 assert.equal(access.ownsHome('home:b'),false,'another resident’s cabin remains private');
+
+const moveCabin=house.cabinForHome('home:a');
+const beforeCabinMoveMeta=storage.get('hobunjiSaveMeta');
+const moveRooms=pieces.filter(piece=>piece.homeId==='home:a').map(piece=>({piece,c:piece.col,r:piece.row,rect:piece.stage==='built' ? planner.roomRect(piece) : null}));
+const moveBed=decor.find(item=>item.ownerPieceId==='cabin:home:a');
+const moveBedPosition=[moveBed.col,moveBed.row];
+const farmLayout=ctx.FarmLayoutEditor.createAdapter();
+const vacantPiece=()=>farmLayout.getPieces().find(piece=>piece.homeId==='home:a');
+farmhand();
+assert.equal(!!farmLayout.canDrag(vacantPiece()),false);
+assert.equal(house.moveCabin(moveCabin.id,4,10).ok,false,'former farmhand cannot move the vacant cabin');
+owner();
+insideCabin=true;
+assert.equal(house.moveCabin(moveCabin.id,4,10).ok,false,'owner must be outside before moving cabin geometry');
+insideCabin=false;
+assert.equal(farmLayout.canDrag(vacantPiece()),true,'vacant cabin remains draggable in the owner layout');
+const moved=farmLayout.move(vacantPiece(),4,10);
+assert.equal(moved.ok,true,moved.message);
+for(const {piece,c,r,rect} of moveRooms) {
+  assert.equal(piece.col,c);
+  assert.equal(piece.row,r+6);
+  if(rect) assert.deepEqual(planner.roomRect(piece),rect,'moving a cabin does not move its internal room');
+}
+assert.deepEqual([moveBed.col,moveBed.row],moveBedPosition);
+assert.equal(storage.get('hobunjiSaveMeta'),beforeCabinMoveMeta,'moving preserves the vacancy and household identity');
+assert.equal(editor.loadFarmLayout().housePieces.find(piece=>piece.id===moveCabin.id).row,10);
+assert.equal(objects.get('5,11').type,'house_entrance');
+assert.equal(objects.get('5,5'),undefined);
+farmLayout.refresh(); // Same refresh as the layout modal after a successful drag.
+const back=farmLayout.move(vacantPiece(),4,4);
+assert.equal(back.ok,true,back.message);
+assert.equal(access.ownsHome('home:a'),true);
+
 update(w=>{w.pendingInactivePlotJob={id:'pending'};});
 assert.equal(house.demolishVacantCabin('home:a').ok,false,'pending farm job blocks membership/layout change');
 update(w=>{delete w.pendingInactivePlotJob;});

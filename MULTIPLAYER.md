@@ -967,6 +967,29 @@ identity. Save Diagnostics exposes receipts; a former household and
 its reunion status are independent of physical demolition. No new frame
 callback, furniture renderer, or off-area rig is introduced.
 
+**Stage 28 (implemented; draft):** Farm Plans & Layout already lets the
+world owner drag or tap-move any cabin as a single cluster, whether assigned
+or vacant. A regression now exercises the actual layout adapter against a
+vacant cabin with a furnished starter, finished expansion, unfinished
+foundation and exterior chimney. The built rooms keep their interior
+coordinates and the saved vacancy remains unchanged. Only the owner may
+relocate the cluster, from outside and onto valid ground.
+
+Displaced children use the actual authored Gantami schedule and resolve
+their own NPC parent's bedroom, including raw schedule-editor position
+redirects. Younger children stay at home, and the existing floor-rest pose
+handles napping/sleeping without assigning the adult's bed to every child.
+During an observed schedule transition, an absent child can materialize at
+the destination entrance along the existing door graph; otherwise it spawns
+at the scheduled destination when observed. The half-hour arrival window is
+transient and never builds unseen rooms or avatars. Existing walkers retain
+native travel and change household metadata when custody changes. In-flight
+child portrait builds from a restored world or superseded custody are retired.
+Family diagnostics includes transient displaced destinations. Bird Bone and
+Khazud still lack authored homes; no permanent home or unsupported bedroom
+is invented for them. Physical travel, floor rest and social interaction
+remain subject to rendered-game verification.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

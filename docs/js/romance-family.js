@@ -24,6 +24,7 @@
   let H = null; // RomanceSystem.helpers
   let fam = defaultFamily();
   const spawning = new Set(); // child ids whose walker build is in flight
+  let childSpawnRevision = 0; // Invalidates asynchronous rig builds when the selected world/character is restored.
   const vatWorkerPoses = new Map(); // Active vat ID → live child pose; never serialized.
   let lastRawDay = null;
   let inactiveDayRetry = null; // Failed detached metadata writes retry on the next represented hour.
@@ -594,6 +595,11 @@
     const scales = cfg().phaseScales?.[phase];
     return scales ? { childBodyScale: scales.height ?? scales.body, childBodyHeightScale: scales.height ?? scales.body, childBodyWidthScale: scales.width ?? scales.body, childHeadScale: scales.head, childWidthConvergence: scales.widthConvergence ?? 0, childHeightConvergence: scales.heightConvergence ?? 0 } : {}; // Both independent axes travel with family baby/toddler records.
   }
+  function childResidenceId(household) {
+    if (!household?.displaced) return (household ? household.homeId : H.householdHomeId?.()) || 'farmhouse';
+    const parent = H.npcRecord(household.romance.spouse?.npcId); // Never expose an unfinished home suggestion as an actual address.
+    return parent?.scheduleHooks?.contentIncomplete ? null : parent?.homeId || null;
+  }
   function childRecord(child, household = null) {
     const phase = phaseOf(child); // Same stage identity for the portrait and any direct record consumer.
     const stage = phase === 'basket' ? 'baby' : phase;
@@ -611,14 +617,15 @@
       equippedCosmetics: [...(child.equippedCosmetics || [])],
       appliedDyes: { ...(child.appliedDyes || {}) },
       role: 'child',
-      homeId: (household?.displaced ? H.npcRecord(household.romance.spouse.npcId)?.homeId : household ? household.homeId : H.householdHomeId?.()) || (household?.displaced ? null : 'farmhouse'), // The actual household; legacy owner keeps the authored farmhouse ID.
+      homeId: childResidenceId(household), // The actual household; legacy owner keeps the authored farmhouse ID.
       tags: phaseOf(child) === 'child' ? ['child', 'family', 'villager'] : ['child', 'family'], // Join village activities only when old enough.
       childGrowthStage: stage, // Explicit phase for species/gender baked proportion lookup.
       ...phaseScaleFields(phase),
       ...(resolved ? {childBodyScale:resolved.height,childBodyHeightScale:resolved.height,childBodyWidthScale:resolved.width,childHeadScale:resolved.head,childWidthConvergence:0,childHeightConvergence:0} : {}),
-      bio: household ? 'A child of another farm household.' : `Your ${child.gender === 'female' ? 'daughter' : 'son'}.`,
+      bio: household?.displaced ? 'A child living in town with their parent.' : household ? 'A child of another farm household.' : `Your ${child.gender === 'female' ? 'daughter' : 'son'}.`,
       relationship: { canBefriend: true, canDate: false, canMarry: false, maxHearts: 10 },
       ...(household ? { offlineHouseholdChild: true } : {}),
+      ...(household?.displaced ? { displacedHouseholdChild: true } : {}),
       ambientGreetings: true, // Babies babble and toddlers have first words without a new speech loop.
       scheduleHooks: { rules: [] },
     };
@@ -655,6 +662,18 @@
     return child;
   }
 
+  function syncChildResidence(walker, child, household = null) {
+    const rec = walker?.rec; // Only metadata changes; avatar scale and physical position are still owned by the walker.
+    if (!rec) return;
+    const homeId = childResidenceId(household);
+    if (rec.homeId !== homeId || !!rec.offlineHouseholdChild !== !!household || !!rec.displacedHouseholdChild !== !!household?.displaced) {
+      rec.homeId = homeId;
+      rec.offlineHouseholdChild = !!household;
+      rec.displacedHouseholdChild = !!household?.displaced;
+      rec.bio = household?.displaced ? 'A child living in town with their parent.' : household ? 'A child of another farm household.' : `Your ${child.gender === 'female' ? 'daughter' : 'son'}.`;
+      window.FamilyBabyCare?.releaseResident?.(child.id);
+    }
+  }
   function walkerFor(child) { return H.findWalker(child.id); }
   const spawnRetryAt = new Map(); // child id → earliest performance.now() for another build attempt after a failure.
   function ensureWalker(child, existingWalker = walkerFor(child)) {
@@ -662,10 +681,15 @@
     if (performance.now() < num(spawnRetryAt.get(child.id), 0)) return;
     const target = childTarget(child);
     if (!target) return;
+    const revision = childSpawnRevision; // An awaited portrait may finish after loading a different character.
     spawning.add(child.id);
     Promise.resolve(deps().spawnNpcRecord(childRecord(child), target))
-      .then(walker => { if (!walker && !walkerFor(child)) spawnRetryAt.set(child.id, performance.now() + 10000); })
-      .catch(error => { spawnRetryAt.set(child.id, performance.now() + 10000); console.warn('[RomanceFamily] child spawn failed', child.id, error); })
+      .then(walker => {
+        if (revision !== childSpawnRevision || !fam.children.some(entry => entry.id === child.id)) {
+          if (walker) deps().despawnNpcWalker?.(walker);
+        } else if (!walker && !walkerFor(child)) spawnRetryAt.set(child.id, performance.now() + 10000);
+      })
+      .catch(error => { if (revision === childSpawnRevision) spawnRetryAt.set(child.id, performance.now() + 10000); console.warn('[RomanceFamily] child spawn failed', child.id, error); })
       .finally(() => spawning.delete(child.id));
   }
 
@@ -928,32 +952,86 @@
     return target && { ...target, stationId: target.peerId ? `family_child_peer_${child.id}_${target.peerId}` : `family_child_town_${child.id}` };
   }
   function displacedChildTarget(child,household) {
-    // Reuse Gantami's authored daytime play station; at night, each child
-    // returns to their actual NPC parent's original authored home.
-    const phase = phaseOf(child), hour = H.clockHour();
+    // Follow Gantami's actual authored clock, including future weekday/time
+    // edits, and retain only the destination (never their bed or tool pose).
+    const phase = phaseOf(child), scheduling = window.NpcScheduling;
     const parent = H.npcRecord(household.romance.spouse?.npcId);
-    const play = H.npcRecord('gantami_ginju')?.scheduleHooks?.rules?.find(rule => /playing/i.test(rule.activity || ''));
-    const rules = parent?.scheduleHooks?.rules || [];
-    const home = rules.find(rule => /sleep|home|bed/i.test(rule.activity || '') && rule.stationId)
-      || rules.find(rule => /bed/i.test(rule.stationId || ''));
-    const playing = phase === 'child' && hour >= 8 && hour < 19;
-    const rule = playing ? play : home;
-    let station = rule?.stationId && window.NpcScheduling?.resolveNpcStationTarget?.(rule.stationId,{deferUnoccupied:true});
-    if (!station && !playing && !home) {
-      // A few unfinished authored villagers have no home yet. They can be
-      // accompanied when genuinely observed, never at the placeholder origin.
-      const walker = H.findWalker(parent?.id), pos = walker?.root?.position;
-      if (walker?.area === deps().getCurrentArea?.() && Number.isFinite(pos?.x) && Number.isFinite(pos?.z) && (pos.x > 1 || pos.z > 1)) station = {area:walker.area,c:Math.floor(pos.x),r:Math.floor(pos.z)};
+    const gantami = H.npcRecord('gantami_ginju');
+    const options = {deferUnoccupied:true}; // Logical station lookup never warms an unobserved bedroom.
+    const roleModel = gantami && scheduling?.resolveLegacyNpcScheduleTarget?.(gantami,options);
+    const daytime = roleModel?.area === 'town' && /play/i.test(roleModel.activity || '');
+    const playing = phase === 'child' && daytime;
+    let station = playing ? roleModel : null;
+    if (!playing) {
+      const rules = parent?.scheduleHooks?.rules || [];
+      // Prefer a proper bedroom over a generic home/evening rule, and accept
+      // authored raw-position redirects as well as registered stations.
+      const sleep = rules.filter(rule => /sleep|bed/i.test(rule.activity || '') || /bed/i.test(rule.stationId || ''));
+      const home = rules.filter(rule => /home/i.test(rule.activity || '') && !sleep.includes(rule));
+      for (const rule of [...sleep,...home]) {
+        const candidate = scheduling?.resolveNpcRuleLocation?.(parent,rule,options);
+        if (candidate?.area?.startsWith('map_i_')) { station = candidate; break; }
+      }
+      if (!station && !sleep.length && !home.length) {
+        // Unfinished villagers have no real house. Only accompany a genuinely
+        // observed parent, not a missing home or the database's (0,0) sentinel.
+        const walker = H.findWalker(parent?.id), pos = walker?.root?.position;
+        if (walker?.area === deps().getCurrentArea?.() && Number.isFinite(pos?.x) && Number.isFinite(pos?.z)
+          && (pos.x > 1 || pos.z > 1) && (walker.area === 'town' || walker.area?.startsWith('map_i_'))) {
+          station = {area:walker.area,c:Math.floor(pos.x),r:Math.floor(pos.z)};
+        }
+      }
     }
-    if (!station) return null; // No fallback to the owner's farmhouse.
-    const offset = H.hashInt(child.id) % 4;
-    const dx = [1,0,-1,0][offset], dz = [0,1,0,-1][offset];
-    const spot = deps().getCurrentArea?.() === station.area
-      ? H.nearestWalkable(station.area,station.c+dx,station.r+dz,3)
-      : {c:station.c+dx,r:station.r+dz};
+    if (!station) return null; // Never use the owner's farmhouse or an invented home.
+    const observed = deps().getCurrentArea?.() === station.area;
+    // Siblings use distinct stable offsets where the authored room permits.
+    // Outside the observed area keep the logical station itself, not an
+    // unchecked offset that could land through a wall.
+    const siblings = household.romance.family?.children || [];
+    const index = siblings.findIndex(entry => entry?.id === child.id);
+    const offset = index < 0 ? H.hashInt(child.id) % 8 : index % 8;
+    const dx = [1,0,-1,0,1,-1,-1,1], dz = [0,1,0,-1,1,1,-1,-1];
+    const spot = observed ? H.nearestWalkable(station.area,station.c+dx[offset],station.r+dz[offset],3) : {c:station.c,r:station.r};
     if (!spot) return null;
-    return {area:station.area,...spot,activity:playing ? 'playing with the village children' : phase === 'basket' ? 'napping at home' : hour >= 8 && hour < 19 ? 'playing at home' : 'sleeping at home',
-      stationId:'displaced_child_'+child.id,wanderMode:playing ? 'radius' : 'none',wanderRadiusTiles:playing ? 4 : 0};
+    const resting = !playing && (!daytime || phase === 'basket');
+    return {area:station.area,...spot,activity:playing ? 'playing with the village children' : phase === 'basket' ? 'napping at home' : daytime ? 'playing at home' : 'sleeping at home',
+      ...(resting ? {pose:'lie'} : {}), stationId:'displaced_child_'+child.id,
+      wanderMode:playing || (daytime && phase === 'toddler') ? 'radius' : 'none',
+      wanderRadiusTiles:playing ? 4 : daytime && phase === 'toddler' ? 1 : 0};
+  }
+  const displacedTrips = new Map(); // Transient last destination/clock per child; never stored or simulated offscreen.
+  function displacedArrival(child, household, target, walker) {
+    const key = child.id;
+    if (!household.displaced) { displacedTrips.delete(key); return target; }
+    const now = window.FarmMembership?.absoluteHour?.();
+    if (!target || !Number.isFinite(now)) return target;
+    const previous = displacedTrips.get(key);
+    let trip = previous;
+    if (!trip || trip.owner !== household.characterId || trip.area !== target.area) {
+      trip = {owner:household.characterId,area:target.area,from:previous?.owner === household.characterId ? previous.area : null,at:now};
+      displacedTrips.set(key,trip);
+    }
+    if (walker) { trip.from = null; return target; } // The normal walker owns any actual trip.
+    if (!trip.from || now < trip.at || now-trip.at > 0.5 || target.area !== deps().getCurrentArea?.()
+      || spawning.has(key) || performance.now() < num(spawnRetryAt.get(key),0)) return target;
+    // Resolve the final door along the existing authored map graph. No hidden
+    // room loads and no rig allocated until the destination is observed.
+    let from = trip.from;
+    const visited = new Set();
+    const path = window.NpcPathfinding;
+    while (from && !visited.has(from) && visited.size < 12) {
+      visited.add(from);
+      const hop = path?.findNpcAreaLink?.(from,target.area,{warmBuildings:false});
+      if (!hop) break;
+      if (hop.toArea === target.area) {
+        const entry = path.arrivalSpot?.(from,target.area,hop.exit) || hop.spawn;
+        const spot = Number.isFinite(entry?.c) && Number.isFinite(entry?.r) && H.nearestWalkable(target.area,entry.c,entry.r,3);
+        if (spot) return {...target,...spot,activity:'arriving from home or town',pose:'stand',wanderMode:'none',wanderRadiusTiles:0};
+        break;
+      }
+      from = hop.toArea;
+    }
+    return target;
   }
   function offlineChildTarget(child, household) {
     if (household.displaced) return displacedChildTarget(child,household);
@@ -1009,6 +1087,7 @@
   function updateOfflineChildren() {
     const area = deps().getCurrentArea?.(), player = deps().getPlayerTilePosition?.();
     if (!area || window.__hobunjiGameStarted === false || deps().isAreaSettled?.() === false) return;
+    for (const id of displacedTrips.keys()) if (!window.FarmAccess?.displacedHouseholdNpc?.(id)) displacedTrips.delete(id);
     const observedHome = area === 'interior' && player ? deps().homeAtInteriorCell?.(Math.floor(player.x), Math.floor(player.z)) ?? null : null;
     for (const household of window.FarmAccess?.childRoster?.() || window.FarmAccess?.otherHouseholds?.() || []) {
       const children = household.romance.family?.children; // Saved household roster (may be absent in legacy saves).
@@ -1018,8 +1097,10 @@
         const walker = walkerFor(child); // Reuse the one NPC registry, even when a child is already walking to bed.
         if (!walker && area !== 'farm' && area !== 'interior' && area !== 'town' && !area.startsWith('map_i_')) continue; // Only observed village/home maps can allocate an absent child rig.
         const target = offlineChildTarget(child, household);
+        const arrival = displacedArrival(child,household,target,walker);
         const observed = target?.area === area && (area !== 'interior' || (!household.displaced && household.homeId === observedHome));
         if (walker) {
+          syncChildResidence(walker,child,household);
           const position = walker.root?.position; // Do not retain an inactive rig behind another household's walls.
           const visible = walker.area === area && (area !== 'interior' || (position && deps().homeAtInteriorCell?.(Math.floor(position.x), Math.floor(position.z)) === observedHome));
           const phase = phaseOf(child);
@@ -1040,13 +1121,19 @@
         if (!observed || spawning.has(child.id) || performance.now() < num(spawnRetryAt.get(child.id), 0)) continue;
         if (!deps().spawnNpcRecord) continue;
         registerChildDialogue(child); // Neutral greetings use the current world roster, not a stale saved copy.
+        const revision = childSpawnRevision; // Custody/world may change while the portrait pipeline awaits assets.
         spawning.add(child.id);
-        Promise.resolve(deps().spawnNpcRecord(childRecord(child, household), target))
+        Promise.resolve(deps().spawnNpcRecord(childRecord(child, household), arrival))
           .then(walker => {
-            if (!walker) spawnRetryAt.set(child.id, performance.now() + 10000);
+            const current = window.FarmAccess?.projectedChildNpc?.(child.id) || window.FarmAccess?.otherHouseholdNpc?.(child.id);
+            if (revision !== childSpawnRevision || !current?.child || current.household.characterId !== household.characterId
+              || !!current.household.displaced !== !!household.displaced || current.household.homeId !== household.homeId
+              || deps().getCurrentArea?.() !== area) {
+              if (walker) deps().despawnNpcWalker?.(walker);
+            } else if (!walker) spawnRetryAt.set(child.id, performance.now() + 10000);
             else if (target.residentCarry) window.FamilyBabyCare?.tickInactive?.(); // Attach immediately when the async portrait becomes ready.
           })
-          .catch(() => spawnRetryAt.set(child.id, performance.now() + 10000))
+          .catch(() => { if (revision === childSpawnRevision) spawnRetryAt.set(child.id, performance.now() + 10000); })
           .finally(() => spawning.delete(child.id));
       }
     }
@@ -1098,6 +1185,7 @@
     if (child.vatId && !vatObject(child)) { window.DewVats?.setExternalWorker?.(child.vatId, null); child.vatId = null; H.persist(); }
     if (child.vatId && phase !== 'basket') window.DewVats?.setExternalWorker?.(child.vatId, { id: child.id, name: child.name, efficacy: num(cfg().vatEfficacyMultiplier, 2), familyWorker: true });
     if (!walker) return; // Offscreen children still keep their vat jobs registered above.
+    syncChildResidence(walker,child); // Adoption may reuse a previously displayed town child.
     if (walker.rec) walker.rec.ambientGreetings = true; // Old saved babies and toddlers can use ambient speech.
     // Proportions are baked when the avatar is built (PNGPlaneAvatar child
     // scale + the rig scaler's head compensation), so a child who grows into
@@ -1832,8 +1920,11 @@
     return saved;
   }
   function restore(saved) {
+    childSpawnRevision++;
+    spawnRetryAt.clear();
     nurseryRetries.clear();
     offlineTownTargets.clear(); // Station identities never cross world/character restores.
+    displacedTrips.clear(); // A restored world starts at its represented clock, not a previous journey.
     window.FamilyKidClique?.clear?.(); // Nor do temporary proximity groups.
     window.FamilyAgenda?.clearResidentOutings?.();
     for (const vatId of vatWorkerPoses.keys()) clearVatWorkerPose(vatId);
@@ -1886,6 +1977,7 @@
       childCapacity: spouseId ? { children, limit, remaining: limit > 0 ? Math.max(0, limit - children - (fam.pendingAdoption || (fam.pendingBaby && !fam.children.some(child => child.id === fam.pendingBaby.childId)) ? 1 : 0)) : null } : null,
       pregnancy: fam.pregnancy ? { ...fam.pregnancy } : null,
       inactiveLifecycle: inactiveLifecycleDebug, // Existing mobile family diagnostics expose detached day results and pending layout recovery.
+      displacedChildren: [...displacedTrips].map(([id,trip])=>({id,household:trip.owner,destination:trip.area,from:trip.from,changedAtHour:trip.at})), // Transient routing readout, not additional world state.
       pendingAdoption: !!fam.pendingAdoption,
       adoptionMailOutbox: [...fam.adoptionMailOutbox], // Mobile diagnostics: pending enqueue, separate from courier flight.
       pendingBaby: !!fam.pendingBaby, // Mobile diagnostics reveal a naming prompt waiting to resume after reload.
