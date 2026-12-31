@@ -113,7 +113,7 @@
     ['config/npcs/clothing-patterns.js?v=20260924npcweave1', () => Number(window.HobunjiNpcClothingPatterns?.version) >= 1],
     ['js/npc-wardrobe.js?v=20261227hf34a6e7', () => !!window.NpcWardrobe],
     ['js/clothing-weaving-npc-compat.js?v=20261105commissionaccept1', () => Number(window.ClothingWeavingNpcCompat?.version) >= 1],
-    ['js/npc-furniture-wardrobe-bridge-v5.js?v=20261101spousewardrobe2', () => Number(window.NpcFurnitureWardrobes?.version) >= 5],
+    ['js/npc-furniture-wardrobe-bridge-v5.js?v=20261231hd751b07', () => Number(window.NpcFurnitureWardrobes?.version) >= 5],
     ['config/npcs/social-relations.js?v=20261225h22dd422', () => !!window.HobunjiNpcSocialRelationsConfig],
     ['js/npc-social-relationship-bridge-v2.js?v=20261230h4750c9a', () => !!window.NpcRapport?.eventDriven],
     ['js/generic-hud-icons.js?v=20261206h320e92f', () => Number(window.HobunjiGenericHudIcons?.version) >= 1],

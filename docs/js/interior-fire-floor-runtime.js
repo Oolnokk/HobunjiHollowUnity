@@ -521,6 +521,10 @@
   function loadFloorStyleForMap(mapId) {
     const key = String(mapId || '').trim(); // Used as the canonical map filename/cache key.
     if (!/^map_i_[A-Za-z0-9_-]+$/.test(key)) return Promise.resolve(null);
+    // Procedural town-mine floors have no authored config/maps file (only the
+    // authored map_i_town_mine_safe does); resolve null — the same procedural
+    // fallback a 404 produced — without a doomed fetch per floor.
+    if (key.startsWith('map_i_town_mine_f_')) return Promise.resolve(null);
     if (floorConfigCache.has(key)) return floorConfigCache.get(key);
     const promise = fetch(`config/maps/${encodeURIComponent(key)}.json`, { cache: 'no-store' }) // Used only after a building scene is created, so it cannot delay scene loading.
       .then(response => response.ok ? response.json() : null)

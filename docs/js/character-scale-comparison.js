@@ -157,13 +157,15 @@
   // Baked profiles are the authoritative effective values, so the editable ratio
   // layer is always reconciled from them: old saves without ratios, preset
   // migrations, and absolute bakes all keep identical effective values.
-  function deriveAgeSpeciesGenderMultipliers(mode = null) {
+  function deriveAgeSpeciesGenderMultipliers(mode = null, force = false) {
     for (const stage of mode ? [mode] : AGE_MODES.slice(1)) {
       const global = ageModifiers[stage] || {};
       const ratios = {};
       for (const [key, row] of Object.entries(ageProfiles[stage] || {})) {
+        const stored = ageSpeciesGenderMultipliers[stage]?.[key];
         ratios[key] = Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
-          clampAgeRatio((Number(row?.[axis]) - ageOverallAdditive({key}, stage)) / Number(global[axis]))]));
+          !force && stored?.[axis] != null ? clampAgeRatio(stored[axis])
+            : clampAgeRatio((Number(row?.[axis]) - ageOverallAdditive({key}, stage)) / Number(global[axis]))])); // Stored ratio wins: a clamped bake must not rewrite authored proportions.
       }
       ageSpeciesGenderMultipliers[stage] = ratios;
     }
@@ -233,8 +235,10 @@
   function speciesGenderAgeMultipliers(entry, mode = ageMode) {
     const global = ageModifiers[mode] || ageValues();
     const effective = individualAgeValues(entry, mode);
+    const stored = entry ? ageSpeciesGenderMultipliers[mode]?.[entry.key] : null;
     return Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
-      clampAgeRatio((Number(effective[axis]) - ageOverallAdditive(entry, mode)) / Number(global[axis]))])); // Ratio sits under the additive overalls.
+      stored?.[axis] != null ? clampAgeRatio(stored[axis])
+        : clampAgeRatio((Number(effective[axis]) - ageOverallAdditive(entry, mode)) / Number(global[axis]))])); // Stored ratio is authoritative when a bake clamped.
   }
 
   function editSpeciesGenderAgeMultiplier(axis, rawPercent) {
@@ -246,7 +250,7 @@
     const ratios = speciesGenderAgeMultipliers(selected); // Capture other axes before the write; one small object per input event, no stage-wide rebuild.
     ageProfiles[ageMode] ||= {};
     ageProfiles[ageMode][selected.key] = { ...individualAgeValues(selected), [axis]: effective };
-    ratios[axis] = clampAgeRatio((effective - ageOverallAdditive(selected)) / global);
+    ratios[axis] = clampAgeRatio(parsed); // Keep authored ratio even if effective clamped to baked bounds.
     (ageSpeciesGenderMultipliers[ageMode] ||= {})[selected.key] = ratios;
     stageBasisCache = null; persistAgeModifiers(); syncAgeControls(); queueAgeRender(axis);
   }
@@ -282,7 +286,7 @@
     if (!Number.isFinite(n) || n <= 0) return;
     ageProfiles[ageMode] ||= {};
     ageProfiles[ageMode][selected.key] = {...individualAgeValues(selected),[axis]:Math.max(.01,Math.min(20,n))};
-    deriveAgeSpeciesGenderMultipliers(ageMode);
+    deriveAgeSpeciesGenderMultipliers(ageMode, true); // Absolute edit: ratio follows the new baked value.
     stageBasisCache=null; persistAgeModifiers(); syncAgeControls(); queueAgeRender(axis);
   }
   function bakeConvergence() {
@@ -294,7 +298,7 @@
     const next = Object.fromEntries(Object.entries(rows).map(([key,row])=>[key,api.convergeProfile(row,basis[key],ageValues())]));
     if(Object.values(next).some(row=>[row.width,row.height].some(v=>!Number.isFinite(v)||v<.01||v>20))) {status('Cannot bake convergence: a resulting value exceeds the 1–2000% individual bounds. Reduce convergence strength.');return;}
     ageProfiles[ageMode] = next;
-    deriveAgeSpeciesGenderMultipliers(ageMode);
+    deriveAgeSpeciesGenderMultipliers(ageMode, true);
     ageValues().widthConvergence=0; ageValues().heightConvergence=0; stageBasisCache=null;
     persistAgeModifiers(); syncAgeControls(); queueAgeRender('width'); status('Convergence baked into individual values; sliders reset to zero.');
   }
@@ -369,7 +373,7 @@
       (ageProfiles[ageMode] ||= {})[entry.key] = next;
     }
     overallDrafts.delete(overallDraftKey(entry));
-    deriveAgeSpeciesGenderMultipliers(); // Adult compensation rewrites every stage; age bakes rewrite one. Reconcile all ratios either way.
+    deriveAgeSpeciesGenderMultipliers(null, true); // Adult compensation rewrites every stage; age bakes rewrite one. Reconcile all ratios either way.
     persistAgeModifiers();
     select(entry);
     queueAgeRender('width', entry);
@@ -1258,7 +1262,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       const ratios = ageSpeciesGenderMultipliers[ageMode] || {};
       for (const [key, row] of Object.entries(ageProfiles[ageMode] || {})) {
         row[axis] = Math.max(.01, Math.min(20, values[axis] * clampAgeRatio(ratios[key]?.[axis]) + ageOverallAdditive({key})));
-        if (ratios[key]) ratios[key][axis] = clampAgeRatio((row[axis] - ageOverallAdditive({key})) / values[axis]); // A clamped bake updates the ratio so the readout stays truthful.
+        // Ratio intentionally not rewritten: a clamped bake must not destroy authored proportions.
       }
     }
     stageBasisCache=null;
@@ -1277,7 +1281,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       if (keys && !keys.has(key)) continue;
       for (const axis of AGE_PROFILE_AXES) {
         row[axis] = Math.max(.01, Math.min(20, global[axis] * clampAgeRatio(ratios[key]?.[axis]) + ageOverallAdditive({key})));
-        if (ratios[key]) ratios[key][axis] = clampAgeRatio((row[axis] - ageOverallAdditive({key})) / global[axis]);
+        // Ratio preserved across clamped bakes; returning additive to 0 restores authored values.
       }
     }
     stageBasisCache = null; syncAgeControls();
@@ -1311,9 +1315,15 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     status(`Overall ${ageMode} additive ${Math.round(ageIdentityOverall(selected) * 100)}pts for ${prettySpecies(selected.species)} ${selected.gender}; effective = global × species+gender + stage overall + identity overall.`);
   }
 
+  function ageFallbackValues() {
+    return Object.fromEntries(Object.entries(ageModifiers).map(([mode,row]) => [mode, { ...row,
+      ...Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
+        Math.max(axis === 'hand' || axis === 'foot' ? .5 : .1, Math.min(2, row[axis] + ageStageOverall(mode)))])),
+      widthConvergence:0, heightConvergence:0 }])); // Fallback clamped to gameplay sanitize bounds so preview/export/apply agree.
+  }
   function applyAgeToGame() {
     try {
-      const baked=Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,...Object.fromEntries(AGE_PROFILE_AXES.map(axis=>[axis,row[axis]+ageStageOverall(mode)])),widthConvergence:0,heightConvergence:0}])); // Fallback phase values carry stage overall; baked profiles already do.
+      const baked=ageFallbackValues(); // Fallback phase values carry stage overall; baked profiles already do.
       const saved = window.HobunjiCharacterAgeRigConfig?.applyOnThisDevice?.(baked, lineupConvergenceBasis(), ageProfiles);
       if (!saved) throw new Error('Shared game age configuration is unavailable');
       syncAgeControls();
@@ -1330,8 +1340,9 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
   }
 
   function exportAgeModifiers() {
-    const values = Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,...Object.fromEntries(AGE_PROFILE_AXES.map(axis=>[axis,row[axis]+ageStageOverall(mode)])),widthConvergence:0,heightConvergence:0}])); // Exported phase fallbacks are effective global x overall; profiles stay authoritative.
-    const data = { schema: 'hobunji.character-age-rig-modifiers.v1',
+    const values = ageFallbackValues(); // Exported phase fallbacks are effective global + stage overall, clamped; profiles stay authoritative.
+    const data = { schema: 'hobunji.character-age-rig-modifiers.v1', presetVersion: window.HobunjiCharacterAgeRigConfig?.presetVersion,
+      modifiers: Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])),
       profiles: clone(ageProfiles), // Baked individual stage values are the portable authority.
       speciesGenderMultipliers: clone(ageSpeciesGenderMultipliers), // Editable ratios on top of global x stage overall; additive, older importers ignore it.
       ageStageOverallAdditives: clone(ageStageOverallAdditives), // Additive overall points for all species+genders per stage; absent means 0.
@@ -1716,7 +1727,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     ageProfiles=window.HobunjiCharacterAgeRigConfig?.repositoryProfiles?.() || {}; overallDrafts.clear(); stageBasisCache=null;
     ageModifiers = repositoryAgeModifiers(); // Reset global baby/toddler/child modifiers alongside per-species edits.
     ageStageOverallAdditives = { baby: 0, toddler: 0, child: 0 }; ageIdentityOverallAdditives = { baby: {}, toddler: {}, child: {} };
-    deriveAgeSpeciesGenderMultipliers();
+    ageSpeciesGenderMultipliers = {}; deriveAgeSpeciesGenderMultipliers(null, true);
     try { localStorage.removeItem(AGE_SAVE_KEY); } catch (_) {}
     syncAgeControls();
     try { window.HobunjiCharacterAgeRigConfig?.restoreRepositoryOnThisDevice?.(); } catch (error) { console.warn('[full-character-scale] game age reset failed', error); }
