@@ -1,0 +1,14 @@
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const window={SCRATCHBONES_CONFIG:{game:{wildlife:{creatureModelWidths:{nelk:2}}}}};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/creature-zone-data.js'),'utf8'),{window});
+assert(window.CreatureZoneData&&typeof window.CreatureZoneData.create==='function');
+assert.strictEqual(window.CREATURE_DB,undefined,'window.CREATURE_DB must stay unassigned in slice 1');
+const a=window.CreatureZoneData.create({TILE:32});
+const b=window.CreatureZoneData.create({TILE:32});
+assert(a.CREATURE_DB['dabinggi-hound']&&a.EXTERIOR_ZONES.map_southern_cloud_forest);
+assert.strictEqual(a.EXTERIOR_ZONES.map_opening_cloud_forest.cloudForest,true);
+assert.strictEqual(a.WILDLIFE_CREATURE_MODEL_WIDTHS.nelk,2);
+a.EXTERIOR_ZONES.map_southern_cloud_forest.entryCol=999;
+assert.notStrictEqual(b.EXTERIOR_ZONES.map_southern_cloud_forest.entryCol,999,'fresh tables per call');
+assert.notStrictEqual(a.CREATURE_DB,b.CREATURE_DB);
+console.log('creature-zone-data ok',Object.keys(a.CREATURE_DB).length,'species',Object.keys(a.EXTERIOR_ZONES).length,'zones');
