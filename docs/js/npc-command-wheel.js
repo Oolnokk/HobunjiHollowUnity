@@ -43,7 +43,7 @@
         const kiss = window.RomanceSystem?.commandOptionsFor?.(walker)?.find(option => option.id === 'spouse_kiss');
         return kiss ? [{id:'talk',icon:'💬',label:'Talk',run:()=>deps?.openNpcDialogue?.(walker)}, kiss] : [];
       }
-      const options=[...(window.NpcFollowing?.commandOptionsFor?.(walker)||[]),...(window.RomanceSystem?.commandOptionsFor?.(walker)||[]),...(window.FestivalSystem?.socialOptionsFor?.(walker)||[]),...(window.NpcSeatRequest?.optionsFor?.(walker)||[]),...(window.MessengerCoop?.commandOptionsFor?.(walker)||[])];
+      const options=[...(window.NpcFollowing?.commandOptionsFor?.(walker)||[]),...(window.RomanceSystem?.commandOptionsFor?.(walker)||[]),...(window.FestivalSystem?.socialOptionsFor?.(walker)||[]),...(window.NpcSeatRequest?.optionsFor?.(walker)||[]),...(window.MessengerCoop?.commandOptionsFor?.(walker)||[]),...(window.FarmAccess?.watchhouseOptions?.(walker)||[])];
       if(!options.length)return [];
       if(!options.some(option=>option.id==='talk'))options.unshift({id:'talk',icon:'💬',label:'Talk',run:()=>deps?.openNpcDialogue?.(walker)});
       const seen=new Set(); // Existing romance Follow/Wait commands retain their behavior without duplicate sectors.

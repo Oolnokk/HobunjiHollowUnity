@@ -44,7 +44,7 @@
   function eligible(w) {
     const area = w.area, current = deps.getCurrentArea?.();
     if (typeof area !== 'string' || !area || observed(area)) return false; // Every player's simulation map is protected.
-    if (w.animalDef || w._familyBabyFollowing || w._npcCliffClimb || w.pause === Infinity) return false;
+    if (w.animalDef || w._familyBabyFollowing || w._residentBabyCarried || w._npcCliffClimb || w.pause === Infinity) return false;
     if (w._wildlifeThreatUntil > (deps.now ? deps.now() : performance.now())) return false;
     if (deps.isDialogueOrCutsceneWalker?.(w)) return false;
     return true;
@@ -100,7 +100,7 @@
         // the player's actual scene instead uses the authored entrance.
         let landing = target;
         if (w.area !== destination && isSceneObserved(destination)) {
-          landing = arrivalDoor(w.area,destination);
+          landing = arrivalDoor(w.area,destination,w,target);
           if (!Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
           if (nearestObservationSquared(destination, landing.c + .5, landing.r + .5, true) < FAR_ENTER_TILES**2) {
             lightweight.delete(w);
@@ -192,11 +192,12 @@
     for (const p of remotePlayers()) key += '|' + String(window.ActorRegistry?.areaOf?.(p));
     return key;
   }
-  function arrivalDoor(from, destination) {
+  function arrivalDoor(from, destination, walker, target) {
+    const homes = deps.homeRouteOptions?.(from, destination, walker?.root?.position, target) || {}; // Preserve actual doors for logically parked residents too.
     const visited=new Set();
     while (from!==destination && !visited.has(from) && visited.size<32) {
       visited.add(from);
-      const link=window.NpcPathfinding?.findNpcAreaLink?.(from,destination,{warmBuildings:false});
+      const link=window.NpcPathfinding?.findNpcAreaLink?.(from,destination,{...homes,warmBuildings:false});
       if (!link?.toArea) return null;
       if (link.toArea===destination) return link.spawn;
       from=link.toArea;
@@ -241,7 +242,7 @@
     if (observed(targetArea)) {
       // The source is unobserved, but the arrival is visible. Use the real door
       // instead of appearing instantly at the final chair or workstation.
-      landing=arrivalDoor(w.area,targetArea);
+      landing=arrivalDoor(w.area,targetArea,w,target);
       if (!Number.isFinite(landing?.c)||!Number.isFinite(landing?.r)) {renew(true);logicalStats.fallback++;return false;}
     }
     const prior=w.currentScheduleTarget;
@@ -263,13 +264,38 @@
   let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
   let batchEmergency = null, batchRevision = null, batchReady = false;
   let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
-  const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
+  const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, spousePlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
   // Off-map NPCs are schedule records, not social actors. Relationships are
   // earned only through actual observed encounters; elapsed time never grants
   // an unseen conversation, friendship, rapport or participation reward.
   function resetBatch() {
+    homePlaced = new WeakSet();
     lightweight = new WeakMap(); // World reload discards stale nearby/distant commitments.
     dormant = new WeakSet(); batchObservation = null; batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
+  }
+  // Spouses keep native movement, so the batch below never relocates them. Walkers
+  // are built before the save's clock and marriages are restored, though, so
+  // without one placement a spouse starts every session wherever an unmarried
+  // villager would be at the default hour, and has to walk home across town.
+  let homePlaced = new WeakSet(); // Spouse walkers already considered; married mid-session, they simply walk.
+  const PLACED_OWNERS = new Set(['romance', 'farm-plots']); // Home life and ordinary fieldwork; events and escorts manage their own arrivals.
+  function placeSpouseOnce(w, covered) {
+    const id = w?.rec?.id;
+    if (!id || homePlaced.has(w)) return false;
+    const other = window.FarmAccess?.otherHouseholdNpc?.(id);
+    if (window.RomanceSystem?.getSpouse?.()?.npcId !== id && !(other && !other.child)) return false;
+    homePlaced.add(w);
+    if (remotePlayers().some(p => !window.ActorRegistry?.isLocalPlayer?.(p))) return false; // Never jump in front of anyone who is already playing.
+    if (w.pause === Infinity || deps.isDialogueOrCutsceneWalker?.(w) || window.CharacterActionLocks?.isLocked?.('npc:'+id,'movement')) return false;
+    const target = deps.resolveLogicalTarget?.(w.rec);
+    if (!target || (target.overrideOwner && !PLACED_OWNERS.has(target.overrideOwner)) || typeof target.area !== 'string'
+        || !Number.isFinite(target.c) || !Number.isFinite(target.r)) return false;
+    const area = deps.normalizeArea?.(target.area) || target.area;
+    // Hidden by a loader, by the session's first pass, or by nobody being in either scene; otherwise they walk.
+    if (!covered && batchArea !== null && (isSceneObserved(w.area) || isSceneObserved(area))) return false;
+    if (!deps.relocateLogical?.(w,target,target,{deferLoad:area !== 'farm' && area !== 'interior'})) return false; // The farm and its homes are always built.
+    batchStats.spousePlacements++;
+    return true;
   }
   function canParkRecord(rec) {
     return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
@@ -280,7 +306,7 @@
   }
   function ordinary(w) {
     if (!canParkRecord(w?.rec)
-        || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._npcCliffClimb
+        || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._residentBabyCarried || w._npcCliffClimb
         || w.pause === Infinity || w.combatTutorialSuspended || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())
         || deps.isDialogueOrCutsceneWalker?.(w)
         || window.CharacterActionLocks?.isLocked?.('npc:'+w.rec.id,'movement')
@@ -329,6 +355,7 @@
     batchStats.batches++;
     for (const w of walkers) {
       if (typeof w?.area !== 'string' || !w.area) continue;
+      try { if (placeSpouseOnce(w, covered)) continue; } catch (error) { deps.reportError?.(w,error); }
       const wasDormant = oldDormant.has(w);
       const unseen = !observed(w.area);
       const coveredEntry = covered && ((enteringMap && (unseen || wasDormant || batchArea !== null))
@@ -351,7 +378,7 @@
           if (deps.relocateLogical?.(w,target,target,{deferLoad:true})) batchStats.coveredPlacements++;
           else batchStats.fallbacks++;
         } else if (unseen) {
-          const landing = arrivalDoor(w.area, destination);
+          const landing = arrivalDoor(w.area, destination,w,target);
           if (Number.isFinite(landing?.c) && Number.isFinite(landing?.r)
               && deps.relocateLogical?.(w,target,landing,{deferLoad:true})) batchStats.arrivals++;
           else { nextDormant.add(w); batchStats.fallbacks++; } // No route: stay dormant instead of running unseen pathfinding or visibly teleporting.
@@ -383,7 +410,7 @@
     // Recheck only cheap explicit ownership flags between shared boundaries.
     if (!dormant.has(w) || (batchReady && observed(w.area))) return false;
     if (w.rec?.dead || w.rec?.deceased || w.rec?.visitorPresence || w._doorstepVisitor || w.pause === Infinity
-        || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
+        || w._familyBabyFollowing || w._residentBabyCarried || w._npcCliffClimb || w.combatTutorialSuspended
         || (w.currentScheduleTarget && !supportedTarget(w.currentScheduleTarget))
         || (w._wildlifeThreatUntil && w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())) || deps.isDialogueOrCutsceneWalker?.(w)
         || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) {

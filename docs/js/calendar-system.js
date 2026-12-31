@@ -812,6 +812,9 @@
   // It is captured here, at initiation, and frozen into the participant record at confirmation.
   function openTimePassage(kind = 'wait', context = null) {
     if (_passageRunning) return false;
+    // All input paths (including the early keyboard/pointer bridge) arrive here.
+    const bed = context?.bed; // Explicit target; preserve public sleep outside farm interiors.
+    if (kind === 'sleep' && bed?.areaId === 'interior' && window.FarmAccess?.ownsHome && !window.FarmAccess.ownsHome(bed.homeId ?? null)) return false;
     buildTimePassageUi();
     if (!_timePassageUi?.backdrop) return false;
     _passageContext = context && typeof context === 'object' ? { bed: normalizeBed(context.bed) } : null;
@@ -922,6 +925,7 @@
     return Object.freeze({
       id: bed.id ?? null, key: String(bed.key || ''), areaId: bed.areaId ?? bed.area ?? null,
       col: finiteOrNull(bed.col), row: finiteOrNull(bed.row), ownerPieceId: bed.ownerPieceId ?? null,
+      ...(bed.homeId ? { homeId: bed.homeId } : {}), // Resident home identity travels with the actual sleep participant.
     });
   }
 

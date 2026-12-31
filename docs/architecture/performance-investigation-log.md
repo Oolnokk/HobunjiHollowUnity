@@ -1,5 +1,32 @@
 # Performance investigation log
 
+## 31 Dec 2026: Several wagons driving at once
+
+Four self-driven wagons circling the player in town (headless WebGPU, GPU draws no-ops, CPU profiler attached, 12 s, one run each): `tickDriven` 8.4 ms a frame, 7.4 of it `WagonSim.step`, nearly all ground checks (`blocked` -> `canOccupyAt`).
+
+- `WagonSim.step` splits a frame into 1/60 s ticks, so slow frames run several. Driven wagons use 1/30 s ticks; the player's own wagon is unchanged.
+- A wagon's solid body rejects footprints by distance before testing its pieces. 40,000 random footprints gave the same answers with and without.
+
+After: 5.4 ms, `WagonSim.step` 3.9. The two runs drove different routes, so read it as a rough third off. About 1.3 ms per moving wagon remains, still mostly ground checks. Skid effects (118 meshes) are now made at a wagon's first drift.
+
+## 31 Dec 2026: wagons batched for more than one on screen; gaze sight checks held
+
+**Wagon.** A plain wagon was 72 meshes with 72 materials but 6 looks. `js/vehicles/wagon-batches.js` bakes each rigid piece (bed, wheel, shafts) with `HousePieceGen.mergeStaticMeshes`, one mesh per look. Finished materials are shared by every wagon in the session, and a wagon's plain wheels share one geometry.
+
+Headless WebGPU, Southern Cloud Forest, GPU draw calls replaced by no-ops (CPU time only), same page and camera, five alternating rounds:
+
+| five plain wagons in view | separate parts | batched | no wagons |
+|---|---|---|---|
+| draws per frame | 724-748 | 439-442 | 363-365 |
+| median frame, ms | 24.6-32.5 | 22.5-27.7 | 21.8-28.8 |
+| building all five, ms (one sample) | 79 | 27 | |
+
+Separate parts cost about 4 ms a frame over no wagons; batched wagons were within noise. In the wagon's bed area, batched against separate differed by no more pixels than two shots of the same model (plain and painted).
+
+Painted patterns are still one overlay mesh per board or wheel part: sides, wheels and both overpasses painted is 136 -> 79 meshes. That is the next thing to merge if enemy wagons wear liveries. Chassis boards stay in the bed undrawn (`material.visible = false`), because the camera boom raycasts them.
+
+**Gaze.** Head aim (`lookAtTarget`, and the creature branch in game.js) called `RangedWeapons.hasLineOfSight` every frame for every visible enemy in combat. Its cache lasts until either actor moves 0.08 tiles, so a chase rarely hit it. `EnemyTargetGaze.seesTarget` holds one verdict for 250-325 ms per enemy and target; attacks and detection still ask directly. Eight grunts in the open arena, alternating: 0.17-0.23 -> 0.04-0.11 ms a frame. Not measured at a fort, where each trace costs more.
+
 ## 29 Dec 2026: garbage collection pauses at festivals and in forts
 
 **Method.** Default WebGPU renderer (SwiftShader, draw calls no-ops), Chromium started with `--js-flags=--trace-gc`, no profiler attached while timing. Two runs per build, 60 s at the Gorkunash gathering, then 60 s in a fort in the same session. "Surviving garbage" is CDP heap sampling with `includeObjectsCollectedByMajorGC` only: what outlives a young collection and so brings on the next major one. Live memory by allocation site is the same sampler started before page load; a heap snapshot of this game runs an 8 GB machine out of memory.

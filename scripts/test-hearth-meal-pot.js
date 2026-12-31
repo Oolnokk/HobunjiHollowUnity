@@ -33,3 +33,31 @@ hearths = [{ id: 'a' }];
 assert.equal(window.HearthMealPot.current().id, 'a', 'a removed hearth hands the pot to another');
 assert.equal(saved, 'b', 'without forgetting the choice while furniture is still restoring');
 console.log('hearth meal pot: ok');
+
+
+// Shared authored pot data; active and visited household get independent
+// groups, and a late asset load cannot attach to a hearth already left.
+(async()=>{
+  let resolveAsset, builds=0;
+  const mesh=()=>({children:[],add(group){this.children.push(group);group.parent=this;},
+    remove(group){this.children.splice(this.children.indexOf(group),1);group.parent=null;}});
+  const owner=mesh(), resident=mesh(), nextHome=mesh();
+  hearths=[{id:'owner',mesh:owner}];saved='owner';
+  window.AuthoredFurniture={load:()=>new Promise(resolve=>{resolveAsset=resolve;}),
+    buildGroup:()=>{builds++;return{children:[],position:{set(){}},rotation:{set(){}}};}};
+  window.HearthMealPot.sync(true);
+  window.HearthMealPot.syncResident({id:'oldHome',mesh:resident});
+  window.HearthMealPot.syncResident(null);
+  resolveAsset({parts:[{kind:'box'}]});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(owner.children.length,1);
+  assert.equal(resident.children.length,0,'late asset cannot attach in a room already left');
+  window.HearthMealPot.syncResident({id:'nextHome',mesh:nextHome});
+  assert.equal(nextHome.children.length,1);
+  assert.notEqual(nextHome.children[0],owner.children[0],'separate household pots');
+  window.HearthMealPot.syncResident(null);
+  assert.equal(nextHome.children.length,0);
+  assert.equal(owner.children.length,1,'leaving a resident does not remove the active pot');
+  assert.equal(builds,2,'one shared load, only two reusable pot meshes');
+  console.log('Observed household hearth pot: independent placement and async cleanup passed.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

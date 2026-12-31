@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 
-const game = fs.readFileSync('docs/game.js', 'utf8');
+const game = fs.readFileSync('docs/game.js', 'utf8') + fs.readFileSync('docs/js/creature-zone-data.js', 'utf8');
 const index = fs.readFileSync('docs/index.html', 'utf8');
 const grass = fs.readFileSync('docs/js/zone-grass-billboards.js', 'utf8');
 const features = fs.readFileSync('docs/js/zone-terrain-features.js', 'utf8');

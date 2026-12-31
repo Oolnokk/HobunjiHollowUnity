@@ -49,7 +49,7 @@
     // Porakaneki temporary locales can clear ordinary procedural shrub/rock clutter and relax only their own placement margins when dense wilderness would otherwise prevent any camp from existing.
     ['PorakanekiCampPlacementPolicy', 'porakaneki-camp-placement-policy.js?v=20261210hb11eafd'],
     // Porakaneki camp network: distance/hysteresis LOD, shared den-to-den hunting parties, planner-owned destinations, shared hostile-loop locomotion/rendering, and seasonal chief migration.
-    ['PorakanekiCamps', 'porakaneki-camps-runtime.js?v=20261230hf7e6da8'],
+    ['PorakanekiCamps', 'porakaneki-camps-runtime.js?v=20261231h5bdcbcf'],
     // Keeps neutral Porakaneki off companion target lists, classifies self-defense vs initiated kills, applies Omgurku rivalry favor, and composes the faction rename into NPC database loads.
     ['PorakanekiFactionRules', 'porakaneki-faction-rules.js?v=20261203startupLifecycle4'],
     // Map-only locale proxies: chief camp is always known; each little camp gets its own independent discovery identity through the existing wilderness-map fog/discovery system.
@@ -84,9 +84,9 @@
     ['BuildingGrassSuppression', 'building-grass-suppression.js?v=20261226h145c2e3'],
     ['PlayerHouseElevation', 'player-house-elevation.js?v=20261225h4f9e594'],
     ['FarmBuildingElevationParity', 'farm-building-elevation-parity.js?v=20260920furniture1'],
-    ['HousePieces', 'house-pieces-core.js?v=20261224h937913c'],
+    ['HousePieces', 'house-pieces-core.js?v=20261231hbb1450d'],
     [null, 'house-pieces-registry-stability.js?v=20261022he201668'],
-    [null, 'house-pieces-elevation-bootstrap.js?v=20261207barnrot2'],
+    [null, 'house-pieces-elevation-bootstrap.js?v=20261231h0e870ee'],
   ];
 
   function scriptUrl(file) { return new URL(file, baseUrl).href; }

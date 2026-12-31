@@ -242,11 +242,11 @@ function testWildernessHomeRoutes() {
   const preserved = {map_eastern_mire: [{id: 'sp_emi_swamp', col: 34, row: 29, targetMapId: 'map_i_swamp_house'}]}; // Source-of-truth fixed door before generation finishes.
   const poolFactory = new Function(
     '_isBuildingArea', '_buildingScenes', 'worldTownTransitions', '_isZoneArea',
-    '_zoneLayouts', 'EXTERIOR_ZONES', 'worldTransitions', 'TOTHAL_PRESERVED_TRANSITIONS',
+    '_zoneLayouts', 'EXTERIOR_ZONES', 'worldTransitions', 'TOTHAL_PRESERVED_TRANSITIONS', 'npcHouseTransitions',
     game.slice(start, end) + '\nreturn npcTransitionPool;'
   );
-  const pool = poolFactory(isBuilding, interiors, town, area => area === 'map_eastern_mire', zones, zoneDefs, [], preserved);
-  const coldPool = poolFactory(isBuilding, interiors, town, area => area === 'map_eastern_mire', new Map(), zoneDefs, [], preserved); // Pre-Tothal scene has no live grid.
+  const pool = poolFactory(isBuilding, interiors, town, area => area === 'map_eastern_mire', zones, zoneDefs, [], preserved, []);
+  const coldPool = poolFactory(isBuilding, interiors, town, area => area === 'map_eastern_mire', new Map(), zoneDefs, [], preserved, []); // Pre-Tothal scene has no live grid.
   assert.equal(coldPool('map_eastern_mire')[0].targetMapId, 'map_i_swamp_house', 'pre-shift known house entrance remains discoverable');
   assert.equal(coldPool('map_eastern_mire').some(t => t.target === 'town'), false, 'NPCs cannot cross unfinished wilderness terrain');
   const win = {}; // Actual pathfinding namespace registered by its production module.
@@ -289,12 +289,12 @@ function testWildernessHomeRoutes() {
 
 function testUnloadedWildernessTravel() {
   const game = read('docs/game.js'); // Uses the exact walker update branch that handles missing offscreen zone grids.
-  const start = game.indexOf('              if (_isZoneArea(this.area) && !npcGridForArea(this.area)) {');
+  const start = game.indexOf('              if ((_isZoneArea(this.area) || (_isBuildingArea(this.area)');
   const end = game.indexOf('              if (!this._exitSpot) {', start);
   assert(start >= 0 && end > start, 'unloaded zone transfers are handled before ordinary tile pathfinding');
   const code = game.slice(start, end); // Evaluates the production branch using a minimal real walker interface.
   const advance = new Function(
-    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target', 'window',
+    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target', 'window', 'homes', '_isBuildingArea', 'currentArea',
     code + '\nreturn false;'
   );
   const hops = []; // Captures offscreen walker transfers.
@@ -303,12 +303,25 @@ function testUnloadedWildernessTravel() {
     transferToArea(area, spawn) {hops.push({area, spawn}); this.area = area;},
   };
   const zone = area => area === 'map_eastern_mire';
+  const isBuilding = area => area.startsWith('map_i_');
   const nextHop = () => ({toArea: 'town', spawn: {c: 58, r: 25}});
-  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11}, {});
+  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11}, {}, {}, isBuilding, 'farm');
   assert.deepEqual(hops, [{area: 'town', spawn: {c: 58, r: 25}}], 'an unloaded Mire scene advances its NPC toward the town gate');
   assert.equal(walker._exitSpot, null, 'old local paths are discarded after the virtual offscreen hop');
+  // A resident spouse at a workplace nobody has visited: its room was never built either.
+  const trips = [];
+  const home = {area: 'interior', c: 8, r: 102}, toCabin = {fromHomeId: null, toHomeId: 'home:a'};
+  const worker = area => ({area, transferToArea(next, spawn) {trips.push({area: next, spawn}); this.area = next;}});
+  advance.call(worker('map_i_smithy'), 'interior', zone, () => null, nextHop, home, {}, toCabin, isBuilding, 'farm');
+  assert.deepEqual(trips, [{area: 'town', spawn: {c: 58, r: 25}}], 'an unbuilt workplace advances its NPC to the street door');
+  trips.length = 0;
+  advance.call(worker('map_i_smithy'), 'interior', zone, () => null, () => null, home, {}, toCabin, isBuilding, 'farm');
+  assert.equal(trips.length, 0, 'a missing cabin route never teleports a resident');
+  assert.equal(advance.call(worker('map_i_smithy'), 'interior', zone, () => [], nextHop, home, {}, toCabin, isBuilding, 'farm'), false, 'a built room is still walked');
+  assert.equal(advance.call(worker('map_i_smithy'), 'interior', zone, () => null, nextHop, home, {}, toCabin, isBuilding, 'map_i_smithy'), false, 'the room the player is entering is never skipped');
+  assert.equal(trips.length, 0);
   walker.area = 'map_eastern_mire';
-  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11}, {});
+  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11}, {}, {}, isBuilding, 'farm');
   assert.equal(hops.length, 1, 'loaded wilderness keeps normal physical walking rather than using a virtual hop');
 }
 

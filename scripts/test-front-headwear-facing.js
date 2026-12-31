@@ -94,7 +94,8 @@ assert.deepEqual(Array.from(helmLayers, layer => layer.materialKind), ['cloth', 
 assert.equal(portraitContext._getBehindLayerUrl(helmLayers[0], helmOption, 'male'), helmLayers[0].url, 'rear cap retains its exact source PNG');
 assert.equal(portraitContext._getBehindLayerUrl(helmLayers[1], helmOption, 'male'), 'cosmetics/clothes/hat/headband.png', 'rear metal band shares Tanged Circlet behind sprite');
 assert.notEqual(portraitContext._getBehindLayerUrl(helmLayers[1], helmOption, 'male'), portraitContext._getBehindLayerUrl(circletOption.variantLayers['mao-ao_male'][0], circletOption, 'male'), 'replica helm retains its own legacy rear band; only circlets use the new metallic flipped back');
-assert.equal(helmOption.variantLayers['mao-ao_female'], undefined, 'unillustrated gender does not inherit helm sprites');
+assert.equal(helmOption.variantLayers['harlyao_male'], undefined, 'unlisted species get no helm sprites');
+assert(helmOption.variantLayers['mashtzarr_male'][1].url.endsWith("replica_bzabag's_helm-faceguard_mashtz_m.png"), 'mashtzarr wear their own faceguard');
 
 // The loom/icon compositor must follow the same explicit headwear rear URL as the actual portrait.
 const weavingSource = read('docs/js/clothing-weaving-system.js');

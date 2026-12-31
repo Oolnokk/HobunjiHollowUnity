@@ -304,11 +304,12 @@
         const kind = state?.progress?.kind;
         if (state?.progress?.hidden) return false;
         if (kind === 'story') return state?.status === 'active'; // Authored multi-stage quests keep their own dialogue phase names while still living in the shared questProgress record.
-        return state?.status === 'available' && ['request', 'favor', 'bounty'].includes(kind);
+        return state?.status === 'available' && ['request', 'favor', 'bounty', 'delivery'].includes(kind);
       })
       .map(([id, state]) => ({ id, ...state.progress }))
+      .concat(window.BurdenDeliveries?.listed?.() || []) // Deliveries saved with the farm (trade barrels).
       .sort((a, b) => {
-        const order = kind => kind === 'story' ? 0 : kind === 'request' ? 1 : kind === 'favor' ? 2 : 3;
+        const order = kind => kind === 'story' ? 0 : kind === 'delivery' ? 0.5 : kind === 'request' ? 1 : kind === 'favor' ? 2 : 3;
         return order(a.kind) - order(b.kind);
       }); // Used as the exact set of accepted quests shown to the player.
 
@@ -355,6 +356,17 @@
               <div class="sh-desc">${deps.esc(live?.objective || task.objective || 'Continue the quest.')}</div>
               ${task.detail ? `<div class="sh-desc" style="margin-top:2px;${task.provider === 'blossomHunt' ? 'white-space:pre-line;' : ''}">${deps.esc(live?.detail || task.detail)}</div>` : ''}
               <div class="sh-desc" style="margin-top:2px;color:${ready ? 'var(--accent)' : 'inherit'};">${live?.statusText ? deps.esc(live.statusText) : task.provider === 'blossomHunt' ? 'Follow the verse to the next tree.' : ready ? `Ready — return to ${deps.esc(giver)}.` : `In progress — return to ${deps.esc(giver)} when the objective is complete.`}</div>
+            </div>
+          `;
+        } else if (task.kind === 'delivery') {
+          const count = task.need > 1 ? ` ${task.done || 0}/${task.need} delivered.` : '';
+          const pay = task.rewardText || (task.reward?.gold ? `Reward: ${task.reward.gold}g.` : '');
+          row.innerHTML = `
+            <div class="sh-icon">${task.icon || '📦'}</div>
+            <div class="sh-info">
+              <div class="sh-name">${deps.esc(task.title)}</div>
+              <div class="sh-desc">Bring ${task.need > 1 ? 'them' : 'it'} to the circle by the road at ${deps.esc(window.BurdenDeliveries.directions(task.pointId))}.${deps.esc(count)} ${deps.esc(pay)}</div>
+              ${task.desc ? `<div class="sh-desc" style="margin-top:2px;color:${task.ready ? 'var(--accent)' : 'inherit'};">${deps.esc(task.desc)}</div>` : ''}
             </div>
           `;
         } else if (task.commission) {

@@ -271,7 +271,7 @@ for (const kind of ['moot', 'voorg-ass-herd-mother']) {
   runCombat.runInNewContext({
     window: W, c: herd, def: speciesDefs[kind], distFromHome: 0, TILE: ctx.tile,
     entityDt: .1, isCreatureSwimming: () => false, moveCreatureToward: () => false, travelCreatureToward: () => false,
-    moving: false, aimAngle: 0,
+    moving: false, aimAngle: 0, rnd: () => 0.9, // Grip roll fails so herd dispatch reaches charge/rear-kick.
   });
   assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'mootCharge' : 'rearKick']);
   clock += 1300;

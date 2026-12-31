@@ -91,6 +91,7 @@
   let mountWheatHud = null; // Retained DOM view; only updated when charge/state changes.
   let lastHudSignature = ''; // Avoids per-frame DOM mutation and MutationObserver loops.
   let externalWheat = null; // { count, surging } while a wagon borrows the riding HUD.
+  let mountLeapOffered = false; // The jump label currently shown reads "Climb onto wagon".
   let mountActionsClaimed = false; // Mirrors the action router's mounted dodge/jump overrides.
   const ridingDebug = { boosts: 0, autoRockJumps: 0, manualJumps: 0, lastWhistle: null, lastBreath: null }; // Mobile-readable mount behavior diagnostics.
 
@@ -179,6 +180,7 @@
   function pressMountedAction(actionId) {
     if (mountRideState !== 'mounted' || gameInputBlocked()) return false;
     if (mountRideEntity?._cliffWall) return true; // Mid-wall dodge/jump are consumed, never a wheat surge or vault off the face.
+    if (actionId === 'jump' && window.WagonPrototype?.canLeapFromMount?.()) return window.WagonPrototype.leapFromMount(); // Beside a wagon, Jump climbs from the animal's back into its bed.
     return actionId === 'dodge' ? accelerateMount() : actionId === 'jump' ? (mountRideEntity?._mountHop || wheatRemaining <= 0 ? true : jumpMount()) : false; // Mounted Jump always uses the physical vault; it consumes repeat presses in flight and presses with no wheat left.
   }
 
@@ -195,13 +197,14 @@
   // Claims use the same device-neutral gameplay action router as nearby interactions.
   function syncMountedActionClaims() {
     const active = mountRideState === 'mounted';
-    if (active === mountActionsClaimed) return;
+    const leap = active && window.WagonPrototype?.canLeapFromMount?.() === true;
+    if (active === mountActionsClaimed && leap === mountLeapOffered) return;
     const claims = window.WorldActionInputClaims;
     if (!claims?.setClaims || !claims?.clearClaims) return;
-    mountActionsClaimed = active;
+    mountActionsClaimed = active; mountLeapOffered = leap;
     if (active) claims.setClaims('mount-riding', [
       { actionId: 'dodge', label: 'Accelerate mount', priorityClass: 'mounted', onPress: () => pressMountedAction('dodge') },
-      { actionId: 'jump', label: 'Jump mount', priorityClass: 'mounted', onPress: () => pressMountedAction('jump') },
+      { actionId: 'jump', label: leap ? 'Climb onto wagon' : 'Jump mount', priorityClass: 'mounted', onPress: () => pressMountedAction('jump') },
     ]);
     else claims.clearClaims('mount-riding');
   }
@@ -615,6 +618,10 @@
       return;
     }
     const activeMountId = deps.getActiveMountId();
+    if (activeMountId && window.WagonPrototype?.draftBusyIds?.includes(activeMountId)) {
+      deps.showToast('Your mount is with the wagon.', false);
+      return;
+    }
     const activeStabled = activeMountId ? deps.getStable().find(s => s.id === activeMountId) : null;
     if (!activeStabled || !deps.CREATURE_DB[activeStabled.kind]) {
       deps.showToast('No mount set in your stable.', false);

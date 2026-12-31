@@ -63,6 +63,7 @@
     const restHours = options.restHours ?? 0.5, seenMs = options.seenMs ?? 3000;
     const mine = new Map(); // member id → { key, ids:Set, since, until }
     const restUntil = new Map(), seen = new Map();
+    const scopeOf = id => options.scope?.(id); // Optional owner boundary for one controller serving multiple cliques.
 
     const resting = (id, now) => { const left = (restUntil.get(id) ?? now) - now; return left > 0 && left <= restHours; };
     // A member counts only while their routine keeps asking about their group.
@@ -88,7 +89,7 @@
         disband(group.key);
         return null;
       }
-      const free = [...group.ids].filter(present);
+      const free = [...group.ids].filter(id => present(id) && scopeOf(id) === group.scope);
       const lead = free.length ? options.leaderOf(free) : null;
       const kept = free.filter(id => id === lead || within(id, lead, leaveTiles) || options.keepsUp?.(id, lead));
       for (const id of group.ids) if (!kept.includes(id)) mine.delete(id);
@@ -106,13 +107,13 @@
       if (live?.ids.includes(id)) return live;
       if (resting(id, now) || options.available?.(id) === false) return null;
       for (const other of cliqueIds) {
-        if (other === id || !present(other) || resting(other, now)) continue;
+        if (other === id || scopeOf(other) !== scopeOf(id) || !present(other) || resting(other, now)) continue;
         const theirs = mine.get(other);
         const found = theirs && refresh(theirs, now);
         if (theirs && !found) continue;
         if (!within(id, found ? found.leaderId : other, joinTiles)) continue;
         // A group lasts one to two game hours.
-        const group = found ? theirs : { key: `${kind}:${++serial}`, ids: new Set([other]), since: now, until: now + 1 + (options.hash(`${other}:${id}:${now}`) % 100) / 100 };
+        const group = found ? theirs : { key: `${kind}:${++serial}`, ids: new Set([other]), scope: scopeOf(id), since: now, until: now + 1 + (options.hash(`${other}:${id}:${now}`) % 100) / 100 };
         group.ids.add(id);
         for (const member of group.ids) mine.set(member, group);
         return refresh(group, now);
@@ -120,9 +121,18 @@
       return null;
     }
 
+    function leave(id) {
+      seen.delete(id); // Immediately release a member whose higher-priority agenda has started.
+      const group = mine.get(id);
+      if (group) refresh(group, options.gameHour());
+    }
+    function prune() {
+      const now = options.gameHour();
+      for (const group of new Set(mine.values())) refresh(group, now);
+    }
     return Object.freeze({
-      groupOf,
-      snapshot: () => [...new Set(mine.values())].map(view),
+      groupOf, leave, prune,
+      snapshot: () => [...new Set(mine.values())].map(group => ({ ids:[...group.ids], leaderId:groups.get(group.key)?.leaderId, since:group.since, until:group.until })), // Read-only diagnostics must not publish/refresh a group.
       clear: () => { for (const group of new Set(mine.values())) disband(group.key); mine.clear(); restUntil.clear(); seen.clear(); },
     });
   }

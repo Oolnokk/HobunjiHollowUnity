@@ -434,7 +434,7 @@
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261229h051b4ec', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261231haudit2995', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261231hc30fdd4', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261229h87855ee', docsBase).href,
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.

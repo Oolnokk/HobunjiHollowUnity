@@ -5,7 +5,7 @@
   // training is rendered here directly instead of post-processing whatever
   // markup the core renderer happened to create. During ordinary index.html
   // parsing this keeps the core synchronous, just like the former single file.
-  const CORE_SRC = 'js/farm-panel-core.js?v=20261229hd8867a2';
+  const CORE_SRC = 'js/farm-panel-core.js?v=20261231hb2113ca';
 
   let stableDeps = null; // Holds the live Stable save and UI dependencies.
   let expandedStableId = null; // Tracks the animal training row expanded in the Stable panel.
@@ -401,6 +401,9 @@
     if (!stable.includes(entry)) return;
     if (entry.stowed) {
       entry.stowed = false;
+    } else if (window.WagonPrototype?.draftBusyIds?.includes(entry.id)) {
+      stableDeps?.showToast?.('That mount is with the wagon.', false);
+      return;
     } else {
       const role = stableRole(entry);
       if (activeStableIdForRole(role) === entry.id) setActiveStableIdForRole(role, null);

@@ -825,6 +825,7 @@
       {
         "id": "torso",
         "url": "portraitsprites/torso_mashtz_f.png",
+        "behindUrl": "portraitsprites/torso-behind_mashtz_f.png",
         "tintSlot": "A",
         "pos": "back",
         "xform": {

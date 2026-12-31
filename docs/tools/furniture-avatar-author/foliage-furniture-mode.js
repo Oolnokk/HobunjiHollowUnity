@@ -21,7 +21,7 @@
     await loadClassicScript('furniture-decal-catalog.js?v=20260907a');
     await loadClassicScript('furniture-piece-animations.js?v=20261004hd781699');
     await loadClassicScript('../../js/color-fill.js?v=20261215statueRevival1');
-    await loadClassicScript('../../js/motif-store.js?v=20260920patterns1');
+    await loadClassicScript('../../js/motif-store.js?v=20261231hd4b0abf');
     await loadClassicScript('../../js/pattern-library.js?v=20261026hPlayerDefaults5');
     await loadClassicScript('../../js/repo-pattern-library.js?v=20261111h873ccf1');
     await loadClassicScript('../../js/pattern-authoring.js?v=20261213h9617047');

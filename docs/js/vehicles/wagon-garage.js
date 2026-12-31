@@ -154,6 +154,14 @@
   }
   const setDecal = (id, field, key, choice) => edit(id, wagon => applyDecal(wagon, field, key, choice));
 
+  // Make a saved livery the wagon's current livery (workshop Apply). The
+  // reins menu's temporary livery never comes through here.
+  function applyLivery(id, livery) {
+    if (!livery) return fail('That livery is gone.');
+    const snapshot = window.WagonLiveries.snapshotOf(livery);
+    return edit(id, wagon => { for (const field of window.WagonLiveries.FIELDS) wagon[field] = structuredClone(snapshot[field]); });
+  }
+
   // A copy of the wagon with a not-yet-bought change on it, for the workshop's live preview. Nothing is saved.
   function preview(record, change) {
     const copy = structuredClone(record);
@@ -162,6 +170,7 @@
       if (change.dyeId) copy.finish[change.key] = change.dyeId;
       else delete copy.finish[change.key];
     } else if (change?.field === 'paint' || change?.field === 'overpass') applyDecal(copy, change.field, change.key, change.choice);
+    else if (change?.livery) return window.WagonLiveries.applyToRecord(copy, window.WagonLiveries.snapshotOf(change.livery));
     return copy;
   }
 
@@ -180,11 +189,72 @@
   // True while this farm animal is out pulling a wagon, so the farm does not show it twice.
   const isHitched = livestockId => !!livestockId && window.WagonPrototype?.hitchedLivestockId === livestockId;
 
+  // ── Upgrades + health (js/vehicles/wagon-upgrades.js owns the rules) ──
+  const upgrades = () => window.WagonUpgrades;
+  function knownBlueprints() {
+    try {
+      const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
+      const id = window.__hobunjiPlayerProfile?.characterId;
+      const character = (meta?.characters || []).find(entry => entry.id === id);
+      return new Set(Array.isArray(character?.wagonBlueprints) ? character.wagonBlueprints : []);
+    } catch { return new Set(); }
+  }
+  function learnBlueprint(id) {
+    if (!upgrades()?.BY_ID[id]) return false;
+    const known = knownBlueprints();
+    if (known.has(id)) return false;
+    const key = upgrades().blueprintKey(id);
+    if (!(Number(deps?.inventory?.[key]) > 0)) return false; // Must carry the physical blueprint.
+    known.add(id);
+    if (!window.CharacterMetaSave?.update?.(character => { character.wagonBlueprints = [...known]; })) return false; // Item spent only once the unlock is saved.
+    deps.inventory[key] -= 1; deps.clampInventoryStack?.(key);
+    deps.buildInventoryGrid?.(); deps.saveMemberWorldData?.();
+    return true;
+  }
+  // Blueprint from a chest: prefer unowned/unread of the tier; grant the physical blueprint
+  // item (read in the workshop to learn; duplicates are tradable/sellable).
+  function rollBlueprintItem(tier, random) {
+    const entry = upgrades()?.rollBlueprint(tier, knownBlueprints(), deps?.inventory || {}, random);
+    return entry ? { [upgrades().blueprintKey(entry.id)]: 1 } : null;
+  }
+  function rollJumpBlueprintItem(buriedTier, random) {
+    const entry = upgrades()?.rollJumpBlueprint(buriedTier, knownBlueprints(), deps?.inventory || {}, random);
+    return entry ? { [upgrades().blueprintKey(entry.id)]: 1 } : null;
+  }
+  function applyUpgrade(id, upgradeId) {
+    const entry = upgrades()?.BY_ID[upgradeId];
+    if (!entry) return fail('Unknown upgrade.');
+    if (!knownBlueprints().has(upgradeId)) return fail(`You haven't learned the ${entry.label} blueprint.`);
+    const record = get(id);
+    if (!record) return fail('That wagon is gone.');
+    if (upgrades().appliedIds(record).includes(upgradeId)) return fail('Already installed.');
+    const cost = upgrades().costFor(upgradeId, record);
+    for (const [key, amount] of Object.entries(cost)) {
+      if ((Number(deps.inventory[key]) || 0) < amount) return fail(`Not enough ${key === 'gold' ? 'ganang' : deps.itemLabel(key)}: need ${amount}.`);
+    }
+    const result = edit(id, wagon => { wagon.upgrades = [...upgrades().appliedIds(wagon), upgradeId]; });
+    if (!result.ok) return result; // Nothing spent unless the upgrade is on the wagon.
+    for (const [key, amount] of Object.entries(cost)) spend(key, amount);
+    deps.buildInventoryGrid(); deps.saveMemberWorldData();
+    return { ok: true, message: `${entry.label} installed.` };
+  }
+  // Blast health/repair: world-record state anyone driving/repairing may change (a guest's
+  // repair progress is permanent), so no canManage gate and no model rebuild — the live
+  // rig updates its own wheels/stats. Returns false when the write did not persist.
+  function setHealth(id, fields) {
+    const wagons = list();
+    const wagon = wagons.find(entry => entry.id === id);
+    if (!wagon) return fail('That wagon is gone.');
+    Object.assign(wagon, fields);
+    if (!deps.saveWagons(wagons)) return fail('The change could not be saved.');
+    return { ok: true, wagon };
+  }
   function init(injected) { deps = injected; }
 
   window.WagonGarage = {
     init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
-    setFinish, setDecal, preview, dye, summon, isHitched,
-    canSummon: () => !!deps?.canSummon(),
+    setFinish, setDecal, applyLivery, preview, dye, summon, isHitched,
+    canSummon: () => !!deps?.canSummon(), knownBlueprints, learnBlueprint, rollBlueprintItem, rollJumpBlueprintItem, applyUpgrade, setHealth,
+    canManage: () => !!deps?.canManage(),
   };
 })();

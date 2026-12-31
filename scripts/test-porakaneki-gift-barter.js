@@ -129,7 +129,7 @@ assert(gifting.offerGift(npc));
 assert.equal(rapport.get('town_npc'), 25);
 assert.equal(inventory.herb, 15, 'ordinary NPCs do not issue Porakaneki returns');
 assert.equal(rapport.canGiftToday('town_npc'), false);
-const gameSource = read('docs/game.js'); // Execute the shipped dependency callback against the real region/fish/loot definitions.
+const gameSource = read('docs/game.js') + read('docs/js/creature-zone-data.js'); // Execute the shipped dependency callback against the real region/fish/loot definitions.
 const regionalContext = vm.createContext({ window: windowStub, TILE: 32, Math, WILDLIFE_CREATURE_MODEL_WIDTHS: { drenkirra: 0.82 } }); // Region definitions need only the existing tile constant.
 for (const name of ['EXTERIOR_ZONES', 'FISH_DEFS', 'CREATURE_DB']) {
   const definition = gameSource.match(new RegExp(`const ${name} = (\\{[\\s\\S]*?\\n      \\});`)); // Closing indentation identifies each complete authored top-level catalog.

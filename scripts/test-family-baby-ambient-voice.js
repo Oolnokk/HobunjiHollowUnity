@@ -43,6 +43,12 @@ const baby = {
   id: 'family_baby_child_voice', mapId: 'interior', flying: false,
   group: { visible: true, name: 'new posed baby proxy' },
 }; // The new main-branch posed rig still uses exactly this Shattercasks physical burden record.
+// Absent households have a presentation-only proxy, not a physical registry slot.
+window.FamilyBabyBurdens.residentVisual = id => id === 'child_voice' ? baby : null;
+carryBy = 'spouse';
+assert.equal(speech.anchorFor('child_voice'), baby, 'resident speech follows the carried mesh without a pickup slot');
+carryBy = null;
+delete window.FamilyBabyBurdens.residentVisual;
 burdens.set(baby.id, baby);
 assert.equal(speech.anchorFor('child_voice'), null, 'Basket child uses its real walker, not the invisible proxy');
 carryBy = 'player';

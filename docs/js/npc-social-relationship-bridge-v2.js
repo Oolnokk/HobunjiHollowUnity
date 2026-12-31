@@ -82,7 +82,7 @@
     if (stateDay >= today) { state.rapportDay = today; return 0; }
     const oldRapport = clamp(num(state.rapport, 0), num(config.rapportMin, 0), num(config.rapportMax, 100));
     const rapportFavor = Math.round(oldRapport * Math.max(0, num(config.rapportToFavorRate, DEFAULTS.rapportToFavorRate)));
-    const oldRomance = clamp(num(state.romance, 0), romanceMin(), romanceMax());
+    const oldRomance = window.FarmAccess?.canRomance?.() === false ? 0 : clamp(num(state.romance, 0), romanceMin(), romanceMax());
     const romanceFavor = Math.round(oldRomance * romanceFavorRate()); // Negative Romance settles into lost Favor.
     const favorGain = rapportFavor + romanceFavor;
     state.rapport = 0;
@@ -139,10 +139,12 @@
     return after - before;
   }
   function getRomance(npcId) {
+    if (window.FarmAccess?.canRomance?.() === false) return 0;
     const state = relationship(npcId);
     return state ? clamp(num(state.romance, 0), romanceMin(), romanceMax()) : 0;
   }
   function adjustRomance(npcId, amount, reason = 'date') {
+    if (window.FarmAccess?.canRomance?.() === false) return 0; // Visitors retain normal Rapport, never Romance.
     const state = relationship(npcId);
     if (!state) return 0;
     const before = getRomance(npcId);
@@ -210,7 +212,7 @@
         if (!state) continue;
         touchedNpcIds.add(id);
         state.rapport = clamp(num(saved?.rapport, 0), num(config.rapportMin, 0), num(config.rapportMax, 100));
-        state.romance = clamp(num(saved?.romance, 0), romanceMin(), romanceMax());
+        state.romance = window.FarmAccess?.canRomance?.() === false ? 0 : clamp(num(saved?.romance, 0), romanceMin(), romanceMax());
         state.rapportDay = Number.isFinite(Number(saved?.rapportDay)) ? Math.floor(Number(saved.rapportDay)) : socialDay();
         state.lastGiftDay = Number.isFinite(Number(saved?.lastGiftDay)) ? Math.floor(Number(saved.lastGiftDay)) : -1;
         settle(id, state);

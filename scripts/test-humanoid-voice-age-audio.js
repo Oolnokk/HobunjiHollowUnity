@@ -13,7 +13,7 @@ function section(src, a, b) {
 let day = 100; // Simulated raw game-day for one saved child.
 const fam = { children: [{ id: 'kid', bornRawDay: 100 }] }; // Exact shape of the saved family list.
 const fw = {}; // Receives test-exposed authoritative family phase resolver.
-vm.runInNewContext(section(read('docs/js/romance-family.js'),'  function ageDays(child)','  function babyAmbientSound(')
+vm.runInNewContext(section(read('docs/js/romance-family.js'),'  function ageDays(','  function babyAmbientSound(')
   + '\nwindow.age = voiceAgePhase;', { window:fw, fam, H:{rawDay:()=>day},
   basketDays:()=>28, toddlingDays:()=>140, cfg:()=>({independentAfterDays:168}),
   num:(v,fallback)=>Number.isFinite(Number(v))?Number(v):fallback });

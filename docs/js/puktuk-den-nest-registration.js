@@ -69,8 +69,8 @@
     const inventoryItems = injectedDeps?.inventoryItems;
     if (!itemDefs || !Array.isArray(inventoryItems)) return false;
     const specs = [
-      { key: HEAVY_WOOL_ITEM_KEY, label: 'Heavy Wool', species: 'Puktuk', weightTag: 'Heavy', desc: 'Dense wool shorn from a Puktuk. Used for heavy woven clothing.' },
-      { key: LIGHT_WOOL_ITEM_KEY, label: 'Light Wool', species: 'Voorg-Ass', weightTag: 'Light', desc: 'Light wool shorn from a Voorg-Ass. Used for light woven clothing.' },
+      { key: HEAVY_WOOL_ITEM_KEY, label: 'Heavy Wool', species: 'Puktuk', weightTag: 'Heavy', sellPrice: 8, desc: 'Dense wool shorn from a Puktuk. Used for heavy woven clothing.' },
+      { key: LIGHT_WOOL_ITEM_KEY, label: 'Light Wool', species: 'Voorg-Ass', weightTag: 'Light', sellPrice: 6, desc: 'Light wool shorn from a Voorg-Ass. Used for light woven clothing.' },
     ];
     for (const spec of specs) {
       const source = window.HobunjiCookingData?.items?.[spec.key] || {};
@@ -80,7 +80,7 @@
         icon: old.icon || '🧶',
         label: spec.label,
         cat: old.cat || 'material',
-        sellPrice: old.sellPrice ?? 0,
+        sellPrice: Number(old.sellPrice) > 0 ? old.sellPrice : spec.sellPrice, // Raw wool sells like other farm-animal goods, and fills Raw Cloth orders.
         tags: [...new Set([...(old.tags || []), 'Material', 'Wool', ...(source.tags || []), spec.species, spec.weightTag])],
         desc: old.desc || spec.desc,
       };

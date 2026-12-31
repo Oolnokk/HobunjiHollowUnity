@@ -34,6 +34,31 @@ and seat swaps all refuse an occupied seat, the wagon pins a seated follower's r
 and exits (player leaves the reins, dismissal/wait/date end, combat at a stop) queue until the wagon settles
 — never an ejection at speed. Seated followers travel through road crossings with the wagon.
 
+**Drawing.** `wagon-batches.js` bakes each rigid piece (bed, wheel, shafts) into one mesh per look once it is built, and
+shares finished materials between wagons. Whatever needs separate parts (the solid body, camera obstacles) takes them
+in `buildModel` before that; a new consumer must do the same. Painted overlays still draw per part.
+
+**Several wagons.** `rig` in `wagon-prototype.js` is the wagon being worked on: always the player's own, except inside
+`withWagon`. State that belongs to one wagon (riders, boarders, reins input, wall climb, draft swap) lives on it as
+`cart()`; `seat`, `passenger` and `deck` are the local player's body and only ever refer to their own wagon.
+`WagonPrototype.spawnDriven({ at, kind, record, drive, onGone })` adds a wagon steered by `drive(wagon, dt)`, which returns
+the simulation's intents (`steerToward` makes them for a point). It shares the simulation, model, solid body, shoving and
+sound, and moves with game.js's hostile pass (`tickDriven`). `record` dresses it (finish, paint, upgrades). It has no seats or cargo for the player, is never saved, does not climb
+cliffs or take roads out of the map, and leaves when the player changes maps (`onGone` says why). Settings →
+developer → Driven Wagons adds some that follow the player.
+
+**Standing on somebody else's wagon.** The player can jump, or leap from a mount, into any wagon's bed. `deck.on` names
+the driven wagon they stand on (absent on their own), and calls about the player run there through `underPlayer`. Riding,
+walking, the camera, knockback, lunges and being thrown over the side are the same code as on their own wagon
+(`bedTurn`, `bedSettle`); seats, reins and `location` stay with their own.
+
+**Enemy wagons** (`enemy-wagons.js`). `EnemyWagons.spawn({ tier, fighters })` puts a bandit driver and fighters on a driven
+wagon with every upgrade up to that tier. Crew are boarders marked `crew`: nothing but their owner sends them off. The wagon
+waits until one of them notices the player; pulls up near a player on foot, where the fighters jump down; draws alongside a
+player's wagon, where they leap across (`considerBoarder`, two at most, shared with the barrel raiders); and keeps rolling
+while the player fights in its bed. The last one standing drops the reins to fight. Knocking the driver over the side or
+blasting the wheels to pieces stops it. Nothing in the world spawns one yet: Settings → developer → Bandit Wagon does.
+
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
 and shots all collide with the cart's actual shape. A body off the ground may vault an edge up to `VAULT_REACH` above it
@@ -145,7 +170,12 @@ Holding the stick hard over at speed swings the rear out (`VehicleDefs.wagon.dri
   junction, obstacle or enemy. The driver can look around, use an item or move
   to the back. This is the main comfort feature for long trips.
 - **Bumping into things** gives a jolt, a complaint from the animal and a loss of
-  speed. No wagon damage and no repair chore.
+  speed. Only blast damage hurts the wagon: at 0 HP its wheels shatter and it
+  is repaired by holding interact anywhere on the chassis, 0/10 wood in
+  permanent stages. Blueprint upgrades (fort/cave/tent chests; jump springs
+  super-rare in buried chests) set speed (base 0.60xRUN, max 1.40), jump
+  height (max x2.4), cargo, handling and health; the draft animal is
+  cosmetic for stats, though a stable mount in the shafts earns mount XP.
 
 Speeds, as multiples of the player's run speed on a road: walk 0.55, trot 1.0,
 canter 1.25. A ridden mount (1.1, plus wheat surges) stays better off road.
@@ -350,3 +380,27 @@ ranged weapon cannot sink the boom through the far board or under the bed. Seate
 unchanged, the follow camera stays outside the boards (its minimum-distance-plus-lift solve would zoom
 overhead; the peek frames that view instead), and the boards stay out of the enemy-sight/auto-target
 lists, whose centre-to-centre rays the front board would otherwise eat.
+
+## Draft swap & liveries (reins menu)
+
+Holding Action 3 at the reins offers **Draft & Livery**: swap the draft
+animal for a mount-role stable entry, or temporarily wear a saved livery.
+Both are session-only overrides on the live rig (`rig.draftOverride`,
+`rig.tempLivery` in `wagon-prototype.js`); the farm draft assignment and the
+wagon's current livery (its manually edited finish/paint/overpass) are never
+overwritten from the reins, so parking, sending home or reloading reverts.
+The transition (outgoing veers forward-side, incoming runs in to the hitch
+slot, wagon auto-brakes and resumes cruise) lives in
+`js/vehicles/wagon-draft-swap.js`; the latched panel in
+`js/vehicles/wagon-reins-menu.js`. Liveries are finish/paint/overpass
+snapshots (motifs materialized) in a 5-slot collection on the character save
+(`js/vehicles/wagon-liveries.js`); the workshop Liveries page saves/renames/
+duplicates/deletes them and can apply one permanently as the current livery
+through `WagonGarage.applyLivery`. Stowed mounts are excluded
+(counted in a footer row), matching the stable panel's available roster.
+
+## Trade barrels and mounted boarding
+
+Raiders after a trade barrel can jump into the bed from an animal's back, and so can the player (Jump while riding beside
+the wagon). A blast close by jars the wagon and cuts its speed, on top of the damage blasts do to its health. Cargo with a `payloadId`
+is a world-saved burden. See [deliveries-and-trade-barrels.md](deliveries-and-trade-barrels.md).

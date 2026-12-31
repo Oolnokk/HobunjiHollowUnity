@@ -115,7 +115,7 @@
     ['js/clothing-weaving-npc-compat.js?v=20261105commissionaccept1', () => Number(window.ClothingWeavingNpcCompat?.version) >= 1],
     ['js/npc-furniture-wardrobe-bridge-v5.js?v=20261231hd751b07', () => Number(window.NpcFurnitureWardrobes?.version) >= 5],
     ['config/npcs/social-relations.js?v=20261225h22dd422', () => !!window.HobunjiNpcSocialRelationsConfig],
-    ['js/npc-social-relationship-bridge-v2.js?v=20261230h4750c9a', () => !!window.NpcRapport?.eventDriven],
+    ['js/npc-social-relationship-bridge-v2.js?v=20261231h1b58169', () => !!window.NpcRapport?.eventDriven],
     ['js/generic-hud-icons.js?v=20261206h320e92f', () => Number(window.HobunjiGenericHudIcons?.version) >= 1],
     ['js/hud-x-control-polish.js?v=20260915a', () => Number(window.HudXControlPolish?.version) >= 1],
     ['js/favor-popup-points-bridge.js?v=20261204bonding2', () => Number(window.FavorPopupPointsBridge?.version) >= 2],
@@ -147,9 +147,9 @@
     // from inside Puktuk registration. Keeping one parser-owned loader prevents
     // den setup from perturbing held-item/stance bootstrap ordering.
     ['js/den-locale-runtime.js?v=20261209nestScan1', () => Number(window.DenLocaleRuntime?.version) >= 5],
-    ['js/puktuk-den-nest-registration.js?v=20261119dairyWild1', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
+    ['js/puktuk-den-nest-registration.js?v=20261231h04a3b39', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
     ['js/dev-arena-nest-spawner.js?v=20260914a', () => Number(window.DevArenaNestSpawner?.version) >= 1],
-    ['js/wildlife-territorial.js?v=20261224h8c93d26', () => !!window.HobunjiTerritorialWildlife],
+    ['js/wildlife-territorial.js?v=20261231h4c559ba', () => !!window.HobunjiTerritorialWildlife],
     ['js/wildlife-drenkirra-grazing.js?v=20260817a', () => !!window.HobunjiDrenkirraGrazing],
     ['js/wildlife-cloud-forest-behavior.js?v=20261210marchPerf1', () => !!window.HobunjiCloudForestWildlife],
     ['js/wildlife-grehlr-foraging.js?v=20261210marchPerf1', () => !!window.HobunjiGrehlrForaging],

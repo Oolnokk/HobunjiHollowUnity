@@ -281,6 +281,9 @@
     "flasker": [0.62,0.64,0.66,0.69,0.72,0.75,0.77,0.79]
   },
   "flasker": {
+    "maxCharges": 3,
+    "chargeRecoverySeconds": 8,
+    "_chargesComment": "Flasks in hand, like the player's flask charges: one comes back every chargeRecoverySeconds. A non-flasker given flasks (a barrel raider) only ever holds one.",
     "_comment": "Flaskers roll two distinct authored throwable alchemy recipes once at spawn. AI throws do not consume this loadout; corpse loot guarantees several of the same two types.",
     "loadoutSize": 2,
     "minThrowRangeTiles": 2.25,

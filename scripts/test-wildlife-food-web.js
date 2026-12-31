@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/wildlife-food-web.js', 'utf8');
 const wildlife = fs.readFileSync('docs/js/wildlife-spawn.js', 'utf8');
-const game = fs.readFileSync('docs/game.js', 'utf8');
+const game = fs.readFileSync('docs/game.js', 'utf8') + fs.readFileSync('docs/js/creature-zone-data.js', 'utf8');
 const loader = fs.readFileSync('docs/index.html', 'utf8');
 
 let clock = 0; // Drives the production engine's performance.now API deterministically.

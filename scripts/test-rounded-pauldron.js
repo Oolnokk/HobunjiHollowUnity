@@ -221,7 +221,7 @@ assert(ps.isMetalPortraitLayer({materialKind:'metal'},{blueprintId:hybrid.id}),'
 const lw = ps.weightForBlueprintMetal(hybrid.id,'tinBronze','light'); // Both wool variants have identical faceguard weight.
 const hw = ps.weightForBlueprintMetal(hybrid.id,'tinBronze','heavy');
 assert.equal(Math.round((hw.weightUnits-lw.weightUnits)*100),90,'heavy cap is 0.9 weight units heavier');
-assert.equal(ps.spriteForBlueprintAppearance(hybrid.id,{speciesId:'mashtzarr',gender:'female'}),null,'unillustrated players never borrow incompatible sprites');
+assert.equal(ps.spriteForBlueprintAppearance(hybrid.id,{speciesId:'harlyao',gender:'female'}),null,'unillustrated players never borrow incompatible sprites');
 const article = ps.__test.makeCraftedItem(hybrid.id,'tinBronze','heavy'); // Article saves one smith alloy and one independent wool class.
 article.weaving={layers:{base:{pattern:{motifScale:1}}}};
 const savedDye=article.colorA, savedPattern=article.weaving;
