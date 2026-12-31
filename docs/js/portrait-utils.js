@@ -1970,11 +1970,13 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       elevatedEyeAccessoryLayers, maskLayers, hoodBackLayers, hoodLayers, pauldronLayers, hatUnderLayers,
       hatOverLayers,
     ].forEach(useBehindLayers);
-    // The base body (arms/torso) needs the same pre-flip as every cosmetic
-    // above -- these aren't cosmetics so there's no dedicated back art to look
-    // up, just the orientation compensation via _behindFlippedLayer directly.
+    // The base body (arms/torso) needs the same pre-flip as every cosmetic above. A species
+    // layer may name its own back art (behindUrl: female torsos); otherwise the front art is reused.
     const flipBehindLayers = (layerList) => {
-      for (const entry of layerList) entry.layer = _behindFlippedLayer(entry.layer);
+      for (const entry of layerList) {
+        const layer = entry.layer;
+        entry.layer = _behindFlippedLayer(layer?.behindUrl ? { ...layer, url: layer.behindUrl } : layer);
+      }
     };
     [baseLeftArmLayers, baseTorsoLayers, baseRightArmLayers].forEach(flipBehindLayers);
   }
@@ -4046,7 +4048,7 @@ async function preloadAllPortraitSprites(cosmeticsData) {
   const seenFighters = new Set();
   for (const fighter of FIGHTERS) {
     if (fighter.headUrl) relPaths.add(fighter.headUrl);
-    for (const layer of fighter.bodyLayers || []) { if (layer.url) relPaths.add(layer.url); }
+    for (const layer of fighter.bodyLayers || []) { if (layer.url) relPaths.add(layer.url); if (layer.behindUrl) relPaths.add(layer.behindUrl); }
     for (const layer of fighter.urLayers || []) {
       if (layer.url) {
         relPaths.add(layer.url);
