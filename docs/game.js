@@ -5930,11 +5930,18 @@
       // frame/genotype completed, permanently stranding it on the plain
       // fallback if its own specific frame wasn't ready at that exact
       // moment and nothing else ever bumped the counter again).
+      const renderGenotypeFor = (c) => window.VeteranWildlife?.renderGenotypeFor?.(c) || c?.genotype || null; // Delegates to the veteran owner; scars are presentation-only.
       function _showingSameGenotype(avatarRef, kind, genotype) {
         const boundKey = _genotypeTextureResidency.keyFor(avatarRef);
         if (!boundKey || !_genotypeTexCache.front.has(boundKey)) return false; // Nothing colored is actually on screen yet.
         const sig = window.CreatureGeneticsRender?.genotypeSignature?.(kind, genotype);
-        return sig != null && window.CreatureTextureCache.genotypeFrameSetKey(boundKey) === `${kind}|${sig}`;
+        if (sig == null) return false;
+        const boundSet = window.CreatureTextureCache.genotypeFrameSetKey(boundKey);
+        const requestedSet = `${kind}|${sig}`;
+        // A scarred bound frame also satisfies an unscarred request for the same
+        // base genotype: never flash the raw sprite (or unpin the scarred
+        // composite) because a caller asked without veteran scars.
+        return boundSet === requestedSet || boundSet.startsWith(requestedSet + '|scar:');
       }
       function setCreatureFrame(avatarRef, url, genotypeKind, frameKey, genotype, blinkShut = false, priority = 'normal') {
         if (window.CreatureTextureCache.isDisposed(avatarRef)) return false; // Prevent a late visual update from reacquiring removed-avatar memory.
@@ -5959,6 +5966,7 @@
           if (!hadMap) child.material.needsUpdate = true; // Ordinary frame swaps only change the map uniform.
         }
         _genotypeTextureResidency.retain(avatarRef, genoTex?.key || null); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
+        avatarRef._genotypePlainFallback = !genoTex && !!(genotypeKind && genotype); // Plain fallback bound: anim must keep retrying this frame until its composite lands, even if it was once ready.
         return !!genoTex;
       }
 
@@ -8350,7 +8358,7 @@
         // knows, otherwise composeFrame silently no-ops for them (spec not
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
-        const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
+        const renderGenotype = renderGenotypeFor(c); // Scars are never inherited.
         const ownedAppearance = c.health > 0 && (c.master || player) === player && (c.stableRole === 'companion' || c.stableRole === 'mount' || c.stableRole === 'shoulderPet'); // First fully colored appearance outranks ordinary pet animation frames.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
@@ -8395,7 +8403,7 @@
         if (!moving) {
           const frameKey = 'idle';
           const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
-          const needsRetry = genotypeKind && !c._genotypeReadyFrames?.has(blinkFrameKey);
+          const needsRetry = genotypeKind && (!c._genotypeReadyFrames?.has(blinkFrameKey) || c.avatarRef?._genotypePlainFallback);
           if (needsRetry && !c._genotypeLogged?.has(blinkFrameKey)) {
             (c._genotypeLogged || (c._genotypeLogged = new Set())).add(blinkFrameKey);
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
@@ -8438,7 +8446,7 @@
         const url = c.def.sprites.run[c.runFrame];
         const frameKey = 'run' + (c.runFrame + 1);
         const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
-        const needsRetry = genotypeKind && !c._genotypeReadyFrames?.has(blinkFrameKey);
+        const needsRetry = genotypeKind && (!c._genotypeReadyFrames?.has(blinkFrameKey) || c.avatarRef?._genotypePlainFallback);
         if (needsRetry && !c._genotypeLogged?.has(blinkFrameKey)) {
           (c._genotypeLogged || (c._genotypeLogged = new Set())).add(blinkFrameKey);
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
@@ -29887,7 +29895,7 @@
         arrivalArtGeneration=generation;arrivalArtPending=0;
         const needsArrivalColor=c=>{ // Bound first composited frame, not an unrelated queue counter.
           const kind=c.genotype&&(window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey);
-          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,c._veteranRenderGenotype||c.genotype));
+          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,renderGenotypeFor(c)));
         };
         for (const {c,d2} of nearby) {
           const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
@@ -34799,6 +34807,7 @@
         setCreatureFrame,
         releaseCreatureTemporaryFrameTexture, // Lets the shoulder presenter release each generated PNG's GPU pair when it releases the URL.
         genotypeKindFor: (c) => (c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null),
+        renderGenotypeFor, // Frame-lock callers must request the scarred render genotype, not c.genotype.
         showToast,
         triggerWeaponSwingVisual,
         getWeaponAttackTimeline,
@@ -38885,7 +38894,7 @@
         const first=[],extras=[]; // One first-visible request per signature before optional animation/blink variants.
         for(const c of actors){
           const kind=window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey;
-          const genotype=c._veteranRenderGenotype||c.genotype; // Exactly the genotype used by ordinary playback, including veteran scars.
+          const genotype=renderGenotypeFor(c); // Exactly the genotype used by ordinary playback, including veteran scars.
           if(!genotype||!api.SPECIES?.[kind])continue;
           const signature=api.genotypeSignature(kind,genotype);
           const initialEye=c._cfDrenkirra?.mode==='sleeping'; // Matches updateCreatureAnimFrame's canonical first idle request, including boolean Nelk eyes.
