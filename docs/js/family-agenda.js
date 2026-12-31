@@ -42,6 +42,9 @@
   }
   // Occasional non-romantic evening visits for a resident family with free
   // time. Deterministic by saved member/day; no persistent outing or date.
+  function isResidentOutingArea(area) {
+    return area === 'town' || area === 'map_i_inn' || area === 'map_i_carpenters';
+  }
   function residentOuting(household) {
     const id = household?.romance?.spouse?.npcId, H = window.RomanceSystem?.helpers;
     if (!id || !H || (household.homeId && window.HousePieces?.cabinForHome?.(household.homeId)?.stage !== 'built')) return null;
@@ -53,7 +56,8 @@
     if (!(H.hashInt?.(`resident-outing:${household.characterId}:${day}`) % 100 < chance)) return null;
     const family = household.romance.family || {}, pregnancy = family.pregnancy;
     if (pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '')) return null;
-    if ((Array.isArray(family.children) ? family.children : []).some(child => child?.id && window.RomanceFamily?.isBasketBaby?.(child.id))) return null;
+    if ((Array.isArray(family.children) ? family.children : []).some(child => child?.id && window.RomanceFamily?.isBasketBaby?.(child.id))
+        && !window.FamilyBabyCare?.canResidentOuting?.(household)) return null; // One real nursery and one available caregiver; never leave an infant behind.
     const rec = H.npcRecord?.(id) || { id };
     if (weeklyEvent(rec, household) || window.NpcFarmPlots?.inactiveTargetFor?.(rec, household)
         || window.NpcFollowing?.isCompanion?.(id) || window.RomanceSystem?.isOnDateWith?.(id) || window.RomanceWedding?.holds?.(id)) return null;
@@ -62,7 +66,7 @@
     const cached = residentOutingDestinations.get(household.characterId);
     if (cached?.key === key) return cached.target;
     const target = window.SpouseSocialLife?.destinationFor?.(kind, household);
-    const outing = target ? { ...target, familyOuting: kind, activity: kind === 'family' ? 'visiting relatives' : 'spending time at the inn' } : null;
+    const outing = target && isResidentOutingArea(target.area) ? { ...target, familyOuting: kind, activity: kind === 'family' ? 'visiting relatives' : 'spending time at the inn' } : null;
     residentOutingDestinations.set(household.characterId, { key, target: outing });
     return outing;
   }
@@ -78,5 +82,5 @@
     const rec = window.RomanceSystem?.helpers?.npcRecord?.(spouse) || { id: spouse };
     return !!weeklyEvent(rec, household); // Weekly gatherings outrank both live and detached farmwork.
   }
-  window.FamilyAgenda = Object.freeze({ weeklyEvent, residentOuting, clearResidentOutings: () => residentOutingDestinations.clear(), busy, savedEventBusy, communionNow, observes });
+  window.FamilyAgenda = Object.freeze({ weeklyEvent, residentOuting, isResidentOutingArea, clearResidentOutings: () => residentOutingDestinations.clear(), busy, savedEventBusy, communionNow, observes });
 })();

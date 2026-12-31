@@ -66,6 +66,7 @@ const pngDepth = window.PngPlaneOutlineOccluder;
 let clock = 1000; // The adjacent visible/depth draws share a fresh snapshot.
 vm.runInNewContext(fs.readFileSync('docs/js/portrait-plane-outline-parity.js', 'utf8'), { window, performance: { now: () => clock } });
 vm.runInNewContext(fs.readFileSync('docs/js/family-baby-burdens.js', 'utf8'), { window, console });
+vm.runInNewContext(fs.readFileSync('docs/js/family-agenda.js', 'utf8'), { window });
 const carry = window.FamilyBabyBurdens, persist = () => persistCount++;
 assert(carry.sync(child, babyWalker, 'basket', persist));
 assert.equal(registered, 1, 'one shared physical baby burden registered');
@@ -323,6 +324,16 @@ carry.discardResident(residentChild.id);
 assert.equal(residentRoot.visible, true);
 assert.equal(residentPortrait.userData.proceduralHeldItemTarget, null);
 assert.equal(carry.heldNpcVisuals(), null, 'retired resident grip no longer enters rear-view rendering');
+for (const area of ['map_i_inn','map_i_carpenters']) {
+  currentArea=residentParent.area=residentBaby.area=area;
+  assert.equal(carry.isAllowedArea(area),false,'resident outing permissions do not broaden player infant carry');
+  assert(carry.spouseCarry(residentChild,residentBaby,residentParent,'arms',null,true),'fresh observed resident proxy can attach in the visit interior');
+  assert.equal(carry.residentVisual(residentChild.id).mapId,area);
+  assert.equal(registered,countBeforeResident);
+  carry.discardResident(residentChild.id);
+}
+currentArea=residentParent.area=residentBaby.area='map_i_mine';
+assert.equal(carry.spouseCarry(residentChild,residentBaby,residentParent,'arms',null,true),false,'unrelated interiors remain outside resident outing scope');
 carry.clear();
 
 // Execute the REAL Shattercasks registry as well. A rebuilt farmhouse scene previously orphaned

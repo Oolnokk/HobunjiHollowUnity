@@ -990,6 +990,19 @@ Khazud still lack authored homes; no permanent home or unsupported bedroom
 is invented for them. Physical travel, floor rest and social interaction
 remain subject to rendered-game verification.
 
+**Stage 29 (implemented; draft):** The existing occasional, non-romantic
+resident family visits now admit one newborn when their NPC parent can
+retrieve them from their own reconciled basket. The same nursery trip
+planner as paid farmwork fetches the infant before the visit, uses the
+shared arms pose through the farm, town, inn or Khibu household, and returns
+them before competing obligations or at the end of the visit. Missing
+nurseries, multiple newborns, and emergencies prevent leisure trips.
+Observed rigs use the existing area-transfer and detached carry path only;
+logical custody survives unobserved transitions without creating another
+child, exposing player pickup, or writing household state. The debug
+snapshot distinguishes farm and outing trips. Live movement/carry rendering
+and physical escort of older siblings still need playtesting.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
@@ -997,7 +1010,7 @@ Keep this PR in draft until the remaining behavior is tested.
 - Validate displaced child/parent home routing and actual reunion/watchhouse
   dialogue, vacant cabin clearing and demolition in a rendered game. Several
   NPC home locations still lack complete authored stations. Broader physical
-  family outings and inter-map escort, newborn leisure and remaining inactive
+  family outings and inter-map escort, newborn leisure rendering and remaining inactive
   work parity need verification. Preserve the existing member-scoped
   authority, world clock and shared agricultural infrastructure/storage.
 - Playtest the full sequence in two actual local characters, including dates,

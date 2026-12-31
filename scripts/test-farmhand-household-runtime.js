@@ -176,8 +176,9 @@ function session(id, worldMetadata = metadata) {
   assert.equal(owner.W.RomanceFamily._test.offlineChildTarget(handChild,handHousehold).area,'town');
   festival=false;hour=19;
   visitor.W.SCRATCHBONES_CONFIG.game.romance.family.residentOuting={visitPercent:100};
-  assert.equal(visitor.W.FamilyAgenda.residentOuting(visitor.W.FarmAccess.otherHouseholdNpc('owner_spouse').household),null,'a newborn rules out optional leisure trips');
+  assert.equal(visitor.W.FamilyAgenda.residentOuting(visitor.W.FarmAccess.otherHouseholdNpc('owner_spouse').household).familyOuting,'inn','a real nursery now permits a parent to take their newborn along');
   assert.equal(visitor.W.RomanceSystem._test.scheduleOverride({id:'owner_spouse'}).stationId,'spouse_newborn_care');
+  assert.equal(visitor.W.RomanceSystem._test.scheduleOverride({id:'owner_spouse'}).activity,'getting the baby ready for an outing');
   assert.equal(visitor.W.RomanceSystem._test.scheduleOverride({id:'owner_spouse'}).c,4);
   const before=reads;
   for(let i=0;i<50;i++) owner.W.FarmAccess.otherHouseholdNpc('hand_spouse');

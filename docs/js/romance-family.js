@@ -1041,6 +1041,7 @@
     if (phase === 'basket') {
       const carried = window.FamilyBabyCare?.offlineChildTarget?.(child, household, hour);
       if (carried) return notPlaying(carried); // The other parent's actual arrival, never the selected player's position.
+      if (window.FamilyBabyCare?.hasResidentTrip?.(child, household)) return notPlaying(null); // An unloaded carrier cannot materialize the newborn back in its basket.
       const basket = (deps().getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId);
       if (basket) return notPlaying({ area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' });
     } else {
@@ -1109,7 +1110,9 @@
             // The proxy will attach in the following care tick, not travel independently.
             window.FamilyBabyCare?.releaseResident?.(child.id);
             walker.transferToArea?.(area, target);
-          } else if ((target?.residentCarry && (!observed || !visible)) || (!visible && !observed)
+          } else if ((target?.residentCarry && (!observed || !visible))
+              || (!target && phase === 'basket' && window.FamilyBabyCare?.hasResidentTrip?.(child, household))
+              || (!visible && !observed)
               || walker.rec?.childGrowthStage !== (phase === 'basket' ? 'baby' : phase)) {
             if (!deps().isDialogueOpen?.()) {
               window.FamilyBabyCare?.releaseResident?.(child.id); // Drop the grip before the source avatar/texture is disposed.

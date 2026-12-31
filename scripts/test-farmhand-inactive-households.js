@@ -839,4 +839,56 @@ console.log('Inactive job presentation: durable validated receipts, owner/visito
   assert(W.fixtureCareSpawns.every(s=>s.area==='interior'),'no unnecessary off-map child rig builds');
   assert(released.includes(infant.id));
   console.log('Actual paid-work + inactive family route, native area transfer, observed-only rig lifetime and read-only return: PASS');
+  // The same parent can fetch the newborn for a non-romantic evening visit.
+  // Deterministically choose the existing inn station, with no date surrogate.
+  hour=19;
+  find().root.position={x:17.5,z:16.5}; // The mock basket-return renderer does not move the real source rig.
+  W.SCRATCHBONES_CONFIG.game.romance.family.residentOuting={visitPercent:100};
+  W.SpouseSocialLife={destinationFor:kind=>kind==='inn'?{area:'map_i_inn',c:15,r:8,pose:'sit'}:null};
+  const household=()=>W.FarmAccess.otherHouseholdNpc(infant.id).household;
+  assert(W.FamilyBabyCare.canResidentOuting(household()));
+  const nurseryFixtures=W.fixtureNurseries;
+  W.fixtureNurseries=[];
+  assert.equal(W.FamilyAgenda.residentOuting(household()),null,'unreconciled nursery cannot send a parent on a leisure trip');
+  W.fixtureNurseries=nurseryFixtures;
+  assert.equal(W.FamilyBabyCare.canResidentOuting({...household(),romance:{...household().romance,family:{children:[infant,{...infant,id:'another-newborn'}]}}}),false);
+  assert.equal(W.FamilyAgenda.residentOuting(household()).familyOuting,'inn');
+  assert.equal(schedule().activity,'getting the baby ready for an outing');
+  update();await flush();W.FamilyBabyCare.tickInactive();
+  assert.equal(W.FamilyBabyCare.snapshot().find(x=>x.id===infant.id).outingTrip,true);
+  assert.equal(calls.at(-1).pose,'arms');
+  assert.equal(schedule().area,'map_i_inn');
+  assert.equal(schedule().pose,'stand');
+  // Observe the town transit, then change areas to the authored inn.
+  W.fixtureArea='town';parent.area='town';parent.root.position={x:2.5,z:3.5};
+  update();W.FamilyBabyCare.tickInactive();
+  assert.equal(find().area,'town');assert.equal(calls.at(-1).pose,'arms');
+  W.fixtureArea='map_i_inn';parent.area='map_i_inn';parent.root.position={x:15.5,z:8.5};
+  update();W.FamilyBabyCare.tickInactive();
+  assert.equal(find().area,'map_i_inn');assert.equal(calls.at(-1).area,'map_i_inn');
+  // Neither storm/flood nor end of visit leaves the newborn at the inn.
+  W.WaterSystem={isTownFloodEmergency:()=>true};
+  assert.equal(schedule().activity,'bringing the baby home');
+  W.fixtureArea='interior';
+  W.fixtureCareWalkers.splice(W.fixtureCareWalkers.indexOf(parent),1);
+  update();W.FamilyBabyCare.tickInactive();
+  assert.equal(childTarget(),null,'an unavailable carrier does not teleport the baby to a nursery');
+  assert.equal(find(),undefined);
+  assert.equal(W.FamilyBabyCare.snapshot().find(x=>x.id===infant.id).pose,'unobserved','logical custody survives a missing carrier rig');
+  W.fixtureCareWalkers.push(parent);
+  W.fixtureArea='farm';parent.area='town';parent.root.position={x:3.5,z:4.5};
+  update();W.FamilyBabyCare.tickInactive();
+  assert.equal(find(),undefined);
+  assert.equal(W.FamilyBabyCare.snapshot().find(x=>x.id===infant.id).pose,'unobserved');
+  hour=20;W.WaterSystem=null;
+  W.fixtureArea='interior';parent.area='interior';parent.root.position={x:12.5,z:16.5};
+  update();await flush();W.FamilyBabyCare.tickInactive();
+  assert.equal(calls.at(-1).pose,'arms');
+  parent.root.position={x:17.5,z:16.5};W.FamilyBabyCare.tickInactive();
+  assert(!W.FamilyBabyCare.snapshot().some(x=>x.id===infant.id&&x.outingTrip));
+  assert.equal(childTarget().c,17);
+  assert.equal(raw,receipt);assert.equal(writes,writesBefore);
+  assert(W.fixtureCareSpawns.every(s=>s.area==='interior'));
+  console.log('Resident newborn leisure pickup, town and inn transfer, emergency return, and read-only custody: PASS');
+
 })().catch(error=>{console.error(error);process.exitCode=1;});

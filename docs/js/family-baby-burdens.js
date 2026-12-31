@@ -8,7 +8,7 @@
   const npcHeldMeshOwners = new Map(); // Bounded mesh-to-carrier lookup for actor sorting; cleared at hand-off, stow and disposal.
   const proxySources = new WeakMap(); // Proxy group -> source model/geometry, kept OUT of serializable Object3D.userData.
   const areas = new Set(['interior', 'farm', 'town']); // Settlement maps plus the real exterior zone registry.
-  const debug = { latestChange: 'Resident newborns follow paid farm trips using shared arms/back-stow poses without player burden slots', lastError: null }; // Mobile-facing failures.
+  const debug = { latestChange: 'Resident newborns follow paid farm trips and leisure visits using shared arms/back-stow poses without player burden slots', lastError: null }; // Mobile-facing failures.
 
   function isAllowedArea(value) {
     const area = String(value || ''); // Farmhouse and barn interior maps share the home policy.
@@ -268,7 +268,7 @@
       return entry;
     }
     const api = window.Shattercasks, area = currentArea(); // Shared Burden owns real hands, stowing, throws and safe landing.
-    if ((!residentOnly && !api?.registerBurden) || !walker?.root?.parent || walker.area !== area || !isAllowedArea(area)) return null;
+    if ((!residentOnly && !api?.registerBurden) || !walker?.root?.parent || walker.area !== area || (!isAllowedArea(area) && !(residentOnly && window.FamilyAgenda?.isResidentOutingArea?.(area)))) return null;
     const group = createProxy(child, walker);
     if (!group) { debug.lastError = 'infant portrait not ready'; return null; }
     walker.root.parent.add(group);
