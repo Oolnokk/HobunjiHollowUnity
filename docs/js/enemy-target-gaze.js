@@ -35,12 +35,29 @@
       && !c.dodging && !c._enemyDodge && !c._enemyDodgePending
       && !window.Combat?.isStaggered?.(c);
   }
-  // Viewer-visible only (frustum/LOD/den); foe LOS is checked at gaze sites.
+  // Viewer-visible only (frustum/LOD/den); foe LOS is seesTarget below.
   function visible(c, inView, distTiles) {
     if (!c || c._denHidden || c._wildlifeVisualLodHidden || c._wildlifeVisualsReleased
         || c.avatarRef?.group?.visible === false) return false;
     if (Number.isFinite(distTiles) && distTiles <= 3 && inView !== false) return true;
     return inView === true;
+  }
+  // Can `c` see the foe it would turn its head to? Presentation only, so one verdict is held for a while: a chase
+  // moves both actors past RangedWeapons' own short sight cache nearly every frame, and each miss traces the
+  // whole scene. Attack and detection checks keep asking RangedWeapons directly.
+  const SIGHT_HOLD_MS = 250;
+  function seesTarget(c, target, nowMs) {
+    const los = window.RangedWeapons?.hasLineOfSight;
+    if (!los || !c || !target) return true;
+    const held = c._gazeSight;
+    if (held && held.target === target && nowMs >= held.at && nowMs - held.at < held.holdMs) return held.clear;
+    const clear = los(c, target) !== false;
+    // Uneven holds keep a gang that noticed someone together from all tracing in the same later frame.
+    const next = held || (c._gazeSight = { target: null, at: 0, holdMs: 0, clear: true, turn: 0 });
+    next.target = target; next.at = nowMs; next.clear = clear;
+    next.turn = (next.turn + 1 + (Number(c.id) || 0) % 3) % 4;
+    next.holdMs = SIGHT_HOLD_MS + next.turn * 25;
+    return clear;
   }
   // Territorial hop/shake: state on creature, presentation only.
   function startWarningDisplay(c, nowS) {
@@ -60,5 +77,5 @@
     out.shakeDeg = Math.sin(t * 55) * 7 * (1 - t / SHAKE_S);
     return true;
   }
-  window.EnemyTargetGaze = { solve, guardsClear, visible, startWarningDisplay, cancelWarningDisplay, stepWarningDisplay, MAX_YAW_DEG, MAX_PITCH_DEG, HOP_S, SHAKE_S };
+  window.EnemyTargetGaze = { solve, guardsClear, visible, seesTarget, startWarningDisplay, cancelWarningDisplay, stepWarningDisplay, MAX_YAW_DEG, MAX_PITCH_DEG, HOP_S, SHAKE_S };
 })();

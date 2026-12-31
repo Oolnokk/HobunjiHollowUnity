@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const ROOT = process.env.HOBUNJI_TEST_ROOT || process.cwd(); // Used by CI and local runs to resolve the checked-out branch.
 const wildlifeSource = fs.readFileSync(path.join(ROOT, 'docs/js/wildlife-spawn.js'), 'utf8');
-const gameSource = fs.readFileSync(path.join(ROOT, 'docs/game.js'), 'utf8');
+const gameSource = fs.readFileSync(path.join(ROOT, 'docs/game.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'docs/js/creature-zone-data.js'), 'utf8');
 
 assert.match(gameSource, /roamingHerdSpecies:\s*\['voorg-ass'\]/, 'Northern Cliffs config authors Voorg-Ass as roaming-herd wildlife');
 assert.match(gameSource, /roamingHerdCount:\s*2/, 'Northern Cliffs config authors two roaming herd slots');

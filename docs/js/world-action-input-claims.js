@@ -84,6 +84,7 @@
     const actionId = typeof button === 'string' ? button : String(button?.action || '');
     const hold = WORLD_HOLD_ACTION_IDS.has(actionId) || (button && typeof button === 'object'
       && button.worldInteraction === true && (button.holdToCommit === true || button.requiresHold === true || Number(button.holdSeconds) > 0));
+    if (typeof button?.holdTargetId === 'string' && button.holdTargetId.startsWith('wagon-repair:')) return true; // Repair stages are permanent; attacks interrupt the hold, not the progress.
     const recall = button?.combatRestricted === true || (typeof button?.holdTargetId === 'string' && button.holdTargetId.startsWith('companion-totem:')); // Root Totem recall is not corpse loot.
     if (recall) return !isInCombat();
     return isChestAction(button) || WORLD_HOLD_ACTION_IDS.has(actionId) || !hold || !isInCombat();

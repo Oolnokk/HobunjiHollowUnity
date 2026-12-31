@@ -241,6 +241,10 @@
     // Rare, dug-up chests only (not Gullet Fish): upgrade ore from below the unlocked mine tier.
     const ore = includeBattleTactic && source === 'buried-treasure' ? window.MetalReinforcement?.rollLowerTierOreDrop?.('buriedChest', deps.rnd) : null;
     if (ore) bundle.upgradeOre = ore;
+    if (includeBattleTactic && source === 'buried-treasure') { // Jump blueprint, super rare, chest-tier tied.
+      const jump = window.WagonGarage?.rollJumpBlueprintItem?.(treasureTier(tier), deps.rnd);
+      if (jump) bundle.wagonBlueprintKey = Object.keys(jump)[0];
+    }
     return bundle;
   }
 
@@ -799,6 +803,7 @@
         parts.push('👘 ' + loot.clothing.label);
       }
     }
+    addStack(loot.wagonBlueprintKey, 'Wagon Blueprint', '📐');
     addStack(loot.breedingPotionKey, 'Breeding Potion', '🧪', true);
     addStack(loot.masteryScrollKey, 'Mastery Scroll', '📜');
     if (loot.trinketKey) parts.push(...(window.TrinketSystem?.claimLoot?.({ [loot.trinketKey]: 1 }, source) || [])); // Physical Pack trinkets are registered separately.
