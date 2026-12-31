@@ -30458,8 +30458,10 @@
         // update's targetY) already compose into playerMesh.position.y every
         // frame before this runs, so mounting a tall creature or wading into
         // water carries straight through to the camera for free.
+        const mountWallFocusY = window.Mounts?.cameraFocusY;
         const wy = targetPosition ? targetPosition.y
-          : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY());
+          : (Number.isFinite(mountWallFocusY) ? mountWallFocusY
+            : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY()));
         const dialogueFollowAlpha = updateDialogueCameraFraming(dt); // Orbits the dialogue camera onto the NPC's face side before this frame's updateCameraPosition().
         const followLerp = cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
         const camLerp = dialogueFollowAlpha ?? (wagonTarget ? 1 - Math.pow(1 - Math.max(followLerp, 0.22), dt * 60) : followLerp); // Frame-rate independent; a slow lerp would slide back to the rider at a gallop.
