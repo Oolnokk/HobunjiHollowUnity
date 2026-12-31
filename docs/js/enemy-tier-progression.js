@@ -98,7 +98,7 @@
     const tier = clampTier(opts?.wildlifeTier);
     const ground = !def.isFlyingSpecies && !def.swarm; // Guard Charge is a ground special, never an aerial or swarm move.
     const canCharge = ground && (mother || veteran || (tiered && def.attacks?.length > 0));
-    if (!mother && !veteran && tier === 0 && !canCharge) return def;
+    if (!mother && !veteran && tier === 0 && !canCharge) return window.HipGrip?.withDefinition(opts?.creatureKey || def.creatureKey, def) || def;
     const result = { ...def }; // All changes belong to this individual, never the species catalog.
     if (!veteran && (mother || tier > 0)) {
       const captain = CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06); // Captain-equivalent HP/Stamina independent of weapon.
@@ -133,7 +133,14 @@
         result.leashRangePx = Math.max(Number(result.leashRangePx) || 0, tile * 4);
       }
     }
-    return result;
+    const pooled = window.HipGrip?.withDefinition(opts?.creatureKey || def.creatureKey, result) || result;
+    if (pooled !== result || pooled.attacks?.includes('hipGrip')) {
+      pooled.attackDamage = Math.max(1, Number(pooled.attackDamage) || 8);
+      pooled.attackRangePx = Math.max(1, Number(pooled.attackRangePx) || tile * .85);
+      pooled.attackStaminaCost = Math.max(1, Number(pooled.attackStaminaCost) || 10);
+      pooled.attackCooldownS = Math.max(.1, Number(pooled.attackCooldownS) || 1.3);
+    }
+    return pooled;
   }
   // Commit-time selector: don't fire the short ground charge at a ranged pellet target or from a tree.
   function chooseWildAttack(actor, distance, random = Math.random, target = null) {
@@ -145,7 +152,16 @@
     let available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible; // Full hips do not block other attacks.
     if(available.includes('rearKick')&&window.SharedHerdCombat?.fighting(actor)&&window.VoorgAssRearKick?.canUse(actor)===false)available=available.filter(id=>id!=='rearKick'); // Herd kicks share the existing signature cooldown, including player-facing fights.
     if(!available.length)return null;
-    const index = Math.min(available.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * available.length)));
+    const roll = Number(random()) || 0;
+    if (available.includes('hipGrip')) {
+      // Prefer melee hip grip about 1-in-3 commits when a hip slot is free
+      // (canStart already filtered full hips above); other attacks share rest.
+      if (roll < 1/3) return 'hipGrip';
+      const others = available.filter(id => id !== 'hipGrip');
+      if (!others.length) return 'hipGrip';
+      return others[Math.min(others.length - 1, Math.floor(((roll - 1/3) / (2/3)) * others.length))];
+    }
+    const index = Math.min(available.length - 1, Math.max(0, Math.floor(roll * available.length)));
     return available[index];
   }
   global.EnemyTierProgression = Object.freeze({ wildlifeTier, wildlifeMasteryCap, wildlifeDefinition, chooseWildAttack, WILDLIFE_RARITY_FLOORS, MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });

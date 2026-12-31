@@ -149,9 +149,9 @@ const combat = fs.readFileSync(path.join(root, 'docs/js/combat/combat-bandit.js'
 const html = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Checks the new browser module is loaded before the game.
 assert(game.includes('updateWalker?.(w, oldHeadX, oldHeadZ, npcMovementHeadLookOptions)'));
 assert(game.includes('updateMovementHeadLook?.(c, entityDt, moving, aimAngle)'));
-const movingHeadIndex = game.indexOf('const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle);'); // Captures the visible hostile's movement-gaze dispatch.
+const movingHeadIndex = game.indexOf('const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle)'); // Captures the visible hostile's movement-gaze dispatch.
 const restingHeadIndex = game.indexOf("if (c.state !== 'chase' && !hasMovementGaze) window.BanditCombat?.restNeckLook?.(c, entityDt);"); // Captures the deferred idle reset.
-assert(movingHeadIndex >= 0 && restingHeadIndex > movingHeadIndex && restingHeadIndex < movingHeadIndex + 350,
+assert(movingHeadIndex >= 0 && restingHeadIndex > movingHeadIndex && restingHeadIndex < movingHeadIndex + 500,
   'visible hostile resolves movement gaze before its idle head reset');
 const lodHeadIndex = game.indexOf('if (skipDistantVisualUpdate) {'); // Off-screen hostiles still need a neutral neck reset.
 assert(lodHeadIndex >= 0 && game.slice(lodHeadIndex, lodHeadIndex + 350).includes('restNeckLook?.(c, entityDt)'),

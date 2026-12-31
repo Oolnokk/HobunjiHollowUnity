@@ -861,6 +861,9 @@
       }
       const state = bird._tzFlight;
       if (!state) continue;
+      { const foe = state.target || state.fallbackFoe; const gazePhase = state.phase === 'perched' || state.phase === 'orbit' || state.phase === 'readying';
+        if (gazePhase && foe?.health > 0 && bird._gazeVisible !== false && !state.captive) window.PerpRotation?.setHeadtrackHint?.(bird.perpState ||= {}, Math.atan2(foe.x - bird.x, foe.y - bird.y));
+        else if (!gazePhase) window.PerpRotation?.clearHeadtrackHint?.(bird.perpState); }
       if (reenteredArea) {
         if (state.fallbackFoe === deps.player) state.fallbackFoe = null;
         if (state.target === deps.player && !state.captive) {

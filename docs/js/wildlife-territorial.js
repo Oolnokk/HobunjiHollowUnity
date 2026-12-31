@@ -11,7 +11,7 @@
     WARNING_UTTERANCE_MIN_S: 1.15,
     WARNING_UTTERANCE_MAX_S: 2.1,
   });
-  const DEFAULT_SPECIES = Object.freeze(['grehlr', 'grehlr-den-mother', 'drenkirra', 'drenkirra-den-mother', 'honeyfuzzle']); // Used until attack-values.json supplies the authored territorial species list.
+  const DEFAULT_SPECIES = Object.freeze(['grehlr', 'grehlr-den-mother', 'drenkirra', 'drenkirra-den-mother', 'honeyfuzzle', 'puktuk']); // Used until attack-values.json supplies the authored territorial species list.
   const tuning = { ...DEFAULTS }; // Used by every territorial phase and refreshed from authored config.
   let territorialSpecies = new Set(DEFAULT_SPECIES); // Used to identify wild actors whose player encounter is warning-first instead of predator/prey aggro.
   let deps = null; // Captured from WildlifeSpawn.init and used by the per-frame territorial pre-pass.
@@ -135,6 +135,7 @@
     creature.targetPlayer = player;
     creature.retreatT = 0;
     utterWarning(creature);
+    if (creature._gazeVisible !== false) window.EnemyTargetGaze?.startWarningDisplay?.(creature, performance.now()/1000);
   }
 
   function beginFight(creature, state, player, reason, isNestAlert = false) {
@@ -143,6 +144,7 @@
     // fight, skipping the warning phase), so it needs the same guard
     // rather than assuming beginWarning already ran first.
     window.HobunjiCloudForestWildlife?.interruptForFlee?.(creature);
+    window.EnemyTargetGaze?.cancelWarningDisplay?.(creature);
     state.phase = 'fight';
     state.hasFought = true;
     state.elapsedS = 0;
@@ -192,6 +194,7 @@
   }
 
   function beginDisengage(creature, state) {
+    window.EnemyTargetGaze?.cancelWarningDisplay?.(creature);
     state.phase = 'disengage';
     state.elapsedS = 0;
     state.rearmBlocked = true;
@@ -251,6 +254,7 @@
       state.nextUtteranceS -= dt;
       if (state.nextUtteranceS <= 0) {
         utterWarning(creature);
+        if (creature._gazeVisible !== false) window.EnemyTargetGaze?.startWarningDisplay?.(creature, performance.now()/1000);
         state.nextUtteranceS = nextUtteranceDelay();
       }
       const attackedDuringWarning = Number(creature.lastAttackReceivedAt) > state.warningStartedReceivedAt; // Used to make attacking a warning animal an immediate escalation even from outside the proximity trigger.

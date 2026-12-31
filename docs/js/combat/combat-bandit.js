@@ -2858,18 +2858,21 @@
   // reading as "eyes on you" even mid-windup/retreat when c.facing itself
   // is pointed somewhere else for gameplay reasons.
   const BANDIT_NECK_LOOK_MAX_YAW_DEG = 30;
+  const BANDIT_NECK_LOOK_MAX_PITCH_DEG = 25;
   const BANDIT_NECK_LOOK_TURN_SPEED_DEG = 260;
   const BANDIT_NECK_LOOK_RAD = Math.PI / 180;
 
-  function _updateBanditNeckYaw(c, targetDeg, dt) {
+  function _updateBanditNeckYaw(c, targetDeg, dt, pitchDeg = 0) {
     if (c?._maskboundHeadtakerNeckControlled) return; // Preserve the scripted turn; the weapon pose publisher keeps its rig live.
     const neck = c.avatarRef?.neckJoint;
     if (!neck?.front) return;
-    const state = c._banditNeckYaw || (c._banditNeckYaw = { currentDeg: 0 });
+    const state = c._banditNeckYaw || (c._banditNeckYaw = { currentDeg: 0, currentPitchDeg: 0 });
     const clampedTarget = Math.max(-BANDIT_NECK_LOOK_MAX_YAW_DEG, Math.min(BANDIT_NECK_LOOK_MAX_YAW_DEG, Number(targetDeg) || 0));
     const step = BANDIT_NECK_LOOK_TURN_SPEED_DEG * Math.max(0, Number(dt) || 0);
     const diff = clampedTarget - state.currentDeg;
     state.currentDeg += Math.max(-step, Math.min(step, diff));
+    const clampedPitch = Math.max(-BANDIT_NECK_LOOK_MAX_PITCH_DEG, Math.min(BANDIT_NECK_LOOK_MAX_PITCH_DEG, Number(pitchDeg) || 0));
+    state.currentPitchDeg = (Number(state.currentPitchDeg) || 0) + Math.max(-step, Math.min(step, clampedPitch - (Number(state.currentPitchDeg) || 0)));
     // Front and back share the same sign here, not mirrored -- unlike an
     // in-plane roll (which reverses handedness under the back card's own
     // ±90°-opposite baseline rotation), a yaw around the shared world-
@@ -2894,7 +2897,8 @@
     if (portrait.backPortraitMesh?.isSkinnedMesh) portrait.backPortraitMesh.userData.hobunjiPortraitForwardYaw = forwardYaw;
     if (c._maskboundHeadtakerNeckControlled) return;
     neck.front.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad;
-    if (neck.back && neck.back !== neck.front) neck.back.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad; // Compound riders have a single double-sided skinned mesh.
+    if (!c._lichRadialCurl && !c._specialKneelBlend) neck.front.rotation.x = (state?.currentPitchDeg || 0) * BANDIT_NECK_LOOK_RAD;
+    if (neck.back && neck.back !== neck.front) { neck.back.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad; if (!c._lichRadialCurl && !c._specialKneelBlend) neck.back.rotation.x = (state?.currentPitchDeg || 0) * BANDIT_NECK_LOOK_RAD; } // Compound riders have a single double-sided skinned mesh.
   }
 
   function setBanditBodyYaw(c, radians) {
@@ -2931,15 +2935,21 @@
     return true;
   }
 
-  function _updateBanditLookAtTarget(c, dt, targetPlayer) {
-    if (!targetPlayer || targetPlayer.health <= 0) { restNeckLook(c, dt); return; }
+  const _gazeScratch = { yawDeg: 0, pitchDeg: 0 };
+  function lookAtTarget(c, dt, targetPlayer) {
+    if (!targetPlayer || targetPlayer.health <= 0 || c._gazeVisible === false || (window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c))) { restNeckLook(c, dt); return false; }
     const rawAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
     // 'headtrack' tier of the sprite's dead-zone corrective direction, so the
     // player can read WHO a bandit/barbarian is going for even while its
     // facing sits in the camera dead zone (world bearing, x/z = c.x/c.y).
     window.PerpRotation?.setHeadtrackHint?.(c.perpState ||= {}, Math.atan2(targetPlayer.x - c.x, targetPlayer.y - c.y));
-    const residualRad = deps.angleDiff(rawAngle, c.facing || 0); // How far the target sits from wherever this bandit's body/plane is currently facing.
-    _updateBanditNeckYaw(c, residualRad * 180 / Math.PI, dt);
+    const residualRad = deps.angleDiff(rawAngle, c.facing || 0);
+    const selfHead0 = window.CreatureHeadCache?.getHeadWorld(c, 'animal');
+    const targetHead0 = deps.getPlayerFaceTarget?.();
+    const dz = (targetHead0 && selfHead0) ? targetHead0.worldY - selfHead0.worldY : 0;
+    const horiz = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / (deps.TILE || 1);
+    if (window.EnemyTargetGaze?.solve(_gazeScratch, c.facing || 0, targetPlayer.x - c.x, targetPlayer.y - c.y, dz, horiz)) _updateBanditNeckYaw(c, _gazeScratch.yawDeg, dt, _gazeScratch.pitchDeg);
+    else _updateBanditNeckYaw(c, residualRad * 180 / Math.PI, dt);
     // Feeds the "Show Interaction Raycast" debug overlay (see
     // debug-hitboxes.js) — approximates this bandit's own head height off
     // its shared window.CreatureHeadCache entry (built for animal-shaped
@@ -2953,6 +2963,13 @@
         target: { x: targetHead.x / deps.TILE, y: targetHead.worldY, z: targetHead.y / deps.TILE },
       };
     }
+    return true;
+  }
+  const _updateBanditLookAtTarget = lookAtTarget;
+  function updateSpeechLook(c, dt, nowMs) {
+    const s = c?._speechLook;
+    if (!s || nowMs > s.untilMs) { if (s) c._speechLook = null; return false; }
+    return lookAtTarget(c, dt, s.target);
   }
 
   const ghoulWyrmApiByActor = new WeakMap(); // One Wyrm-witch adapter per actor; no temporary closures for ordinary bandits or per-frame allocations.
@@ -4206,7 +4223,7 @@
     rollRoster: rollBanditRoster,
     clothingCandidates: _banditClothingCandidates, // Shared effective-pool inspection for the enemy loadout workshop.
     updateCombatAI: updateBanditCombatAI,
-    restNeckLook, setBanditBodyYaw,
+    restNeckLook, setBanditBodyYaw, lookAtTarget, updateSpeechLook,
     updateMovementHeadLook,
     updateToolMesh: measuredBanditToolMesh, // Unchanged gameplay/pose calculation, with optional per-bandit swing timing.
     get swingPoseCpuMs() { return { ...banditSwingPoseCpuStats }; }, // Cheap mobile diagnostics without a full performance snapshot.

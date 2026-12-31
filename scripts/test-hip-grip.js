@@ -61,3 +61,16 @@ for(let i=0;i<100;i++)R.tick(poisoned,.25,{healthRecoveryBlocked:true,healthRege
 assert.equal(poisoned.health,16,'constitution poison recovers without inflicting damage');
 assert.equal(R.getAffliction(poisoned,'poisonedHealth'),0,'grip poison dissipates rather than becoming damage');
 console.log('PASS hip reservation, additive modifiers, own-source exclusion, loss-based buildup, knockback release, area, blocked contact and source-scoped nonlethal bleed and constitution poison');
+// Selection: weighted hip grip ~1/3, full hips filtered, pool via wildlifeDefinition
+{
+  const w2={HipGrip:G};vm.runInNewContext(fs.readFileSync('docs/js/enemy-tier-progression.js','utf8'),{window:w2});
+  const P=w2.EnemyTierProgression;
+  const pooled=P.wildlifeDefinition({attacks:['pounce'],attackDamage:10,attackRangePx:50,attackStaminaCost:10},{wildlifeTier:0,creatureKey:'puktuk'},55);
+  assert(pooled.attacks.includes('hipGrip'),'puktuk pooled at tier0');
+  const actor={creatureKey:'gar-wolf',x:100,y:105,health:100,def:{...pooled,attacks:['pounce','guardCharge','hipGrip']},wildlifeTier:0};
+  assert.equal(P.chooseWildAttack(actor,40,()=>0.1,player),'hipGrip');
+  assert.notEqual(P.chooseWildAttack(actor,40,()=>0.9,player),'hipGrip');
+  const full={...player,_attachedBy:[a,b]};a._attachment={id:'hipGrip',host:full,stage:'attached',slot:1};b._attachment={id:'hipGrip',host:full,stage:'attached',slot:-1};
+  assert.notEqual(P.chooseWildAttack(actor,40,()=>0.1,full),'hipGrip','full hips filtered');
+  a._attachment=null;b._attachment=null;
+}

@@ -1459,7 +1459,7 @@
         mode: 'chathead',
         tone: options.tone || 'greeting',
       });
-      if (shown) return true;
+      if (shown) { walker._speechLook = { target: combatDeps.player, untilMs: nowMs() + 4000, tone: options.tone || 'greeting' }; return true; }
     }
     if (text && options.allowToastFallback !== false) combatDeps.showToast?.(text, options.important !== false);
     return false;
@@ -1475,7 +1475,7 @@
         mode: profile ? 'chathead' : 'overhead',
         tone: options.tone || 'greeting',
       });
-      if (shown) return true;
+      if (shown) { entity._speechLook = { target: combatDeps.player, untilMs: nowMs() + (options.tone === 'warning' ? 10000 : 4000), tone: options.tone || 'greeting' }; return true; }
     }
     if (text && options.allowToastFallback !== false) combatDeps.showToast?.(text, options.important !== false);
     return false;

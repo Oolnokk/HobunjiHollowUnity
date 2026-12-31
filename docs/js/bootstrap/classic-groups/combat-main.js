@@ -19,7 +19,7 @@
     "js/combat/boss-radial-throw.js?v=20261231haudit2995",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261231h9d70b9d",
     "js/combat/combat-attach.js?v=20261224hd5bf124",
-    "js/combat/combat-hip-grip.js?v=20261214wildlifeMerge15",
+    "js/combat/combat-hip-grip.js?v=20261231h10daa32",
     "js/combat/combat-hip-grip-pose.js?v=20261214wildlifeCpu20",
     "js/combat/combo-maneuvers.js?v=20261227banditManuals1",
     "js/combat/combat-loadout.js?v=20261217h2833324",

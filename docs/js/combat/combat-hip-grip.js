@@ -75,9 +75,9 @@
     releaseAll(h,'knockback');last={event:'knockback release',host:h.id||h.creatureKey||'player',count:list.length,lostTiles,damage:raw,affliction:{...fixedAfflictionBuildup}};
     window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');return result;
   }
-  attach.register(ID,{label:'Hip Grip',durationS:Infinity,cooldownS:2,tickIntervalS:TICK_S,maxPerHost:2,immuneToHost:false,staggerImmune:false,groundApproach:true,canStart,reserveSlot,
+  attach.register(ID,{label:'Hip Grip',durationS:6,cooldownS:2,tickIntervalS:TICK_S,maxPerHost:2,immuneToHost:false,staggerImmune:false,groundApproach:true,canStart,reserveSlot,
     validateHost:validPair,canLatch:(c,h)=>!h.dodging&&!h._enemyDodge&&!(h.dodgeT>0)&&!(h.invulnUntil>performance.now()),resolvePose,onTick,
-    onAttach(c,h){last={event:'attached',attacker:c.id||kind(c),host:h.id||h.creatureKey||'player',slot:c._attachment?.slot};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');},
+    onAttach(c,h){if(h===window.Combat.deps?.player)window.Combat.deps?.showToast?.('Hip grip! Dodge or knock it off!');last={event:'attached',attacker:c.id||kind(c),host:h.id||h.creatureKey||'player',slot:c._attachment?.slot};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');},
     onDetach(c,h,reason){riders.delete(c);window.HipGripPose?.release(c);last={event:'detached',attacker:c.id||kind(c),host:h?.id||h?.creatureKey||'player',reason};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');}});
   function tryWildlife(c,h,distance){
     const api=window.Combat.animalAttacks,def=c?.def;
