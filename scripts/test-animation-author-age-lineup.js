@@ -72,7 +72,7 @@ const exposed = editorSource.replace('  install();\n})();', `
     setAgeMode, applyAgeModifiers, ageValues, loadAgeModifiers, get ageMode() { return ageMode; },
     configure(next,chosen) { entries=next; selected=chosen; loadAgeModifiers(); syncAgeControls(); },
     choose(entry) { selected=entry; syncAgeControls(); },
-    editIndividualAge, editSpeciesGenderAgeMultiplier, speciesGenderAgeMultipliers,
+    editIndividualAge, editSpeciesGenderAgeMultiplier, speciesGenderAgeMultipliers, editAgeStageOverall, ageStageOverall, editAgeIdentityOverall, ageIdentityOverall,
     bakeConvergence, previewOverall, bakeOverall, previewAgeValues, syncAgeControls,
     individualAgeValues, get overall() {return overallFactorFor();},
     get ageSpeciesGenderMultipliers() { return clone(ageSpeciesGenderMultipliers); },
@@ -278,4 +278,44 @@ stored.set('hobunjiFullCharacterScale.ageModes.v1', JSON.stringify(oldSave));
 api.loadAgeModifiers();
 assert.deepEqual(api.individualAgeValues(entry), effectiveBeforeOldSave, 'old save without ratios loads with identical effective values');
 assert.ok(Math.abs(api.speciesGenderAgeMultipliers(entry).width - 1.5) < 1e-10, 'ratios are derived from baked profiles on old-save load');
+// Additive overall sliders: effective = global x ratio + stage overall + identity overall.
+assert.equal(api.ageStageOverall(), 0, 'old save without stage overall defaults to 0 points');
+assert.equal(api.ageIdentityOverall(entry), 0, 'old save without identity overall defaults to 0 points');
+assert.notEqual(window.__ageFields.get('maaFullScaleAgeOverallRange')?.value, undefined, 'stage overall control renders');
+assert.notEqual(window.__ageFields.get('maaFullScaleAgeIdentityOverallRange')?.value, undefined, 'identity overall control renders');
+const beforeOverall = api.individualAgeValues(entry);
+const otherBeforeOverall = api.individualAgeValues(other);
+api.editAgeStageOverall('20'); // +20 percentage points, all species+genders.
+assert.equal(api.ageStageOverall(), .2, 'stage overall edits the current stage');
+for (const axis of ['width','height','head','hand','foot']) {
+  assert.ok(Math.abs(api.individualAgeValues(entry)[axis] - (beforeOverall[axis] + .2)) < 1e-10, 'stage overall adds points to selected ' + axis);
+  assert.ok(Math.abs(api.individualAgeValues(other)[axis] - (otherBeforeOverall[axis] + .2)) < 1e-10, 'stage overall adds points to every identity ' + axis);
+}
+api.editAgeIdentityOverall('10'); // +10 points, selected species+gender only.
+assert.equal(api.ageIdentityOverall(entry), .1, 'identity overall edits selected identity');
+assert.equal(api.ageIdentityOverall(other), 0, 'identity overall does not leak to other identities');
+for (const axis of ['width','height','head','hand','foot']) {
+  assert.ok(Math.abs(api.individualAgeValues(entry)[axis] - (beforeOverall[axis] + .3)) < 1e-10, 'both additive layers compose on ' + axis);
+  assert.ok(Math.abs(api.individualAgeValues(other)[axis] - (otherBeforeOverall[axis] + .2)) < 1e-10, 'other identity keeps only stage layer on ' + axis);
+}
+assert.ok(Math.abs(api.speciesGenderAgeMultipliers(entry).width - 1.5) < 1e-10, 'additive overalls preserve species+gender ratio');
+const savedOverall = JSON.parse(stored.get('hobunjiFullCharacterScale.ageModes.v1'));
+assert.equal(savedOverall.ageStageOverallAdditives.baby, .2, 'stage overall persists in autosave');
+assert.equal(savedOverall.ageIdentityOverallAdditives.baby[entry.key], .1, 'identity overall persists in autosave');
+assert.ok(Math.abs(savedOverall.profiles.baby[entry.key].width - (api.ageValues().width * 1.5 + .3)) < 1e-10, 'baked profile is global x ratio + both additives');
+api.setAgeMode('toddler');
+assert.equal(api.ageStageOverall(), 0, 'stage overall is per-stage');
+assert.equal(api.ageIdentityOverall(entry), 0, 'identity overall is per-stage');
+api.setAgeMode('baby');
+api.loadAgeModifiers();
+assert.equal(api.ageStageOverall(), .2, 'stage overall reloads from autosave');
+assert.equal(api.ageIdentityOverall(entry), .1, 'identity overall reloads from autosave');
+assert.ok(Math.abs(api.individualAgeValues(entry).width - (beforeOverall.width + .3)) < 1e-10, 'reload does not double-apply additive overalls');
+api.editAgeStageOverall('9999');
+assert.equal(api.ageStageOverall(), 1, 'stage overall clamps to +100 points');
+api.editAgeIdentityOverall('-9999');
+assert.equal(api.ageIdentityOverall(entry), -.5, 'identity overall clamps to -50 points');
+api.editAgeStageOverall('0');
+api.editAgeIdentityOverall('0');
+assert.ok(Math.abs(api.individualAgeValues(entry).width - beforeOverall.width) < 1e-10, 'returning overalls to 0 restores authored effective values');
 console.log('Animation Author age-wide lineup, dropdown selection, runtime sharing, and autosave checks passed.');

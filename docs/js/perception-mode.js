@@ -31,6 +31,7 @@
   const SPEED_MULTIPLIER = 0.5;
   const COLORS = Object.freeze({
     hostile: '#ff2f2a',
+    fury: '#ff0000', // Boss radial telegraph: pure red distinguishes the encoded-alpha mask from hostile red.
     neutral: '#ffd43a',
     interact: '#3dff6e',
     friendly: '#ffffff',
@@ -207,6 +208,20 @@
     }
   }
 
+  // Boss radial fury silhouettes merge ahead of Sense/Farmwork targets so
+  // first-wins dedupe (root and mesh) keeps the fury red. Never toggles
+  // Sense: no speed penalty, label, info lists, or Farmwork closure.
+  function furyTargets(now, scene) {
+    const raw = window.BossRadialThrow?.furyTargets?.();
+    if (!raw?.length) return [];
+    const out = [];
+    for (const entry of raw) {
+      if (!entry.root || sceneOf(entry.root) !== scene) continue;
+      out.push({ root: entry.root, category: 'fury', alpha: entry.alpha, creature: entry.creature, meshes: meshesOf(entry.root, now) });
+    }
+    return out;
+  }
+
   function collectTargets(now) {
     const scene = deps.getActiveScene?.();
     const player = deps.getPlayerTile?.();
@@ -214,15 +229,16 @@
       releaseLandmarkCache(); // Loading/retiring a scene must not keep the old wilderness in memory during an active Sense transition.
       return [];
     }
-    const out = [];
+    const out = furyTargets(now, scene);
     if (window.FarmworkUI?.isOpen?.()) {
       for (const { root, category } of window.FarmworkUI.glowTargets()) {
-        if (root && sceneOf(root) === scene) out.push({ root, category, meshes: meshesOf(root, now) });
+        if (root && sceneOf(root) === scene && !out.some(t => t.root === root)) out.push({ root, category, meshes: meshesOf(root, now) });
       }
       return out;
     }
+    if (!active) return out; // Fury-only pass: Sense sources stay uncollected.
     const senseRangeMultiplier = rangeMultiplier(); // Capture active food/potion strength once per 150-ms target scan; all categories use the same bonus.
-    const seenRoots = new Set();
+    const seenRoots = new Set(out.map(t => t.root)); // Fury roots win Sense dedupe.
     const rejected = { noRoot: 0, offScene: 0, outOfRange: 0 }; // Diagnostics only (debugSnapshot).
     const consider = (root, category, extra, rangeTiles = RANGE_TILES, anchor = null) => {
       if (!root) { rejected.noRoot++; return; }
@@ -288,8 +304,16 @@
 
   function renderOverlay(renderer, scene, camera) {
     lastStats.rendered = 0;
-    if ((!active && !window.FarmworkUI?.isOpen?.()) || !targets.length || !renderer || !scene || !camera) return;
-    lastStats.rendered = maskRenderer.renderOverlay(renderer, scene, camera, targets);
+    if (!renderer || !scene || !camera) return;
+    // Fury alpha ramps per frame, faster than the 150ms collect cadence:
+    // re-read it live and merge ahead of the collected targets.
+    const fury = furyTargets(performance.now(), scene);
+    if (!active && !window.FarmworkUI?.isOpen?.() && !fury.length) return;
+    const merged = fury.length
+      ? [...fury, ...targets.filter(t => t.category !== 'fury' && !fury.some(f => f.root === t.root))]
+      : targets;
+    if (!merged.length) return;
+    lastStats.rendered = maskRenderer.renderOverlay(renderer, scene, camera, merged);
   }
 
   // ── Screen tint / indicator (DOM touched only on toggle) ──────────────
@@ -345,14 +369,15 @@
   function update(now = performance.now()) {
     const farmwork = window.FarmworkUI?.isOpen?.();
     if (farmwork) window.FarmworkUI.updateVisuals(now);
-    if ((!active && !farmwork) || !deps) { if (targets.length) targets = []; return; }
+    const fury = !!window.BossRadialThrow?.hasFury?.();
+    if ((!active && !farmwork && !fury) || !deps) { if (targets.length) targets = []; return; }
     if (now - lastRefreshAt >= REFRESH_MS) {
       lastRefreshAt = now;
       targets = collectTargets(now);
       lastStats.targets = targets.length;
       lastStats.meshes = targets.reduce((n, t) => n + (t.meshes?.length || 0), 0);
     }
-    if (!farmwork && now - lastInfoAt >= INFO_REFRESH_MS) {
+    if (active && !farmwork && now - lastInfoAt >= INFO_REFRESH_MS) {
       lastInfoAt = now;
       refreshInfoLists();
     }

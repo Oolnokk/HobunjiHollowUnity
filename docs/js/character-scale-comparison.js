@@ -57,7 +57,9 @@
   let ageConvergenceBasis = null; // Cached relative adult dimensions across all loaded lineup identities; invalidated when adult art/scales change.
   let ageModifiers = {}; // Editable age-wide (global) multipliers, initialized from gameplay configuration and then local editor overrides.
   const AGE_PROFILE_AXES = ['width', 'height', 'head', 'hand', 'foot']; // Axes with a global multiplier and a species+gender multiplier on top of it; convergence stays whole-lineup only.
-  let ageSpeciesGenderMultipliers = {}; // Per-stage per-species/gender ratios on top of the global multipliers; ageProfiles stay baked as global x ratio so export/gameplay formats never change.
+  let ageSpeciesGenderMultipliers = {}; // Per-stage per-species/gender ratios; ageProfiles stay baked effective so export/gameplay formats never change.
+  let ageStageOverallAdditives = { baby: 0, toddler: 0, child: 0 }; // Additive overall (fraction, shown as percentage points) for ALL species+genders per stage; 0 leaves authored values untouched.
+  let ageIdentityOverallAdditives = { baby: {}, toddler: {}, child: {} }; // Additive overall per species+gender per stage, on top of the stage-wide additive.
   let ageLimbTimer = 0; // Bounded retry window for hands/feet whose GLB visuals arrive after the portrait.
   const ageLimbBases = new WeakMap(); // Original per-visual limb scales, so switching modes never compounds multipliers.
   let selectedLayoutFrame = 0; // Batches per-species (non-age) width/head edits so neighboring lineup actors never overlap.
@@ -125,6 +127,28 @@
     return Number.isFinite(n) && n > 0 ? Math.max(axis === 'hand' || axis === 'foot' ? .5 : .1, Math.min(2, n)) : fallback;
   }
 
+  function clampAgeOverallAdditive(value, fallback = 0) {
+    const n = Number(value); // Additive percentage points: -50 to +100 points on every axis effective value.
+    return Number.isFinite(n) ? Math.max(-.5, Math.min(1, n)) : fallback;
+  }
+  function ageStageOverall(mode = ageMode) { return clampAgeOverallAdditive(ageStageOverallAdditives[mode]); }
+  function ageIdentityOverall(entry, mode = ageMode) { return entry ? clampAgeOverallAdditive(ageIdentityOverallAdditives[mode]?.[entry.key]) : 0; }
+  function ageOverallAdditive(entry, mode = ageMode) { return ageStageOverall(mode) + ageIdentityOverall(entry, mode); }
+  // Effective = global x species+gender ratio + stage overall additive + identity overall additive.
+  function sanitizeAgeStageOverallAdditives(saved) {
+    return Object.fromEntries(AGE_MODES.slice(1).map(stage => [stage, clampAgeOverallAdditive(saved?.[stage])]));
+  }
+  function sanitizeAgeIdentityOverallAdditives(saved) {
+    const clean = {};
+    for (const stage of AGE_MODES.slice(1)) {
+      clean[stage] = {};
+      for (const [key, value] of Object.entries(saved?.[stage] || {})) {
+        if (/^[a-z0-9-]+::(male|female)$/.test(key)) clean[stage][key] = clampAgeOverallAdditive(value);
+      }
+    }
+    return clean;
+  }
+
   function clampAgeRatio(value, fallback = 1) {
     const n = Number(value); // Ratios compose with a global in [.1, 2] into a baked profile in [.01, 20], so allow the full derivable range.
     return Number.isFinite(n) && n > 0 ? Math.max(.0005, Math.min(200, n)) : fallback;
@@ -139,7 +163,7 @@
       const ratios = {};
       for (const [key, row] of Object.entries(ageProfiles[stage] || {})) {
         ratios[key] = Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
-          clampAgeRatio(Number(row?.[axis]) / Number(global[axis]))]));
+          clampAgeRatio((Number(row?.[axis]) - ageOverallAdditive({key}, stage)) / Number(global[axis]))]));
       }
       ageSpeciesGenderMultipliers[stage] = ratios;
     }
@@ -169,6 +193,8 @@
     if (saved?.schema === 'hobunji.character-age-rig-modifiers.v1' && ageApi?.upgradePresetProfiles) ageProfiles = ageApi.upgradePresetProfiles(saved.profiles,saved.presetVersion);
     else if (saved?.profiles) ageProfiles = ageApi?.sanitizeProfiles?.(saved.profiles) || saved.profiles;
     ageSpeciesGenderMultipliers = sanitizeAgeSpeciesGenderMultipliers(saved?.speciesGenderMultipliers); // Additive field; absent in old saves.
+    ageStageOverallAdditives = sanitizeAgeStageOverallAdditives(saved?.ageStageOverallAdditives); // Additive field; absent/corrupt in old saves means 0 points, authored values unchanged.
+    ageIdentityOverallAdditives = sanitizeAgeIdentityOverallAdditives(saved?.ageIdentityOverallAdditives);
     if (saved?.schema !== 'hobunji.character-age-rig-modifiers.v1') { deriveAgeSpeciesGenderMultipliers(); return; }
     const savedModifiers = ageApi?.upgradePresetModifiers?.(saved.modifiers, saved.presetVersion) || saved.modifiers; // Same preset migration as gameplay; pre-V4 baby/toddler globals adopt the installed preset, child globals (mao'ao's unchanged child values) survive.
     for (const mode of AGE_MODES.filter(value => value !== 'adult')) for (const axis of AGE_AXES) {
@@ -180,7 +206,7 @@
   }
 
   function persistAgeModifiers() {
-    try { localStorage.setItem(AGE_SAVE_KEY, JSON.stringify({ schema: 'hobunji.character-age-rig-modifiers.v1', presetVersion: window.HobunjiCharacterAgeRigConfig?.presetVersion, modifiers: Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])), profiles: ageProfiles, speciesGenderMultipliers: ageSpeciesGenderMultipliers })); }
+    try { localStorage.setItem(AGE_SAVE_KEY, JSON.stringify({ schema: 'hobunji.character-age-rig-modifiers.v1', presetVersion: window.HobunjiCharacterAgeRigConfig?.presetVersion, modifiers: Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])), profiles: ageProfiles, speciesGenderMultipliers: ageSpeciesGenderMultipliers, ageStageOverallAdditives, ageIdentityOverallAdditives })); }
     catch (error) { console.warn('[full-character-scale] age-mode autosave failed', error); }
   }
 
@@ -201,13 +227,14 @@
     const base = ageModifiers[mode] || ageValues();
     if (!entry || mode === 'adult') return base;
     const individual = ageProfiles[mode]?.[entry.key] || window.HobunjiCharacterAgeRigConfig?.profileFor?.(mode,entry.species,entry.gender,ageProfiles);
-    return {width:base.width,height:base.height,head:base.head,hand:base.hand,foot:base.foot,...individual,widthConvergence:0,heightConvergence:0};
+    const add = ageOverallAdditive(entry, mode); // Identities without a baked profile follow global + additive overalls.
+    return {width:base.width+add,height:base.height+add,head:base.head+add,hand:base.hand+add,foot:base.foot+add,...individual,widthConvergence:0,heightConvergence:0};
   }
   function speciesGenderAgeMultipliers(entry, mode = ageMode) {
     const global = ageModifiers[mode] || ageValues();
     const effective = individualAgeValues(entry, mode);
     return Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
-      clampAgeRatio(Number(effective[axis]) / Number(global[axis]))])); // 1 = exactly the global multiplier for this stage.
+      clampAgeRatio((Number(effective[axis]) - ageOverallAdditive(entry, mode)) / Number(global[axis]))])); // Ratio sits under the additive overalls.
   }
 
   function editSpeciesGenderAgeMultiplier(axis, rawPercent) {
@@ -215,11 +242,11 @@
     const parsed = Number(rawPercent) / 100;
     if (!Number.isFinite(parsed) || parsed <= 0) return;
     const global = ageValues()[axis];
-    const effective = Math.max(.01, Math.min(20, global * clampAgeRatio(parsed))); // Baked profile bounds stay the binding constraint.
+    const effective = Math.max(.01, Math.min(20, global * clampAgeRatio(parsed) + ageOverallAdditive(selected))); // Effective = global x ratio + additive overalls.
     const ratios = speciesGenderAgeMultipliers(selected); // Capture other axes before the write; one small object per input event, no stage-wide rebuild.
     ageProfiles[ageMode] ||= {};
     ageProfiles[ageMode][selected.key] = { ...individualAgeValues(selected), [axis]: effective };
-    ratios[axis] = clampAgeRatio(effective / global);
+    ratios[axis] = clampAgeRatio((effective - ageOverallAdditive(selected)) / global);
     (ageSpeciesGenderMultipliers[ageMode] ||= {})[selected.key] = ratios;
     stageBasisCache = null; persistAgeModifiers(); syncAgeControls(); queueAgeRender(axis);
   }
@@ -617,7 +644,12 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
         <section id="maaFullScaleAgeControls" aria-label="Age stage multipliers" hidden>
           <div class="ageMultiplierGroup ageGlobalGroup" aria-label="Global age multipliers">
             <b>Global — <span id="maaFullScaleAgeTitle">age</span> multipliers</b>
-            <p class="maaSmall maaMuted">Applies to every species/gender at this stage. The species+gender multipliers below compose on top: effective = global × species+gender.</p>
+            <p class="maaSmall maaMuted">Applies to every species/gender at this stage. Overall adds percentage points to every axis for all species+genders at this stage. Effective = global × species+gender + stage overall + identity overall.</p>
+            <div class="scaleRow ageMultiplierRow"><label for="maaFullScaleAgeOverallRange">Overall</label>
+              <input id="maaFullScaleAgeOverallRange" type="range" min="-50" max="100" step="0.1" value="0" aria-label="additive overall scale for all species and genders at selected age stage">
+              <span class="ageNumWrap"><input id="maaFullScaleAgeOverallNum" type="number" min="-50" max="100" step="0.1" value="0" aria-label="additive overall scale percentage points for all species and genders at selected age stage (exact)">pts</span>
+              <span class="ageEffective">all species+genders, additive</span>
+            </div>
             ${[['Width','width',10],['Height','height',10],['Head','head',10],['Hands','hand',50],['Feet','foot',50]].map(([name,axis,min]) => `
             <div class="scaleRow ageMultiplierRow"><label for="maaFullScaleAgeGlobalRange${name}">${name}</label>
               <input id="maaFullScaleAgeGlobalRange${name}" type="range" min="${min}" max="200" step="0.1" value="100" aria-label="global ${name.toLowerCase()} multiplier for selected age stage">
@@ -627,13 +659,18 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
           </div>
           <div class="ageMultiplierGroup ageSpeciesGenderGroup" aria-label="Species and gender age multipliers">
             <b><span id="maaFullScaleAgeIdentityTitle">Selected species/gender</span> — <span id="maaFullScaleAgeStageTitle">age</span> multipliers on top of global</b>
-            <p class="maaSmall maaMuted">100% = exactly the global multiplier. The readout on the right is the effective value (global × this multiplier) that is baked and exported.</p>
+            <p class="maaSmall maaMuted">100% ratio = exactly the global multiplier, before additive overalls. Readout is effective = global × ratio + stage overall + identity overall, baked and exported.</p>
             ${[['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot']].map(([name,axis]) => `
             <div class="scaleRow ageMultiplierRow"><label for="maaFullScaleAgeRange${name}">${name}</label>
               <input id="maaFullScaleAgeRange${name}" type="range" min="1" max="200" step="0.1" value="100" aria-label="${name.toLowerCase()} species and gender multiplier on top of global for selected age stage">
               <span class="ageNumWrap"><input id="maaFullScaleAgeNum${name}" type="number" min="1" max="20000" step="0.1" value="100" aria-label="${name.toLowerCase()} species and gender multiplier percent (exact)">%</span>
               <output class="ageEffective" id="maaFullScaleAgeEffective${name}" aria-label="effective ${name.toLowerCase()} percent">→ —%</output>
             </div>`).join('')}
+            <div class="scaleRow ageMultiplierRow"><label for="maaFullScaleAgeIdentityOverallRange">Overall</label>
+              <input id="maaFullScaleAgeIdentityOverallRange" type="range" min="-50" max="100" step="0.1" value="0" aria-label="additive overall scale for selected species and gender at selected age stage">
+              <span class="ageNumWrap"><input id="maaFullScaleAgeIdentityOverallNum" type="number" min="-50" max="100" step="0.1" value="0" aria-label="additive overall scale percentage points for selected species and gender at selected age stage (exact)">pts</span>
+              <span class="ageEffective">this species+gender, additive</span>
+            </div>
           </div>
           <div class="ageMultiplierGroup" aria-label="Whole-lineup convergence">
             <b>Whole-lineup convergence (temporary)</b>
@@ -723,6 +760,10 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
           edit(percent);
         });
       };
+      wireAgeRow(panel.querySelector('#maaFullScaleAgeOverallRange'), panel.querySelector('#maaFullScaleAgeOverallNum'),
+        value => editAgeStageOverall(value), () => ageStageOverall() * 100);
+      wireAgeRow(panel.querySelector('#maaFullScaleAgeIdentityOverallRange'), panel.querySelector('#maaFullScaleAgeIdentityOverallNum'),
+        value => editAgeIdentityOverall(value), () => ageIdentityOverall(selected) * 100);
       for (const [name, axis] of [['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot']]) {
         wireAgeRow(panel.querySelector(`#maaFullScaleAgeGlobalRange${name}`), panel.querySelector(`#maaFullScaleAgeGlobalNum${name}`),
           value => applyAgeModifiers(axis, value), () => ageValues()[axis] * 100);
@@ -985,6 +1026,16 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     const identityTitle = document.getElementById('maaFullScaleAgeIdentityTitle');
     if (identityTitle) identityTitle.textContent = selected ? `${prettySpecies(selected.species)} ${selected.gender}` : 'Selected species/gender';
     const global = ageValues();
+    const stageOverallPercent = String(Math.round(ageStageOverall() * 1000) / 10);
+    const stageOverallRange = document.getElementById('maaFullScaleAgeOverallRange');
+    const stageOverallNumber = document.getElementById('maaFullScaleAgeOverallNum');
+    if (stageOverallRange) stageOverallRange.value = stageOverallPercent;
+    if (stageOverallNumber && document.activeElement !== stageOverallNumber) stageOverallNumber.value = stageOverallPercent;
+    const identityOverallPercent = String(Math.round(ageIdentityOverall(selected) * 1000) / 10);
+    const identityOverallRange = document.getElementById('maaFullScaleAgeIdentityOverallRange');
+    const identityOverallNumber = document.getElementById('maaFullScaleAgeIdentityOverallNum');
+    if (identityOverallRange) { identityOverallRange.value = identityOverallPercent; identityOverallRange.disabled = !selected; }
+    if (identityOverallNumber) { if (document.activeElement !== identityOverallNumber) identityOverallNumber.value = identityOverallPercent; identityOverallNumber.disabled = !selected; }
     const ratios = speciesGenderAgeMultipliers(selected);
     const effective = individualAgeValues(selected);
     const percentOf = percent => String(Math.round(percent * 10) / 10); // One decimal, matching the slider step.
@@ -1206,8 +1257,8 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       // baked profile already follow the global directly.
       const ratios = ageSpeciesGenderMultipliers[ageMode] || {};
       for (const [key, row] of Object.entries(ageProfiles[ageMode] || {})) {
-        row[axis] = Math.max(.01, Math.min(20, values[axis] * clampAgeRatio(ratios[key]?.[axis])));
-        if (ratios[key]) ratios[key][axis] = clampAgeRatio(row[axis] / values[axis]); // A clamped bake updates the ratio so the readout stays truthful.
+        row[axis] = Math.max(.01, Math.min(20, values[axis] * clampAgeRatio(ratios[key]?.[axis]) + ageOverallAdditive({key})));
+        if (ratios[key]) ratios[key][axis] = clampAgeRatio((row[axis] - ageOverallAdditive({key})) / values[axis]); // A clamped bake updates the ratio so the readout stays truthful.
       }
     }
     stageBasisCache=null;
@@ -1219,9 +1270,50 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       : `Global ${ageMode} ${axis} ${Math.round(values[axis] * 100)}% applies across ${entries.length} previews; species+gender multipliers compose on top. Draft is separate from gameplay until explicitly applied.`);
   }
 
+  function rebakeAgeStageOverall(keys = null) {
+    const global = ageValues();
+    const ratios = ageSpeciesGenderMultipliers[ageMode] || {};
+    for (const [key, row] of Object.entries(ageProfiles[ageMode] || {})) {
+      if (keys && !keys.has(key)) continue;
+      for (const axis of AGE_PROFILE_AXES) {
+        row[axis] = Math.max(.01, Math.min(20, global[axis] * clampAgeRatio(ratios[key]?.[axis]) + ageOverallAdditive({key})));
+        if (ratios[key]) ratios[key][axis] = clampAgeRatio((row[axis] - ageOverallAdditive({key})) / global[axis]);
+      }
+    }
+    stageBasisCache = null; syncAgeControls();
+    queueAgeRender('width'); queueAgeRender('hand'); queueAgeRender('foot');
+    persistAgeModifiers();
+  }
+  function editAgeStageOverall(rawPoints) {
+    if (!active || ageMode === 'adult') return;
+    const parsed = Number(rawPoints) / 100;
+    if (!Number.isFinite(parsed)) return;
+    if (Object.keys(ageProfiles[ageMode] || {}).some(key => !ageSpeciesGenderMultipliers[ageMode]?.[key]))
+      deriveAgeSpeciesGenderMultipliers(ageMode);
+    ageStageOverallAdditives[ageMode] = clampAgeOverallAdditive(parsed, ageStageOverall());
+    rebakeAgeStageOverall();
+    status(`Overall ${ageMode} additive ${Math.round(ageStageOverall() * 100)}pts for all species+genders; effective = global × species+gender + stage overall + identity overall. Draft is separate from gameplay until explicitly applied.`);
+  }
+  function editAgeIdentityOverall(rawPoints) {
+    if (!active || !selected || ageMode === 'adult') return;
+    const parsed = Number(rawPoints) / 100;
+    if (!Number.isFinite(parsed)) return;
+    if (!ageSpeciesGenderMultipliers[ageMode]?.[selected.key]) deriveAgeSpeciesGenderMultipliers(ageMode);
+    (ageIdentityOverallAdditives[ageMode] ||= {})[selected.key] = clampAgeOverallAdditive(parsed, ageIdentityOverall(selected));
+    if (!ageProfiles[ageMode]?.[selected.key]) { // Materialize the baked profile so the additive survives export.
+      ageProfiles[ageMode] ||= {};
+      const ratios = speciesGenderAgeMultipliers(selected);
+      (ageSpeciesGenderMultipliers[ageMode] ||= {})[selected.key] = ratios;
+      ageProfiles[ageMode][selected.key] = Object.fromEntries(AGE_PROFILE_AXES.map(axis =>
+        [axis, Math.max(.01, Math.min(20, ageValues()[axis] * ratios[axis] + ageOverallAdditive(selected)))]));
+    }
+    rebakeAgeStageOverall(new Set([selected.key]));
+    status(`Overall ${ageMode} additive ${Math.round(ageIdentityOverall(selected) * 100)}pts for ${prettySpecies(selected.species)} ${selected.gender}; effective = global × species+gender + stage overall + identity overall.`);
+  }
+
   function applyAgeToGame() {
     try {
-      const baked=Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}]));
+      const baked=Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,...Object.fromEntries(AGE_PROFILE_AXES.map(axis=>[axis,row[axis]+ageStageOverall(mode)])),widthConvergence:0,heightConvergence:0}])); // Fallback phase values carry stage overall; baked profiles already do.
       const saved = window.HobunjiCharacterAgeRigConfig?.applyOnThisDevice?.(baked, lineupConvergenceBasis(), ageProfiles);
       if (!saved) throw new Error('Shared game age configuration is unavailable');
       syncAgeControls();
@@ -1238,15 +1330,17 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
   }
 
   function exportAgeModifiers() {
-    const values = Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])); // Export baked values only; species/gender rig-scale export remains backwards-compatible.
+    const values = Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,...Object.fromEntries(AGE_PROFILE_AXES.map(axis=>[axis,row[axis]+ageStageOverall(mode)])),widthConvergence:0,heightConvergence:0}])); // Exported phase fallbacks are effective global x overall; profiles stay authoritative.
     const data = { schema: 'hobunji.character-age-rig-modifiers.v1',
       profiles: clone(ageProfiles), // Baked individual stage values are the portable authority.
-      speciesGenderMultipliers: clone(ageSpeciesGenderMultipliers), // Editable ratios on top of the global stage multipliers; additive, older importers ignore it.
+      speciesGenderMultipliers: clone(ageSpeciesGenderMultipliers), // Editable ratios on top of global x stage overall; additive, older importers ignore it.
+      ageStageOverallAdditives: clone(ageStageOverallAdditives), // Additive overall points for all species+genders per stage; absent means 0.
+      ageIdentityOverallAdditives: clone(ageIdentityOverallAdditives), // Additive overall points per species+gender per stage; absent means 0.
       convergenceBasis: clone(lineupConvergenceBasis()), // Include the measured reference for portability to other domains.
       phaseScales: { basket: { ...clone(values.baby), body: values.baby.height }, toddler: { ...clone(values.toddler), body: values.toddler.height } }, // Height remains the legacy body alias for older game code consuming exported JSON.
       pngPlaneAvatar: { childScaleMultiplier: values.child.height, childWidthScaleMultiplier: values.child.width, childHeadScaleMultiplier: values.child.head, childWidthConvergence: values.child.widthConvergence, childHeightConvergence: values.child.heightConvergence, ageConvergenceBasis: clone(lineupConvergenceBasis()), ageProfiles: clone(ageProfiles) }, // Vertical height retains legacy child body alias.
       childLimbModifiers: { hand: values.child.hand, foot: values.child.foot },
-      note: 'Effective values are global stage multiplier x speciesGenderMultipliers ratio; baked profiles are authoritative per growth stage and species/gender. Install pngPlaneAvatar.ageProfiles with the exported fallback phase and PNG settings; adultReference preserves dimensions across adult overall edits. Temporary convergence and overall preview adjustments are not exported.' };
+      note: 'Effective values are global stage multiplier x speciesGenderMultipliers ratio + ageStageOverallAdditives + ageIdentityOverallAdditives (additive fractions, shown as percentage points); baked profiles are authoritative per growth stage and species/gender. Install pngPlaneAvatar.ageProfiles with the exported fallback phase and PNG settings; adultReference preserves dimensions across adult overall edits. Temporary convergence and overall preview adjustments are not exported.' };
     const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -1565,7 +1659,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     const png = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar;
     return {
       rig: host()?.snapshotAuthoring?.(),
-      ageProfiles, ageModifiers, ageSpeciesGenderMultipliers, overall: [...overallDrafts],
+      ageProfiles, ageModifiers, ageSpeciesGenderMultipliers, ageStageOverallAdditives, ageIdentityOverallAdditives, overall: [...overallDrafts],
       longoran: window.HobunjiLongoranSpecies?.snapshotAuthorTuning?.(),
       hands: window.HobunjiHandModelProfiles?.data?.speciesScaleOverrides || null,
       feet: png?.proceduralFeet?.footScale || null,
@@ -1579,6 +1673,8 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     ageConvergenceBasis = null; stageBasisCache = null;
     ageProfiles = state.ageProfiles; ageModifiers = state.ageModifiers;
     ageSpeciesGenderMultipliers = state.ageSpeciesGenderMultipliers || {};
+    ageStageOverallAdditives = sanitizeAgeStageOverallAdditives(state.ageStageOverallAdditives);
+    ageIdentityOverallAdditives = sanitizeAgeIdentityOverallAdditives(state.ageIdentityOverallAdditives);
     deriveAgeSpeciesGenderMultipliers(); // Reconcile with restored baked profiles even if an older snapshot lacks ratios.
     overallDrafts.clear();
     for (const [key, factor] of state.overall) overallDrafts.set(key, factor);
@@ -1619,6 +1715,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     if (window.confirm && !window.confirm('Reset every species/gender scale, Longoran posture/gait, every per-NPC hunch, and the global baby/toddler/child proportions to repository defaults? This discards local overrides.')) return;
     ageProfiles=window.HobunjiCharacterAgeRigConfig?.repositoryProfiles?.() || {}; overallDrafts.clear(); stageBasisCache=null;
     ageModifiers = repositoryAgeModifiers(); // Reset global baby/toddler/child modifiers alongside per-species edits.
+    ageStageOverallAdditives = { baby: 0, toddler: 0, child: 0 }; ageIdentityOverallAdditives = { baby: {}, toddler: {}, child: {} };
     deriveAgeSpeciesGenderMultipliers();
     try { localStorage.removeItem(AGE_SAVE_KEY); } catch (_) {}
     syncAgeControls();
