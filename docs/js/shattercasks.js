@@ -69,7 +69,7 @@
       held:true,alignToReticle:true,burdenCarry:true,animation:anim,
       windupFrac:anim.windupFrac,strikeFrac:anim.strikeFrac,holdFrac:anim.holdFrac,
     });
-    return started!==false; // Honest: a refused visual falls back to SHATTER_RELEASE_FALLBACK timing.
+    return started===true; // Honest: only an explicit start is a shared pose; anything else falls back to SHATTER_RELEASE_FALLBACK timing.
   }
   function releaseSharedThrowVisual(){
     const ranged=window.RangedWeapons;
@@ -112,6 +112,11 @@
   const heldAnchorEuler = THREE.Euler && new THREE.Euler();
   const posteriorLocal = THREE.Vector3 && new THREE.Vector3();
   const posteriorOffset = THREE.Vector3 && new THREE.Vector3();
+  const socketChain = []; // Reused holder->body chain for the per-frame throw-socket sample.
+  const socketLive = { holder:null, position:THREE.Vector3 && new THREE.Vector3(), quaternion:THREE.Quaternion && new THREE.Quaternion() }; // Live socket scratch; the aim's captured base owns its copies.
+  const socketDelta = THREE.Quaternion && new THREE.Quaternion(); // Reused socket-delta rotation while aiming.
+  const socketBaseInverse = THREE.Quaternion && new THREE.Quaternion();
+  const posteriorOpts = { speciesId:null, gender:null, modelHeight:null, handAttachY:null, liveY:null }; // Reused alignHeldVase argument; carrierPosteriorLocal retains nothing.
   const defaultPosteriorY = .42;
   function finite(v, defaultValue=0){const n=Number(v);return Number.isFinite(n)?n:defaultValue;}
   let emitterVisibilityElapsed = 0; // Cull only on the 140ms poll cadence, not every frame.
@@ -838,19 +843,22 @@
   // Capture the actual held-item animation socket in player portrait space.
   // No hardcoded lateral/forward offsets or duplicated attack-pose samples:
   // the animation driver is the sole owner of the throw sweep.
-  function currentThrowSocketPose(){
+  function currentThrowSocketPose(out=null){
     const body=carryDeps()?.playerMesh,holder=heldItemHolder();
     if(!body?.worldToLocal||!holder?.getWorldPosition||!holder?.quaternion)return null;
     let cursor=holder;
-    const chain=[];
-    while(cursor&&cursor!==body){chain.unshift(cursor);cursor=cursor.parent;}
-    if(cursor!==body)return null;
+    socketChain.length=0;
+    while(cursor&&cursor!==body){socketChain.unshift(cursor);cursor=cursor.parent;}
+    if(cursor!==body){socketChain.length=0;return null;}
     body.updateWorldMatrix?.(true,false);
     holder.updateWorldMatrix?.(true,false);
-    const position=body.worldToLocal(holder.getWorldPosition(new THREE.Vector3()));
-    const quaternion=new THREE.Quaternion();
-    for(const part of chain)quaternion.multiply(part.quaternion);
-    return{holder,position,quaternion};
+    const pose=out||{holder:null,position:new THREE.Vector3(),quaternion:new THREE.Quaternion()}; // No out: the captured aim base, allocated once per throw.
+    pose.holder=holder;
+    body.worldToLocal(holder.getWorldPosition(pose.position));
+    if(pose.quaternion.identity)pose.quaternion.identity();else pose.quaternion.yaw=0; // Reset the reused live scratch (the Node test rig models yaw only).
+    for(const part of socketChain)pose.quaternion.multiply(part.quaternion);
+    socketChain.length=0; // Do not retain the holder chain between frames.
+    return pose;
   }
   function alignHeldVase(vase) {
     const isBack=backCarried===vase;
@@ -875,21 +883,22 @@
     // Never inherit the *generic held-item holder's* extra bottle/tool rotation
     // or its world position: doing so rotates authored Z clearance into a
     // different axis and makes authoring disagree with gameplay.
-    carrierPosteriorLocal(posteriorLocal,{
-      speciesId,gender,modelHeight,handAttachY,liveY}); // Live composer posterior is authoritative; changing it re-anchors the baby.
+    posteriorOpts.speciesId=speciesId;posteriorOpts.gender=gender;posteriorOpts.modelHeight=modelHeight;
+    posteriorOpts.handAttachY=handAttachY;posteriorOpts.liveY=liveY;
+    carrierPosteriorLocal(posteriorLocal,posteriorOpts); // Live composer posterior is authoritative; changing it re-anchors the baby.
     solveCarryMount(vase.group,carryable,isBack,posteriorLocal);
     vase._backBodyMount=bodyMountedBaby?{body,revision,liveY,modelHeight,handAttachY,speciesId,gender}:null; // Retrieval and avatar changes invalidate the cached body pose.
     if(isBack&&portrait)moveBackBurdenToPortrait(vase,body,portrait);
     const base=aimingThrow?.socketBase;
     if(aimingThrow?.vase===vase&&base){
-      const live=currentThrowSocketPose();
+      const live=currentThrowSocketPose(socketLive);
       if(live?.holder===base.holder){
         // Rigidly carry the assembled furniture along the same animated tool
         // socket used by thrown weapons. Both authored hand targets now follow
         // the real windup/strike rotation right up to the projectile release.
-        const delta=live.quaternion.clone().multiply(base.quaternion.clone().invert());
-        vase.group.position.sub(base.position).applyQuaternion(delta).add(live.position);
-        vase.group.quaternion.premultiply(delta);
+        socketDelta.copy(live.quaternion).multiply(socketBaseInverse.copy(base.quaternion).invert());
+        vase.group.position.sub(base.position).applyQuaternion(socketDelta).add(live.position);
+        vase.group.quaternion.premultiply(socketDelta);
       }
     }
     return true;
@@ -1863,12 +1872,20 @@
   }
   function startShatterAim(){
     if(!held||aimingThrow)return false;
-    const sharedPose=beginSharedThrowVisual(); // Seats the socket at authored neutral first.
-    const socketBase=currentThrowSocketPose(); // Capture that neutral socket; the burden follows its delta.
-    aimingThrow={vase:held,phase:'aim',elapsed:0,target:throwTarget(),rayElapsed:0,sharedPose,
+    let sharedPose=beginSharedThrowVisual(); // Seats the socket at authored neutral first.
+    const socketBase=sharedPose?currentThrowSocketPose():null; // Capture that neutral socket; the burden follows its delta.
+    const socketMissing=sharedPose&&!socketBase;
+    if(socketMissing){
+      // The pose started but its socket is unreachable (holder not under the
+      // player body), so the burden could never follow it. Cancel the visual
+      // and report honestly: release uses fallback timing from the carry pose.
+      cancelSharedThrowVisual();sharedPose=false;
+      lastEvent='throw socket missing for '+held.id+'; shared pose cancelled, fallback timing';
+    }
+    aimingThrow={vase:held,phase:'aim',elapsed:0,target:throwTarget(),rayElapsed:0,sharedPose,socketMissing,
       socketBase:sharedPose?socketBase:null};
     showThrowRing(aimingThrow.target);
-    lastEvent='started ' + held.displayName + ' throw aim';
+    if(!socketMissing)lastEvent='started ' + held.displayName + ' throw aim';
     return true;
   }
   function releaseShatterAim(){
@@ -2948,7 +2965,7 @@
     if(held) {
       setHeldRearXray(held); // Recheck both rigid/skinned rear portraits after async avatar rebuilds (7 Hz).
       const p=playerPosition(),equipment=switchEquipment();
-      if(aimingThrow)Object.assign(lastEquipment,equipment); // A selection change mid-aim must not drop the burden out of a held throw; absorb it into the snapshot.
+      if(aimingThrow)Object.assign(lastEquipment,equipment); // A selection change mid-aim must not drop the burden out of a held throw; absorbing it into the snapshot forgives that change permanently (it stays forgiven after the aim ends; the next change while not aiming still drops).
       else if(equipment.weapon!==lastEquipment.weapon||equipment.tool!==lastEquipment.tool||equipment.item!==lastEquipment.item)drop();
       // The held visual already follows the player at full frame rate above.
     }
@@ -3073,7 +3090,7 @@
     // Tool Select pickup is handled by game.js's existing semantic action path.
     window.addEventListener('blur',()=>{throwPointers.clear();cancelShatterAim();});
     window.addEventListener('pointerdown',event=>{
-      if(!held)return;
+      if(!held||aimingThrow)return; // Mid-aim (arch/second pointer) an equipment tap must not drop the burden out of a held throw, matching the equipment poll.
       const id=event.target?.closest?.('button')?.id||'';
       // Do not intercept existing Tool Select or native carried-action buttons;
       // equipment changes elsewhere can still release the carried vase.
@@ -3167,7 +3184,7 @@
         cachedPlacementAreas:placementCache.size},
       throwPreview:{visible:!!throwRing?.visible,spherical:throwRing?.name==='throw_reticle_spherical_preview',radius:throwRing?.userData?.radius??RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
       throwAim:aimingThrow?{phase:aimingThrow.phase,target:aimingThrow.target,manual:!!aimingThrow.manualTarget,
-        heading:throwHeading(),sharedPose:aimingThrow.sharedPose,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
+        heading:throwHeading(),sharedPose:aimingThrow.sharedPose,socketMissing:!!aimingThrow.socketMissing,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
       throwFlight:flight?{origin:{x:flight.origin.x,y:flight.origin.y,z:flight.origin.z},target:flight.target,
         progress:flight.t/flight.duration,distance:flight.distanceTiles}:null,
       interactionClaim:window.WorldActionInputClaims?.claimFor?.('interact')?.ownerId||null}),

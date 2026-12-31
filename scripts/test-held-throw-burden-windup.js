@@ -10,7 +10,6 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const gameCode = fs.readFileSync(path.join(root, 'docs/game.js'), 'utf8');
 const rangedCode = fs.readFileSync(path.join(root, 'docs/js/combat/ranged-weapons.js'), 'utf8');
-const shatterCode = fs.readFileSync(path.join(root, 'docs/js/shattercasks.js'), 'utf8');
 
 // Extract a top-level-ish function by brace matching from its declaration.
 function extract(code, signature) {
@@ -52,6 +51,10 @@ function makePoseOwner(activeTool) {
     fishingThrowSpinVisual: null,
     toolHolder: { visible: true, userData: {} },
     heldItemHolder: { visible: true },
+    toolMeshMap: {}, // Pre-fix tool branch early-returns here; the burden branch must preempt it.
+    _heldDrinkPhase: null,
+    heldItemHolderUpdates: 0,
+    updateHeldItemHolder() { this.heldItemHolderUpdates++; },
     _toolPoseCentroidDebug: {},
     applyHeldDrinkPose(animation, progress) { applied.push({ animation, progress }); },
   };
@@ -143,6 +146,52 @@ for (const tool of ['weapon', 'adventuring', 'ranged', 'shovel']) {
   assert.equal(ctx.combatSwingBurdenCarry, false);
 }
 
+// M1: equipment selection mid-aim flips heldMode to 'tool'/'item' while the
+// burden stays in the throw. The burden pose must keep advancing/sampling and
+// clear ownership at natural end in both modes (pre-fix: 'item' froze the
+// clock before it, and the tool branch's natural end leaked the carry flags).
+for (const mode of ['tool', 'item']) {
+  const { ctx, applied } = makePoseOwner('weapon');
+  ctx.triggerRangedWeaponVisual(anim.durationS, {
+    pose: anim.poses, held: true, burdenCarry: true, animation: anim,
+    windupFrac: anim.windupFrac, strikeFrac: anim.strikeFrac, holdFrac: anim.holdFrac,
+  });
+  for (let i = 0; i < 10; i++) ctx.updateToolMesh(1 / 60);
+  ctx.heldMode = mode; // Arch/second-pointer selection during the hold.
+  if (mode === 'tool') ctx.activeTool = 'shovel';
+  const before = applied.length;
+  for (let i = 0; i < 40; i++) ctx.updateToolMesh(1 / 60);
+  assert(applied.length > before, `burden socket keeps sampling after mid-aim selection to ${mode}`);
+  assert.equal(ctx.getWeaponSwingWindupPoseProgress(), 1,
+    `windup still reaches its held endpoint in ${mode} mode`);
+  assert.equal(ctx.toolHolder.visible, false, `no tool plane resurrects over the burden in ${mode} mode`);
+  assert.equal(ctx.heldItemHolder.visible, false, `no held plane resurrects over the burden in ${mode} mode`);
+  assert.equal(ctx.heldItemHolderUpdates, 0, 'held-item holder update does not steal the burden socket');
+  ctx.releaseWeaponSwingHold({ poseProgress: 1 });
+  for (let i = 0; i < 90; i++) ctx.updateToolMesh(1 / 60);
+  assert(applied[applied.length - 1].progress >= 0.99, `release strikes through in ${mode} mode`);
+  assert.equal(ctx.combatSwingBurdenCarry, false, `carry ownership clears at natural end in ${mode} mode`);
+  assert.equal(ctx.combatSwingBurdenAnimation, null, `burden animation clears at natural end in ${mode} mode`);
+  assert.equal(ctx.combatSwingAnim, null, `no stale ranged anim poses the absorbed selection in ${mode} mode`);
+}
+
+// heldActionPoseAt writes into a caller scratch when given one (the per-frame
+// applyHeldDrinkPose path allocates no pose object or channel closure).
+{
+  const ctx = { console };
+  ctx.window = { FormatUtils: { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) } };
+  ctx.fourPhaseLerp = (progress, wf, sf, hf, windupV, strikeV, neutralV = 0) =>
+    progress <= wf ? neutralV + (windupV - neutralV) * (progress / wf) : strikeV;
+  vm.createContext(ctx);
+  vm.runInContext(extract(gameCode, 'function heldActionPoseAt(animation, progress, out = null)'), ctx);
+  const scratch = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false };
+  const pose = ctx.heldActionPoseAt(anim, anim.windupFrac, scratch);
+  assert.equal(pose, scratch, 'pose sampling reuses the caller scratch');
+  assert(Math.abs(pose.y - anim.poses.windup.y) < 1e-9, 'scratch pose reaches the authored windup');
+  assert.notEqual(ctx.heldActionPoseAt(anim, 0), scratch,
+    'callers without a scratch still get their own pose object');
+}
+
 // RangedWeapons.triggerPlayerVisual propagates refusal and does not begin a
 // held grip for a refused pose; burdenCarry options pass through untouched.
 {
@@ -156,19 +205,20 @@ for (const tool of ['weapon', 'adventuring', 'ranged', 'shovel']) {
   vm.runInContext(extract(rangedCode, 'function triggerPlayerVisual(durationS, options = {})'), ctx);
   assert.equal(ctx.triggerPlayerVisual(1.04, { held: true, burdenCarry: true }), false);
   assert.equal(gripBegun, 0, 'refused visual leaves no held grip');
-  refuse = false;
+  ctx.deps.triggerRangedWeaponVisual = () => undefined; // Absent/ambiguous start is not a shared pose.
+  assert.equal(ctx.triggerPlayerVisual(1.04, { held: true, burdenCarry: true }), false,
+    'undefined visual result is reported honestly as not started');
+  assert.equal(gripBegun, 0, 'undefined visual result leaves no held grip');
+  ctx.deps.triggerRangedWeaponVisual = (durationS, options) => { seenOptions = options; return true; };
   assert.equal(ctx.triggerPlayerVisual(1.04, { held: true, burdenCarry: true, animation: anim }), true);
   assert.equal(gripBegun, 1);
   assert.equal(seenOptions.burdenCarry, true, 'burdenCarry reaches the pose owner');
   assert.equal(seenOptions.animation, anim);
 }
 
-// Shattercasks wiring: the shared visual requests burdenCarry and reports the
-// real result, so a refused pose falls back instead of freezing sharedPose.
-assert(shatterCode.includes('burdenCarry:true,animation:anim'),
-  'burden throw requests the carry-state pose entry');
-assert(shatterCode.includes('return started!==false'),
-  'beginSharedThrowVisual returns the actual trigger result');
+// Shattercasks wiring (burdenCarry request, honest sharedPose, socket lift,
+// fallback timing) is covered behaviorally in test-shattercasks.js. The one
+// wiring fact that needs a full game boot to execute stays a source check:
 assert(gameCode.includes('heldItemHolder, getHeldItemHandTarget'),
   'carry deps expose the throw socket holder directly');
 

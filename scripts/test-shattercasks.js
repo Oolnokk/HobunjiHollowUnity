@@ -159,12 +159,9 @@ assert(gameCode.includes('window.Shattercasks?.actionButtons?.()') &&
   'normal action-bar computation renders the carry controls without extra mobile buttons');
 assert(code.includes('window.RangedWeapons?.predictThrownFlight?.') && code.includes('window.RangedWeapons.stepThrownFlight('),
   'Burdens preview and fly on the shared thrown-weapon flight');
-assert(code.includes('beginSharedThrowVisual()') &&
-  code.includes('releaseSharedThrowVisual()') &&
-  code.includes('window.HeldActionAnimations?.throwFlask') &&
-  code.includes('currentThrowSocketPose()') &&
-  code.includes('vase.group.position.sub(base.position).applyQuaternion(delta).add(live.position)') &&
-  !code.includes('vase.group.position.x=0'),
+// Socket-following itself is exercised behaviorally in the arena held-throw
+// block (socket lift); only the no-fake-sweep guard stays textual.
+assert(!code.includes('vase.group.position.x=0'),
   'Shattercask follows the real animated held-item socket rather than hand-authored fake YZ-only sweep');
 assert(code.includes('right.x*dx-forward.x*dy') &&
   code.includes('right.z*dx-forward.z*dy') &&
@@ -630,6 +627,7 @@ async function arenaScenario() {
   const deps={TILE:64,player,getCurrentArea:()=>currentArea,getActiveScene:()=>activeScene,
     worldSurfaceY:()=>0,hostileObjects:new Set(),showToast(){}};
   const blasts=[]; // Captures the canonical WorldEvents blast origin to check carrier-centered detonation.
+  const windowListeners=[]; // Captures capture-phase pointer handlers so equipment-button taps can be dispatched.
   const game={console,THREE,localStorage,performance:{now:()=>1000},__hobunjiPlayerProfile:{worldId:'arena-regression'},
     OreRockTextures:{smallStoneArt:()=>stoneArt},
     WorldEvents:{emit:(type,detail)=>{if(type==='blast')blasts.push(detail);}},
@@ -638,6 +636,7 @@ async function arenaScenario() {
     GridTileAccessors:{getActiveScene:()=>activeScene,getActiveGrid:()=>tiles,
       isTownBuildingCollisionTile:(c,r)=>c===6&&r===6},
     AuthoredFurniture:{load:async()=>asset,buildGroup:()=>{modelBuilds++;return authoredGroup();}},
+    addEventListener:(name,cb,capture)=>windowListeners.push({name,cb,capture}),
     DevSpawner:{init(){}},__farmLog(){}};
   game.window=game;
   vm.createContext(game);
@@ -826,10 +825,16 @@ async function arenaScenario() {
     const throwAnim={durationS:1.04,windupFrac:.49,strikeFrac:.57,holdFrac:.82,gripMode:'palm-parallel',
       poses:{neutral:{},windup:{},strike:{}}};
     game.HeldActionAnimations={throwFlask:throwAnim};
-    const visualCalls=[];let refuseVisual=false;
+    const visualCalls=[];let refuseVisual=false,cancelVisualCalls=0;
+    const socketHolder=new Node();socketHolder.position.set(0,.5,0);body.add(socketHolder);
+    game.ProceduralHandAttachments.gameDeps.heldItemHolder=socketHolder; // The throw socket game.js exposes in carry deps.
+    const firePointerDown=id=>{for(const listener of windowListeners.filter(entry=>entry.name==='pointerdown'))
+      listener.cb({target:{closest:()=>({id})},pointerId:99,clientX:0,clientY:0,preventDefault(){},stopImmediatePropagation(){}});};
     game.RangedWeapons={
-      triggerPlayerVisual(durationS,options){visualCalls.push({durationS,options});return !refuseVisual;},
-      releasePlayerHold(){},cancelPlayerHold(){},playerWindupPoseProgress:()=>1,
+      triggerPlayerVisual(durationS,options){visualCalls.push({durationS,options});
+        if(options.burdenCarry)socketHolder.position.set(0,.5,0); // Pose owner seats the socket at authored neutral on trigger.
+        return refuseVisual===undefined?undefined:!refuseVisual;},
+      releasePlayerHold(){},cancelPlayerHold(){cancelVisualCalls++;},playerWindupPoseProgress:()=>1,
       thrownAimDirection:()=>({x:1,y:.5,z:0}),predictThrownFlight:()=>null,
       createThrownFlight:launch=>({x:launch.origin.x,y:launch.origin.y,z:launch.origin.z,vy:1}),
       stepThrownFlight:()=>null,
@@ -855,6 +860,36 @@ async function arenaScenario() {
     assert.equal(game.Shattercasks.debugSnapshot().held,null,'release launches the burden instead of putting it down');
     assert(game.Shattercasks.debugSnapshot().throwFlight,'launched burden is in flight');
     assert(game.Shattercasks.discardBurden(heldThrow));
+    // Socket lift: the burden follows the animated socket delta from the
+    // neutral captured at aim start. M2: a capture-phase equipment-button
+    // tap (arch/second pointer) mid-aim must not drop it either.
+    {
+      const socketThrow=game.Shattercasks.registerHangingBurden({id:'held-throw-socket',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'shattercask',hanging:false});
+      assert(game.Shattercasks.pickUp(socketThrow));
+      game.Combat.update(.01);
+      const carryY=socketThrow.group.position.y;
+      assert(game.Shattercasks.startShatterAim());
+      assert.equal(game.Shattercasks.debugSnapshot().throwAim.socketMissing,false);
+      socketHolder.position.set(0,.9,0); // Windup lifts the socket .4 above neutral.
+      game.Combat.update(.01);
+      assert(Math.abs(socketThrow.group.position.y-(carryY+.4))<1e-6,
+        `burden lifts with the throw socket (carry ${carryY}, aiming ${socketThrow.group.position.y})`);
+      firePointerDown('btnWeaponSwap');
+      assert.equal(game.Shattercasks.debugSnapshot().held,socketThrow.id,
+        'equipment-button tap mid-aim does not drop the burden');
+      assert(game.Shattercasks.debugSnapshot().throwAim,'aim survives the equipment-button tap');
+      equippedWeapon='longbow'; // Absorbed by the poll during this aim...
+      game.Combat.update(.2);game.Combat.update(.2);
+      game.Shattercasks.cancelShatterAim();
+      game.Combat.update(.2);game.Combat.update(.2); // ...and forgiven permanently after it ends.
+      assert.equal(game.Shattercasks.debugSnapshot().held,socketThrow.id,
+        'selection absorbed mid-aim stays forgiven after the aim ends');
+      equippedWeapon='hatchet'; // A fresh change while not aiming still drops.
+      game.Combat.update(.2);game.Combat.update(.2);
+      assert.equal(game.Shattercasks.debugSnapshot().held,null,
+        'equipment poll still drops on a selection change while not aiming');
+      assert(game.Shattercasks.discardBurden(socketThrow));
+    }
     // A refused visual reports sharedPose false so release uses fallback timing.
     refuseVisual=true;
     const fallbackThrow=game.Shattercasks.registerHangingBurden({id:'held-throw-fallback',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
@@ -869,6 +904,62 @@ async function arenaScenario() {
     assert.equal(game.Shattercasks.debugSnapshot().held,null);
     game.WorldActionInputClaims.dispatch('action2','release',{source:'desktop-mouse'});
     assert(game.Shattercasks.discardBurden(fallbackThrow));
+    // Fallback timing: with no shared pose, release launches at the .28s
+    // fallback, not at the authored strike delay and not immediately.
+    {
+      const timed=game.Shattercasks.registerHangingBurden({id:'held-throw-fallback-timing',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+      assert(game.Shattercasks.pickUp(timed));
+      assert(game.Shattercasks.startShatterAim());
+      assert.equal(game.Shattercasks.debugSnapshot().throwAim.sharedPose,false);
+      assert(game.Shattercasks.releaseShatterAim());
+      game.Combat.update(.1);game.Combat.update(.1); // .2s < .28s fallback.
+      assert.equal(game.Shattercasks.debugSnapshot().held,timed.id,
+        'fallback release has not launched before .28s');
+      game.Combat.update(.1); // .3s >= .28s fallback.
+      assert.equal(game.Shattercasks.debugSnapshot().held,null,
+        'fallback release launches at .28s');
+      assert(game.Shattercasks.debugSnapshot().throwFlight);
+      assert(game.Shattercasks.discardBurden(timed));
+    }
+    // An undefined visual result is not a shared pose either.
+    refuseVisual=undefined;
+    {
+      const ambiguous=game.Shattercasks.registerHangingBurden({id:'held-throw-ambiguous',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+      assert(game.Shattercasks.pickUp(ambiguous));
+      assert(game.Shattercasks.startShatterAim());
+      assert.equal(game.Shattercasks.debugSnapshot().throwAim.sharedPose,false,
+        'undefined visual result is reported honestly');
+      game.Shattercasks.cancelShatterAim();
+      assert(game.Shattercasks.discardBurden(ambiguous));
+    }
+    // Socket-null: a started pose whose socket is unreachable is cancelled
+    // and diagnosed instead of silently leaving the burden behind.
+    refuseVisual=false;
+    {
+      const orphanHolder=new Node(); // Not under the player body.
+      game.ProceduralHandAttachments.gameDeps.heldItemHolder=orphanHolder;
+      const socketless=game.Shattercasks.registerHangingBurden({id:'held-throw-socketless',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+      assert(game.Shattercasks.pickUp(socketless));
+      const cancelsBefore=cancelVisualCalls;
+      assert(game.Shattercasks.startShatterAim());
+      const aim=game.Shattercasks.debugSnapshot().throwAim;
+      assert.equal(aim.sharedPose,false,'socketless pose is not reported as shared');
+      assert.equal(aim.socketMissing,true,'socketless pose is diagnosed in the snapshot');
+      assert.equal(cancelVisualCalls,cancelsBefore+1,'socketless pose visual is cancelled');
+      game.Shattercasks.cancelShatterAim();
+      assert.equal(game.Shattercasks.debugSnapshot().held,socketless.id,'cancel still leaves the burden held');
+      assert(game.Shattercasks.discardBurden(socketless));
+      game.ProceduralHandAttachments.gameDeps.heldItemHolder=socketHolder;
+    }
+    // Non-aiming equipment-button tap still drops (M2 exemption is aim-only).
+    {
+      const tapped=game.Shattercasks.registerHangingBurden({id:'held-throw-tap-drop',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+      assert(game.Shattercasks.pickUp(tapped));
+      firePointerDown('btnWeaponSwap');
+      assert.equal(game.Shattercasks.debugSnapshot().held,null,
+        'equipment-button tap drops while not aiming');
+      assert(game.Shattercasks.discardBurden(tapped));
+    }
     // Toddler/baby burdens share the identical held-throw path.
     refuseVisual=false;
     const baby=game.Shattercasks.registerHangingBurden({id:'held-throw-baby',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'familyBaby',hanging:false});
@@ -878,7 +969,15 @@ async function arenaScenario() {
     assert.equal(visualCalls[visualCalls.length-1].options.burdenCarry,true,
       'baby burden aim uses the same carry-state windup');
     game.Shattercasks.cancelShatterAim();
+    assert.equal(game.Shattercasks.debugSnapshot().held,baby.id,'baby cancel leaves the baby held');
+    assert(game.Shattercasks.startShatterAim());
+    assert(game.Shattercasks.releaseShatterAim());
+    game.Combat.update(.2);
+    assert.equal(game.Shattercasks.debugSnapshot().held,null,'baby release launches instead of putting down');
+    assert(game.Shattercasks.debugSnapshot().throwFlight,'baby is in flight after release');
     assert(game.Shattercasks.discardBurden(baby));
+    body.remove(socketHolder);
+    delete game.ProceduralHandAttachments.gameDeps.heldItemHolder;
     delete game.HeldActionAnimations;delete game.RangedWeapons;delete deps.getEquippedWeaponKey;
   }
   // Non-cask Burdens still use their legacy carrier-specific ordering.
@@ -968,7 +1067,9 @@ async function arenaScenario() {
   assert.equal(before,4);
   let cancelledThrows=0; // Counts cancellation of the shared held throw pose after an incoming hit.
   game.HeldActionAnimations={throwFlask:{poses:{}}};
-  game.RangedWeapons={triggerPlayerVisual(){},cancelPlayerHold(){cancelledThrows++;}};
+  const hitSocketHolder=new Node();body.add(hitSocketHolder);
+  game.ProceduralHandAttachments.gameDeps.heldItemHolder=hitSocketHolder; // Reachable socket, so the shared pose really starts.
+  game.RangedWeapons={triggerPlayerVisual(){return true;},cancelPlayerHold(){cancelledThrows++;}};
   assert(game.Shattercasks.toolArchTap(),'dropped charge can be picked up again');
   assert(game.Shattercasks.startShatterAim(),'aim can restart with the same preview');
   assert.equal(groundProjectionBinds,0,'spherical preview never binds ground projection');
