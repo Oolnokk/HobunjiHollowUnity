@@ -301,7 +301,9 @@
 
   const CONTACT_STACKS = 8; // Standard per-contact grant for non-light weapon masteries.
   const RETIRED_MASTERY_ID = 'debuff_durationS_1_id_knockdown'; // Legacy index reservation only; never a selectable effect or loot lesson.
-  const isRetiredMasteryEffect = id => id === RETIRED_MASTERY_ID;
+  const RETIRED_SHARP_EFFECTS = ['aff_shatteredStamina_0p4675', 'aff_shatteredStamina_0p385']; // Old sharp Exhaust Cutter choices keep their save slots.
+  const retiredEffects = new Set([RETIRED_MASTERY_ID, ...RETIRED_SHARP_EFFECTS]);
+  const isRetiredMasteryEffect = id => retiredEffects.has(id);
   const effectCatalog = new Map(); // Shared damage-type bonus catalog used by item registration, unlocks, loot authoring and diagnostics.
   for (const tree of Object.values(TREES)) {
     for (const type of ['sharp', 'blunt']) {
@@ -384,15 +386,71 @@
       }
     }
   }
-  for (const tree of Object.values(TREES)) for (const rows of Array.isArray(tree) ? [tree] : [tree.sharp, tree.blunt]) {
-    for (const row of rows) for (const option of row) option.label = accurateLabel(option);
+  // Append reach geometry after every old expansion so the blunt save indexes do not shift.
+  const lungeId = effectId(stat('lungeMul', 0.2)); // Same lesson identity and strength as sharp.
+  for (const tree of Object.values(TREES)) {
+    if (!tree.sharp || !tree.blunt) continue;
+    for (let rank = 0; rank < 5; rank++) {
+      const option = tree.sharp[rank].find(entry => entry.effectId === lungeId);
+      if (option && !tree.blunt[rank].some(entry => entry.effectId === lungeId)) tree.blunt[rank].push({ ...option });
+    }
   }
-  for (const effect of effectCatalog.values()) effect.label = accurateLabel(Object.values(TREES).flatMap(tree => (Array.isArray(tree) ? tree : [...tree.sharp, ...tree.blunt]).flat()).find(option => option.effectId === effect.id && !option.light) || effect);
+  effectCatalog.get(lungeId).types.push('blunt');
+
+  // One evocative name per effect identity, regardless of attack or damage family.
+  // Explicit overrides fix misleading names and distinguish equal-family strengths.
+  const names = {
+    aff_bruisedHealth_0p75: 'Heavy Bruising',
+    aff_bruisedHealth_0p44999999999999996: 'Battering Blows',
+    aff_bruisedHealth_0p375: 'Bruising Blows',
+    aff_bruisedHealth_0p48750000000000004: 'Bone-Deep Bruising',
+    aff_bleedingHealth_0p5: 'Gushing Wound',
+    aff_bleedingHealth_0p3: 'Open Wound',
+    aff_bleedingHealth_0p25: 'Precision Cut',
+    aff_bleedingHealth_0p325: 'Deeper Cut',
+    aff_windedStamina_0p9: 'Breath-Stealing Blows',
+    aff_windedStamina_0p63: 'Winding Blows',
+    aff_windedStamina_0p54: 'Sapping Impact',
+    aff_woundedStamina_0p65: 'Deep Stamina Wound',
+    aff_woundedStamina_0p45499999999999996: 'Wounding Point',
+    aff_woundedStamina_0p39: 'Sapping Cut',
+    aff_congealedHealth_1: 'Concussive Blows',
+    aff_congealedHealth_0p8: 'Congealing Impact',
+    aff_shatteredStamina_0p55: 'Shattering Blow',
+    aff_shatteredStamina_0p33: 'Crippling Impact',
+    aff_poisonedHealth_0p42: 'Virulent Venom',
+    aff_poisonedHealth_0p315: 'Toxic Edge',
+    aff_poisonedHealth_0p336: 'Potent Venom',
+    aff_poisonedHealth_0p378: 'Lethal Venom',
+    aff_poisonedHealth_0p252: 'Venomous Touch',
+    aff_infectedStamina_0p6: 'Festering Wound',
+    aff_infectedStamina_0p48: 'Fevered Cut',
+    aff_infectedStamina_0p36: 'Septic Wound',
+    stat_damageMul_0p1: 'Forceful Strikes',
+    stat_damageMul_0p12: 'Punishing Strikes',
+    stat_damageMul_0p13: 'Devastating Strikes',
+    stat_damageMul_0p15: 'Masterwork Strikes',
+    stat_lungeMul_0p2: 'Lunging Form',
+    stat_knockbackMul_0p15: 'Driving Impact',
+    stat_staminaCostMul_p0p15: 'Economical Form',
+    stat_zipDistanceMul_0p15: 'Farther Blur',
+    stat_zipDistanceMul_0p18: 'Longer Zip',
+    stat_zipDistanceMul_0p2: 'Long Blur',
+  };
+  for (const effect of effectCatalog.values()) effect.label = names[effect.id] || effect.label;
+  for (const tree of Object.values(TREES)) for (const rows of Array.isArray(tree) ? [tree] : [tree.sharp, tree.blunt]) {
+    for (const row of rows) for (const option of row) {
+      option.label = effectCatalog.get(option.effectId)?.label || option.label;
+      option.numericLabel = accurateLabel(option); // Presentation only: exact payload remains separate from the name.
+      const effect = effectCatalog.get(option.effectId);
+      if (effect && !option.light) effect.numericLabel = option.numericLabel;
+    }
+  }
 
   for (const effect of effectCatalog.values()) {
     effect.unlockRanks = {}; // Loot omits combinations already offered among the two initial choices everywhere this bonus is supported.
     for (const type of effect.types) effect.unlockRanks[type] = [1, 2, 3, 4, 5].filter(rank => Object.values(TREES).some(tree => {
-      const row = (Array.isArray(tree) ? tree : tree[type])[rank - 1]; // Availability belongs to a rank and damage type, independently of the weapon instance.
+      const row = (Array.isArray(tree) ? tree : tree[type])[rank - 1].filter(option => !isRetiredMasteryEffect(option.effectId)); // Availability belongs to a rank and damage type, independently of the weapon instance.
       return row.some((option, index) => index >= 2 && option.effectId === effect.id) && !row.slice(0, 2).some(option => option.effectId === effect.id);
     }));
   }
@@ -439,7 +497,10 @@
     if (isOptionUnlocked(toolKey, abilityId, rank, index)) return true;
     const option = getTreeForTool(toolKey, abilityId)?.[rank - 1]?.[index];
     if (!option) return false;
-    return lessonTypesForOption(toolKey, abilityId, rank, index).some(type => ['tablet', 'scroll'].some(form => Number(itemDeps?.inventory?.[itemKey(type, rank, option.effectId, form)]) > 0));
+    return lessonTypesForOption(toolKey, abilityId, rank, index).some(type => {
+      const aliases = type === 'shared' ? ['shared', 'sharp', 'blunt'] : [type]; // Old books also disclose their shared lesson.
+      return aliases.some(alias => ['tablet', 'scroll'].some(form => Number(itemDeps?.inventory?.[legacyItemKey(alias, rank, option.effectId, form)]) > 0));
+    });
   }
   function contactCount(value) { return Math.round(value * 10) / 10; }
   // Plain numbers for one choice on this weapon and attack, after the attack's balance scale and Immundanity.
@@ -502,8 +563,16 @@
   let itemDeps = null; // Existing item initialization supplies inventory metadata and the canonical save/refresh callbacks.
   let lastUnlockEvent = null; // Mobile-readable mastery diagnostics retain the most recent successful read or loot roll.
 
-  function unlockKey(type, rank, id) { return `${type}:${rank}:${id}`; }
-  function validUnlock(type, rank, id) { return (['sharp', 'blunt'].includes(type) && Number.isInteger(rank) && rank >= 1 && rank <= 5 && !!effectCatalog.get(id)?.types.includes(type)) || !!window.AnimalAttackMastery?.validLesson(type, rank, id, getTree); }
+  function lessonType(type, id) {
+    const types = effectCatalog.get(id)?.types; // Only weapon lessons share this identity; companion learning remains independent.
+    return types?.length === 2 && (type === 'shared' || types.includes(type)) ? 'shared' : type;
+  }
+  function rawUnlockKey(type, rank, id) { return `${type}:${rank}:${id}`; }
+  function unlockKey(type, rank, id) { return rawUnlockKey(lessonType(type, id), rank, id); }
+  function validUnlock(type, rank, id) {
+    const types = effectCatalog.get(id)?.types;
+    return (Number.isInteger(rank) && rank >= 1 && rank <= 5 && (types?.includes(type) || (type === 'shared' && types?.length === 2))) || !!window.AnimalAttackMastery?.validLesson(type, rank, id, getTree);
+  }
   function hasEffectUnlock(type, rank, id) { return effectUnlocks.has(unlockKey(type, rank, id)); }
   function isOptionUnlocked(toolKey, abilityId, rank, index) {
     if (!Number.isInteger(index)) return false;
@@ -514,20 +583,22 @@
     return option.rangedDefault || option.rangedLessonTypes.some(lessonType => hasEffectUnlock(lessonType, rank, option.effectId));
   }
 
-  function itemKey(type, rank, id, form = 'tablet') { return `mastery${form === 'scroll' ? 'Scroll' : 'Tablet'}:${unlockKey(type, rank, id)}`; }
+  function legacyItemKey(type, rank, id, form = 'tablet') { return `mastery${form === 'scroll' ? 'Scroll' : 'Tablet'}:${rawUnlockKey(type, rank, id)}`; }
+  function itemKey(type, rank, id, form = 'tablet') { return legacyItemKey(lessonType(type, id), rank, id, form); }
   function registerItems(deps) {
     if (!deps?.ITEM_DEFS || !Array.isArray(deps.inventoryItems)) return;
     itemDeps = { ...itemDeps, ...deps };
     const known = new Set(deps.inventoryItems.map(item => item.key)); // Registration runs through several existing init calls without duplicating inventory rows.
-    for (const effect of effectCatalog.values()) for (const type of effect.types) for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
-      const key = itemKey(type, rank, effect.id, form); // Deterministic item key lets ordinary inventory/world saves retain the precise lesson.
-      const label = `${effect.label} — ${type === 'blunt' ? 'Blunt' : 'Sharp'} Mastery ${rank} ${form === 'scroll' ? 'Scroll' : 'Tablet'}`; // Used by loot toasts and inventory details.
-      deps.ITEM_DEFS[key] = { ...deps.ITEM_DEFS[key], icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Mastery', 'Combat', 'Consumable'], masteryUnlock: { type, rank, effectId: effect.id }, desc: `${effect.desc} Read to permanently unlock this bonus at Mastery ${rank} for all ${type} melee and ranged weapons. Reading consumes one copy; the learned bonus is permanent and works on all matching weapons.` };
+    for (const effect of effectCatalog.values()) for (const type of effect.types.length === 2 ? ['shared', ...effect.types] : effect.types) for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
+      const key = legacyItemKey(type, rank, effect.id, form); // Register legacy sharp/blunt aliases for owned inventory and saved chest contents.
+      const canonicalType = lessonType(type, effect.id);
+      const label = `${effect.label} — ${canonicalType === 'shared' ? 'Shared' : canonicalType === 'blunt' ? 'Blunt' : 'Sharp'} Mastery ${rank} ${form === 'scroll' ? 'Scroll' : 'Tablet'}`; // Used by loot toasts and inventory details.
+      deps.ITEM_DEFS[key] = { ...deps.ITEM_DEFS[key], icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Mastery', 'Combat', 'Consumable'], masteryUnlock: { type: canonicalType, rank, effectId: effect.id }, desc: `${effect.desc} Effect: ${effect.numericLabel}. Read to permanently unlock this bonus at Mastery ${rank} for all ${canonicalType === 'shared' ? 'compatible blunt and sharp' : canonicalType} melee and ranged weapons. Reading consumes one copy; the learned bonus is permanent and works on all matching weapons.` };
       if (!known.has(key)) deps.inventoryItems.push({ key, icon: deps.ITEM_DEFS[key].icon, label: label.toUpperCase(), max: 99 });
     }
     // Preserve already-owned literature as sellable retired items; it grants no lesson and is not in the active catalog.
-    for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
-      const key = itemKey('blunt', rank, RETIRED_MASTERY_ID, form);
+    for (const [type, id] of [['blunt', RETIRED_MASTERY_ID], ...RETIRED_SHARP_EFFECTS.map(id => ['sharp', id])]) for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
+      const key = legacyItemKey(type, rank, id, form);
       const label = 'Retired Mastery ' + rank + ' ' + (form === 'tablet' ? 'Tablet' : 'Scroll');
       const { masteryUnlock: removedUnlock, ...previous } = deps.ITEM_DEFS[key] || {};
       deps.ITEM_DEFS[key] = { ...previous, icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Combat'], desc: 'Obsolete mastery literature; may be sold, but no longer teaches a combat effect.' };
@@ -553,7 +624,7 @@
     }
     lastUnlockEvent = { kind: 'learned', ...lesson, key, consumed: 1, remaining: Number(itemDeps.inventory[key]) || 0 };
     persist();
-    itemDeps.showToast?.(`Learned ${itemDeps.ITEM_DEFS[key].label}. Available on all ${lesson.type.startsWith('companion-') ? 'compatible animal companions' : lesson.type + ' compatible weapons'}.`, true);
+    itemDeps.showToast?.(`Learned ${itemDeps.ITEM_DEFS[key].label}. Available on all ${lesson.type.startsWith('companion-') ? 'compatible animal companions' : (lesson.type === 'shared' ? 'compatible blunt and sharp weapons' : lesson.type + ' compatible weapons')}.`, true);
     itemDeps.buildInventoryGrid?.();
     itemDeps.refreshItemScroll?.();
     itemDeps.saveMemberWorldData?.();
@@ -657,13 +728,19 @@
     for (let i = 1; i < rank; i++) if (picks[i] === undefined) return 'locked';
     return 'available';
   }
+  function secondarySelectionCost(toolKey, abilityId, rank) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    const index = meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor]?.[rank];
+    return isRetiredMasteryEffect(legacyTree(donor, weaponTypeForTool(toolKey))?.[rank - 1]?.[index]?.effectId) ? 0 : moteCostForLevel(rank);
+  }
   function chooseSecondaryMastery(toolKey, abilityId, rank, index) {
     if (preview?.toolKey === toolKey || !['available', 'chosen'].includes(secondaryLevelState(toolKey, abilityId, rank))) return false;
     const donor = getSecondaryQuickAttack(toolKey, abilityId);
     const row = secondaryRows(toolKey, abilityId, rank).find(entry => entry.index === index && entry.learned);
     if (!row) return false;
     const savedIndex = legacyTree(donor, weaponTypeForTool(toolKey))[rank - 1].indexOf(row.option);
-    if (savedIndex < 0 || !window.Combat.deps?.spendMotesOfProwess?.(moteCostForLevel(rank))) return false;
+    const cost = secondarySelectionCost(toolKey, abilityId, rank); // Retired purchases can be reassigned without another mote payment.
+    if (savedIndex < 0 || (cost > 0 && !window.Combat.deps?.spendMotesOfProwess?.(cost))) return false;
     const tracks = meta[toolKey][abilityId].secondaryMasteries ||= {};
     (tracks[donor] ||= {})[rank] = savedIndex;
     persist();
@@ -744,7 +821,7 @@
   function getTreeForTool(toolKey, abilityId) { return getTree(abilityId, treeTypeForTool(toolKey, abilityId)); }
   function lessonTypesForOption(toolKey, abilityId, level, index) {
     const option = getTreeForTool(toolKey, abilityId)?.[level - 1]?.[index];
-    return option?.rangedLessonTypes || [weaponTypeForTool(toolKey)];
+    return [...new Set((option?.rangedLessonTypes || [weaponTypeForTool(toolKey)]).map(type => lessonType(type, option?.effectId)))];
   }
 
   // 'chosen': already picked — clicking it again lets the player change it
@@ -951,7 +1028,7 @@
             const valid = {};
             for (let rank = 1; rank <= 5 && rows[rank] !== undefined; rank++) {
               const index = rows[rank];
-              const option = Number.isInteger(index) && getOptionBySavedIndex(track, treeType, rank, index);
+              const option = Number.isInteger(index) && legacyTree(track, treeType)?.[rank - 1]?.[index];
               if (!option || (!option.quickBonusAfflictions && !option.quickBonusDebuff && !option.quickBonusInstantEffect)) break;
               valid[rank] = index;
             }
@@ -984,10 +1061,10 @@
 
   function loadFromProfile(playerData) {
     lastUnlockEvent = null; // Switching characters also clears the previous character's diagnostic event.
-    effectUnlocks = new Set((Array.isArray(playerData?.masteryEffectUnlocks) ? playerData.masteryEffectUnlocks : []).filter(key => {
-      if (typeof key !== 'string') return false;
-      const [type, rank, id] = key.split(':'); // Reject malformed imported unlock records.
-      return validUnlock(type, Number(rank), id) && key === unlockKey(type, Number(rank), id);
+    effectUnlocks = new Set((Array.isArray(playerData?.masteryEffectUnlocks) ? playerData.masteryEffectUnlocks : []).flatMap(key => {
+      if (typeof key !== 'string') return [];
+      const [type, rank, id] = key.split(':'); // Accept old typed keys and canonical shared keys; reject malformed records.
+      return validUnlock(type, Number(rank), id) && key === rawUnlockKey(type, Number(rank), id) ? [unlockKey(type, Number(rank), id)] : [];
     }));
     load(playerData?.abilityProgression);
     // Old saved builds remain usable and teach their already chosen special bonuses.
@@ -999,8 +1076,8 @@
           else if (index >= 2) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), option.effectId));
         }
       }
-      if (playerData) playerData.masteryEffectUnlocks = [...effectUnlocks].sort();
     }
+    if (playerData) playerData.masteryEffectUnlocks = [...effectUnlocks].sort(); // Normalize old duplicate lessons on the next ordinary save.
   }
 
   document.addEventListener('hobunjiPlayerReady', (e) => loadFromProfile(e.detail));
@@ -1010,8 +1087,8 @@
   function discoverLessonEffects(lesson, notify) {
     if (!validUnlock(lesson?.type, Number(lesson?.rank), lesson?.effectId)) return;
     if (lesson.type.startsWith('companion-')) { window.AnimalAttackMastery?.discoverLessonEffects(lesson, notify, getTree); return; }
-    for (const ability of Object.keys(TREES)) {
-      const option = getTree(ability, lesson.type)?.[Number(lesson.rank)-1]?.find(o => o.effectId === lesson.effectId);
+    for (const type of lesson.type === 'shared' ? ['sharp', 'blunt'] : [lesson.type]) for (const ability of Object.keys(TREES)) {
+      const option = getTree(ability, type)?.[Number(lesson.rank)-1]?.find(o => o.effectId === lesson.effectId);
       if (option) window.CompendiumDiscovery?.masteryOption?.(option, notify);
     }
   }
@@ -1063,6 +1140,7 @@
     BASIC_ABILITIES,
     isWeaponTyped,
     getTree, getTreeForTool, lessonTypesForOption, getOptionBySavedIndex,
+    isRetiredSavedIndex: (ability, type, rank, index) => isRetiredMasteryEffect(legacyTree(ability, type)?.[rank - 1]?.[index]?.effectId),
     getUnlockedLevel,
     getLevelState,
     isLevelAvailable,
@@ -1070,7 +1148,7 @@
     getChosenOption,
     choose,
     secondaryConditionOptions, getSecondaryCondition, getSecondaryQuickAttack, chooseSecondaryCondition,
-    secondaryRows, secondaryLevelState, chooseSecondaryMastery, getSecondaryEffects,
+    secondaryRows, secondaryLevelState, secondarySelectionCost, chooseSecondaryMastery, getSecondaryEffects,
     getEffects, getRangedEffects,
     beginPreview,
     endPreview,

@@ -4,7 +4,7 @@
   const slots = { tap1: ['swingCombo','pokeCombo'], tap2: ['exhaustCutter','backstabFlick','mercySpike','opportunistJab','balanceBreaker','crossStrike','groundingStrike','momentumBreaker','retaliator','reelingStrike','crushingCorner','bloodiedResolve'], hold1: ['chargedBreaker','acceleratingFlurry'], hold2: ['counterShield'] }; // AI-supported player technique IDs.
   const defaults = {
     oddclaw_unumanuk: { enabled:true, weaponKey:'hatchet', weaponMastery:3, loadout:{tap1:'swingCombo',tap2:'backstabFlick',hold1:'chargedBreaker'}, masteries:{swingCombo:[0,1,0],backstabFlick:[0,1,0],chargedBreaker:[0,0,0]} },
-    spearhead_unumanuk: { enabled:true, weaponKey:'fishingspear', weaponMastery:5, loadout:{tap1:'pokeCombo',tap2:'exhaustCutter',hold1:'chargedBreaker',hold2:'counterShield'}, masteries:{pokeCombo:[0,1,0,0,2],exhaustCutter:[0,1,0],chargedBreaker:[0,1,0]} }
+    spearhead_unumanuk: { enabled:true, weaponKey:'fishingspear', weaponMastery:5, loadout:{tap1:'pokeCombo',tap2:'exhaustCutter',hold1:'chargedBreaker',hold2:'counterShield'}, masteries:{pokeCombo:[0,1,0,0,2],exhaustCutter:[0,1,1],chargedBreaker:[0,1,0]} }
 ,
     // Close-range ambusher: paired daggers, reach, lunge and bleeding on openings.
     takua_ao_hakaru: {"enabled":true,"weaponKey":"dagger_nativeCopper","weaponMastery":4,"loadout":{"tap1":"pokeCombo","tap2":"backstabFlick","hold2":"counterShield"},"masteries":{"pokeCombo":[0,1,2,2],"backstabFlick":[0,1,2,2],"counterShield":[0,1]}},
@@ -40,6 +40,7 @@
       choices.forEach((choice,i) => {
         const progression = window.CombatProgression; // NPC numeric choices retain the original persisted index identities.
         const node = Number.isInteger(choice) && (progression?.getOptionBySavedIndex ? progression.getOptionBySavedIndex(ability,tag,i+1,choice) : rows?.[i]?.[choice]);
+        if (!node && progression?.isRetiredSavedIndex?.(ability, tag, i+1, choice)) return; // Obsolete effects are inert; preserve the rest of the authored profile.
         if (!node) throw Error('Invalid NPC mastery choice: '+ability+' rank '+(i+1));
         if (node.quickBonusDebuff || node.quickBonusInstantEffect || Object.keys(node.stat || {}).some(key => !statKeys.includes(key) || (ability==='counterShield' && !['damageMul','rangeMul','knockbackMul'].includes(key)))) throw Error('NPC AI cannot execute this mastery: '+ability+' rank '+(i+1));
         merge(effect.stats,node.stat); merge(effect.afflictions,node.afflictions); merge(effect.quickBonusAfflictions,node.quickBonusAfflictions);
