@@ -56,9 +56,14 @@
     return true;
   }
 
+  function renderGenotypeFor(creature) {
+    return window.VeteranWildlife?.renderGenotypeFor?.(creature) ?? creature?.genotype ?? null; // Veteran owner: kick art must carry scars like ordinary animation.
+  }
+
   function frameKey(creature, rest) {
     const kind = 'voorg-ass'; // Both the herd mother and the adult use exactly the same keyed coat art.
-    const signature = window.CreatureGeneticsRender?.genotypeSignature?.(kind, creature.genotype) || JSON.stringify(creature.genotype || null);
+    const genotype = renderGenotypeFor(creature);
+    const signature = window.CreatureGeneticsRender?.genotypeSignature?.(kind, genotype) || JSON.stringify(genotype || null);
     return kind + '|' + signature + '|' + (Number(rest?.frameShiftX) || 0.5).toFixed(4) + '|' + (Number(rest?.separatorRotationDeg) || 0).toFixed(3);
   }
 
@@ -98,9 +103,10 @@
     let idle = null, run1 = null;
     if (typeof renderer?.composeFrame === 'function') {
       try {
+        const genotype = renderGenotypeFor(creature); // Scarred for veterans, so scars persist through kick hold/recovery.
         [idle, run1] = await Promise.all([
-          renderer.composeFrame('voorg-ass', 'idle', creature.genotype, false),
-          renderer.composeFrame('voorg-ass', 'run1', creature.genotype, false),
+          renderer.composeFrame('voorg-ass', 'idle', genotype, false),
+          renderer.composeFrame('voorg-ass', 'run1', genotype, false),
         ]);
       } catch (_) { idle = null; run1 = null; }
     }
@@ -199,7 +205,7 @@
     const frameIndex = Math.max(0, Math.min(REAR_LIFT_STEPS, Math.round(liftDeg / REAR_LIFT_DEG * REAR_LIFT_STEPS))); // Uses pre-rendered five-degree steps for fast, deterministic easing.
     const url = state.frames?.[frameIndex] || state.frame;
     if (state.frameApplied && state.frameIndex === frameIndex) return; // Hold is perfectly still until recovery actually begins.
-    deps.setCreatureFrame?.(creature.avatarRef, url, null, 'idle', null);
+    deps.setCreatureFrame?.(creature.avatarRef, url, null, 'idle', null, false, { keepGenotypePin: true }); // Custom composite: don't unpin the scarred frame set it was built from.
     creature.currentFrameUrl = url; // The normal idle/run animator restores the next frame after the move.
     state.frameIndex = frameIndex;
     state.frameApplied = true;

@@ -316,7 +316,7 @@
     })
       : kind(actor) === 'pingdort'
         ? (actor.genotype ||= window.CreatureGenetics?.makeDefaultGenotype?.('pingdort'))
-        : actor.tzatzulIdentity; // Preserve each species' authored palette source and individual identity.
+        : actor.veteran ? { ...actor.tzatzulIdentity, veteran: actor.veteran } : actor.tzatzulIdentity; // Preserve each species' authored palette source and individual identity; wandering veterans carry their scar record into the rig.
     function finishMount(rig) { // Shared by prewarmed synchronous and ordinary asynchronous mounts.
       if (!rig?.root || !rig?.dispose) throw new Error('Flying rig renderer did not return a disposable root');
       if (state.removed || tracked.get(actor) !== state || (!(actor.health > 0) && !isLootableFlyingCorpse(actor)) || actor.stableRole === 'shoulderPet'
