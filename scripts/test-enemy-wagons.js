@@ -1,0 +1,148 @@
+'use strict';
+// Enemy wagons: the player can climb into a wagon somebody else drives and fight in its bed, and its crew drives,
+// stays aboard, hops off or leaps across as the fight calls for.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+function setup() {
+  const context = vm.createContext({ console, performance: { now: () => clock }, structuredClone, setTimeout, clearTimeout });
+  let clock = 1000;
+  context.window = context;
+  vm.runInContext(read('docs/vendor/three/three.global.min.js'), context);
+  const THREE = context.THREE;
+  context.ProceduralFurniture = { buildPartMesh(part) {
+    const t = part.transform, mesh = new THREE.Mesh(new THREE.BoxGeometry(t.sx, t.sy, t.sz), new THREE.MeshBasicMaterial());
+    mesh.position.set(t.x || 0, t.y || 0, t.z || 0);
+    return mesh;
+  } };
+  context.WagonAudio = { create: () => ({ stop() {}, update() {}, debugSnapshot: () => null }) };
+  context.document = { getElementById: () => null };
+  context.fetch = () => new Promise(() => {});
+  vm.runInContext(read('docs/js/area-footprint-blockers.js'), context);
+  vm.runInContext(read('docs/js/world-events.js'), context);
+  for (const f of ['vehicle-defs', 'wagon-sim', 'wagon-deck', 'wagon-body', 'wagon-combat', 'wagon-upgrades', 'wagon-prototype', 'enemy-wagons']) vm.runInContext(read(`docs/js/vehicles/${f}.js`), context);
+  const W = context.WagonPrototype, E = context.EnemyWagons;
+  let area = 'farm', scene = new THREE.Scene(), walk = null, serial = 0;
+  const player = { x: 5, y: 5, vx: 0, vy: 0, health: 10 }, hostiles = new Set(), gone = [];
+  const grid = Array.from({ length: 80 }, () => Array.from({ length: 80 }, () => ({ type: 'grass' })));
+  context.WorldActionInputClaims = { setClaims() {}, clearClaims() {} };
+  context.BanditCombat = {
+    loadGangConfig: async () => ({}), discardEntity() {},
+    makeEntity: async (cfg, rank, tier, x, y, { zoneId, extra }) => ({ id: ++serial, rank, isBandit: true, health: 10, x, y, vx: 0, vy: 0, facing: 0, areaId: zoneId, def: { chaseSpeed: 4 }, ...extra }),
+  };
+  W.init({
+    TILE: 1, player, surfaceY: () => 0, getCurrentArea: () => area, getActiveScene: () => scene, getActiveGrid: () => grid, worldId: () => 'w',
+    isOutdoorArea: () => true, isRoadTile: () => false, isDeepTile: () => false, tileSpeedAt: () => 1, creatureLabel: k => k,
+    canOccupyAt: (x, z, r) => !context.AreaFootprintBlockers.blocksBox(area, x, z, r),
+    makeGenotype: () => ({}), makeCreatureEntity: (kind, x, y) => ({ creatureKey: kind, x, y, halfHeight: 0.5, groundLift: 0.5 }),
+    despawnCreature() {}, updateCreatureAnimFrame() {}, updateCreatureMesh() {}, loadParked: () => null, saveParked() {}, canSummon: () => true,
+    showToast() {}, closeMenu() {}, hipHeight: () => 0.5, input: { x: 0, y: 0 }, getKeyboardVector: () => ({ active: false, x: 0, y: 0 }),
+    isShoulderSurfMode: () => false, cameraFacingAngleRad: () => 0, faceCameraAlong() {}, snapCamera() {}, walkIntent: () => walk, roadExits: () => [],
+  });
+  W.setChassis(JSON.parse(read('docs/config/vehicles/wagon-chassis.json')));
+  E.init({ player, TILE: 1, hostileObjects: hostiles, getCurrentArea: () => area, despawnCreature: c => gone.push(c), closeMenu() {}, showToast() {} });
+  const axle = sim => { const L = sim.def.hitchToAxle; return { x: sim.x - Math.cos(sim.wagonHeading) * L, z: sim.z - Math.sin(sim.wagonHeading) * L }; };
+  const api = {
+    context, W, E, player, hostiles, gone, axle, last: false,
+    run(seconds, each) { for (let i = 0; i < seconds * 60; i++) { clock += 1000 / 60; api.last = W.update(1 / 60); each?.(); W.tickDriven(1 / 60); W.pinBoarders(1 / 60); } },
+    jumpInto(sim) { const a = axle(sim); player.x = a.x; player.y = a.z; return W.landAboard(); },
+    walk(v) { walk = v; }, go(a) { area = a; scene = new THREE.Scene(); },
+    crew: () => [...hostiles], rouse() { for (const c of hostiles) c.state = 'chase'; },
+    async bandits(at = { x: 40, z: 40, heading: 0 }) { const w = await E.spawn({ tier: 1, at }); assert.ok(w, 'spawned'); return w; },
+  };
+  return api;
+}
+const cruise = () => ({ course: 0, drive: true });
+
+test('the player rides, walks and gets down from a wagon somebody else drives', () => {
+  const g = setup();
+  g.W.spawn({ x: 20, z: 60, heading: 0 }); // Their own stands elsewhere.
+  const w = g.W.spawnDriven({ at: { x: 20, z: 20, heading: 0 }, drive: cruise });
+  assert.equal(g.jumpInto(w.sim), true);
+  assert.equal(w.playerAboard, true); assert.equal(g.W.standing, true); assert.equal(g.W.driving, false);
+  g.run(1.5);
+  assert.equal(g.last, true, 'the wagon has the player\'s movement');
+  const a = g.axle(w.sim);
+  assert.ok(w.sim.x > 22 && Math.hypot(g.player.x - a.x, g.player.y - a.z) < 1, 'carried along');
+  assert.equal(g.W.debugSnapshot().sim.x, 20, 'their own wagon stayed put');
+  const before = g.W.debugSnapshot().deck.u;
+  g.walk({ x: -1, y: 0, strength: 1 }); g.run(0.3); g.walk(null);
+  assert.ok(g.W.debugSnapshot().deck.u < before - 0.2, 'walks the bed');
+  assert.ok(g.W.cameraTarget && Math.abs(g.W.cameraTarget.x - g.player.x) < 0.5, 'the camera follows there');
+  const list = []; g.W.addCameraObstacles('farm', list); assert.ok(list.length > 0, 'its boards hold the camera');
+  assert.equal(g.W.spawn({ x: 50, z: 50, heading: 0 }), false, 'no calling wagons from up there');
+  assert.equal(g.W.handleToggleMount(), true);
+  assert.equal(g.W.aboard, false); g.run(0.1); assert.equal(g.last, false);
+});
+
+test('a wagon that vanishes under the player leaves them on their feet', () => {
+  for (const how of ['release', 'left']) {
+    const g = setup(), w = g.W.spawnDriven({ at: { x: 20, z: 20, heading: 0 }, drive: cruise });
+    g.jumpInto(w.sim); g.run(0.2);
+    if (how === 'release') w.release(); else g.go('town');
+    g.run(0.1);
+    assert.equal(g.W.aboard, false, how); assert.equal(g.last, false, how);
+  }
+});
+
+test('the crew waits, then hunts, then gets down to fight on foot', async () => {
+  const g = setup(), w = await g.bandits();
+  assert.equal(w.crew.length, 3); assert.equal(g.hostiles.size, 3);
+  const driver = w.crew.find(c => w.isDriver(c)); assert.equal(driver.rank, 'lieutenant');
+  g.player.x = 60; g.player.y = 42;
+  g.run(1); assert.ok(Math.abs(w.sim.x - 40) < 0.1, 'nobody has noticed the player');
+  g.rouse(); g.run(2);
+  assert.ok(w.sim.x > 42, 'on the hunt'); assert.equal(w.crew.length, 3, 'nobody jumps from a moving wagon');
+  const a = g.axle(w.sim); for (const c of w.crew) assert.ok(Math.hypot(c.x - a.x, c.y - a.z) < 1.3, 'the crew rides in the bed');
+  g.run(10);
+  assert.ok(Math.hypot(w.sim.x - 60, w.sim.z - 42) < 3.2, 'pulled up');
+  assert.deepEqual([...w.crew], [driver], 'the fighters got down, the driver kept the reins');
+});
+
+test('climbing in turns the crew on the player; the last one lets go of the reins', async () => {
+  const g = setup(), w = await g.bandits();
+  g.rouse(); g.jumpInto(w.sim); g.run(1.5);
+  assert.equal(w.playerAboard, true); assert.equal(w.crew.length, 3, 'nobody abandons a fight in the bed');
+  assert.ok(w.sim.x > 41, 'and it keeps rolling');
+  for (const c of w.crew) if (!w.isDriver(c)) c.health = 0;
+  g.run(3);
+  assert.equal(w.crew.filter(c => c.health > 0).some(c => w.isDriver(c)), false);
+  assert.ok(Math.abs(w.sim.speed) < 0.1, 'no hand on the reins');
+});
+
+test('throwing the driver off or shattering the wheels stops it', async () => {
+  const g = setup(), w = await g.bandits();
+  g.player.x = 70; g.player.y = 40; g.rouse(); g.run(1.5); assert.ok(w.sim.speed > 1);
+  const driver = w.crew.find(c => w.isDriver(c)); driver.prone = true;
+  g.run(3);
+  assert.equal(w.crew.includes(driver), false); assert.ok(driver._knockbackLedgeFall, 'over the side');
+  assert.ok(Math.abs(w.sim.speed) < 0.1); assert.equal(w.crew.length, 0, 'the rest got down');
+
+  const h = setup(), v = await h.bandits();
+  h.player.x = 70; h.player.y = 40; h.rouse(); h.run(1.5);
+  for (let i = 0; i < 12; i++) h.context.WorldEvents.emit('blast', { scope: 'farm', x: v.sim.x, z: v.sim.z, radius: 2, damage: 40 });
+  assert.equal(v.broken, true); h.run(3);
+  assert.ok(Math.abs(v.sim.speed) < 0.1); assert.equal(v.crew.length, 0);
+});
+
+test('alongside the player\'s wagon the fighters leap across', async () => {
+  const g = setup();
+  g.W.spawn({ x: 44, z: 43.5, heading: 0 });
+  assert.equal(g.W.takeSeat(g.context.VehicleDefs.wagon.seats.findIndex(s => s.drives)).ok, true);
+  const w = await g.bandits({ x: 36, z: 40, heading: 0 });
+  g.rouse();
+  g.run(8, () => { for (const c of g.hostiles) if (g.W.ownsEnemy(c)) g.W.advanceOwnedEnemy(c, 1 / 60); });
+  assert.ok(g.W.boarders.length >= 1, 'boarded the player\'s wagon');
+  assert.equal(w.crew.length + g.W.boarders.length, 3, 'each is in exactly one wagon');
+  assert.equal(g.W.driving, true);
+});
+
+test('leaving the map takes the whole crew with it', async () => {
+  const g = setup(); await g.bandits();
+  g.go('town'); g.run(0.1);
+  assert.equal(g.hostiles.size, 0); assert.equal(g.gone.length, 3); assert.equal(g.E.list.length, 0);
+});
