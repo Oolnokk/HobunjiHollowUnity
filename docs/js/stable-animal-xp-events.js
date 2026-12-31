@@ -105,6 +105,22 @@
     return result;
   }
 
+  // Award a specific stable entry (wagon draft animal), present in the shafts
+  // rather than under a rider, so awardRole's live-actor gate does not apply.
+  function awardEntry(entryId, rawAmount, source, name) {
+    const api = progression();
+    const amount = Math.max(0, Math.round(Number(rawAmount) || 0));
+    if (!entryId || !api?.awardXp || !amount) return { ok: false, amount: 0 };
+    const result = api.awardXp(entryId, amount, source) || { ok: false, amount: 0 };
+    const applied = Math.max(0, Number(result.amount) || 0);
+    if (applied > 0) {
+      const entry = result.entry || { id: entryId, name };
+      queueAnimalXpPopup('mount', entry, applied);
+      rememberAward({ at: Date.now(), role: 'mount', id: entryId, name: animalName(entry), amount: applied, source: String(source || 'event'), levels: Number(result.levels) || 0 });
+    }
+    return result;
+  }
+
   function hostileCollectionContains(target) {
     const hostiles = combatDeps()?.hostileObjects;
     if (!hostiles || !target) return false;
@@ -509,6 +525,7 @@
     install,
     xp: XP,
     awardRole,
+    awardEntry,
     handleEnemyDefeat,
     scanTreasureDig,
     scanBanditCamps,

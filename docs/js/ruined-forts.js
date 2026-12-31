@@ -1039,7 +1039,7 @@
             consume(); // Before reward callbacks can reenter the chest.
             mesh.visible = false;
             solid?.();
-            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label, upgradeOre: ore?.(state), extra: rollBoards(ore ? 'vault' : 'hidden') });
+            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label, upgradeOre: ore?.(state), extra: rollBoards(ore ? 'vault' : 'hidden'), blueprintChance: ore ? 1 : 0 }); // Vault: guaranteed wagon blueprint.
             save();
           },
         });

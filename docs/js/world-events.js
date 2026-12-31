@@ -6,7 +6,7 @@
 //
 //   'struck' { scope, targetId, targetKind, source, attackerId?, x?, y?, z?, lungeProgress? }
 //              something was hit by a melee strike (source 'melee'), projectile, etc.
-//   'blast'  { scope, x, z, y?, radius, tag?, sourceId? }
+//   'blast'  { scope, x, z, y?, radius, damage, tag?, sourceId? } // damage: blast damage at center (wagon health reads it)
 //              an explosion went off; x/z in tile units, radius in tiles.
 //
 // More types (burden placed, progress, ...) are added by the systems that own
