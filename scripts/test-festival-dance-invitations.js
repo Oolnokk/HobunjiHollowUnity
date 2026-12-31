@@ -14,7 +14,7 @@ const window={CalendarSystem:{isInitialized:()=>true,monthNumber:()=>5,dayOfMont
   AmbientDialogue:{showSocialResponse:(_walker,response)=>messages.push(response.text)},
   FestivalWheelDanceRuntime:{start(){starts++;if(!rigReady)return false;active=true;return true;},activeFor:()=>active,elapsedSeconds:()=>0,stop(){active=false;},diagnostics:()=>({active,lastStartFailure:failure})}};
 const context=vm.createContext({window,console,document:{hidden:false},performance:{now:()=>ms}});
-for(const name of ['festival-calendar','festival-system'])vm.runInContext(fs.readFileSync(`docs/js/${name}.js`,'utf8'),context);
+for(const name of ['npc-interaction-policy','festival-calendar','festival-system'])vm.runInContext(fs.readFileSync(`docs/js/${name}.js`,'utf8'),context);
 const api=window.FestivalSystem;
 api.init({getTownMap:()=>null,getNpcs:()=>[rec],getWalkers:()=>[walker],getArea:()=> 'town',getPlayerTile:()=>({c:0,r:0}),getPlayerMesh:()=>({}),
   getItemDefs:()=>({}),inventory:{},save(){},refresh(){},toast:text=>messages.push(text),isBlocked:()=>false,
@@ -47,3 +47,21 @@ console.log('Dance invitations: solo/seated handoff, social-range approach, read
 rigReady=true;failure=null;assert(api.askFestivalDance(walker).ok);tick();assert.equal(active,true);
 window.CalendarSystem.getHour=()=>1;tick();assert.equal(active,false,'paired dance ends at closing');assert.equal(api.dance,null);
 let mealClears=0;window.NpcSharedMeals={clear:()=>mealClears++};api.restore({});assert.equal(mealClears,1,'restore releases transient meal state');
+
+// #2990: sleep is revalidated at execution, not just when the wheel was built.
+window.CalendarSystem.getHour=()=>17;
+const sleepStarts=starts;
+assert(api.askFestivalDance(walker).ok);assert(api.pendingDance);
+walker._bedLieActive=true; // Partner falls asleep while preparing.
+tick();
+assert.equal(api.pendingDance,null,'falling asleep cancels the pending dance');
+assert.equal(starts,sleepStarts,'a sleeping partner is never captured into the dance rig');
+assert.equal(active,false);
+const stale=api.askFestivalDance(walker); // Stale wheel option executed after they fell asleep.
+assert.equal(stale.ok,false,'dance invitation refuses a sleeper at execution');
+assert.equal(api.pendingDance,null);
+assert.equal(starts,sleepStarts);
+walker._bedLieActive=false;
+assert(api.askFestivalDance(walker).ok,'waking partner can be invited again');
+api.cancelDance();
+console.log('Dance sleep revalidation: pending cancellation and stale-wheel refusal passed.');

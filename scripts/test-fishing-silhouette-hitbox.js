@@ -25,7 +25,7 @@ assert.match(fishing, /aimTarget:\s*fishingMinigame\?\.anchorWorld/, 'Fishing th
 assert.match(fishing, /get cameraDebug\(\)[\s\S]*get throwAnimationDebug\(\)/, 'Fishing must expose on-demand camera and throw-animation debug snapshots for mobile testing.');
 assert.match(fishing, /getCameraOrientationOffsets\?\.\(\)[\s\S]*setCameraOrientationOffsets\?\.\(\{ azimuthDeg: 0, angleDeg: 0 \}\)[\s\S]*setCameraOrientationOffsets\?\.\(_prevCameraOffsets\)/, 'Fishing must zero inherited free-look camera offsets while active and restore them on close.');
 assert.match(cameraConfig, /\"fishing\"[\s\S]{0,260}\"ignoreGlobalZoom\": true/, 'Fishing camera config must opt out of the global gameplay zoom scale.');
-assert.match(game, /const ignoreGlobalZoom = modeCfg\.ignoreGlobalZoom === true[\s\S]{0,160}effectiveZoomScale = ignoreGlobalZoom \? 1 : s_zoomScale/, 'Fixed-distance camera modes must use an unscaled authored world distance.');
+assert.match(game, /const ignoreGlobalZoom = modeCfg\.ignoreGlobalZoom === true[\s\S]{0,160}effectiveZoomScale = ignoreGlobalZoom \? 1 : s_zoomCurrent/, 'Fixed-distance camera modes must use an unscaled authored world distance (s_zoomCurrent is the eased regular/reins zoom the camera reads).');
 assert.match(game, /if \(!ignoreGlobalZoom && !cutscenePreviewActive && !dialogueZoomActive\(\)\)/, 'Canopy zoom correction must not move the fixed fishing camera off its authored diagonal position.');
 assert.match(game, /cameraModeConfig\(activeCameraMode\)\.ignoreGlobalZoom === true\) return true;/, 'Wheel zoom must be consumed during fishing without changing the gameplay zoom restored afterward.');
 

@@ -458,6 +458,48 @@
     if (!rotationMatches(node.quaternion, base)) node.quaternion.copy(base); // The claimed Euler included an additive effect that is not part of the clean baseline.
   }
 
+  // Ordinary facing maintenance writes only `root.rotation.y`. While an absolute session has authored a
+  // tilt, that partial write preserves the tilt in the Euler X/Z terms, so the result is neither the
+  // session's stamped pose nor its clean baseline: treating it as a takeover cancels the action and
+  // adopting it as the new baseline strands the actor tilted. A partial yaw write is recognizable
+  // without Euler branch/gimbal hazards: current = Euler(x, newYaw, z) and applied = Euler(x, oldYaw, z)
+  // exactly when the world-frame delta (current * applied^-1) has no X component and the local-frame
+  // delta (applied^-1 * current) has no Z component. The authored pose must also actually deviate
+  // from the clean baseline's up direction, or there is no leaked tilt to reclaim and a clean pure-yaw
+  // replacement stays a legitimate external facing change. XYZ Euler order only (Three's default;
+  // a YXZ node's rotation.y write is not recognized), and at applied Euler yaw near +/-90 degrees
+  // the invariants admit a wider family, bounded for dance roots by the tilt guard. Allocation-free.
+  function isPartialYawWrite(current, applied, base) {
+    if (!quaternionValid(current) || !quaternionValid(applied) || !quaternionValid(base)) return false;
+    const worldDeltaX = current.x * applied.w - current.w * applied.x
+      - current.y * applied.z + current.z * applied.y; // X component of current * applied^-1.
+    const localDeltaZ = -applied.z * current.w + applied.w * current.z
+      - applied.x * current.y + applied.y * current.x; // Z component of applied^-1 * current.
+    if (Math.abs(worldDeltaX) > 5e-4 || Math.abs(localDeltaZ) > 5e-4) return false;
+    // Up vectors (rotation-matrix middle column) of the authored pose and the clean baseline.
+    const appliedUpX = 2 * (applied.x * applied.y - applied.w * applied.z);
+    const appliedUpY = 1 - 2 * (applied.x * applied.x + applied.z * applied.z);
+    const appliedUpZ = 2 * (applied.y * applied.z + applied.w * applied.x);
+    const baseUpX = 2 * (base.x * base.y - base.w * base.z);
+    const baseUpY = 1 - 2 * (base.x * base.x + base.z * base.z);
+    const baseUpZ = 2 * (base.y * base.z + base.w * base.x);
+    return appliedUpX * baseUpX + appliedUpY * baseUpY + appliedUpZ * baseUpZ < 0.99995; // Authored tilt past ~0.6 degrees.
+  }
+
+  // Failure-path diagnostics only: the XYZ Euler (degrees) a Three.js node.rotation would report.
+  function quaternionEulerDeg(q) {
+    if (!quaternionValid(q)) return null;
+    const m13 = 2 * (q.x * q.z + q.w * q.y);
+    const deg = 180 / Math.PI;
+    if (Math.abs(m13) >= 0.9999999) {
+      return { x: Math.atan2(2 * (q.y * q.z + q.w * q.x), 1 - 2 * (q.x * q.x + q.z * q.z)) * deg,
+        y: Math.asin(Math.max(-1, Math.min(1, m13))) * deg, z: 0 };
+    }
+    return { x: Math.atan2(-2 * (q.y * q.z - q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)) * deg,
+      y: Math.asin(Math.max(-1, Math.min(1, m13))) * deg,
+      z: Math.atan2(-2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)) * deg };
+  }
+
   // Scoped, ABSOLUTE authored pose ownership for paired actions, captures, and
   // choreography. Unlike additive layers these actors move to complete world
   // poses. A session keeps the pose before the action, stamps only the values
@@ -615,7 +657,15 @@
         const claims = absoluteClaims.get(entry.node);
         if (claims?.get(entry.property) !== entry) { skipped++; continue; }
         const restoreUnaffected = options.restoreUnaffectedProperties === true; // Opt-in for synchronized dances: restore unchanged twists after ordinary root travel resumes.
-        let owned = (restoreUnaffected || !displacedNodes.has(entry.node)) && entryStillOwned(entry, false);
+        // Opt-in (paired dance): a partial rotation.y write that preserved this session's authored tilt
+        // is ordinary facing maintenance, not a new pose owner. Reclaim the clean baseline instead of
+        // adopting the tilted result; a full replacement (or a newer absolute session, which would hold
+        // the claim checked above) still keeps its transform. Position behavior is unchanged.
+        const partialYaw = options.restorePartialYawWrites === true && entry.property === 'quaternion'
+          && (entry.node.parent || null) === entry.parent
+          && isPartialYawWrite(entry.node.quaternion, entry.applied, entry.base);
+        let owned = (restoreUnaffected || partialYaw || !displacedNodes.has(entry.node))
+          && (entryStillOwned(entry, false) || partialYaw); // restorePartialYawWrites alone suffices; it need not be paired with restoreUnaffectedProperties.
         for (let parent = entry.node.parent; owned && parent; parent = parent.parent) {
           if (reparentedNodes.has(parent) || (!restoreUnaffected && displacedNodes.has(parent))) owned = false;
         } // A reparented rig stays untouched; unchanged local rotations may be restored after a position-only reset.
@@ -1149,7 +1199,7 @@
   const compositor = Object.freeze({
     applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession, copyRelativeAnchorFrame,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
-    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedEulerAxes, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
+    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, isPartialYawWrite, quaternionEulerDeg, canWriteSolvedTransform, setSolvedEuler, setSolvedEulerAxes, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
       return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses, activeMatrixClaims,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.

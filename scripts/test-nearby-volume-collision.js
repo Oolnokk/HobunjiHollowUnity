@@ -104,6 +104,38 @@ for (const option of ['enabled', 'projectiles']) {
   cover.invalidate();
 }
 
+// The Gorkunash bandstand/dancefloor recipes reduce to one aggregate circle
+// each (stage top is its back rail, dancefloor radius reaches past the buffet).
+// With the town deck marker they must not become movement cover or phantom
+// support, while their sight/projectile envelope stays intact.
+{
+  const map = JSON.parse(read('docs/config/maps/hobunji_hollow_town.map.json'));
+  const decor = map.layouts.find(l => l.id === 'festival_gorkunash').decor;
+  for (const [key, x, minRadius] of [['festivalStage', 20, 2.7], ['festivalDanceFloor', 32, 4.3]]) {
+    const recipe = JSON.parse(read(`docs/config/furniture-authored/${key}.json`));
+    const placement = decor.find(p => p.key === key);
+    const root = addProp('authored ' + key, x, {
+      authoredFurnitureKey: key,
+      partById: new Map(recipe.parts.map(part => [part.id, part])),
+      townFestivalDeckId: 'festival-deck:town:' + placement.id,
+    }); // Marker the town placement assigns to walkable festival decks.
+    cover.invalidate();
+    assert.equal(cover.movementCoverNear(x, 1).filter(c => c.node === root).length, 0,
+      `${key} aggregate circle cannot block movement or supply phantom support`);
+    assert.equal(cover.segmentSightHit({ x: x - 6, y: 2.1, z: 1 }, { x: x + 6, y: 2.1, z: 1 })?.object, root,
+      `${key} sight envelope still exists`);
+    const marker = root.userData.townFestivalDeckId;
+    delete root.userData.townFestivalDeckId;
+    const unmarked = cover.movementCoverNear(x, 1).find(c => c.node === root);
+    assert(unmarked && unmarked.radius > minRadius,
+      `without the marker ${key} really produces the oversized aggregate circle`);
+    root.userData.townFestivalDeckId = marker;
+    root.parent = null;
+    scene.children.pop();
+    cover.invalidate();
+  }
+}
+
 assert(!volume.includes('new deps.THREE.Raycaster'), 'cover creates no raycaster');
 assert(!volume.includes('intersectObjects'), 'cover performs no mesh ray intersection');
 assert(!volume.includes('textureAlphaAt'), 'cover performs no texture alpha sampling');

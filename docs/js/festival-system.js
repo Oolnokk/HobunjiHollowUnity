@@ -598,6 +598,7 @@
   function clearPendingDance() { if(!pendingDance)return; pendingDance=null;window.WorldActionInputClaims?.clearClaims?.('dance-invitation');deps?.refreshActions?.(); }
   function askFestivalDance(walker) {
     const id=walker?.rec?.id;
+    if(window.NpcInteractionPolicy?.isSleeping?.(walker))return fail('Let them sleep.'); // Revalidate at execution: a stale wheel must not wake a sleeper into a dance.
     if (!socialGathering()||!festivalHours()||deps?.isFestivalSuspended?.()||!isRomanceable(walker?.rec)
       ||walker.area!=='town'||!walker.root?.position||!deps?.getPlayerTile?.())return fail('Approach someone you would like to dance with.');
     if(dance||pendingDance)return fail('Finish your current dance invitation first.');
@@ -622,7 +623,7 @@
   function updateDanceInvitation(elapsed) {
     if(!pendingDance)return;
     const invitation=pendingDance,walker=invitation.walker; // This invitation alone owns the temporary approach target.
-    if(eventKey()!==invitation.event||!festivalHours()||deps.isFestivalSuspended?.()||deps.getArea?.()!=='town'||walker.area!=='town'||walker.rec.dead||!walker.root?.parent||deps.isBlocked?.()) {clearPendingDance();return;}
+    if(eventKey()!==invitation.event||!festivalHours()||deps.isFestivalSuspended?.()||deps.getArea?.()!=='town'||walker.area!=='town'||walker.rec.dead||!walker.root?.parent||deps.isBlocked?.()||window.NpcInteractionPolicy?.isSleeping?.(walker)) {clearPendingDance();return;} // Partner fell asleep while preparing: cancel instead of dancing a lying rig.
     if(deps.socialPaused?.()||document.hidden)return;
     invitation.remaining-=elapsed;invitation.settleS+=elapsed;
     if(invitation.remaining<=0){clearPendingDance();fail(danceStartMessage());return;}
@@ -635,6 +636,7 @@
   }
 
   function socialOptionsFor(walker) {
+    if(window.NpcInteractionPolicy?.isSleeping?.(walker))return []; // Sleepers keep Talk (and spouse Kiss) only; no dance/mask/duel offers.
     const options = socialGathering() && festivalHours() && !deps?.isFestivalSuspended?.() && isRomanceable(walker?.rec) && walker.area==='town'
       ? [{id:'dance-together',icon:'💃',label:'Ask to dance',run:()=>askFestivalDance(walker)}] : []; // Existing dance option remains independent.
     if (maskTradeAvailable(walker) && window.EquipmentPanel?.festivalMaskForTrade?.()) options.push({id:'trade-masks',icon:'🎭',label:'Trade masks',run:()=>tradeMask(walker)});
@@ -750,7 +752,7 @@
     return maskArticle(rec);
   }
   function maskTradeAvailable(walker) {
-    return festival()?.id === 'hachutukara' && hachutukaraOpen() && deps?.getArea?.() === 'town' && walker?.area === 'town'
+    return festival()?.id === 'hachutukara' && hachutukaraOpen() && deps?.getArea?.() === 'town' && walker?.area === 'town' && !window.NpcInteractionPolicy?.isSleeping?.(walker)
       && !walker._doorstepVisitor && maskEligible(walker.rec) && maskForNpc(walker.rec.id)
       && !window.FamilyBabyBurdens?.isProxyActive?.(walker.rec.id);
   }
@@ -833,7 +835,7 @@
       action: 'festival_activity', allowed: true, style: 'primary' } : null;
   }
   function npcRewardAction(walker) {
-    if (!walker?.rec?.id || deps?.isBlocked?.()) return null;
+    if (!walker?.rec?.id || deps?.isBlocked?.() || window.NpcInteractionPolicy?.isSleeping?.(walker)) return null;
     // Reuse the existing secondary NPC festival action route; game.js already
     // dispatches festival_npc_gift to receiveNpcReward on every input platform.
     if (festival()?.id === 'five_blossoms' && walker.rec.id === 'father_hunundi_hodu'

@@ -636,6 +636,7 @@
   }
 
   function getNpcSwigOfferAction(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return null;
     const held = getHeldAlcohol();
     if (!held || !walker?.rec?.id || isNpcBlackedOut(walker.rec.id)) return null;
     const status = held.virtual || getBottleSwigStatus(held.key, held.def, held.inventory);
@@ -652,6 +653,7 @@
   }
 
   function offerNpcSwig(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return false;
     if (performance.now() < consumeLockUntil) return false;
     const held = getHeldAlcohol();
     const npcId = walker?.rec?.id;

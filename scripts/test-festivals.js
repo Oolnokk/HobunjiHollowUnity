@@ -82,6 +82,13 @@ assert.equal(cs.seasonForDay(calendar.ordinal(9, 15) - 84).name, 'Longpour');
 assert.equal(cs.seasonForDay(calendar.ordinal(5, 8) - 84).name, 'Stormtide');
 // Gift thresholds, remote friends, capacity rejection, exactly-once persistence, and annual renewal.
 let prop = visit('mountaindawn', 'gifts');
+load(context, 'npc-interaction-policy');
+const sleepingFriend = { rec: npcs[0], _bedLieActive: true }; // Same eligible friend, but asleep.
+assert.equal(api.npcRewardAction(sleepingFriend), null);
+assert.equal(api.receiveNpcReward(sleepingFriend, 'festival_npc_gift').ok, false);
+assert.equal(api.claimed('gift:friend'), false);
+sleepingFriend._bedLieActive = false;
+assert(api.npcRewardAction(sleepingFriend), 'festival gift action returns after waking');
 assert.equal(api.giftMultiplier(), 2);
 assert.equal(perform(prop, { npcId: 'newfriend' }).ok, false);
 assert.equal(perform(prop, { npcId: 'deadfriend' }).ok, false);
@@ -295,6 +302,7 @@ assert.equal(costume(original).appliedDyes.MASK,likedCopy.colorA.dyeId,'NPC now 
 api.restore(api.serialize());assert.equal(costume(original).appliedDyes.MASK,likedCopy.colorA.dyeId,'trade survives reload');
 assert.deepEqual(JSON.parse(JSON.stringify(costume(original).appearance.bodyColors.__hobunjiWovenClothing.find(item=>item.slot==='mask').weaving)),likedCopy.weaving,'woven pattern follows the exchanged mask after reload');
 assert.equal(api.tradeMask(donor).ok,true,'trade back');assert.deepEqual(JSON.parse(JSON.stringify(tradeItem.weaving)),likedCopy.weaving,'returned Pack mask retains its pattern');
+donor._bedLieActive=true;assert(!api.socialOptionsFor(donor).some(option=>option.id==='trade-masks'),'sleeping NPC gets no mask-trade offer');assert.equal(api.tradeMask(donor).ok,false,'stale mask trade cannot wake a sleeper');delete donor._bedLieActive;
 favors.friend=120;window.NpcGifting=oldGifting;delete window.EquipmentPanel;
 assert.equal(api.greetHachutukara({...donor,rec:npcs[1],root:{position:{x:100,z:100}}}),false);
 hour=22;assert.equal(api.greetHachutukara({...donor,rec:npcs[1]}),false);assert.strictEqual(costume(original),original);assert.strictEqual(costume(visiting),visiting,'visitor restores ordinary clothing at closing');

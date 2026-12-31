@@ -279,7 +279,7 @@ Object.assign(context, {
   _derivedHearthMeshes: [{ mesh: farmhouseHearth }], interiorFurnitureObjects: [], sitInteraction: null,
   npcGridForArea: () => null,
 });
-const collectorStart = game.indexOf('      function currentAreaOcclusionMeshes() {'); // Starts the shipping obstacle collection function.
+const collectorStart = game.indexOf('      function currentAreaOcclusionMeshes('); // Starts the shipping obstacle collection function.
 const collectorEnd = game.indexOf('      // Pulls the camera in', collectorStart); // Ends before unrelated camera declarations.
 vm.runInContext(game.slice(collectorStart, collectorEnd), context);
 assert.ok(context.currentAreaOcclusionMeshes().includes(farmhouseWall), 'standing farmhouse camera includes its actual walls');

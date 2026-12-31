@@ -133,7 +133,7 @@
     const dx = tx - root.position.x, dz = tz - root.position.z, dist = Math.hypot(dx, dz);
     if (dist > SNAP_TILES) { root.position.x = tx; root.position.z = tz; }
     else if (dist > 0.0005) { root.position.x = tx; root.position.z = tz; walker._tickFootsteps?.(dist); }
-    root.position.y = deps.npcSurfaceY(body.area, Math.floor(tx), Math.floor(tz));
+    root.position.y = deps.npcSurfaceYAt(body.area, tx, tz, player.physicalFeetY ?? root.position.y); // Actual XZ + the guest's physical feet ceiling: tile-centre sampling floated guests beside/under decks.
     // Gait from the real displacement (smoothed so network jitter does not flicker the feet).
     const instant = dt > 0 && dist <= SNAP_TILES ? dist / dt : 0;
     body.speedTiles += (instant - body.speedTiles) * Math.min(1, dt * 10);

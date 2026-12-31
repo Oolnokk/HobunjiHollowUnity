@@ -29,7 +29,7 @@
   let overlay = null, wheelEl = null, centerEl = null;
   let lastCloseAt = 0;
   let lock = null;
-  const debug = { latestChange:'Larger readable command labels; invitation responses use ambient NPC speech.', lastOpen: null, lastCommit: null, lastTap: null };
+  const debug = { latestChange:'Sleeping NPCs can be addressed; sleeping spouses retain Kiss.', lastOpen: null, lastCommit: null, lastTap: null };
 
   function nowMs() { return performance.now(); }
 
@@ -38,6 +38,11 @@
     if(window.NpcInteractionPolicy?.unavailableReason?.(walker)||walker?.rec?.talkOnly)return []; // talkOnly: plain Talk, no social commands.
     if(window.FamilyBabyBurdens?.isProxyActive?.(walker?.rec?.id))return []; // Hidden infant NPCs are interacted with as physical Burdens, not as ordinary adults.
     try {
+      if (window.NpcInteractionPolicy?.isSleeping?.(walker)) {
+        // A sleeping NPC can be addressed, but only a spouse can be kissed without waking for another activity.
+        const kiss = window.RomanceSystem?.commandOptionsFor?.(walker)?.find(option => option.id === 'spouse_kiss');
+        return kiss ? [{id:'talk',icon:'💬',label:'Talk',run:()=>deps?.openNpcDialogue?.(walker)}, kiss] : [];
+      }
       const options=[...(window.NpcFollowing?.commandOptionsFor?.(walker)||[]),...(window.RomanceSystem?.commandOptionsFor?.(walker)||[]),...(window.FestivalSystem?.socialOptionsFor?.(walker)||[]),...(window.NpcSeatRequest?.optionsFor?.(walker)||[]),...(window.MessengerCoop?.commandOptionsFor?.(walker)||[])];
       if(!options.length)return [];
       if(!options.some(option=>option.id==='talk'))options.unshift({id:'talk',icon:'💬',label:'Talk',run:()=>deps?.openNpcDialogue?.(walker)});

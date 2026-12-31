@@ -16,11 +16,13 @@ assert.match(config, /"smithyButton": \{[\s\S]{0,400}"npcIds": \["kzubug", "sloo
   const vm = require('node:vm');
   const window = { SCRATCHBONES_CONFIG: { game: { mobileControls: { smithyButton: { npcIds: ['kzubug', 'sloomi'], areaId: 'map_i_smithy' } } } } };
   window.window = window;
+  vm.runInNewContext(fs.readFileSync('docs/js/npc-interaction-policy.js', 'utf8'), { window });
   vm.runInNewContext(fs.readFileSync('docs/js/npc-shop-buttons.js', 'utf8'), { window });
   let area = 'map_i_smithy';
   window.NpcShopButtons.init({ getCurrentArea: () => area, getNearbyNpcWalker: () => ({ rec: { name: 'Kzubug' } }) });
   assert.equal(window.NpcShopButtons.isSmithyNpcInBronzeworks({ rec: { id: 'kzubug' } }), true, 'Kzubug in the Bronzeworks offers the Smithy');
   assert.equal(window.NpcShopButtons.isSmithyNpcInBronzeworks({ rec: { id: 'jubmir' } }), false, 'other NPCs do not');
+  assert.equal(window.NpcShopButtons.isSmithyNpcInBronzeworks({ rec: { id: 'kzubug' }, _bedLieActive: true }), false, 'sleeping smith cannot trade');
   area = 'town';
   assert.equal(window.NpcShopButtons.isSmithyNpcInBronzeworks({ rec: { id: 'kzubug' } }), false, 'not outside the Bronzeworks');
   assert.equal(window.NpcShopButtons.smithyButton().label, 'Smithy: Kzubug');

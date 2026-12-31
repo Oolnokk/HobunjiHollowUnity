@@ -1,7 +1,7 @@
 // Owned wagons: ordering, draft animal, wood finishes and painted patterns. Wagons belong to the world (saved through
 // WorldMetaStore), not to a character. The driving itself is js/vehicles/wagon-prototype.js; the menus are
 // js/vehicles/wagon-ui.js. A wagon record:
-//   { id, name, livestockId, finish: { <part>: dyeId }, paint: { <part>: paintRecord }, overpass: { <side>: paintRecord } }
+//   { id, name, livestockId, finish: { <part>: dyeId }, paint: { <part>: paintRecord }, overpass: { <side>: paintRecord }, cargo: [ burdenSnapshot | null ] }
 // where paintRecord = { patternId, pattern, dyeId }.
 (() => {
   'use strict';
@@ -36,6 +36,11 @@
   }
   const list = () => deps.loadWagons().map(migrate);
   const get = id => list().find(wagon => wagon.id === id) || null;
+  // Update only cargo on the latest garage records; a paint or animal edit
+  // must never overwrite a cargo snapshot (or vice versa).
+  function saveCargo(worldId, id, cargo, source = null) {
+    return window.WorldMetaStore.saveWagonCargo(worldId, id, cargo, source);
+  }
   const fail = message => ({ ok: false, message });
 
   // ── Ordering ─────────────────────────────────────────────────────
@@ -99,16 +104,19 @@
   const animalFor = wagon => (wagon?.livestockId && candidates().find(animal => animal.id === wagon.livestockId)) || null;
 
   function assign(id, livestockId) {
-    return edit(id, (wagon, wagons) => {
+    const displaced = []; // Refresh displaced wagons only after the garage write succeeds.
+    const result = edit(id, (wagon, wagons) => {
       if (livestockId && !candidates().some(animal => animal.id === livestockId)) return fail('That animal cannot pull a wagon.');
       for (const other of wagons) {
         if (other !== wagon && livestockId && other.livestockId === livestockId) { // One animal, one wagon.
           other.livestockId = null;
-          window.WagonPrototype?.refresh(other);
+          displaced.push(other);
         }
       }
       wagon.livestockId = livestockId || null;
     });
+    if (result.ok) displaced.forEach(other => window.WagonPrototype?.refresh(other));
+    return result;
   }
 
   const owns = dyeId => !!window.DyeSystem?.owns?.(dyeId);
@@ -175,7 +183,7 @@
   function init(injected) { deps = injected; }
 
   window.WagonGarage = {
-    init, PARTS, SIDES, list, get, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
+    init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
     setFinish, setDecal, preview, dye, summon, isHitched,
     canSummon: () => !!deps?.canSummon(),
   };

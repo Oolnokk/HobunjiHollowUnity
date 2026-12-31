@@ -54,7 +54,7 @@
     // Seat offsets from the axle: forward, right, top of seat above ground.
     seats: [
       { id: 'driver', label: 'Driver', fwd: 0.75, right: -0.36, height: 0.92, drives: true },
-      { id: 'partner', label: 'Bench', fwd: 0.75, right: 0.36, height: 0.92 },
+      { id: 'partner', label: 'Front bench', fwd: 0.75, right: 0.36, height: 0.92 },
       { id: 'bedLeft', label: 'Bed left', fwd: -0.45, right: -0.36, height: 0.62 },
       { id: 'bedRight', label: 'Bed right', fwd: -0.45, right: 0.36, height: 0.62 },
     ],
