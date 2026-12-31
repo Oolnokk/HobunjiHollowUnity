@@ -78,8 +78,9 @@
   }
 
   function residentNewborn(rec, household, ctx) {
-    return household?.romance?.family?.children?.find(c => c?.id && c.otherParentId === rec?.id && isNewborn(c, ctx)
-      && !c.carryBy && !c.followPlayer && !window.NpcFollowing?.isCompanion?.(c.id));
+    const children = household?.romance?.family?.children; // Legacy saves may have malformed roster entries.
+    return Array.isArray(children) ? children.find(c => c?.id && c.otherParentId === rec?.id && isNewborn(c, ctx)
+      && !c.carryBy && !c.followPlayer && !window.NpcFollowing?.isCompanion?.(c.id)) : null;
   }
   function residentBasket(child, homeId, D) {
     return (D.getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId && obj.key === 'babyBasket');
@@ -87,7 +88,8 @@
 
   function canResidentOuting(household) {
     const ctx = context(), D = ctx?.helpers?.deps?.(), homeId = household?.homeId;
-    const newborns = household?.romance?.family?.children?.filter(child => isNewborn(child, ctx)) || [];
+    const children = household?.romance?.family?.children; // Count only real saved children, including malformed legacy rosters safely.
+    const newborns = Array.isArray(children) ? children.filter(child => child?.id && isNewborn(child, ctx)) : [];
     const child = residentNewborn({ id:household?.romance?.spouse?.npcId }, household, ctx);
     if (!D || newborns.length !== 1 || !child || ctx.family?.children?.some(c => c.id === child.id)) return false;
     const basket = residentBasket(child, homeId, D);

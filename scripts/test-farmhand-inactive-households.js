@@ -847,6 +847,9 @@ console.log('Inactive job presentation: durable validated receipts, owner/visito
   W.SpouseSocialLife={destinationFor:kind=>kind==='inn'?{area:'map_i_inn',c:15,r:8,pose:'sit'}:null};
   const household=()=>W.FarmAccess.otherHouseholdNpc(infant.id).household;
   assert(W.FamilyBabyCare.canResidentOuting(household()));
+  const legacyRoster=children=>({...household(),romance:{...household().romance,family:{children}}});
+  assert(W.FamilyBabyCare.canResidentOuting(legacyRoster([null,infant,{}])),'invalid legacy entries do not become children or stop valid care');
+  assert.equal(W.FamilyBabyCare.canResidentOuting(legacyRoster({bad:'record'})),false);
   const nurseryFixtures=W.fixtureNurseries;
   W.fixtureNurseries=[];
   assert.equal(W.FamilyAgenda.residentOuting(household()),null,'unreconciled nursery cannot send a parent on a leisure trip');
