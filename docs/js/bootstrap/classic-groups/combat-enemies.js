@@ -13,7 +13,7 @@
     "js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
     "js/combat/bandit-equipment-pools.js?v=20261215statueRevival1",
-    "js/combat/combat-bandit.js?v=20261231h45e2450",
+    "js/combat/combat-bandit.js?v=20261231h5283e19",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261224h9cebee5",
@@ -21,8 +21,9 @@
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
     "js/combat/combat-enemy-dodge.js?v=20261231hecf01cf",
     "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
-    "js/combat/combat-lich.js?v=20261231haudit2995",
-    "js/combat/combat-special-liches.js?v=20261231h8eb07a1"
+    "js/combat/combat-lich.js?v=20261231h6fec402",
+    "js/combat/combat-special-liches.js?v=20261231h8eb07a1",
+    "js/enemy-target-gaze.js?v=script-2fdc4be7a8488fef"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.
