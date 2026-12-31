@@ -556,6 +556,7 @@
   <script src="js/combat/burning-affliction-vfx.js?v=20261129perchedAudit1"></script>
   <script src="js/combat/resource-rings.js?v=20261220hf01d428"></script>
   <script src="js/movement-streak-renderer.js?v=1"></script> <!-- GPU condition movement streaks (pooled instanced quads). -->
+  <script src="js/impact-refraction.js?v=1"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
   <script src="js/combat/weapon-glow.js?v=1"></script> <!-- Weapon silhouette glow extracted from Counter Shield presentation. -->
   <script src="js/combat/condition-visuals.js?v=1"></script> <!-- Condition registry/leases: streak + weapon-glow presentation owner. -->
   <!-- Shared attack-pose math (window.SharedAttackPose): swing interpolation, per-style rest poses, pose / legacy-arc sampling and Light/Heavy stance baking.
@@ -2253,7 +2254,7 @@
           <label class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Condition Streaks</div>
-              <div class="settings-desc">Colored streaks and weapon glow when a buff, debuff or enhanced resource affects an action</div>
+              <div class="settings-desc">Colored streaks and weapon glow when a buff, debuff or enhanced resource affects an action, plus air refraction on impacts</div>
             </div>
             <select id="settingConditionStreaks" aria-label="Condition Streaks">
               <option value="off">Off</option>

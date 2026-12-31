@@ -19,6 +19,7 @@ const combatSfx = {
   enabled: true,
   weaponSwing1: { url: 'swing.mp3', volume: 1, preload: true },
   weaponHitSharpMedium: { url: 'hit.mp3', volume: 1, preload: true },
+  weaponHitBluntMedium: { url: 'blunt.mp3', volume: 1, preload: true },
   counterShieldBlock: { url: 'block.mp3', volume: 1, preload: true },
   rangedImpact: { url: 'impact.mp3', volume: 1, preload: true },
   creatureClawHit: { url: 'claw.mp3', volume: 1, preload: true },
@@ -107,6 +108,15 @@ assert.equal(audio.combatSfxDebugSnapshot().lastWeaponImpact.verticalTiles, 0);
 audio.playCollisionImpactSfx('sharp', 0, 0, area, 12);
 assert.equal(played.at(-1).url, 'hit.mp3');
 assert.equal(played.at(-1).volume, 1);
+assert.equal(audio.combatSfxDebugSnapshot().last.detail.requestedPitch, 0.5,
+  'impact-triggered sharp hit plays at -12 semitones (playbackRate 0.5)');
+audio.playCollisionImpactSfx('blunt', 0, 0, area, 12);
+assert.equal(played.at(-1).url, 'blunt.mp3');
+assert.equal(audio.combatSfxDebugSnapshot().last.detail.requestedPitch, 0.5,
+  'impact-triggered blunt hit plays at -12 semitones (playbackRate 0.5)');
+audio.playWeaponHitSfx('sharp', 0, 0, area, 1, 'medium', false, 12);
+assert.equal(audio.combatSfxDebugSnapshot().last.detail.requestedPitch, undefined,
+  'ordinary weapon hit keeps authored pitch, no impact transposition');
 player.height = 0;
 
 const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Confirms NPC staged actions now pass their real attacker as the sound source.

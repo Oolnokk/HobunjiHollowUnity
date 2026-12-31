@@ -61,6 +61,39 @@
   // know the magnitude pass it so the minimum threshold applies to them
   // too; priority (local player / credited hit) may use the reserved cap
   // slots so a herd cannot starve the player's own IMPACT!!!.
+
+  // Localized GPU air refraction at the colliding face/edge. Derivation:
+  // contact.dirX/dirY is incoming direction (game axes); face point is the
+  // leading edge centre+dir*radius, normal faces back along -dir, tangent
+  // runs along the face. Ground contacts refract upward from the surface.
+  // No contact data (direct callers): radial burst at body centre, normal
+  // up -- never invent a wall from facing. Spawn-only CPU; shader animates.
+  function spawnImpactRefraction(entity, tilePx, x, y, opts) {
+    const spawn = window.ImpactRefraction?.spawn;
+    if (typeof spawn !== 'function') return;
+    const tile = Math.max(0.001, finite(tilePx, finite(window.Combat?.deps?.TILE, 64)));
+    const contact = opts.contact || {};
+    const radiusPx = Math.max(1, finite(contact.radiusPx, tile * 0.32));
+    let dirX = finite(contact.dirX), dirY = finite(contact.dirY);
+    const dirLen = Math.hypot(dirX, dirY);
+    if (dirLen > 0.001) { dirX /= dirLen; dirY /= dirLen; } else { dirX = 0; dirY = 0; }
+    const ground = contact.kind === 'ground';
+    const pointPx = contact.pointPx && Number.isFinite(contact.pointPx.x) ? contact.pointPx
+      : { x: x + dirX * radiusPx, y: y + dirY * radiusPx };
+    const height = Number.isFinite(contact.surfaceWorldY) ? contact.surfaceWorldY
+      : finite(window.AudioSystem?.captureImpactHeight?.(entity), NaN);
+    const strengthTiles = Math.max(0, finite(opts.strengthTiles, 0.5));
+    try {
+      spawn({
+        position: { x: pointPx.x / tile, y: (Number.isFinite(height) ? height : 0.6) + (ground ? 0.05 : 0.35), z: pointPx.y / tile },
+        normal: ground || !dirLen ? { x: 0, y: 1, z: 0 } : { x: -dirX, y: 0, z: -dirY },
+        tangent: ground || !dirLen ? { x: 1, y: 0, z: 0 } : { x: -dirY, y: 0, z: dirX },
+        radius: Math.min(2.5, Math.max(0.35, radiusPx / tile + strengthTiles * 0.45)),
+        strength: Math.min(1, 0.35 + strengthTiles * 0.45),
+      });
+    } catch (_) { /* Presentation failure cannot interrupt the collision. */ }
+  }
+
   function showImpactCalloutIfNearby(entity, tilePx, position = null, forceNearby = false, opts = {}) {
     if (!entity || typeof window.WorldPopupText?.showImpactCallout !== 'function') return false;
     const x = position ? position.x : entity.x, y = position ? position.y : entity.y;
@@ -81,6 +114,7 @@
     if (impactCalloutWindow.length >= cap) return false;
     const shown = window.WorldPopupText.showImpactCallout(entity); // Scene/anchor rejection returns null.
     if (shown === null || shown === false) return false; // A rejected popup consumes neither coalesce nor cap.
+    spawnImpactRefraction(entity, tilePx, x, y, opts); // Shares IMPACT radius/coalesce/cap/threshold semantics.
     lastImpactCalloutAt.set(entity, now);
     impactCalloutWindow.push(now);
     return true;
@@ -248,7 +282,7 @@
     const impactCallout = appliedTotal > 0
       && showImpactCalloutIfNearby(entity, tilePx, impactPosition,
         meta.popupCredit === true && popupCount > 0,
-        { strengthTiles: strength, appliedTotal, priority: meta.popupCredit === true });
+        { strengthTiles: strength, appliedTotal, priority: meta.popupCredit === true, contact: meta.contact || (finite(meta.dropTiers) > 0 ? { kind: 'ground' } : null) });
 
     const tile = Math.max(0.001, finite(tilePx, 1));
     lastImpact = {
@@ -286,7 +320,10 @@
     // The consumed shove receipt owns one prop hit. Classification alone
     // never spends prop durability.
     if (measure.deficitTiles > 0) descriptor?.onKnockback?.(entity);
-    return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
+    const travelX = entity.x - state.startX, travelY = entity.y - state.startY;
+    const contact = meta.contact || (Math.hypot(travelX, travelY) > 0.001
+      ? { kind: 'wall', dirX: travelX, dirY: travelY } : null); // Net shove direction = incoming face normal axis.
+    return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, contact, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
   }
 
   function resolveStrength(entity, descriptor, strengthTiles, tilePx, hooks = {}, meta = {}) {
