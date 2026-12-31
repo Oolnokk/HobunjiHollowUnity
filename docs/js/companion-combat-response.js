@@ -16,7 +16,7 @@
   }
 
   function validEnemy(enemy, areaId) {
-    return validFocus(enemy, areaId) && enemy.def?.hostile !== false && (!areaId || enemy.areaId === areaId);
+    return validFocus(enemy, areaId) && (enemy.def?.hostile !== false || enemy._territorialBehavior?.phase === 'fight') && (!areaId || enemy.areaId === areaId); // Territorial fight counts; warning does not.
   }
 
   // Companions never chase through a doorway (only following their owner takes

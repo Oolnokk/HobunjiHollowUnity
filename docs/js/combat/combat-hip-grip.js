@@ -33,10 +33,11 @@
     return !occupied.includes(side)?side:!occupied.includes(-side)?-side:null;
   }
   function reserveSlot(c,h){const side=freeSide(c,h);if(side!=null)riders.add(c);return side;}
+  function slotFree(c,h){return eligible(c)&&liveHost(h)&&c!==h&&sameArea(c,h)&&!c._attachment&&!h._attachment&&!c.onBranch&&!c._cliffClimb&&!c._cliffRouteTravel&&!h.onBranch&&!h._cliffClimb&&(h._attachedBy?.size??0)<2&&freeSide(c,h)!==null;}
   function canStart(c,h){
-    if(!eligible(c)||!liveHost(h)||c===h||!sameArea(c,h)||c._attachment||h._attachment||c.onBranch||c._cliffClimb||c._cliffRouteTravel||h.onBranch||h._cliffClimb)return false;
+    if(!slotFree(c,h))return false;
     const tile=Number(window.Combat.deps?.TILE)||64,reach=Math.max(tile*.45,Number(c.def?.attackRangePx)||tile*.85);
-    return Math.hypot(c.x-h.x,c.y-h.y)<=reach&&freeSide(c,h)!==null;
+    return Math.hypot(c.x-h.x,c.y-h.y)<=reach;
   }
   function resolvePose(c,h,d,cfg,visualOnly){
     const side=c._attachment?.slot||1,angle=facing(h),width=Number(h.visualModelWidth||h.def?.modelWidth)||.75,body=Number(c.visualModelWidth||c.def?.modelWidth)||.75;
@@ -50,13 +51,14 @@
   }
   function onTick(c,h){
     const d=window.Combat.deps,amount=Math.max(.1,(Number(c.def?.attackDamage)||1)*DAMAGE_SCALE);
-    const opts={attacker:c,tag:kind(c)==='dabinggi-hound'?'poison':'sharp',hipGripTick:true,attachTick:true,noStagger:true,footingDamageMultiplier:0,friendlyFire:true,factionCombat:true};
+    const opts={attacker:c,tag:kind(c)==='dabinggi-hound'?'poison':'sharp',hipGripTick:true,attachTick:true,noStagger:true,footingDamageMultiplier:0,friendlyFire:true,factionCombat:true,animalAttackId:ID};
     if(ordinaryWildlifeGrip(c,h)){
       window.WildlifeSpawn.applyWildlifeSkirmishDamage(c,h,amount,{knockback:0,options:{...opts,friendlyFire:false,factionCombat:false}});
       if(h.health<=h.maxHealth*.3||h.state==='fleeing-low-health'||h.state==='herd-panic')releaseRider(c,'prey disengaged'); // Ambient hunts still end when the prey flees.
       return;
     }
-    if(window.DamageAuthority?.hit)window.DamageAuthority.hit(h,amount,c.x,c.y,0,opts);
+    const scaled=window.CompanionOffense?.scaleHit?.(c,h,amount,opts)??amount;
+    if(window.DamageAuthority?.hit)window.DamageAuthority.hit(h,scaled,c.x,c.y,0,opts);
     else if(h===d.player)d.damagePlayer(amount,c.x,c.y,0,opts);else d.damageCreature(h,amount,c.x,c.y,0,opts);
   }
   function buildupForLoss(h,opts,lost){return opts?.hipGripTick&&lost>0&&eligible(opts.attacker)?{id:afflictionId(opts.attacker),amount:lost*AFFIX_PER_HEALTH}:null;}
@@ -75,9 +77,9 @@
     releaseAll(h,'knockback');last={event:'knockback release',host:h.id||h.creatureKey||'player',count:list.length,lostTiles,damage:raw,affliction:{...fixedAfflictionBuildup}};
     window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');return result;
   }
-  attach.register(ID,{label:'Hip Grip',durationS:6,cooldownS:2,tickIntervalS:TICK_S,maxPerHost:2,immuneToHost:false,staggerImmune:false,groundApproach:true,canStart,reserveSlot,
+  attach.register(ID,{label:'Hip Grip',durationS:6,cooldownS:2,tickIntervalS:TICK_S,maxPerHost:2,immuneToHost:false,staggerImmune:false,groundApproach:true,detachOnHostDodge:true,canStart,reserveSlot,
     validateHost:validPair,canLatch:(c,h)=>!h.dodging&&!h._enemyDodge&&!(h.dodgeT>0)&&!(h.invulnUntil>performance.now()),resolvePose,onTick,
-    onAttach(c,h){if(h===window.Combat.deps?.player)window.Combat.deps?.showToast?.('Hip grip! Dodge or knock it off!');last={event:'attached',attacker:c.id||kind(c),host:h.id||h.creatureKey||'player',slot:c._attachment?.slot};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');},
+    onAttach(c,h){if(h===window.Combat.deps?.player)window.Combat.deps?.showToast?.('Hip grip! Funded dodge or knock it off!');last={event:'attached',attacker:c.id||kind(c),host:h.id||h.creatureKey||'player',slot:c._attachment?.slot};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');},
     onDetach(c,h,reason){riders.delete(c);window.HipGripPose?.release(c);last={event:'detached',attacker:c.id||kind(c),host:h?.id||h?.creatureKey||'player',reason};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');}});
   function tryWildlife(c,h,distance){
     const api=window.Combat.animalAttacks,def=c?.def;
@@ -89,5 +91,5 @@
     const ctx=api.fundSpecialBase(c,ID,{target:h,wildlifeTarget:true},cost,'wildlife hip grip');
     if(!api.start(c,ID,ctx)){window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');return false;}c.attackCooldownT=def.attackCooldownS||1;return true;
   }
-  window.HipGrip=Object.freeze({id:ID,eligible,withDefinition,canStart,activeCount,movementMultiplier,incomingMultiplier,buildupForLoss,releaseForKnockback,releaseAll,tryWildlife,pruneInvalid,forEachRider:fn=>riders.forEach(fn),snapshot:()=>last&&({...last})});
+  window.HipGrip=Object.freeze({id:ID,eligible,withDefinition,canStart,slotFree,activeCount,movementMultiplier,incomingMultiplier,buildupForLoss,releaseForKnockback,releaseAll,tryWildlife,pruneInvalid,forEachRider:fn=>riders.forEach(fn),snapshot:()=>last&&({...last})});
 })();

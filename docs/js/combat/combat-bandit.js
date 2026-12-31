@@ -1696,6 +1696,7 @@
       const state = {
         airborne: true, lungeMaxDistancePx: c._banditLungeDistancePx,
         lungeTraveledPx: Math.hypot(c.x - c._banditLungeStartX, c.y - c._banditLungeStartY),
+        contact: { kind: 'wall', dirX: c.x - c._banditLungeStartX, dirY: c.y - c._banditLungeStartY, pointPx: { x: swept.blockedAt.x, y: swept.blockedAt.y } },
       }; // Uses the committed budget rather than remaining time; glancing walls cannot erase the collision penalty.
       window.KnockbackCollisionImpact?.resolveAerialLunge?.(c, state,
         { kind: 'stone', label: 'Airborne enemy lunge impact' }, deps.TILE, {
@@ -2920,6 +2921,7 @@
   // minions reuse this portrait/neck rig; wildlife keeps its authored gaze.
   function updateMovementHeadLook(c, dt, moving, movementHeading) {
     if (!c?.avatarRef?.neckJoint || c.prone || !moving || !Number.isFinite(movementHeading)) return false;
+    if (c._gazeVisible !== true || (window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c))) return false;
     if (c.state === 'chase' || c.state === 'patrol-chase' || c._banditAction || c._banditLunging) return false;
     const carrot = window.NpcMovementHeadTarget; // Shared forward target used by town NPC walkers too.
     if (!carrot) return false;
@@ -2937,7 +2939,8 @@
 
   const _gazeScratch = { yawDeg: 0, pitchDeg: 0 };
   function lookAtTarget(c, dt, targetPlayer) {
-    if (!targetPlayer || targetPlayer.health <= 0 || c._gazeVisible === false || (window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c))) { restNeckLook(c, dt); return false; }
+    if (!targetPlayer || targetPlayer.health <= 0 || c._gazeVisible !== true || (window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c))
+        || window.RangedWeapons?.hasLineOfSight?.(c, targetPlayer) === false) { restNeckLook(c, dt); c._gazeActive = false; return false; }
     const rawAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
     // 'headtrack' tier of the sprite's dead-zone corrective direction, so the
     // player can read WHO a bandit/barbarian is going for even while its
@@ -2945,7 +2948,7 @@
     window.PerpRotation?.setHeadtrackHint?.(c.perpState ||= {}, Math.atan2(targetPlayer.x - c.x, targetPlayer.y - c.y));
     const residualRad = deps.angleDiff(rawAngle, c.facing || 0);
     const selfHead0 = window.CreatureHeadCache?.getHeadWorld(c, 'animal');
-    const targetHead0 = deps.getPlayerFaceTarget?.();
+    const targetHead0 = deps.getCombatTargetHeadWorld?.(targetPlayer) || deps.getPlayerFaceTarget?.();
     const dz = (targetHead0 && selfHead0) ? targetHead0.worldY - selfHead0.worldY : 0;
     const horiz = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / (deps.TILE || 1);
     if (window.EnemyTargetGaze?.solve(_gazeScratch, c.facing || 0, targetPlayer.x - c.x, targetPlayer.y - c.y, dz, horiz)) _updateBanditNeckYaw(c, _gazeScratch.yawDeg, dt, _gazeScratch.pitchDeg);
@@ -2955,21 +2958,24 @@
     // its shared window.CreatureHeadCache entry (built for animal-shaped
     // avatarRefs, but its fallbacks degrade gracefully for a bandit's own
     // portrait-plane avatarRef too).
-    const selfHead = window.CreatureHeadCache?.getHeadWorld(c, 'animal');
-    const targetHead = deps.getPlayerFaceTarget?.();
+    const selfHead = selfHead0;
+    const targetHead = targetHead0;
     if (selfHead && targetHead) {
       c._lookAtDebug = {
         head: { x: c.x / deps.TILE, y: selfHead.worldY, z: c.y / deps.TILE },
         target: { x: targetHead.x / deps.TILE, y: targetHead.worldY, z: targetHead.y / deps.TILE },
       };
     }
+    c._gazeActive = true;
     return true;
   }
   const _updateBanditLookAtTarget = lookAtTarget;
   function updateSpeechLook(c, dt, nowMs) {
     const s = c?._speechLook;
-    if (!s || nowMs > s.untilMs) { if (s) c._speechLook = null; return false; }
-    return lookAtTarget(c, dt, s.target);
+    if (!s) return false;
+    if (nowMs > s.untilMs) { c._speechLook = null; return false; }
+    lookAtTarget(c, dt, s.target); // Claim priority while present, even if resting on guards/LOS.
+    return true;
   }
 
   const ghoulWyrmApiByActor = new WeakMap(); // One Wyrm-witch adapter per actor; no temporary closures for ordinary bandits or per-frame allocations.

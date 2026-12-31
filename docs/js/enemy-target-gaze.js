@@ -14,26 +14,33 @@
     return d;
   }
   // out: {yawDeg,pitchDeg} caller scratch. Pitch negative = look up
-  // (animal rig convention); humanoid adapter negates as needed.
+  // (animal rig convention; humanoid neck rotation.x uses the same sign).
   function solve(out, bodyYawRad, dx, dy, dzWorld, horizontalWorld, maxYawDeg, maxPitchDeg) {
     const yawLim = Number.isFinite(maxYawDeg) ? Math.abs(maxYawDeg) : MAX_YAW_DEG;
     const pitchLim = Number.isFinite(maxPitchDeg) ? Math.abs(maxPitchDeg) : MAX_PITCH_DEG;
     if (!out || !Number.isFinite(dx) || !Number.isFinite(dy)) return null;
-    const horiz = Math.max(0.15, Number(horizontalWorld) || Math.hypot(dx, dy));
+    const horiz = Math.max(0.15, Number(horizontalWorld) || 0.15); // Callers pass tile-space horizontal distance.
     out.yawDeg = clamp(angleDiff(Math.atan2(dy, dx), Number(bodyYawRad) || 0) * 180 / Math.PI, -yawLim, yawLim);
     out.pitchDeg = clamp(-Math.atan2(Number(dzWorld) || 0, horiz) * 180 / Math.PI, -pitchLim, pitchLim);
     return out;
   }
-  function guardsClear(c) {
-    return !!c && c.health > 0 && !c.prone && !c._downed && !c.sleeping && !c._sleeping
-      && !c.tzatzulCapturedBy && !c._battleTrapHeld && !c._cliffWall && !c._wallTravel
-      && !c.onBranch && !c._wagonAboard && !c._maskboundHeadtakerNeckControlled
-      && !(c.knockbackT > 0) && !c.dodging && !c._enemyDodge;
+  function guardsClear(c, allowPerch) {
+    return !!c && c.health > 0 && !c.prone && !c._downed && !c._deathTransitionStarted
+      && !c._animalSleeping && !c._wildernessLodSleeping && c._cfDrenkirra?.mode !== 'sleeping'
+      && !c.tzatzulCapturedBy && !c._battleTrapHeld && !c._hookCaptured && !c._hookFlight
+      && !c._cliffWall && !c._cliffClimb && !c._cliffRouteTravel && !c._climbLeap
+      && !c._knockbackLedgeFall && !c._knockbackLedgeAir && (allowPerch || !c.onBranch)
+      && !c._wagonAboard && !c._wagonBoarding && !c._maskboundHeadtakerNeckControlled
+      && !c._lichRadialCurl && !(c.knockbackT > 0) && !(c.proneThrowT > 0)
+      && !c.dodging && !c._enemyDodge && !c._enemyDodgePending
+      && !window.Combat?.isStaggered?.(c);
   }
+  // Viewer-visible only (frustum/LOD/den); foe LOS is checked at gaze sites.
   function visible(c, inView, distTiles) {
-    if (!c || c._denHidden || c._lodHidden) return false;
-    if (Number.isFinite(distTiles) && distTiles <= 3) return true;
-    return inView !== false;
+    if (!c || c._denHidden || c._wildlifeVisualLodHidden || c._wildlifeVisualsReleased
+        || c.avatarRef?.group?.visible === false) return false;
+    if (Number.isFinite(distTiles) && distTiles <= 3 && inView !== false) return true;
+    return inView === true;
   }
   // Territorial hop/shake: state on creature, presentation only.
   function startWarningDisplay(c, nowS) {

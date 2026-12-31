@@ -1458,8 +1458,10 @@
         profile: walker.profile,
         mode: 'chathead',
         tone: options.tone || 'greeting',
+        faceWalker: walker, faceMode: 'head', // Chief gaze via AmbientDialogue neck owner.
+        faceTarget: { get x() { return combatDeps.player.x / combatDeps.TILE; }, get z() { return combatDeps.player.y / combatDeps.TILE; } },
       });
-      if (shown) { walker._speechLook = { target: combatDeps.player, untilMs: nowMs() + 4000, tone: options.tone || 'greeting' }; return true; }
+      if (shown) return true;
     }
     if (text && options.allowToastFallback !== false) combatDeps.showToast?.(text, options.important !== false);
     return false;
@@ -1475,7 +1477,7 @@
         mode: profile ? 'chathead' : 'overhead',
         tone: options.tone || 'greeting',
       });
-      if (shown) { entity._speechLook = { target: combatDeps.player, untilMs: nowMs() + (options.tone === 'warning' ? 10000 : 4000), tone: options.tone || 'greeting' }; return true; }
+      if (shown) { entity._speechLook = { target: combatDeps.player, untilMs: nowMs() + (shown.durationMs || 4000), tone: options.tone || 'greeting' }; return true; }
     }
     if (text && options.allowToastFallback !== false) combatDeps.showToast?.(text, options.important !== false);
     return false;
@@ -1498,6 +1500,7 @@
     camp.warningEnteredAtMs = 0;
     camp.warningInitialShown = false;
     camp.warningEscalated = false;
+    for (const hunter of camp.hunters || []) if (hunter?.entity?._speechLook?.tone === 'warning') hunter.entity._speechLook = null;
   }
   function updateTerritoryWarnings() {
     const rep = cfg?.reputation || {};

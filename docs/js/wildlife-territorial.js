@@ -135,7 +135,7 @@
     creature.targetPlayer = player;
     creature.retreatT = 0;
     utterWarning(creature);
-    if (creature._gazeVisible !== false) window.EnemyTargetGaze?.startWarningDisplay?.(creature, performance.now()/1000);
+    if (creature._gazeVisible === true) window.EnemyTargetGaze?.startWarningDisplay?.(creature, performance.now()/1000);
   }
 
   function beginFight(creature, state, player, reason, isNestAlert = false) {
@@ -254,7 +254,7 @@
       state.nextUtteranceS -= dt;
       if (state.nextUtteranceS <= 0) {
         utterWarning(creature);
-        if (creature._gazeVisible !== false) window.EnemyTargetGaze?.startWarningDisplay?.(creature, performance.now()/1000);
+        if (creature._gazeVisible === true) window.EnemyTargetGaze?.startWarningDisplay?.(creature, performance.now()/1000);
         state.nextUtteranceS = nextUtteranceDelay();
       }
       const attackedDuringWarning = Number(creature.lastAttackReceivedAt) > state.warningStartedReceivedAt; // Used to make attacking a warning animal an immediate escalation even from outside the proximity trigger.

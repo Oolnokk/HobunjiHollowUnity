@@ -73,4 +73,8 @@ console.log('PASS hip reservation, additive modifiers, own-source exclusion, los
   const full={...player,_attachedBy:[a,b]};a._attachment={id:'hipGrip',host:full,stage:'attached',slot:1};b._attachment={id:'hipGrip',host:full,stage:'attached',slot:-1};
   assert.notEqual(P.chooseWildAttack(actor,40,()=>0.1,full),'hipGrip','full hips filtered');
   a._attachment=null;b._attachment=null;
+  assert.notEqual(P.chooseWildAttack(actor,40,()=>0.1,player,{excludeHipGrip:true}),'hipGrip','exclude option');
+  assert.equal(G.slotFree(actor,player),true);{const st=A.beginManual(actor,'hipGrip',player);assert.equal(st.cfg.detachOnHostDodge,true,'funded dodge releases');A.cancelAttach?.(actor,st);actor._attachment=null;}
+  const gameSrc=fs.readFileSync('docs/game.js','utf8');
+  assert(gameSrc.includes('stage._gripIntent'));assert(gameSrc.includes('chooseWildAttack(c, dist, rnd, targetPlayer, { excludeHipGrip: true })'));
 }

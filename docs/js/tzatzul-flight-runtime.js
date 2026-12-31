@@ -862,8 +862,11 @@
       const state = bird._tzFlight;
       if (!state) continue;
       { const foe = state.target || state.fallbackFoe; const gazePhase = state.phase === 'perched' || state.phase === 'orbit' || state.phase === 'readying';
-        if (gazePhase && foe?.health > 0 && bird._gazeVisible !== false && !state.captive) window.PerpRotation?.setHeadtrackHint?.(bird.perpState ||= {}, Math.atan2(foe.x - bird.x, foe.y - bird.y));
-        else if (!gazePhase) window.PerpRotation?.clearHeadtrackHint?.(bird.perpState); }
+        const foeValid = foe?.health > 0 && (!foe.areaId || foe.areaId === bird.areaId) && !foe._denHidden && foe.state !== 'dying' && !foe.tzatzulCapturedBy;
+        if (gazePhase && foeValid && bird._gazeVisible === true && !state.captive
+            && (!window.EnemyTargetGaze || window.EnemyTargetGaze.guardsClear(bird, true))
+            && window.RangedWeapons?.hasLineOfSight?.(bird, foe) !== false) window.PerpRotation?.setHeadtrackHint?.(bird.perpState ||= {}, Math.atan2(foe.x - bird.x, foe.y - bird.y));
+        else window.PerpRotation?.clearHeadtrackHint?.(bird.perpState); }
       if (reenteredArea) {
         if (state.fallbackFoe === deps.player) state.fallbackFoe = null;
         if (state.target === deps.player && !state.captive) {

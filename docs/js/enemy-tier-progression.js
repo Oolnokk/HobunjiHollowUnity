@@ -143,13 +143,13 @@
     return pooled;
   }
   // Commit-time selector: don't fire the short ground charge at a ranged pellet target or from a tree.
-  function chooseWildAttack(actor, distance, random = Math.random, target = null) {
+  function chooseWildAttack(actor, distance, random = Math.random, target = null, options = null) {
     const attacks = actor?.def?.attacks; // No extra work on movement-only frames.
     if (!Array.isArray(attacks) || !attacks.length) return null;
     const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
     const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= Math.max(Number(actor.def.attackRangePx) || 0, Number(actor.def.chargeEngageRangePx) || 0));
     const eligible = canCharge ? attacks : attacks.filter(id => id !== 'guardCharge' && id !== 'mootCharge'); // Both charge identities require ground engagement.
-    let available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible; // Full hips do not block other attacks.
+    let available=eligible.includes('hipGrip')&&(options?.excludeHipGrip||!window.HipGrip?.canStart(actor,target))?eligible.filter(id=>id!=='hipGrip'):eligible; // Full hips do not block other attacks.
     if(available.includes('rearKick')&&window.SharedHerdCombat?.fighting(actor)&&window.VoorgAssRearKick?.canUse(actor)===false)available=available.filter(id=>id!=='rearKick'); // Herd kicks share the existing signature cooldown, including player-facing fights.
     if(!available.length)return null;
     const roll = Number(random()) || 0;

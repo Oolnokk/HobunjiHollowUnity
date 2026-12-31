@@ -1876,7 +1876,7 @@
     const dy = target.y - lich.y; // Z-plane vector to target used for facing/movement.
     const dist = Number.isFinite(distToTarget) ? distToTarget : Math.hypot(dx, dy); // Current distance in pixels for tactical thresholds.
     const aimAngle = Math.atan2(dy, dx); // Body facing returned to the shared hostile loop.
-    if (!lich._lichRadialCurl) window.BanditCombat?.lookAtTarget?.(lich, dt, target); else window.BanditCombat?.restNeckLook?.(lich, dt);
+    window.BanditCombat?.lookAtTarget?.(lich, dt, target); // Radial curl rests via guardsClear.
     // Kanthic fights now deny space with plasm, never commanding the player's direction.
     const specialDecision = window.SpecialHarlyaoLiches?.handleAI?.(lich, dt, target, deps, aimAngle, dist); // Boss-exclusive phases are layered on top of the existing lich AI.
     if (specialDecision) {
