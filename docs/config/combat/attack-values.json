@@ -213,7 +213,7 @@
 
   "creatureBehaviors": {
     "territorial": {
-      "species": ["grehlr", "grehlr-den-mother", "drenkirra", "drenkirra-den-mother", "honeyfuzzle"],
+      "species": ["grehlr", "grehlr-den-mother", "drenkirra", "drenkirra-den-mother", "honeyfuzzle", "puktuk"],
       "WARNING_RANGE_TILES": 6.5,
       "WARNING_DURATION_S": 4.5,
       "TOO_CLOSE_TILES": 1.75,
