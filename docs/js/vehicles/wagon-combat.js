@@ -8,6 +8,7 @@
   const MAX_BOARDERS = 2;       // The bed is ~1.3 x 0.85 tiles; two bodies plus cargo is already a brawl.
   const DECISION_S = 0.45;      // Per-enemy boarding decision cadence, never per frame.
   const BOARD_RANGE = 2.3;      // Tiles from the landing spot an enemy may commit its jump.
+  const MOUNT_BOARD_RANGE = 3.1; // The same jump from an animal's back: higher and already moving.
   const BODY_R = 0.24;          // Bed footprint radius used for spot/slide clearance.
   const PEEK_MAX_SHARE = 0.98;  // sideClimb share that counts as "peeking at max height".
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -21,10 +22,10 @@
     if (!c || !(c.health > 0) || c.prone || c._downed || c.tzatzulCapturedBy) return false;
     if (c.isCompanion || c.banditCompanion || c.stableRole || c.combatTutorialTarget) return false;
     if (c.onBranch || c._cliffClimb || c._climbLeap || c._attachment || c.hiveKey || c.isRuinSkeeri) return false;
-    if (c._wagonAboard || c._wagonBoarding) return false;
+    if (c._wagonAboard || c._wagonBoarding || c._raidBurden || c._raidGrab) return false; // Busy with the barrel (js/barrel-raiders.js).
     const def = c.def || {};
     if (def.isFlyingSpecies || def.canSwim || def.swarm) return false;
-    if ((c.visualModelWidth || def.modelWidth || 0) > 1.7) return false; // Wider than the bed is long.
+    if (!c.avatarRef?.riderMount && (c.visualModelWidth || def.modelWidth || 0) > 1.7) return false; // Wider than the bed is long.
     if (c.isBandit) return !c.rampartPost && !c.mineWyrmWitchType && !c.maskboundTroop && !c._banditTentExit;
     if (def.hostile === false) return false;
     return (def.attackRangePx || 0) > 0 || (def.attacks || []).includes('pounce');
@@ -52,9 +53,9 @@
 
   // May this enemy commit a boarding jump right now? The wagon must be catchable: a cart at full
   // cruise outruns most chasers, and a jump at a faster cart can never land in the bed.
-  function canAttempt({ boarders, spot, dist, wagonSpeed, chaseTiles }) {
+  function canAttempt({ boarders, spot, dist, wagonSpeed, chaseTiles, range = BOARD_RANGE }) {
     if (!spot || boarders >= MAX_BOARDERS) return false;
-    if (!(dist <= BOARD_RANGE)) return false;
+    if (!(dist <= range)) return false;
     return Math.abs(wagonSpeed) <= Math.max(1.2, (chaseTiles || 0) * 0.92);
   }
 
@@ -106,5 +107,5 @@
     return out;
   }
 
-  window.WagonCombat = { MAX_BOARDERS, DECISION_S, BOARD_RANGE, BODY_R, PEEK_MAX_SHARE, eligible, freeSpot, canAttempt, slide, lungeExit, proneSide, arcPoint };
+  window.WagonCombat = { MAX_BOARDERS, DECISION_S, BOARD_RANGE, MOUNT_BOARD_RANGE, BODY_R, PEEK_MAX_SHARE, eligible, freeSpot, canAttempt, slide, lungeExit, proneSide, arcPoint };
 })();

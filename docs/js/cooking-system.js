@@ -1411,7 +1411,7 @@
     init, restore, serialize, repairPreservedInventory, update, openAtHearth, close, isOpen, eat, recordItemQuality, consumeBestQuality,
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
-    isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, stageStorageOutput, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
+    ingredientMatchesSlot, isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, stageStorageOutput, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
     cookFromStock, canCookFromStock, cookSpare, canCookSpare, favoriteLabel, currentFoodEffects, refreshFoodEffects, replaceFoodEffects, isPantryIngredient, registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,

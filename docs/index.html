@@ -386,7 +386,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261231h318feb1"></script>
+  <script src="js/held-action-animations.js?v=20261231h76c6f51"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261230h8e8197c"></script>
@@ -484,7 +484,7 @@
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
   <script src="js/map-boundary-guard.js?v=1"></script>
-  <script src="js/wilderness-roads.js?v=0"></script>
+  <script src="js/wilderness-roads.js?v=20261231h7d4acb0"></script>
   <script src="js/terrain-preview.js?v=20261229h846d605"></script>
   <script src="js/wilderness-placement-rules.js?v=20261226hb67036d"></script>
   <script src="js/den-cliff-placement.js?v=20261201placement3"></script>
@@ -572,7 +572,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
-  <script src="js/nearby-volume-collision.js?v=20261230h6147c16"></script>
+  <script src="js/nearby-volume-collision.js?v=20261231h1a8c40e"></script>
   <!-- Finite projectile cover heights for rock/tree/cavern tiles (extracted from game.js; init(deps) from game.js). -->
   <script src="js/projectile-tile-cover.js?v=20261015a"></script>
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
@@ -903,7 +903,7 @@
   <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261227h2508996"></script>
-  <script src="js/mail-delivery.js?v=20261226hcea680f"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
+  <script src="js/mail-delivery.js?v=20261231h61e8626"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
   <script src="js/foundry-shop.js?v=20261213he7d0134"></script>
   <script src="js/metal-reinforcement.js?v=20261230haed9d4c"></script>
@@ -962,12 +962,12 @@
   <script src="js/vehicles/wagon-audio.js?v=20261229hfd55a1d"></script>
   <script src="js/wall-tumble.js?v=20261230h40a6187"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
-  <script src="js/vehicles/wagon-combat.js?v=1"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
+  <script src="js/vehicles/wagon-combat.js?v=20261231h75643c8"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
   <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231hd37677d"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231h68875e3"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
@@ -1040,7 +1040,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls each module's init(...) during its
        own setup. -->
-  <script src="js/tasks-panel.js?v=20261223h3e0665b"></script>
+  <script src="js/tasks-panel.js?v=20261231hfdd7fc2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
   <script src="js/wildlife-debug-panel.js?v=20261219h864273f"></script>
@@ -1127,7 +1127,7 @@
   <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
   <script src="js/family-meals.js?v=20261228hf84b38b"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
-  <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
+  <script src="js/messenger-coop.js?v=20261231h3c4eda4"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other
@@ -1163,8 +1163,12 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261231ha8f0acf"></script>
+  <script src="js/shattercasks.js?v=20261231hf99e63a"></script>
   <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
+  <script src="js/persistent-burdens.js?v=0"></script>
+  <script src="js/burden-deliveries.js?v=0"></script>
+  <script src="js/trade-barrels.js?v=0"></script>
+  <script src="js/barrel-raiders.js?v=0"></script>
   <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
@@ -1187,7 +1191,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261231h0c45e1d"></script>
   <script src="js/life-sapling.js?v=20261227h689ed6b"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
-  <script src="js/transition-markers.js?v=20261225h5d3a6fd"></script>
+  <script src="js/transition-markers.js?v=20261231hc525ed3"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
        (window.ZoneGrassBillboards) — pure scene-graph generation, no
        other window.* system reads; must load before game.js, which calls
@@ -3492,7 +3496,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h11f7013"></script>
+  <script src="game.js?v=20261231hc2a086e"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

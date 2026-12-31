@@ -23,6 +23,14 @@
       lowerRig: 'nazgraku', sizeClass: 'large', modelWidth: 1.21, spriteAspect: 378 / 900, // Same plane recipe as CREATURE_DB.nazgraku.
       sprites: Object.freeze(Object.fromEntries(FRAMES.map(frame => [frame, `assets/creaturesprites/nazgraku_${frame}.png`]))),
     }),
+    'voorg-ass': Object.freeze({ // Bandit raiders' usual animal (js/barrel-raiders.js).
+      lowerRig: 'voorg-ass', sizeClass: 'large', modelWidth: 1.5, spriteAspect: 602 / 1024,
+      sprites: Object.freeze(Object.fromEntries(FRAMES.map(frame => [frame, `assets/creaturesprites/voorg-ass_${frame}.png`]))),
+    }),
+    moot: Object.freeze({
+      lowerRig: 'moot', sizeClass: 'large', modelWidth: 1.7 * (1295 / 1617), spriteAspect: 920 / 1295, // js/moot-registration.js card.
+      sprites: Object.freeze(Object.fromEntries(FRAMES.map(frame => [frame, `assets/creaturesprites/moot_${frame}.png`]))),
+    }),
   });
   const DEFAULT_PLACEMENT = Object.freeze({
     lowerWidth: 1.77, lowerHeight: 0.74, visibleFloorCorrection: 0.245,

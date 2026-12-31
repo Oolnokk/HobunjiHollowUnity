@@ -21,7 +21,7 @@
     new URL('harlyao-species-runtime.js?v=20261219hcd1bdd0', base).href,
     new URL('omgurku-connector-rig.js?v=20261022pantsFallback1', base).href,
     ...(window.CreatureRunTiming ? [] : [new URL('creature-run-timing.js?v=20261204runTiming3', base).href]), // Shared pose timing is also available in standalone rig editors.
-    new URL('omgurku-species-runtime.js?v=20261219hf224864', base).href,
+    new URL('omgurku-species-runtime.js?v=20261231h60dec82', base).href,
     new URL('bipedal-monster-assembler.js?v=20261204h78adfb4', base).href,
     new URL('skeleton-species-runtime.js?v=20261115worldPerch1', base).href,
     new URL('harlyao-skeleton-species-runtime.js?v=20261219ha1fca7d', base).href,

@@ -182,6 +182,7 @@
     }
     // Slagothim trade caravans inside their compass radius (js/slagothim-traders.js).
     for (const target of window.SlagothimTraders?.compassTargets?.(areaId) || []) targets.push(target);
+    for (const target of window.BurdenDeliveries?.compassTargets?.(areaId) || []) targets.push(target); // Where the burden in hand is wanted.
     for (const [id, marker] of window.BanditCamps?.perceivedThreats || []) {
       if (marker.zoneId !== areaId) continue;
       targets.push({

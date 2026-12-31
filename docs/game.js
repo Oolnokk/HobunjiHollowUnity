@@ -1225,6 +1225,10 @@
       // debuff. Temporary knockdown does not modify the target's Footing.
       function enterPronePose(entity, isPlayer, direction, temporary) {
         if (entity.prone) return false;
+        if (!isPlayer && window.BanditCombat?.canDismount?.(entity)) { // Knocked down means knocked out of the saddle.
+          const groundY = knockbackSurfaceAtPixel(entity.x, entity.y), saddle = window.BanditCombat.saddleHeight(entity);
+          if (window.BanditCombat.dismount(entity, 'knocked down') && Number.isFinite(groundY)) entity._proneAirFallStartY = groundY + saddle;
+        }
         window.ResourceSystem?.clearWindblownProne?.(entity); // Reset any stale gust from the preceding prone episode.
         entity._temporaryKnockdownProne = temporary === true; // Used by prone recovery and the two distinct prone attack multipliers.
         entity.prone = true;
@@ -1302,7 +1306,11 @@
         return enterPronePose(entity, isPlayer, direction, !(Number(entity.footing) <= 0)); // A victim already at 0 Footing keeps the stronger genuine prone source.
       }
 
-      window.HobunjiKnockdown = { enter: enterTimedKnockdown }; // Called only on first timed Knockdown application by ResourceSystem.
+      window.HobunjiKnockdown = { enter: enterTimedKnockdown, ifDepleted(entity, fromX, fromY) { // Footing spent outside damageCreature/damagePlayer (blasts) still floors its victim.
+        const facing = Number(entity === player ? entity.angle : entity.facing) || 0;
+        enterProneIfFootingDepleted(entity, entity === player, hitDirectionRelativeToFacing(facing, entity.x, entity.y, fromX, fromY));
+        return !!entity.prone;
+      } }; // Called only on first timed Knockdown application by ResourceSystem.
 
       function proneRecoveryReady(entity) {
         if (entity._knockbackLedgeAir || entity._knockbackLedgeFall ||
@@ -6341,6 +6349,7 @@
         window.HipGrip?.releaseAll(c,'death');
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
         window.BattleTactics?.releaseHook?.('target-death',c); // Restore the recorded pose and ground position before corpse ownership.
+        window.BanditCombat?.dismount?.(c, 'killed'); // The rider falls; the animal is not part of the corpse.
         c._deathTransitionStarted = true; // Prevent duplicate rewards and corpse creation from overlapping lethal events.
         // Allocated only on death. Optional callbacks cannot strand a dead actor outside both registries.
         const deathStep = (phase, fn) => {
@@ -9131,7 +9140,7 @@
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           const facingBeforeAi = c.facing; // Detect a turn already applied by an attack/behavior owner this tick.
-          let moving = false, aimAngle = c.facing || 0, forageResult = null, packPoint = null; // Shared foraging return feeds ordinary movement + sprite animation.
+          let moving = false, aimAngle = c.facing || 0, forageResult = null, packPoint = null, barrelRun = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their chase wrapper; the early seam also cancels pending rolls on interrupted ground actors.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
           const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c) || window.EnemyDodge?.isAlight?.(c)));
@@ -9189,6 +9198,8 @@
           } else if (c._banditTentExit) {
             const result = window.BanditCamps.advanceTentExit(c,entityDt,moveCreatureToward); // Exit before pursuit, idle wandering, or a combat attack.
             moving = result.moving; aimAngle = result.aimAngle;
+          } else if (c.isBarrelRaider && (barrelRun = window.BarrelRaiders.drive(c, entityDt))) { // Fetching the barrel, running off with it, or finding a way round.
+            moving = barrelRun.moving; aimAngle = barrelRun.aimAngle;
           } else if (c.combatTutorialTarget && !c.combatTutorialHostile) {
             c.vx = 0; c.vy = 0; // Passive previews still run normal resource and swept knockback physics above.
           } else if (c.maskboundTroop === 'headtaker' && window.MaskboundHeadtaker?.isActive?.(c)) {
@@ -30930,6 +30941,7 @@
         window.FarmAnimals.tickResources();
         window.FarmAnimals.tickHearts();
         window.ProceduralTasks.maybeRefreshRequestPostings();
+        window.TradeBarrels?.onNewDay?.(); // A letter asking for a barrel of something, now and then.
         lastActionMessage = `Day ${calendar.day} begins: ${calendar.weather}.`;
         checkTothalShift(); // Idempotent morning reconciliation; the scheduled shift already began at midnight.
         // Any den wiped out since it started waiting can now be moved back
@@ -37589,6 +37601,56 @@
         player, companionObjects, TILE, showToast,
         getCurrentArea: () => currentArea,
       });
+      // Burdens saved with the farm, deliveries, trade barrels and the bandits after them. Called once Shattercasks is ready.
+      function initTradeBurdens() {
+        const walkable = (col, row) => {
+          const tile = window.GridTileAccessors.getActiveGrid()?.[row]?.[col];
+          return !!tile && !isSolid(tile.type) && !WATERWAY_TYPES.has(tile.type) && canOccupyAt((col + 0.5) * TILE, (row + 0.5) * TILE, TILE * 0.3);
+        };
+        const openSpot = (x, z, from = 0) => { // Nearest open tile at least `from` tiles away.
+          const col = Math.floor(x), row = Math.floor(z);
+          let best = null, range = Infinity;
+          for (let dr = -7; dr <= 7; dr++) for (let dc = -7; dc <= 7; dc++) {
+            const d = dc * dc + dr * dr;
+            if (d >= range || d < from * from || !walkable(col + dc, row + dr)) continue;
+            best = { x: col + dc + 0.5, z: row + dr + 0.5 }; range = d;
+          }
+          return best;
+        };
+        const shared = {
+          TILE, player, inventory, calendar, camera, showToast, openSpot, walkable,
+          getArea: () => currentArea, getScene: window.GridTileAccessors.getActiveScene, groundY: activeSurfaceYAtWorld,
+          playerTile: () => ({ x: player.x / TILE, z: player.y / TILE }),
+          worldId: _tothalWorldId, loadStore: _loadWorldStorage, saveStore: _saveWorldStorage,
+          commitStore: (next, expected) => saveMemberWorldData(false, false, { next, expected }),
+          ready: () => window.__hobunjiGameStarted === true && !!playerMesh?.parent && sceneTransDir === 0 && !_layoutSwapInProgress && !areaLoadingGeneration(),
+          paused: () => worldPaused(),
+          refreshInventory: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
+          isZoneArea: _isZoneArea, isPlayerInCombat,
+          areaLabel: id => WMAP_ZONE_LABELS[id] || ({ farm: 'your farm', interior: 'your house', town: 'Hobunji Hollow' })[id] || EXTERIOR_ZONES[id]?.label || '',
+        };
+        window.PersistentBurdens?.init({
+          ...shared,
+          loadWagons: () => window.WagonGarage?.list?.() || [],
+          zoneIds: () => Object.keys(WMAP_ZONE_LABELS),
+          farthestSpot: () => { // The back of a cave hideout: the open tile farthest from where the player came in.
+            const rows = window.GridTileAccessors.getActiveGrid() || [], px = player.x / TILE, pz = player.y / TILE;
+            let best = null, range = 0;
+            rows.forEach((tiles, row) => tiles?.forEach((tile, col) => {
+              const d = Math.hypot(col + 0.5 - px, row + 0.5 - pz);
+              if (tile && d > range && walkable(col, row)) { best = { x: col + 0.5, z: row + 0.5 }; range = d; }
+            }));
+            return best;
+          },
+        });
+        window.BurdenDeliveries?.init({ ...shared, layout: id => _zoneLayouts.get(id), playerDown: () => !!player.prone || !!window.PlayerDowned?.isDowned?.() });
+        window.TradeBarrels?.init({
+          ...shared, itemDefs: ITEM_DEFS, itemIcon: itemIconForKey, applySpriteIcon: applyItemSpriteIcon, clampStack: clampInventoryStack,
+          canUseStorage: () => hasFarmPermission('storage'),
+          coopTile: () => { const at = window.MessengerCoop?.position?.(); return at ? { x: at[0] + 0.5, z: at[1] + 0.5 } : null; },
+        });
+        window.BarrelRaiders?.init({ ...shared, hostileObjects, makeCreatureEntity, despawnCreature, travel: travelCreatureToward, travelAim: creatureTravelAim });
+      }
       window.PlayerCrouch?.init({
         getPlayer: () => player,
         canCrouch: () => !(player.health <= 0 || player.prone || player.dodging || player.knockbackT > 0 || player.climbing || player.onBranch || player.onClimbSurface || sitInteraction
@@ -37692,6 +37754,7 @@
         oreItemKey: metalOreItemKey,
         itemLabel: key => ITEM_DEFS[key]?.label || key,
       });
+      initTradeBurdens();
 
       window.ZonePlateauMesa?.init({
         NORMAL_TOP, PLATEAU_UNIT, TileType, CARVED_TILE_TYPES, isSolid,

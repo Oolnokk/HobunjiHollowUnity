@@ -12,8 +12,9 @@
 
   // Lays a ring on sloped ground: every vertex takes the height under it. Safe to call again after moving the ring.
   // heightAt(x, z) is the walkable surface height at a world position.
-  function drape(ring, heightAt) {
-    const geometry = new window.THREE.RingGeometry(0.22, 0.36, 24);
+  // Bigger circles (js/burden-deliveries.js) pass their own radii.
+  function drape(ring, heightAt, { inner = 0.22, outer = 0.36, segments = 24 } = {}) {
+    const geometry = new window.THREE.RingGeometry(inner, outer, segments);
     geometry.rotateX(-Math.PI / 2);
     const { x, z } = ring.position, centre = heightAt(x, z), points = geometry.attributes.position;
     for (let i = 0; i < points.count; i++) points.setY(i, heightAt(x + points.getX(i), z + points.getZ(i)) - centre);
