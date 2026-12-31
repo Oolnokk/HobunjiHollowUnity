@@ -36,10 +36,10 @@
 // Off/Reduced/Full select, same 'hobunji-condition-streaks' storage key
 // as fallback), and the governor lever is min(own quality, streak
 // quality), so the existing condition-streaks governor tier sheds
-// refraction too. Reduced = cap 8, half-resolution scratch, 0.55x
-// strength; Full = cap 16, full-resolution scratch. Governor quality
-// below 0.75 also drops the scratch to half resolution (the fill lever:
-// the copy is the only fullscreen cost, and only while an impact lives).
+// refraction too. Reduced = cap 8, 0.55x strength; Full = cap 16. The scratch copy is
+// half-resolution in ALL modes: the displaced sample is low-frequency,
+// so full-res bought nothing for ~4x the copy bandwidth (the copy is
+// the only fullscreen cost, and only while an impact lives).
 //
 // Flash-safe by construction: the effect adds no light. It only
 // re-samples existing frame colour at a bounded UV offset (<= 0.016 UV,
@@ -80,7 +80,6 @@
   const HOOK_ID = 'impact-refraction';
   const MAX_OFFSET_UV = 0.016;  // Flash-safe displacement ceiling (Full).
   const REDUCED_STRENGTH = 0.55;
-  const HALF_RES_QUALITY = 0.75; // Governor quality below this: half-res scratch.
 
   // Spawn-only records. Plain typed arrays exist before THREE does; the
   // instanced attributes wrap these same arrays, so spawn never allocates
@@ -100,7 +99,8 @@
   let lastNowMs = null;
   let cursor = 0;               // Ring cursor within the effective cap.
   let live = 0;
-  let maxExpiry = -Infinity;    // O(1) all-expired check; no slot scan.
+  let maxExpiry = -Infinity;    // Latest expiry; recomputed on kill so copies stop promptly.
+  let minExpiry = Infinity;     // Earliest expiry; update scans only once it passes.
   let dirtyMin = Infinity, dirtyMax = -1;
   let spawned = 0, shed = 0, overwritten = 0, expired = 0, errors = 0;
   let passes = 0, copies = 0;
@@ -111,6 +111,7 @@
   let lastScene = null;
   let lastCamera = null;
   let schedulerRegistered = false, hookRegistered = false, integrationsActive = null;
+  let warmedUp = false; // Batch/material built+compiled on an idle pipeline frame, not first impact.
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function finite(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
@@ -134,7 +135,7 @@
     return Math.floor((mode === 'reduced' ? CAP_REDUCED : CAP) * quality);
   }
   function scratchScaleFor() {
-    return (mode === 'reduced' || quality < HALF_RES_QUALITY) ? 0.5 : 1;
+    return 0.5; // Half-res in all modes (see header): soft sample, quarter bandwidth.
   }
   function strengthScaleFor() {
     return (mode === 'reduced' ? REDUCED_STRENGTH : 1) * (MAX_OFFSET_UV / 0.016);
@@ -164,6 +165,14 @@
     if (slot > dirtyMax) dirtyMax = slot;
   }
 
+  function recomputeExpiry() {
+    maxExpiry = -Infinity; minExpiry = Infinity;
+    for (let slot = 0; slot < CAP; slot++) if (slotLive[slot]) {
+      if (slotExpiry[slot] > maxExpiry) maxExpiry = slotExpiry[slot];
+      if (slotExpiry[slot] < minExpiry) minExpiry = slotExpiry[slot];
+    }
+  }
+
   function killSlot(slot, reason) {
     if (!slotLive[slot]) return;
     slotLive[slot] = 0;
@@ -173,12 +182,14 @@
     if (reason === 'overwritten') overwritten++;
     else if (reason === 'expired') expired++;
     else shed++;
+    recomputeExpiry(); // Bounded 16-slot scan on kill events only, never per frame.
   }
 
   function clearLive(reason) {
     for (let slot = 0; slot < CAP; slot++) if (slotLive[slot]) killSlot(slot, reason || 'shed');
     live = 0;
     maxExpiry = -Infinity;
+    minExpiry = Infinity;
     cursor = 0;
   }
 
@@ -255,7 +266,7 @@
       const local2 = vLocal.mul(2);
       const r = length(local2);
       const edge = float(1).sub(smoothstep(0.62, 1, r));
-      const wave = sin(r.mul(2.2).sub(vAge.mul(2)).mul(3.14159265));
+      const wave = sin(r.mul(2.2).sub(vAge.mul(2)).mul(3.14159265)).mul(smoothstep(0, 0.25, r)); // Centre fade: no direction pinch at r=0.
       const ndc = vClip.xy.div(vClip.w.max(0.0001));
       const centreNdc = vCentreClip.xy.div(vCentreClip.w.max(0.0001));
       const delta = ndc.sub(centreNdc).mul(vec2(aspect, 1));
@@ -334,7 +345,7 @@
           float r = length(local2);
           float edge = 1.0 - smoothstep(0.62, 1.0, r);
           if (edge <= 0.0 || vImpactStrength <= 0.0) discard;
-          float wave = sin((r * 2.2 - vImpactAge * 2.0) * 3.14159265);
+          float wave = sin((r * 2.2 - vImpactAge * 2.0) * 3.14159265) * smoothstep(0.0, 0.25, r); // Centre fade: no pinch at r=0.
           vec2 ndc = vImpactClip.xy / max(vImpactClip.w, 0.0001);
           vec2 centreNdc = vImpactCentreClip.xy / max(vImpactCentreClip.w, 0.0001);
           vec2 dir = normalize((ndc - centreNdc) * vec2(uAspect, 1.0) + vec2(0.00001, 0.0));
@@ -515,7 +526,7 @@
     syncShared();
     const cap = effectiveCap();
     const pos = readVec(opts.position || opts.pos || opts, [NaN, NaN, NaN]);
-    if (cap <= 0 || !Number.isFinite(pos[0]) || !Number.isFinite(pos[1]) || !Number.isFinite(pos[2])) {
+    if (cap <= 0 || !(finite(opts.strength, 0.6) > 0) || !Number.isFinite(pos[0]) || !Number.isFinite(pos[1]) || !Number.isFinite(pos[2])) {
       shed++;
       return -1;
     }
@@ -552,6 +563,7 @@
     slotLive[slot] = 1;
     slotExpiry[slot] = clockSec + life;
     if (slotExpiry[slot] > maxExpiry) maxExpiry = slotExpiry[slot];
+    if (slotExpiry[slot] < minExpiry) minExpiry = slotExpiry[slot];
     live++;
     spawned++;
     markDirty(slot);
@@ -568,7 +580,12 @@
     lastNowMs = now;
     ensureIntegrations();
     syncShared();
-    if (live > 0 && clockSec >= maxExpiry) clearLive('expired');
+    if (live > 0 && clockSec >= minExpiry) {
+      for (let slot = 0; slot < CAP; slot++) {
+        if (slotLive[slot] && clockSec >= slotExpiry[slot]) killSlot(slot, 'expired');
+      }
+      if (live === 0) disposeScratch(); // Free the copy target between impacts; half-res realloc is cheap.
+    }
     if (batch) batch.time.value = clockSec;
     syncIntegrations();
     return live;
@@ -588,20 +605,36 @@
     }
     if (nowMs !== undefined) update(nowMs);
     else { ensureIntegrations(); syncShared(); }
-    if (!isActive() || !renderer?.render || !renderer?.setRenderTarget
+    if (!renderer?.render || !renderer?.setRenderTarget
         || !camera || !mainRT?.texture || !(mainRT.width > 0) || !(mainRT.height > 0)) {
+      return false;
+    }
+    if (!isActive()) {
+      // Idle warmup once: build/compile the batch on a quiet frame so the
+      // first impact does not pay allocation + shader compile mid-combat.
+      // Scratch stays unallocated until an impact actually lives.
+      if (!warmedUp && mode !== 'off') {
+        warmedUp = true;
+        try {
+          const b = ensureBatch();
+          ensureCopyRig();
+          if (b) renderer.compile?.(b.scene, camera);
+        } catch (_) { errors++; }
+      }
       return false;
     }
     if (scene && lastScene && scene !== lastScene) { clearLive(); syncIntegrations(); return false; }
     if (scene) lastScene = scene;
     lastCamera = camera;
     const THREE = root.THREE;
-    const b = ensureBatch();
-    const rig = ensureCopyRig();
-    const scratch = THREE && ensureScratch(THREE, mainRT.width, mainRT.height);
-    if (!b || !rig || !scratch) { errors++; return false; }
-
-    flushDirty();
+    let b, rig, scratch;
+    try { // Cosmetic pass must fail closed: setup throws never break composite.
+      b = ensureBatch();
+      rig = ensureCopyRig();
+      scratch = THREE && ensureScratch(THREE, mainRT.width, mainRT.height);
+      if (!b || !rig || !scratch) { errors++; return false; }
+      flushDirty();
+    } catch (_) { errors++; return false; }
     b.time.value = clockSec;
     b.aspect.value = mainRT.width / mainRT.height;
     b.strengthScale.value = strengthScaleFor();
@@ -618,7 +651,7 @@
       // Preserve mainRT colour/depth/stencil exactly (screenInkCopy rule).
       renderer.autoClear = renderer.autoClearColor = false;
       renderer.autoClearDepth = renderer.autoClearStencil = false;
-      // 1. Scratch copy of mainRT colour (half-res in Reduced/governor).
+      // 1. Scratch copy of mainRT colour (half-res in all modes).
       rig.material.uniforms.tSource.value = mainRT.texture;
       renderer.setRenderTarget(scratch);
       renderer.render(rig.scene, rig.camera);

@@ -1357,7 +1357,9 @@
     const volume = Math.max(0, Math.min(1, Number(cfgEntry.volume) || 0.8))
       * Math.max(0, Number(audioCfg.sfxVolume ?? 1)) * Math.max(0, volumeScale);
     if (volume <= 0.002) return null;
-    const pitchVariance = Number(cfgEntry.pitchVarianceMul) || 0;
+    // Impact transposition is exact (-12 semitones): authored pitch
+    // variance must not detune it. Ordinary hits keep their variance.
+    const pitchVariance = transposeNative ? 0 : Number(cfgEntry.pitchVarianceMul) || 0;
     const rate = Math.max(0.3, (Number(pitch) || 1) * (1 + (Math.random() * 2 - 1) * pitchVariance));
     if (spatial?.position3d) {
       prepareCombatPositionalClip(cfgEntry.url, true); // Prioritize sounds actually needed in combat above the low-priority warmup queue.

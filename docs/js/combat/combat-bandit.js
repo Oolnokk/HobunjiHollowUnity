@@ -1696,6 +1696,7 @@
       const state = {
         airborne: true, lungeMaxDistancePx: c._banditLungeDistancePx,
         lungeTraveledPx: Math.hypot(c.x - c._banditLungeStartX, c.y - c._banditLungeStartY),
+        contact: { kind: 'wall', dirX: c.x - c._banditLungeStartX, dirY: c.y - c._banditLungeStartY, pointPx: { x: swept.blockedAt.x, y: swept.blockedAt.y } },
       }; // Uses the committed budget rather than remaining time; glancing walls cannot erase the collision penalty.
       window.KnockbackCollisionImpact?.resolveAerialLunge?.(c, state,
         { kind: 'stone', label: 'Airborne enemy lunge impact' }, deps.TILE, {

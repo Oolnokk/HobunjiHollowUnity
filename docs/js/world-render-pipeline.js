@@ -1027,7 +1027,7 @@
     const piercingPerf = PerfProfiler?.begin('render: darkness piercing replay');
     try { if (!stage) window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene); } // World depth is still intact in mainRT.
     finally { PerfProfiler?.end(piercingPerf); }
-    if (!stage) { pass('impactRefraction'); window.ImpactRefraction?.renderPass(renderer, camera, _mainRT, activeScene); } // Pre-composite: painterly processes refracted image as one picture.
+    if (!stage) { pass('impactRefraction'); try { window.ImpactRefraction?.renderPass(renderer, camera, _mainRT, activeScene); } catch (_) { /* Cosmetic pass fails closed; composite must still run. */ } } // Pre-composite: painterly processes refracted image as one picture.
     renderer.autoClearColor = true;
     renderer.autoClearDepth = true;
 

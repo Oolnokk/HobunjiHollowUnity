@@ -302,7 +302,7 @@ const spawnAt = (api, x = 0) => api.spawn({ position: { x, y: 1, z: 2 }, normal:
   spawnAt(full.api);
   const fullRenderer = fakeRenderer();
   full.api.renderPass(fullRenderer, camera(), mainRT(), null, 0);
-  assert.equal(fullRenderer.draws[0].target.width, 800, 'full scratch is full-res');
+  assert.equal(fullRenderer.draws[0].target.width, 400, 'full scratch is half-res too (soft sample, quarter bandwidth)');
   // Governor quality below 0.75 drops the scratch to half-res (fill lever).
   full.api.setQualityScale(0.5);
   full.api.renderPass(fullRenderer, camera(), mainRT(), null, 16);
@@ -401,6 +401,7 @@ const spawnAt = (api, x = 0) => api.spawn({ position: { x, y: 1, z: 2 }, normal:
     'edge fade is NOT computed per-vertex (0 at all four vertices)');
   assert.ok(fragmentShader.includes('1.0 - smoothstep(0.62, 1.0, r)'),
     'edge fade computed per fragment');
+  assert.ok(fragmentShader.includes('smoothstep(0.0, 0.25, r)'), 'centre fade kills the r=0 direction pinch');
   assert.ok(fragmentShader.includes('texture2D(uScratch, sampleUv)'),
     'fragment samples the scratch copy, never mainRT (no feedback)');
   assert.ok(fragmentShader.includes('vImpactEnvelope'),
@@ -445,6 +446,90 @@ const spawnAt = (api, x = 0) => api.spawn({ position: { x, y: 1, z: 2 }, normal:
     'TSL colour samples the scratch texture');
   assert.ok(treeHas(tMesh.material.colorNode, 'screenUV'),
     'TSL displacement is in screen space');
+}
+
+
+// --- Gate -> spawn: exact contact, pairing, pre-damage height -------------
+{
+  const GATE_SOURCE = fs.readFileSync('docs/js/combat/knockback-collision-impact.js', 'utf8');
+  function loadGate() {
+    const spawns = [], sfx = [], callouts = [];
+    const local = { x: 0, y: 0, areaId: 'a' };
+    const ctx = { console, performance: { now: () => 1000 } };
+    ctx.window = ctx;
+    ctx.ActorRegistry = { getLocalPlayer: () => local, areaOf: e => e.areaId };
+    ctx.Combat = { deps: { player: local, TILE: 64, hostileObjects: new Set() } };
+    ctx.WorldPopupText = { showImpactCallout: e => { callouts.push(e); return {}; },
+      showCombatEffect: () => ({}) };
+    ctx.ImpactRefraction = { spawn: opts => { spawns.push(opts); return 0; } };
+    ctx.AudioSystem = { captureImpactHeight: () => 7,
+      playCollisionImpactSfx: (cue, x, y, area, h) => sfx.push({ cue, x, y, area, h }) };
+    ctx.ResourceSystem = { spendFooting: () => 5, addAffliction: () => 0,
+      exhaustionIncomingMultiplier: () => 1, enforceCaps: () => {} };
+    vm.createContext(ctx);
+    vm.runInContext(GATE_SOURCE, ctx);
+    return { api: ctx.KnockbackCollisionImpact, spawns, sfx, callouts, local, ctx };
+  }
+  // Point-blank wall: zero net travel, exact contact face still spawns.
+  {
+    const { api, spawns, sfx } = loadGate();
+    const foe = { x: 64, y: 0, areaId: 'a', hostile: true, health: 50 };
+    api.begin(foe, 640, 0.5, true);
+    const impact = api.resolve(foe, { kind: 'stone' }, 64,
+      { dealHealthDamage: () => ({ applied: 4, lethal: false }) },
+      { contact: { kind: 'wall', dirX: 1, dirY: 0, radiusPx: 20 } });
+    assert.ok(impact.deficitTiles > 0, 'point-blank deficit is maximal');
+    assert.equal(spawns.length, 1, 'gate spawns refraction for point-blank contact');
+    assert.equal(spawns[0].position.x, (64 + 20) / 64, 'face point is leading edge, not centre');
+    assert.equal(spawns[0].normal.x, -1, 'normal faces back along incoming dir'); assert.equal(spawns[0].normal.z, 0);
+    assert.equal(spawns[0].position.y, 7.35, 'pre-damage height snapshot used');
+    assert.equal(sfx.length, 1, 'paired SFX fires through the same gate');
+    assert.equal(sfx[0].h, 7, 'SFX height is the pre-damage snapshot');
+    // Coalesce: immediate second (sub-1-tile) impact shows neither ripple nor SFX.
+    api.begin(foe, 64, 0.5, true);
+    api.resolve(foe, { kind: 'stone' }, 64,
+      { dealHealthDamage: () => ({ applied: 4, lethal: false }) },
+      { contact: { kind: 'wall', dirX: 1, dirY: 0, radiusPx: 20 } });
+    assert.equal(spawns.length, 1, 'coalesced impact spawns no second ripple');
+    assert.equal(sfx.length, 1, 'coalesced impact plays no second SFX (paired)');
+  }
+  // Lethal respawn: height/position are pre-damage, not respawn.
+  {
+    const { api, spawns } = loadGate();
+    const foe = { x: 64, y: 0, areaId: 'a', hostile: true, health: 1 };
+    api.resolveStrength(foe, { kind: 'stone' }, 1, 64,
+      { dealHealthDamage: e => { e.x = 9999; e.y = 9999; return { applied: 10, lethal: true }; } },
+      { contact: { kind: 'wall', dirX: 0, dirY: 1, radiusPx: 16 } });
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].position.z, 16 / 64, 'lethal ripple at pre-damage face, not respawn');
+    assert.equal(spawns[0].position.y, 7.35, 'lethal ripple at pre-damage height');
+  }
+  // Direct ground caller (fall/cliff/branch shape): ground face + paired SFX.
+  {
+    const { api, spawns, sfx } = loadGate();
+    const npc = { x: 32, y: 32, areaId: 'a' };
+    assert.equal(api.showImpactCalloutIfNearby(npc, 64, null, false,
+      { contact: { kind: 'ground', surfaceWorldY: 2 }, appliedTotal: 10, strengthTiles: 1, sfxCue: 'blunt' }), true);
+    assert.equal(spawns[0].normal.y, 1, 'ground contact refracts upward');
+    assert.equal(spawns[0].position.y, 2.05, 'ground surface height honoured');
+    assert.equal(sfx.length, 1, 'direct caller SFX paired through gate');
+    // Far actor: neither ripple nor SFX.
+    const far = { x: 64 * 40, y: 0, areaId: 'a' };
+    assert.equal(api.showImpactCalloutIfNearby(far, 64, null, false,
+      { contact: { kind: 'ground' }, appliedTotal: 10, strengthTiles: 1, sfxCue: 'blunt' }), false);
+    assert.equal(spawns.length, 1, 'far impact spawns nothing');
+    assert.equal(sfx.length, 1, 'far impact plays nothing (paired)');
+  }
+  // Panicked ally transfer shape: body face toward the roller.
+  {
+    const { api, spawns } = loadGate();
+    const ally = { x: 64, y: 64, areaId: 'a', isCompanion: true };
+    api.showImpactCalloutIfNearby(ally, 64, { x: 64, y: 64 }, false,
+      { contact: { kind: 'body', dirX: 1, dirY: 0, radiusPx: 30, pointPx: { x: 34, y: 64 } },
+        appliedTotal: 20, strengthTiles: 0.8, sfxCue: 'blunt' });
+    assert.equal(spawns[0].position.x, 34 / 64, 'ally face point toward roller');
+    assert.equal(spawns[0].normal.x, -1);
+  }
 }
 
 console.log('Impact refraction: ring/cap, shared settings/governor shedding, spawn clamps, expiry, copy+draw pass, scheduler/hook and dual-material fragment edge passed.');

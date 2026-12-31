@@ -80,7 +80,7 @@
       // (or a prone/protected body) is still an impact. Safe drops cost
       // nothing above and stay silent.
       window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(entity, deps?.TILE, null, false,
-        { appliedTotal: Math.max(footingLost, cost.footing), strengthTiles: cost.tiers });
+        { appliedTotal: Math.max(footingLost, cost.footing), strengthTiles: cost.tiers, contact: { kind: 'ground' }, sfxCue: 'blunt' });
       if (num(entity.footing, 1) <= 0 && !entity.prone) {
         cost.prone = deps?.enterProneIfDepleted?.(entity, dirX, dirY) === true;
       }
