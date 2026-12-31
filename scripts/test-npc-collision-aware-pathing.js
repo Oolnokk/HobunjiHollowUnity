@@ -211,7 +211,7 @@ assert.ok(window.NpcPathfinding.debugSnapshot().stuckReplans >= 1);
 // many small movement frames; a successful search alone does not prove arrival.
 const stepGridPathSource = gameSource.slice(gameSource.indexOf('          _stepGridPath(target, dt) {'), gameSource.indexOf('          // Station wander —')); // Extracts the real walker method without booting rendering/audio.
 const stepGridPath = vm.runInContext('({' + stepGridPathSource + '})._stepGridPath', context); // Shared production stepping method used by the simulated walkers.
-const exitBranchSource = gameSource.slice(gameSource.indexOf('            if (targetArea !== this.area) {'), gameSource.indexOf('\n            this._exitSpot = null;', gameSource.indexOf('            if (targetArea !== this.area) {'))); // Production map-transition navigation, before same-area scheduling.
+const exitBranchSource = gameSource.slice(gameSource.indexOf('            if (targetArea !== this.area || differentHome) {'), gameSource.indexOf('\n            this._exitSpot = null;', gameSource.indexOf('            if (targetArea !== this.area || differentHome) {'))); // Production map-transition navigation, before same-area scheduling.
 function makeMovingWalker(id, x, z, target) {
   const moving = { // Uses continuous small steps, matching live walker movement.
     area: 'interior', rec: { id }, currentScheduleTarget: target,
@@ -230,9 +230,11 @@ function makeMovingWalker(id, x, z, target) {
 }
 const exitWalker = makeMovingWalker('exit_detour', 1.5, 1.5, { area: 'upstairs', c: 4, r: 4 }); // Final goal is the occupied chair on another map, so planning toward it here would fail.
 const exitTick = vm.runInNewContext('(function(dt) {' + exitBranchSource + '})', { // Executes exactly the exit branch run by update().
-  root: exitWalker.root, targetArea: 'upstairs', target: exitWalker.currentScheduleTarget,
+  root: exitWalker.root, targetArea: 'upstairs', target: exitWalker.currentScheduleTarget, differentHome: false,
+  npcHomeRouteOptions: () => ({ fromHomeId: null, toHomeId: null }),
   findNpcAreaLink: () => ({ exit: { c: 3, r: 1 }, spawn: { c: 0, r: 0 }, toArea: 'upstairs' }),
   npcMovementConfig: deps.npcMovementConfig, canNpcBeeline: window.NpcPathfinding.canNpcBeeline,
+  _isBuildingArea: deps.isBuildingArea || (() => false), currentArea: 'farm', // Unbuilt interiors share that branch.
   _isZoneArea: deps.isZoneArea, npcGridForArea: deps.npcGridForArea, // The production offscreen-zone branch reads these helpers before trying its ordinary exit route.
   rec: exitWalker.rec, window, currentArea: 'interior', Math,
 });

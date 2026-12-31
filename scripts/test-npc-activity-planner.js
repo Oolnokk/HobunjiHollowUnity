@@ -539,10 +539,10 @@ function socialTick(w) {
 }
 {
   const target={area:'town',c:4,r:4,activity:'playing',obligation:'leisure'};
-  const a=makeWalker({id:'audit_child_a',isChild:true,childGrowthStage:'child'},'town',3.5,4.5,{currentScheduleTarget:target});
+  const a=makeWalker({id:'audit_child_a',isChild:true,childGrowthStage:'child',offlineHouseholdChild:true},'town',3.5,4.5,{currentScheduleTarget:target});
   const b=makeWalker({id:'audit_child_b',tags:['child']},'town',5.5,4.5,{currentScheduleTarget:target});
   walkers=[a,b];mockCurrentArea='town';
-  a.currentScheduleTarget=Planner.childPlayTarget(a.rec,target);
+  a.currentScheduleTarget=Planner.childPlayTarget(a.rec,{...target,activity:'playing with a sibling',overrideOwner:'romance-family'});
   b.currentScheduleTarget=Planner.childPlayTarget(b.rec,target);
   assert.ok(a.currentScheduleTarget.childPlayId);
   assert.equal(a.currentScheduleTarget.childPlayId,b.currentScheduleTarget.childPlayId,'both free children share one play session');

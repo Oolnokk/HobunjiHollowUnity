@@ -115,7 +115,7 @@
     ['js/clothing-weaving-npc-compat.js?v=20261105commissionaccept1', () => Number(window.ClothingWeavingNpcCompat?.version) >= 1],
     ['js/npc-furniture-wardrobe-bridge-v5.js?v=20261231hd751b07', () => Number(window.NpcFurnitureWardrobes?.version) >= 5],
     ['config/npcs/social-relations.js?v=20261225h22dd422', () => !!window.HobunjiNpcSocialRelationsConfig],
-    ['js/npc-social-relationship-bridge-v2.js?v=20261230h4750c9a', () => !!window.NpcRapport?.eventDriven],
+    ['js/npc-social-relationship-bridge-v2.js?v=20261231h1b58169', () => !!window.NpcRapport?.eventDriven],
     ['js/generic-hud-icons.js?v=20261206h320e92f', () => Number(window.HobunjiGenericHudIcons?.version) >= 1],
     ['js/hud-x-control-polish.js?v=20260915a', () => Number(window.HudXControlPolish?.version) >= 1],
     ['js/favor-popup-points-bridge.js?v=20261204bonding2', () => Number(window.FavorPopupPointsBridge?.version) >= 2],

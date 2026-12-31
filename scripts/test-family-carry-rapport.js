@@ -97,7 +97,8 @@ assert.equal(graph[0].members[1], 'replacement', 'in-place friend authoring chan
 const nextGraph = [];
 window.SCRATCHBONES_CONFIG.game.socialRelationships.relationships = nextGraph;
 R._test.syncChildFriendships();
-assert.equal(nextGraph.length, children.length, 'a replacement graph is populated even with unchanged IDs');
+assert.equal(nextGraph.filter(edge => edge.familyChildFriend).length, children.length, 'a replacement graph gets the same friendship links even with unchanged IDs');
+assert.ok(nextGraph.some(edge => edge.familyChildKin && children.every(child => edge.members.includes(child.id))), 'a replacement graph also retains sibling kinship');
 assert.equal(R.snapshot().carryRapport.minutesPerAward, 9);
 assert.equal(R.snapshot().carryRapport.pointsPerAward, 5);
 assert.equal(R.snapshot().carryRapport.minutesPerPoint, 1.8);

@@ -649,7 +649,7 @@
   }
 
   function saveSaveMeta(m) {
-    try { localStorage.setItem(SAVE_META_KEY, JSON.stringify(m)); } catch (_) {}
+    try { localStorage.setItem(SAVE_META_KEY, JSON.stringify(m)); return true; } catch (_) { return false; }
   }
 
   function uid(pfx) {
@@ -788,7 +788,7 @@
   // breeding pairs — separate from 'alterFarm' (till/plant/dig) since a
   // farmhand may be trusted with crops but not with the animals.
   function makeDefaultFarmhandPermissions() {
-    return { storage: false, plant: false, harvest: false, placeFurniture: false, alterFarm: false, livestock: false, wagon: false };
+    return window.FarmMembership.permissions(null, null);
   }
 
   function makeDefaultWorld(characterId) {
@@ -810,6 +810,7 @@
     };
     window.FarmWorldSettings.initializeWorld(world, _newFarmSettings);
     world.members[characterId] = makeDefaultMemberState();
+    window.FarmMembership.ensureResidence(world, characterId, makeDefaultMemberState);
     return world;
   }
 
@@ -818,16 +819,9 @@
     return !!world && world.ownerCharacterId === characterId;
   }
 
-  function getFarmhandEntry(world, characterId) {
-    return (world?.farmhands || []).find(f => f.characterId === characterId) || null;
-  }
-
-  // Owner gets implicit full permissions; farmhands get whatever's been granted.
+  // Owner and farmhand grants are separate from a visitor's membership.
   function getFarmhandPermissions(world, characterId) {
-    if (isWorldOwner(world, characterId)) {
-      return { storage: true, plant: true, harvest: true, placeFurniture: true, alterFarm: true, livestock: true, wagon: true };
-    }
-    return { ...makeDefaultFarmhandPermissions(), ...(getFarmhandEntry(world, characterId)?.permissions || {}) };
+    return window.FarmMembership.permissions(world, characterId);
   }
 
   function ensureWorldMember(world, characterId) {
@@ -836,42 +830,22 @@
     return world.members[characterId];
   }
 
-  function addFarmhand(world, characterId, permissions) {
-    if (!world.farmhands) world.farmhands = [];
-    if (isWorldOwner(world, characterId)) return;
-    let entry = getFarmhandEntry(world, characterId);
-    if (!entry) {
-      entry = { characterId, permissions: makeDefaultFarmhandPermissions() };
-      world.farmhands.push(entry);
-    }
-    if (permissions) Object.assign(entry.permissions, permissions);
-    ensureWorldMember(world, characterId);
-  }
-
   function removeFarmhand(world, characterId) {
     world.farmhands = (world.farmhands || []).filter(f => f.characterId !== characterId);
   }
 
-  function setFarmhandPermission(world, characterId, permission, value) {
-    const entry = getFarmhandEntry(world, characterId);
-    if (entry) entry.permissions[permission] = !!value;
-  }
-
-  // Worlds a character can currently open — worlds they own plus worlds
-  // they've joined as a farmhand.
+  // Worlds a character can currently open: their own, visited or accepted.
   function worldsForCharacter(meta, characterId) {
     return (meta.worlds || []).filter(w =>
-      w.ownerCharacterId === characterId || (w.farmhands || []).some(f => f.characterId === characterId)
+      window.FarmMembership.roleOf(w, characterId) !== 'none'
     );
   }
 
-  // Local worlds this character neither owns nor has joined — the pool the
-  // save-select screen's "Join a Local World" section offers, so a second
-  // character (this player's own alt, until real networking exists) can
-  // preview what joining a friend's farm as a farmhand would feel like.
+  // Local worlds this character has not joined. The same visitor/acceptance
+  // flow is available when switching local characters, without networking.
   function otherLocalWorlds(meta, characterId) {
     return (meta.worlds || []).filter(w =>
-      w.ownerCharacterId !== characterId && !(w.farmhands || []).some(f => f.characterId === characterId)
+      window.FarmMembership.roleOf(w, characterId) === 'none'
     );
   }
 
@@ -1305,6 +1279,7 @@
     {
       const worldCardsHtml = worlds.map(w => {
         const owner = isWorldOwner(w, selChar.id);
+        const role = window.FarmMembership.roleOf(w, selChar.id); // Labels the actual resident/visitor status.
         const actionBtn = owner
           ? `<button class="sl-world-action sl-world-delete" data-sl-world-delete="${esc(w.id)}" type="button" title="Delete world">🗑</button>`
           : `<button class="sl-world-action sl-world-leave" data-sl-world-leave="${esc(w.id)}" type="button" title="Leave world">↩</button>`;
@@ -1313,7 +1288,7 @@
           <button class="sl-world-card${w.id === _selWorldId ? ' sl-selected' : ''}" data-sl-world="${esc(w.id)}" type="button">
             <div class="sl-world-icon">🌿</div>
             <div class="sl-world-info">
-              <div class="sl-world-name">${esc(w.label || 'Hobunji Hollow')}${owner ? '' : ' <span class="sl-world-role">(Farmhand)</span>'}</div>
+              <div class="sl-world-name">${esc(w.label || 'Hobunji Hollow')}${owner ? '' : ` <span class="sl-world-role">(${role === 'farmhand' ? 'Farmhand' : 'Visitor'})</span>`}</div>
               <div class="sl-world-meta">Day ${w.lastDay ?? 1} · ${esc(w.lastSeason ?? '—')}</div>
               <div class="sl-world-date">${relDate(w.lastPlayed)}</div>
             </div>
@@ -1343,11 +1318,8 @@
           <div class="sl-world-grid">${worldCardsHtml}${newWorldHtml}</div>
         </div>`;
 
-      // Other local worlds this character could join as a farmhand — lets a
-      // second character (this player's own alt, pre-networking) preview
-      // what joining someone else's farm will feel like once multiplayer
-      // exists. Joining grants zero permissions by default; the owner grants
-      // access afterward from that farm's Farm tab, same as a real invite.
+      // Join as a visitor; the owner may explicitly accept a resident from
+      // the Farm tab after that character has visited.
       const joinable = otherLocalWorlds(meta, selChar.id);
       if (joinable.length) {
         const joinCardsHtml = joinable.map(w => {
@@ -1367,7 +1339,7 @@
         }).join('');
         worldSectionHtml += `
         <div class="sl-section">
-          <div class="sl-section-label">Join a Local World <span class="sl-char-ref">— joins as an ungranted farmhand until the owner grants access</span></div>
+          <div class="sl-section-label">Join a Local World <span class="sl-char-ref">— visit first; the owner can accept you as a farmhand</span></div>
           <div class="sl-world-grid">${joinCardsHtml}</div>
         </div>`;
       }
@@ -1490,6 +1462,9 @@
     const deleteBtn = _el.querySelector('#slDeleteChar');
     if (deleteBtn) deleteBtn.addEventListener('click', () => {
       if (!_selCharId || !_saveMeta) return;
+      if ((_saveMeta.worlds || []).some(world => world.ownerCharacterId !== _selCharId && (world.members?.[_selCharId] || window.FarmMembership.grantFor(world, _selCharId)) && !canLeaveHousehold(world, _selCharId))) {
+        alert('Resolve this character’s households or engagements in other worlds before deleting them.'); return;
+      }
       if (!confirm('Delete this character and all worlds they own? This cannot be undone.')) return;
       _saveMeta.characters = (_saveMeta.characters || []).filter(c => c.id !== _selCharId);
       // Worlds this character owns are deleted outright; worlds where they were
@@ -1525,6 +1500,13 @@
     });
   }
 
+  function canLeaveHousehold(world, characterId) {
+    try {
+      const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+      return window.FarmMembership.canLeave(world, characterId, layout);
+    } catch { return false; } // If the layout cannot be read, do not orphan a home.
+  }
+
   // ── Step 3 listeners: world ────────────────────────────────────────────
   function attachWorldListeners() {
     if (!_el) return;
@@ -1548,16 +1530,16 @@
       rerenderSaveSelect();
     }));
 
-    // Farmhands can't delete a world they don't own — they leave it instead,
-    // which drops their membership/farmhand grant but leaves the world (and
-    // the owner's data) untouched.
+    // Non-owners leave rather than delete a world. Preserve established
+    // households until their residence and family can be explicitly resolved.
     _el.querySelectorAll('[data-sl-world-leave]').forEach(btn => btn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!_saveMeta || !_selCharId) return;
       const worldId = btn.dataset.slWorldLeave;
       const world = (_saveMeta.worlds || []).find(w => w.id === worldId);
       if (!world) return;
-      if (!confirm(`Leave "${world.label || 'Hobunji Hollow'}"? You'll need a new invite to rejoin.`)) return;
+      if (!canLeaveHousehold(world, _selCharId)) { alert('Resolve your household or engagement before leaving this world.'); return; }
+      if (!confirm(`Leave "${world.label || 'Hobunji Hollow'}"? This removes this character’s progress in this world. You may rejoin later as a visitor.`)) return;
       removeFarmhand(world, _selCharId);
       if (world.members) delete world.members[_selCharId];
       saveSaveMeta(_saveMeta);
@@ -1568,10 +1550,16 @@
     _el.querySelectorAll('[data-sl-world-join]').forEach(btn => btn.addEventListener('click', () => {
       if (!_saveMeta || !_selCharId) return;
       const worldId = btn.dataset.slWorldJoin;
-      const world = (_saveMeta.worlds || []).find(w => w.id === worldId);
+      // Join against a detached candidate so a failed browser write cannot create a phantom visitor card.
+      const candidate = JSON.parse(JSON.stringify(_saveMeta));
+      const world = (candidate.worlds || []).find(w => w.id === worldId);
       if (!world) return;
-      addFarmhand(world, _selCharId, {}); // zero permissions — owner grants access later, same as a real invite
-      saveSaveMeta(_saveMeta);
+      window.FarmMembership.joinVisitor(world, _selCharId, makeDefaultMemberState); // Visiting never creates a farmhand grant or cabin.
+      if (!saveSaveMeta(candidate)) {
+        alert('Could not save your visit. Free up browser save space or check your save folder, then try Join again.');
+        return;
+      }
+      _saveMeta = candidate;
       _selWorldId = worldId;
       rerenderSaveSelect();
     }));
@@ -1638,18 +1626,18 @@
 
   function _playSaveSelect() {
     if (!_selCharId || !_saveMeta) return;
-    const char = (_saveMeta.characters || []).find(c => c.id === _selCharId);
+    const candidate = JSON.parse(JSON.stringify(_saveMeta)); // A rejected Play must retain the menu's last saved membership and new-world draft.
+    const char = (candidate.characters || []).find(c => c.id === _selCharId);
     if (!char) return;
     if (!char.playerId) char.playerId = genPlayerId();     // migrate pre-existing characters
     if (!char.stats)    char.stats    = makeDefaultStats();
 
-    const worlds = worldsForCharacter(_saveMeta, char.id);
+    const worlds = worldsForCharacter(candidate, char.id);
     let world, isNewWorld;
     if (_selWorldId === 'new' || (!_selWorldId && worlds.length === 0)) {
       world = makeDefaultWorld(char.id);
       world.label = _newWorldName.trim().slice(0, 40) || window.FarmWorldSettings.randomName();
-      _newWorldName = '';
-      _saveMeta.worlds.push(world);
+      candidate.worlds.push(world);
       isNewWorld = true;
     } else {
       world = worlds.find(w => w.id === _selWorldId);
@@ -1657,10 +1645,37 @@
       world.lastPlayed = Date.now();
       isNewWorld = false;
     }
+    if (world.vacantCabins?.length) {
+      try {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+        window.FarmMembership.reconcileCabinDemolitions(world,layout);
+      } catch (_) {} // Physical removal receipts can safely be retried; never infer demolition from a missing layout.
+    }
     const memberState = ensureWorldMember(world, char.id);
+    const calendar = world.calendar; // Settle all expired dates in the same saved play handoff, before any new session can court their NPCs.
+    if (Number.isFinite(calendar?.day) && Number.isFinite(calendar?.time01)) {
+      const now = calendar.day * 24 + 6 + calendar.time01 * 24; // CalendarSystem's 06:00-based absolute clock.
+      window.FarmMembership.stageInactiveDates(world, char.id, now);
+      window.FarmMembership.settleExpiredDate(memberState.romanceState, now);
+    }
+    // A successful Play, not choosing the character or Join, ends a missing
+    // report. Its reunion and spouse exclusivity share the same atomic save.
+    const savedHour = Number.isFinite(calendar?.day) && Number.isFinite(calendar?.time01) ? calendar.day * 24 + 6 + calendar.time01 * 24 : NaN;
+    window.FarmMembership.returnMissing(world,char.id,savedHour);
+    if (memberState.displacedHousehold && window.FarmMembership.roleOf(world,char.id) === 'farmhand') {
+      try {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+        window.FarmMembership.rehouseDisplaced(world,char.id,layout,savedHour);
+      } catch (_) {} // Unavailable physical layout leaves the family safely in town.
+    }
     char.lastPlayed = Date.now();
     ensureCharacterStarterFlute(char); // Persist the flute before constructing the live player snapshot; no dependency on Gear UI opening.
-    saveSaveMeta(_saveMeta);
+    if (!saveSaveMeta(candidate)) {
+      alert('Could not save this session. Free up browser save space or check your save folder, then try Play again.');
+      return;
+    }
+    _saveMeta = candidate;
+    if (isNewWorld) _newWorldName = '';
 
     const playerData = {
       nickname:          char.nickname || 'Farmer',
@@ -1694,6 +1709,10 @@
       worldLabel:        world.label,
       worldOwnerCharacterId: world.ownerCharacterId,
       isWorldOwner:      isWorldOwner(world, char.id),
+      membershipRole:    window.FarmMembership.roleOf(world, char.id), // Role is independent of farmwork permission flags.
+      residence:         memberState.residence || null,
+      displacedMarriage: !!memberState.displacedHousehold?.spouse,
+      farmhandReunion: memberState.departure?.reunion || null,
       farmhandPermissions: getFarmhandPermissions(world, char.id),
       nonGearInventory:  { ...(memberState.nonGearInventory || {}) },
       packClothing:      [...(memberState.packClothing || [])],
@@ -1731,6 +1750,7 @@
       townMineState:     memberState.townMineState || null,
       doorstepVisitState: { ...(memberState.doorstepVisitState || {}) },
       romanceState:      memberState.romanceState || null,
+      npcFarmPlotState:  memberState.npcFarmPlotState || null, // Includes this member's work points, wages and farm-work history.
       lastPosition:      memberState.lastPosition || null,
       isNewWorld,
     };
@@ -2116,6 +2136,8 @@
       playerData.worldLabel     = newWorld.label;
       playerData.worldOwnerCharacterId = newWorld.ownerCharacterId;
       playerData.isWorldOwner   = true;
+      playerData.membershipRole = 'owner';
+      playerData.residence = memberState.residence;
       playerData.farmhandPermissions = getFarmhandPermissions(newWorld, charId);
       playerData.gearInventory  = newChar.gearInventory;
       playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry all starter equipment assignments into the just-created live player.
@@ -2165,6 +2187,7 @@
       playerData.townMineState = memberState.townMineState || null;
       playerData.doorstepVisitState = { ...(memberState.doorstepVisitState || {}) };
       playerData.romanceState = memberState.romanceState || null;
+      playerData.npcFarmPlotState = memberState.npcFarmPlotState || null;
       playerData.lastPosition = memberState.lastPosition || null;
       playerData.isNewWorld     = true;
     }
@@ -2217,6 +2240,7 @@
       delete w.packInventory; // dead stub field, superseded by per-member nonGearInventory
       if (!w.farmhands) w.farmhands = [];
       if (!w.members)   w.members   = {};
+      if (Object.values(w.members).some(member => member?.doorstepVisitState?.done?.newcomers_introduced)) w.newcomersIntroduced = true;
       if (!w.livestock) w.livestock = [];
       if (!w.breedingPairs) w.breedingPairs = [];
       if (!w.storage)   w.storage   = {};
@@ -2252,7 +2276,11 @@
       delete char.skillExperience;
     }
     for (const world of meta.worlds || []) {
-      if (world.ownerCharacterId) ensureWorldMember(world, world.ownerCharacterId);
+      if (world.ownerCharacterId) {
+        ensureWorldMember(world, world.ownerCharacterId);
+        window.FarmMembership.ensureResidence(world, world.ownerCharacterId, makeDefaultMemberState);
+      }
+      for (const grant of world.farmhands) window.FarmMembership.ensureResidence(world, grant.characterId, makeDefaultMemberState);
     }
     return meta;
   }

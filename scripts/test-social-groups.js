@@ -34,4 +34,14 @@ hour=14.2;assert.equal(meet(),null,'rests just after running out');
 hour=15;assert(meet(),'reforms');
 hour=200;assert(meet(),'a stale group does not block the next outing');
 hour=9;assert(meet(),'nor does a clock set backwards');
+// One shared temporary-group controller may represent multiple families.
+// Even when two children are very close, join and refresh respect ownership.
+const owners={a:'owner',b:'hand'};
+const scoped=S.create({kind:'scoped',walker:id=>bodies[id],leaderOf:ids=>ids[0],gameHour:()=>hour,hash:()=>0,scope:id=>owners[id]});
+scoped.groupOf('a',['a','b']);assert.equal(scoped.groupOf('b',['a','b']),null,'different households cannot share a sibling clique');
+owners.b='owner';
+scoped.groupOf('a',['a','b']);assert(scoped.groupOf('b',['a','b']));
+owners.b='hand';scoped.prune();assert.equal(scoped.snapshot().length,0,'ownership change releases stale groups');
+owners.b='owner';scoped.groupOf('a',['a','b']);assert(scoped.groupOf('b',['a','b']));
+scoped.leave('b');assert.equal(scoped.snapshot().length,0,'higher-priority agenda releases a group immediately');
 console.log('Social group registry, succession and den packs passed.');

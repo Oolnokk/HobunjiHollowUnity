@@ -50,7 +50,10 @@
     if (!tile || (deps.isSolid(tile.type) && !onTownBridge) || tile.crop || tile.type === deps.TileType.TRENCH
       || (isWater && !onTownBridge)) return false;
     if (deps.isZoneArea?.(area) && tile.incline) return false; // Cliff faces may be crossed only by selected route-hops.
-    if (area === 'farm' && (deps.worldObjects.has(c + ',' + r) || deps.isHouseFootprint(c, r))) return false;
+    if (area === 'farm') {
+      const key = c + ',' + r; // Approach reservations protect placements, not walking.
+      if (deps.isHouseFootprint(c, r) || (deps.worldObjects.has(key) && deps.worldObjects.get?.(key)?.type !== 'house_entrance_approach')) return false;
+    }
     if (area === 'town' && deps.isTownBuildingCollisionTile(c, r)) return false;
     // skipFloor means the mesa's continuous lid owns the floor, NOT an absent walkable surface.
     if (deps.isZoneArea?.(area) && (tile.mapBoundary || deps.isTownBuildingCollisionTile(c, r, area))) return false; // Keep true escarpment walls blocked without stranding NPCs on plateau lids.
@@ -914,7 +917,7 @@
           links.push({ toArea: t.targetMapId, exit: { c: t.col, r: t.row }, spawn: { c: entry.c, r: entry.r } });
         }
       } else if (t.target && Number.isFinite(t.targetCol) && Number.isFinite(t.targetRow)) {
-        links.push({ toArea: t.target, exit: { c: t.col, r: t.row }, spawn: { c: t.targetCol, r: t.targetRow } });
+        links.push({ toArea: t.target, exit: { c: t.col, r: t.row }, spawn: { c: t.targetCol, r: t.targetRow }, ...(Object.hasOwn(t, 'homeId') ? { homeId: t.homeId } : {}) });
       }
     }
     return links;
@@ -927,10 +930,10 @@
   // interiors at once (0.3-1.5 s each) for one NPC's trip, wherever the player
   // was; now only the room they are about to enter is built. A search that
   // finds nothing falls back to warming, in case metadata is still missing.
-  function findNpcAreaLink(fromArea, toArea, { warmBuildings = true } = {}) {
-    const route = searchAreaLink(fromArea, toArea, false);
+  function findNpcAreaLink(fromArea, toArea, { warmBuildings = true, fromHomeId = null, toHomeId = null } = {}) {
+    const route = searchAreaLink(fromArea, toArea, false, fromHomeId, toHomeId);
     if (!warmBuildings) return route;
-    if (!route) return searchAreaLink(fromArea, toArea, true);
+    if (!route) return searchAreaLink(fromArea, toArea, true, fromHomeId, toHomeId);
     if (deps.isBuildingArea?.(route.toArea) && !deps.buildingScenes.has(route.toArea)) deps.loadBuildingScene(route.toArea);
     return route;
   }
@@ -944,13 +947,20 @@
     return link ? link.spawn : null;
   }
 
-  function searchAreaLink(fromArea, toArea, warmBuildings) {
-    if (fromArea === toArea) return null;
+  function searchAreaLink(fromArea, toArea, warmBuildings, fromHomeId, toHomeId) {
+    // Two detached homes share the old interior area ID. The first leg must
+    // exit its actual door; it cannot path across the intervening void.
+    if (fromArea === toArea) {
+      if (fromArea !== 'interior' || fromHomeId === toHomeId) return null;
+      return areaLinksFrom('interior', { warmBuildings }).find(link => link.toArea === 'farm' && (link.homeId || null) === fromHomeId) || null;
+    }
     const visited = new Set([fromArea]);
     const queue = [{ area: fromArea, firstHop: null }]; // Breadth-first traversal queue for a one-hop map-transition route.
     for (let cursor = 0; cursor < queue.length; cursor++) {
       const { area, firstHop } = queue[cursor]; // O(1) dequeue avoids repeated array shifting when many maps are reachable.
       for (const link of areaLinksFrom(area, { warmBuildings })) {
+        if (area === 'interior' && link.toArea === 'farm' && (link.homeId || null) !== fromHomeId) continue;
+        if (link.toArea === 'interior' && (link.homeId || null) !== toHomeId) continue;
         const hop = firstHop || link;
         if (link.toArea === toArea) return hop;
         if (!visited.has(link.toArea)) {

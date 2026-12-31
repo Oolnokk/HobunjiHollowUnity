@@ -157,7 +157,7 @@
           ? { dc: Math.sign(approach.c - door.c), dr: Math.sign(approach.r - door.r) }
           : sideVector;
         if (!direction || (!direction.dc && !direction.dr)) continue;
-        candidates.push({ ...feature, pieceId: group.id, door, approach, direction });
+        candidates.push({ ...feature, pieceId: group.id, homeId: group.homeId || null, door, approach, direction });
       }
     }
     return candidates;
@@ -168,19 +168,21 @@
   // Only entries that bypassed a door (legacy interior travel spots, debug
   // teleports) or a since-removed entrance fall back to proximity, measured
   // from the player's feet in tile units — the same units as door tiles.
-  function doorJustExited() {
+  function doorJustExited(homeId) {
     const candidates = exitDoorCandidates();
+    const permitted = door => homeId === undefined || door?.homeId === homeId;
     if (!candidates.length) return null;
     const entered = global.HousePieces?.lastEnteredEntrance?.();
     const recorded = entered && candidates.find(door => door.pieceId === entered.pieceId && door.id === entered.featureId);
-    if (recorded) return recorded;
+    if (recorded) return permitted(recorded) ? recorded : null;
     const player = gameDeps?.getPlayerTile?.();
-    if (!Number.isFinite(player?.c) || !Number.isFinite(player?.r)) return candidates[0];
+    if (!Number.isFinite(player?.c) || !Number.isFinite(player?.r)) return candidates.find(permitted) || null;
     const distance = door => {
       const spot = door.approach || door.door;
       return Math.hypot(spot.c + 0.5 - player.c, spot.r + 0.5 - player.r);
     };
-    return candidates.slice().sort((a, b) => distance(a) - distance(b))[0];
+    const nearest = candidates.slice().sort((a, b) => distance(a) - distance(b))[0];
+    return permitted(nearest) ? nearest : null;
   }
 
   function occupiedByNpc(c, r) {
@@ -451,7 +453,7 @@
     if (!visit?.key || !visit?.npcId) return rejectSpawn(visit, 'Visit key or NPC id is missing.');
     if (!scheduleDeps?.npcWalkers) return rejectSpawn(visit, 'NPC scheduling is not initialized.');
     const source = sourceWalker(visit.npcId);
-    const door = doorJustExited();
+    const door = doorJustExited(visit.homeId); // Explicit household visits cannot appear at another resident's door.
     const spot = visitorSpawn(door, (visit.companions || []).length);
     if (!source) {
       // A scheduled NPC may have failed its initial avatar build or exhausted

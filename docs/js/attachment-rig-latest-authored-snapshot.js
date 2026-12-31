@@ -12,7 +12,7 @@
   const urls = [
     new URL('../config/character-rig-scale-defaults.js?v=20261230had1a7c2', base).href,
     ...(needsAgeAuthoring ? [
-      new URL('../config/romance-config.js?v=20261231h536388a', base).href, // Authoring stage defaults precede lineup registration.
+      new URL('../config/romance-config.js?v=20261231h87105e8', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261231ha7e3702', base).href, // Shared runtime/author age proportions.
     ] : []),
     new URL('mammakhbuur-species-runtime.js?v=20261221hcc60c37', base).href,

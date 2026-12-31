@@ -86,6 +86,7 @@ const run = file => vm.runInContext(read(file), context, { filename: file });
 run('docs/js/activity-events.js');
 run('docs/js/world-action-input-claims.js');
 run('docs/config/romance-config.js');
+run('docs/js/farm-membership.js');
 run('docs/config/romance-family-reproduction.js');
 run('docs/js/npc-scheduling.js');
 run('docs/js/npc-social-relationship-bridge-v2.js');
@@ -99,6 +100,14 @@ W.SCRATCHBONES_CONFIG.game.socialRelationships.relationships = []; // Live relat
 const socialReplies=[]; // Acceptance and refusal must use ordinary ambient chatheads without changing date eligibility.
 W.AmbientDialogue={showSocialResponse:(walker,response)=>socialReplies.push({id:walker.rec.id,...response})};
 assert.ok(W.HobunjiActivityEvents && W.RomanceSystem && W.RomanceFamily && W.NpcCommandWheel && W.NpcRapport?.adjustRomance, 'all modules install');
+// Visitor restriction belongs to the real Romance pool as well as the UI.
+W.FarmAccess = { canRomance: () => false };
+assert.equal(W.NpcRapport.adjustRomance('tooth_hatayap', 30, 'visitor'), 0);
+assert.equal(W.NpcRapport.getRomance('tooth_hatayap'), 0);
+assert.equal(W.NpcRapport.adjust('tooth_hatayap', 7, 'friendship'), 7, 'visitors can still build ordinary Rapport');
+W.NpcRapport.adjust('tooth_hatayap', -7, 'test reset');
+delete W.FarmAccess;
+
 
 // ── Romance pool + midnight conversion ──────────────────────────────────
 relState('tooth_hatayap').favor = 100; // 2.5 hearts
@@ -671,6 +680,15 @@ for (const [why, event] of [
   W.dispatchEvent(event);
   assert.equal(timeouts.length, beforeDreamTimers, why + ' never opens the dream');
 }
+// The same due adoption is allowed only from the selected cabin, not the main farmhouse.
+W.FarmAccess = { householdHomeId: () => 'home:test' };
+W.dispatchEvent(slept());
+W.dispatchEvent(slept({ participants: [participant({ bed: { ...FARMHOUSE_BED, homeId: 'home:other' } })] }));
+assert.equal(timeouts.length, beforeDreamTimers, 'a farmhand cannot trigger a family arrival in someone else’s house');
+W.dispatchEvent(slept({ participants: [participant({ bed: { ...FARMHOUSE_BED, homeId: 'home:test' } })] }));
+assert.equal(timeouts.length, beforeDreamTimers + 1, 'sleeping in the assigned cabin triggers the same adoption lifecycle');
+beforeDreamTimers = timeouts.length;
+delete W.FarmAccess;
 const dreamNight = slept();
 W.dispatchEvent(dreamNight);
 assert.equal(timeouts.length, beforeDreamTimers + 1, 'dream is offered after the postponed day and a farmhouse sleep');
@@ -840,4 +858,13 @@ for (const legacyOwner of [null, tooth.rec.id]) {
 }
 delete W.DewVats;
 
+// Active family lifecycle also respects the spouse's six-child cap.
+const sixChildren = Array.from({ length: 6 }, (_, i) => ({ ...legacyFamily.children[0], id: 'cap-child-' + i, otherParentId: tooth.rec.id, origin: i < 3 ? 'adopted' : 'birth', vatId: null }));
+const capped = { ...legacyFamily, children: sixChildren, pendingBaby: null, pendingAdoption: null, pregnancy: { spouseId: tooth.rec.id, kind: 'adoption', announceRawDay: clock.rawDay - 28, dueRawDay: clock.rawDay, born: false }};
+W.RomanceFamily.restore(capped);
+W.RomanceFamily.tick();
+assert.equal(W.RomanceFamily.snapshot().pregnancy, null);
+assert.equal(W.RomanceFamily.snapshot().childCapacity.children, 6);
+assert.equal(W.RomanceFamily.snapshot().childCapacity.remaining, 0);
+assert.equal(W.RomanceFamily.snapshot().children.length, 6);
 console.log('romance dating/marriage/family tests passed');

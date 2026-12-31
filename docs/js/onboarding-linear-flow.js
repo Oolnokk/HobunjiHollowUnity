@@ -393,8 +393,16 @@
     const sections = worldSections(overlay, nameInput); // World chooser/name and preset controls are displayed one at a time.
     clearLinearHidden(overlay.querySelector('.sl-card'));
     const allSections = [...overlay.querySelectorAll('.sl-card > .sl-section')]; // Other joinable-world sections are hidden while the player is inside New Farm creation.
+    // A farmer with no worlds starts on this page and has no world chooser to
+    // go back to, so joining another local farm must stay reachable from it.
+    const joinSection = overlay.querySelector('[data-sl-world]') ? null : overlay.querySelector('[data-sl-world-join]')?.closest('.sl-section');
+    joinSection?.querySelectorAll('[data-sl-world-join]').forEach(button => {
+      if (button.dataset.obLinearJoinBound === '1') return;
+      button.dataset.obLinearJoinBound = '1';
+      button.addEventListener('click', clearSetupMarker); // Joining replaces the unfinished New Farm setup, so later reloads must not resume it.
+    });
     for (const section of allSections) {
-      const keep = worldStep === 'name' ? section === sections.worldSection : section === sections.settingsSection;
+      const keep = worldStep === 'name' ? section === sections.worldSection || section === joinSection : section === sections.settingsSection;
       setLinearHidden(section, !keep);
     }
 

@@ -832,9 +832,11 @@
   const productFamily = key => deps.ITEM_DEFS[key]?.processingProductKey || /^(butter|margarine|stinkButter|uumkaoiiCheese)(__p|$)/.exec(key || '')?.[1] || '';
 
   // `fallback` (Farm Storage, where the family delivers what they make) covers whatever `store` (the pantry) lacks.
-  function cookFromStock(favorite, store, fallback = null) {
+  // A saved cooking context selects another member's own recipe unlocks; never restore it into the active player's cooking state.
+  const stockRecipeKnown = (recipe, saved) => !saved ? recipeKnown(recipe) : !recipe.lockedByDefault || (Array.isArray(saved.unlockedRecipeIds) && saved.unlockedRecipeIds.includes(recipe.id));
+  function cookFromStock(favorite, store, fallback = null, saved = null) {
     const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
-    if (!recipe || !store || !recipeKnown(recipe)) return null;
+    if (!recipe || !store || !stockRecipeKnown(recipe, saved)) return null;
     hydrateStorageDefinitions(store);
     const sources = [store, fallback].filter(Boolean).map(source => ({ source, next: { ...source } }));
     if (fallback) hydrateStorageDefinitions(fallback);
@@ -902,15 +904,16 @@
   }
 
   // The most work points the pantry can make from ingredients no saved favorite calls for, so the household never eats into them.
-  function cookSpare(store) {
+  function cookSpare(store, saved = null) {
     if (!store) return null;
     hydrateStorageDefinitions(store);
-    const reserved = new Set(favoriteRecipes.flatMap(entry => Object.values(entry.ingredients)));
+    const favorites = saved ? (Array.isArray(saved.favoriteRecipes) ? saved.favoriteRecipes : []) : favoriteRecipes; // Only the household's own favorites reserve ingredients.
+    const reserved = new Set(favorites.flatMap(entry => Object.values(entry?.ingredients || {})));
     const ranked = Object.keys(store).filter(key => !key.startsWith('__') && store[key] > 0 && !reserved.has(key) && deps.ITEM_DEFS[key])
       .map(key => [key, spareIngredientPoints(store, key)])
       .sort((a, b) => b[1] - a[1] || store[b[0]] - store[a[0]] || a[0].localeCompare(b[0])); // Equal points: use up the largest surplus first.
     let best = null;
-    for (const recipe of data().recipes.filter(recipeKnown)) {
+    for (const recipe of data().recipes.filter(recipe => stockRecipeKnown(recipe, saved))) {
       const fill = bestSpareFill(recipe, store, ranked);
       if (fill && (!best || fill.points > best.points)) best = { recipe, ...fill };
     }
@@ -918,8 +921,8 @@
     const dish = cookStock(best.recipe, store, slot => best.picks[best.recipe.slots.indexOf(slot)]);
     return dish && { dish };
   }
-  const canCookFromStock = (favorite, store, fallback = null) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {})), fallback && JSON.parse(JSON.stringify(fallback))); // Dry run on copies.
-  const canCookSpare = store => !!cookSpare(JSON.parse(JSON.stringify(store || {})));
+  const canCookFromStock = (favorite, store, fallback = null, saved = null) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {})), fallback && JSON.parse(JSON.stringify(fallback)), saved); // Dry run on copies, with the owning household's recipes.
+  const canCookSpare = (store, saved = null) => !!cookSpare(JSON.parse(JSON.stringify(store || {})), saved);
   function favoriteLabel(favorite) {
     const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
     if (!recipe) return '';

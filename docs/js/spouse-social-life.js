@@ -153,7 +153,7 @@
     const relations = familyGraph();
     const family = new Set();
     for (const edge of relations) {
-      if (edge.type === 'family' && edge.members.includes(spouse)) {
+      if (edge.type === 'family' && !edge.familyChildKin && edge.members.includes(spouse)) {
         edge.members.filter(id => id !== spouse).forEach(id => family.add(id));
       }
     }
@@ -182,40 +182,47 @@
     const count = window.FarmEditor?.unassignedReadyHarvestCount?.();
     return Number.isFinite(count) && count > 0 ? count : 0;
   }
-  function outingAvailable(kind) {
+  function outingAvailable(kind, household = null) {
     const h = gameHour();
     if (!Number.isFinite(h)) return false;
-    if (kind === 'prayer') return isAnan() && !!window.TemplePrayerRestBlessings && !window.TemplePrayerRestBlessings.activePrayer?.(); // No unavailable/duplicate weekly prayer invitations.
-    if (kind === 'communion') return isAnan() && h >= 0 && h < 3 && !!window.FamilyAgenda?.observes?.('communion'); // Temple's authored Spirit Communion layout ends at 03:00.
+    if (kind === 'prayer') return !household && isAnan() && !!window.TemplePrayerRestBlessings && !window.TemplePrayerRestBlessings.activePrayer?.(); // No unavailable/duplicate weekly prayer invitations.
+    if (kind === 'communion') return isAnan() && h >= 0 && h < 3 && !!window.FamilyAgenda?.observes?.('communion', household); // Temple's authored Spirit Communion layout ends at 03:00.
     if (kind === 'festival') return !!festival() && !!window.FestivalSystem?.festivalHours?.(); // Respect each festival's real gathering window, including events that run past midnight.
-    if (kind === 'family') return spouseId() === 'nashka_khibu' && h >= 13 && h < 20;
+    if (kind === 'family') return (household ? household.romance?.spouse?.npcId : spouseId()) === 'nashka_khibu' && h >= 13 && h < 20;
     if (kind === 'inn') return h >= 16 && h < 22;
     return false;
   }
-  function pickStation(role, area) {
-    const stations = window.NpcScheduling?.findStationsByRole?.(role, { area }) || [];
-    return stations.find(station => Number.isFinite(Number(station.c)) && Number.isFinite(Number(station.r))) || null;
+  function pickStation(role, area, household = null) {
+    const stations = (window.NpcScheduling?.findStationsByRole?.(role, { area, deferUnoccupied: !!household }) || [])
+      .filter(station => Number.isFinite(Number(station.c)) && Number.isFinite(Number(station.r)));
+    // Resident selection is independent of the selected character and stable
+    // even while the destination interior exists only as logical stations.
+    if (!stations.length) return null;
+    if (!household) return stations[0];
+    stations.sort((a,b) => String(a.stationId || a.id || a.c+','+a.r).localeCompare(String(b.stationId || b.id || b.c+','+b.r)));
+    return stations[hash(household.characterId + ':' + role) % stations.length];
   }
-  function destinationFor(kind) {
-    if (!outingAvailable(kind)) return null;
+  function destinationFor(kind, household = null) {
+    if (!outingAvailable(kind, household)) return null;
+    const together = household ? ' with the family' : ' with you'; // Resident outings are not dates/invitations to the local player.
     if (kind === 'communion' || kind === 'prayer') {
-      const station = pickStation(kind === 'communion' ? 'spirit_communion' : 'sit', 'map_i_temple');
-      if (station) return { ...station, activity: kind === 'communion' ? 'attending Spirit Communion with you' : 'praying together' };
-      return { area: 'map_i_temple', c: 9, r: 11, activity: kind === 'communion' ? 'attending Spirit Communion with you' : 'praying together' }; // Known central aisle; works before distant interior seating is loaded.
+      const station = pickStation(kind === 'communion' ? 'spirit_communion' : 'sit', 'map_i_temple', household);
+      if (station) return { ...station, activity: kind === 'communion' ? 'attending Spirit Communion' + together : 'praying together' };
+      return { area: 'map_i_temple', c: 9, r: 11, activity: kind === 'communion' ? 'attending Spirit Communion' + together : 'praying together' }; // Known central aisle; works before distant interior seating is loaded.
     }
     if (kind === 'family') {
-      const station = pickStation('khibu-living-room', 'map_i_carpenters') || pickStation('sit', 'map_i_carpenters');
-      return station ? { ...station, activity: 'visiting the Khibu family with you' } : { area: 'map_i_carpenters', c: 12, r: 10, activity: 'visiting the Khibu family with you' };
+      const station = pickStation('khibu-living-room', 'map_i_carpenters', household) || pickStation('sit', 'map_i_carpenters', household);
+      return station ? { ...station, activity: 'visiting the Khibu family' + together } : { area: 'map_i_carpenters', c: 12, r: 10, activity: 'visiting the Khibu family' + together };
     }
     if (kind === 'inn') {
-      const station = pickStation('sit', 'map_i_inn');
-      return station ? { ...station, activity: 'spending time at the inn with you' } : { area: 'map_i_inn', c: 15, r: 8, activity: 'spending time at the inn with you' };
+      const station = pickStation('sit', 'map_i_inn', household);
+      return station ? { ...station, activity: 'spending time at the inn' + together } : { area: 'map_i_inn', c: 15, r: 8, activity: 'spending time at the inn' + together };
     }
     if (kind === 'festival') {
       const props = window.FestivalSystem?.activityProps?.() || [];
       const prop = Array.isArray(props) ? props.find(p => Number.isFinite(Number(p.col)) && Number.isFinite(Number(p.row))) : null;
-      return prop ? { area: prop.area || 'town', c: prop.col, r: prop.row, activity: 'enjoying ' + festival().name + ' with you' }
-        : { area: 'town', c: 26, r: 34, activity: 'heading to ' + festival().name + ' with you' }; // Known town-square gathering area.
+      return prop ? { area: prop.area || 'town', c: prop.col, r: prop.row, activity: 'enjoying ' + festival().name + together }
+        : { area: 'town', c: 26, r: 34, activity: 'heading to ' + festival().name + together }; // Known town-square gathering area.
     }
     return null;
   }

@@ -67,6 +67,355 @@
     }
   }
 
+  // Cabins occupy integral farm cells; the authored mesh and indoor room
+  // use twice the exterior dimensions on each horizontal axis.
+  const CABIN_SIZE = 2; // 4×4 authored room, compressed to 2×2 farm cells.
+  const isCabin = entry => !!entry?.homeId;
+  const isCabinStarter = entry => isCabin(entry) && entry.id === 'cabin:' + entry.homeId;
+  const homeRooms = homeId => deps.getHousePieces().filter(entry => entry.homeId === homeId);
+  // Compatibility guards when a room transaction adapter has not loaded.
+  const cabinHasChimney = homeId => homeRooms(homeId).some(room => room.features?.some(f => f.type === 'chimney'));
+  const cabinHasWindow = homeId => !!window.HouseWindowLinkage?.hasWindowForHome?.(homeId); // Legacy adapter fallback.
+  // The role/grant and room namespace must both authorize construction, even for direct world-object interaction.
+  function canEditRoom(entry) {
+    return !!entry && deps.hasFarmPermission('alterFarm') && (window.FarmAccess?.ownsHome
+      ? window.FarmAccess.ownsHome(entry.homeId || null) : !isCabin(entry));
+  }
+  function deedDimensions(def, homeId) {
+    return homeId ? { w: Math.ceil(def.w / 2), h: Math.ceil(def.h / 2), authoredW: def.w, authoredH: def.h }
+      : { w: def.w, h: def.h };
+  }
+  // Weeds cover most of an untended farm. Like barns and farmhouse rooms, a
+  // cabin may be built over them; every other obstruction still refuses it.
+  // Rain puddles don't count: channels and streams are their own tile types.
+  function cabinGround(tile) {
+    return !!tile && [deps.TileType.GRASS, deps.TileType.PATH, deps.TileType.WEEDS].includes(tile.type);
+  }
+  // Weeds under a committed cabin are cut as part of the same layout save.
+  // Returns the undo for a rejected edit.
+  function cutCabinWeeds(rects) {
+    const grid = deps.getGrid(), cut = [];
+    for (const { col, row, w, h } of rects) for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) {
+      const tile = grid[r]?.[c];
+      if (!tile || tile.type !== deps.TileType.WEEDS) continue;
+      cut.push({ tile, c, r });
+      tile.type = deps.TileType.GRASS;
+      deps.markTileDirty(c, r);
+    }
+    return () => cut.splice(0).forEach(({ tile, c, r }) => { tile.type = deps.TileType.WEEDS; deps.markTileDirty(c, r); });
+  }
+  function cabinRoomGroundClear(col, row, w, h) {
+    if (![col, row, w, h].every(Number.isInteger) || !_footprintClearOfHazardsAndBarns(col, row, w, h)) return false;
+    const grid = deps.getGrid();
+    for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) {
+      if (!cabinGround(grid[r]?.[c])) return false;
+    }
+    return true;
+  }
+  function canPlaceCabinRoom(homeId, candidate) {
+    const starter = cabinForHome(homeId); // A grant alone must not create a new or foreign residence.
+    if (!starter || starter.stage !== 'built' || !cabinRoomGroundClear(candidate.col, candidate.row, candidate.w, candidate.h)) return false;
+    const rooms = homeRooms(homeId);
+    if (!rooms.some(b => b.stage === 'built' && rectsAdjacent(candidate.col, candidate.row, candidate.w, candidate.h, b.col, b.row, b.w, b.h))) return false;
+    return window.FarmhouseRoomPlanner.cabinLayoutFits([...rooms, candidate]);
+  }
+  function cabinClusterValid(rooms, homeId) {
+    const starter = rooms.find(isCabinStarter); // All rooms (including foundations) must stay attached, and built rooms must be walkable without a foundation.
+    if (!starter || starter.homeId !== homeId || !window.FarmhouseRoomPlanner.cabinLayoutFits(rooms)) return false;
+    const built = rooms.filter(room => room.stage === 'built');
+    return _connectedRoomIds(rooms, starter.id).size === rooms.length
+      && _connectedRoomIds(built, starter.id).size === built.length
+      && rooms.filter(room => room.stage === 'foundation').every(room => built.some(other =>
+        rectsAdjacent(room.col, room.row, room.w, room.h, other.col, other.row, other.w, other.h)));
+  }
+  function canRearrangeCabinRoom(entry, candidate) {
+    if (!isCabin(entry) || isCabinStarter(entry) || !canEditRoom(entry) || deps.canChangeCabinGeometry?.() === false) return false;
+    const rooms = homeRooms(entry.homeId).map(room => room.id === entry.id ? candidate : room);
+    if (!cabinClusterValid(rooms, entry.homeId)) return false;
+    _unregisterFootprint(entry); // A dragged room may overlap its own previous footprint.
+    try { return cabinRoomGroundClear(candidate.col, candidate.row, candidate.w, candidate.h); }
+    finally { _registerFootprint(entry); }
+  }
+
+  // Capture existing exposed manual fixtures across every household. Cabin
+  // edits may neither swallow another household's chimney nor trigger the
+  // farmhouse's automatic fixture recovery between a tentative edit and save.
+  function captureExteriorFixtures() {
+    return deps.getHousePieces().filter(p => p.stage === 'built').flatMap(piece =>
+      (piece.features || []).filter(f => !f.autoGenerated
+        && !_tileOccupiedByAnyPiece(_featureExteriorTile(piece,f).col,_featureExteriorTile(piece,f).row))
+        .map(f => ({piece,id:f.id})));
+  }
+  function exteriorFixturesStillExposed(fixtures) {
+    return fixtures.every(({piece,id}) => {
+      const f = piece.features?.find(feature => feature.id === id);
+      if (!f || !deps.getHousePieces().includes(piece)) return false;
+      const tile = _featureGlobalTile(piece,f);
+      return _exposedSidesAt(tile.col,tile.row).includes(f.side);
+    });
+  }
+  function beginRoomFurnishingEdit(entry, removing, rotating) {
+    if (deps.beginCabinRoomEdit) return deps.beginCabinRoomEdit(entry,removing,rotating);
+    if (cabinHasWindow(entry.homeId)) return {ok:false,message:'Remove mounted cabin windows before editing.'};
+    if (deps.hasMountedCabinDecor?.(entry.homeId)) return {ok:false,message:'Remove mounted cabin decorations before editing.'};
+    if (cabinHasChimney(entry.homeId)) return {ok:false,message:'Cabin chimneys could not be checked before editing.'};
+    return {ok:false,message:'Cabin furnishings could not be checked.'}; // Fail closed rather than moving a bed with an unavailable adapter.
+  }
+  function stageCabinRoomEdit(entry, fixtures, furnishing) {
+    if (!exteriorFixturesStillExposed(fixtures)) return {ok:false,message:'That position would cover an existing entrance or chimney.'};
+    const planner = window.FarmhouseRoomPlanner;
+    const priorWalls = new Set(planner.debug().segments.filter(segment=>!segment.builtIn).map(segment=>segment.id)); // A successful remodel cannot silently make an existing authored wall disappear.
+    const savedWalls = new Set(planner.serialize().walls.map(wall=>wall.id));
+    const layout = computeInteriorLayout(); // Resolve the new indoor origins before staging both window cuts and generic mounts.
+    const nextWalls = new Set(layout.partitions.filter(segment=>!segment.builtIn).map(segment=>segment.id));
+    if ([...priorWalls].some(id=>savedWalls.has(id)&&!nextWalls.has(id))) return {ok:false,message:'That edit would obstruct an existing interior partition.'};
+    if (!window.FarmhouseRoomPlanner.cabinRoomsConnected(entry.homeId)) return {ok:false,message:'The edit would disconnect an indoor passage.'};
+    return furnishing?.stage?.(layout) || {ok:true};
+  }
+  function rotateCabinFeatures(entry, previous) {
+    const room = window.FarmhouseRoomPlanner.roomRect(entry.id);
+    const sides = {north:'east',east:'south',south:'west',west:'north'};
+    return previous.features.map(f => {
+      const next = {...f,lx:previous.h-1-f.ly,ly:f.lx,side:sides[f.side]};
+      if (f.type === 'chimney' && room) {
+        // Preserve the exact two-cell hearth even when rounding a compact
+        // cell's center of an odd-sized authored room would drift one tile.
+        const before = cabinHearthAlong(previous,f,room);
+        const reverse = f.side === 'east' || f.side === 'west';
+        const target = reverse ? room.h-before : before;
+        const base = cabinHearthAlong(entry,{...next,interiorShift:0},{w:room.h,h:room.w});
+        next.interiorShift = (target-base) * (next.side === 'north' || next.side === 'east' ? 1 : -1);
+      }
+      return next;
+    });
+  }
+
+  // One transaction for cabin translations and quarter-turns. Never run furniture recovery
+  // on tentative geometry: a rejected edit must not dispose of or transfer furniture.
+  function rearrangeCabinRoom(entry, next, rotate) {
+    if (!canRearrangeCabinRoom(entry, { ...entry, ...next })) return { ok: false, message: 'Choose clear ground outside, keeping every cabin room and its entrance connected.' };
+    const old = { col: entry.col, row: entry.row, w: entry.w, h: entry.h, authoredW: entry.authoredW, authoredH: entry.authoredH, features:entry.features || [] };
+    const planner = window.FarmhouseRoomPlanner;
+    const built = entry.stage === 'built';
+    const furnishing = built ? beginRoomFurnishingEdit(entry, false, rotate) : null; // Snapshot the affected household only.
+    if (built && !furnishing?.ok) return furnishing || { ok: false, message: 'Cabin furniture could not be checked.' };
+    const partitions = built ? planner.serialize() : null;
+    const fixtures = built ? captureExteriorFixtures() : []; // Protect neighboring fixtures too.
+    const rebuild = () => {
+      if (built) _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+      else { _disposeMesh(entry._mesh); entry._mesh = _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h); }
+    };
+    let error = '', restoreWeeds = null;
+    try {
+      _unregisterFootprint(entry);
+      Object.assign(entry, next);
+      restoreWeeds = cutCabinWeeds([entry]);
+      if (built && rotate) entry.features = rotateCabinFeatures(entry,old);
+      if (built) deps.transformFurnitureWithHousePiece?.(entry.id, old, next, rotate);
+      _registerFootprint(entry);
+      const staged = built ? stageCabinRoomEdit(entry,fixtures,furnishing) : {ok:true};
+      if (!staged.ok) error = staged.message;
+      else {
+        rebuild();
+        if (built && (!planner.cabinRoomsConnected(entry.homeId) || furnishing?.validate?.() === false)) error = 'Wait for affected residents to leave and move any obstructing furniture or hearth before changing this room.';
+        else if (deps.saveFarmLayout() === false) error = 'Could not save the cabin edit.';
+      }
+    } catch (e) { error = 'Cabin edit failed: ' + (e?.message || e); }
+    if (error) {
+      restoreWeeds?.();
+      _unregisterFootprint(entry);
+      Object.assign(entry, old);
+      furnishing?.restore?.();
+      if (partitions) planner.restore(partitions);
+      _registerFootprint(entry);
+      rebuild();
+      return { ok: false, message: error + ' Original room restored.' };
+    }
+    furnishing?.commit?.();
+    return { ok: true, message: (rotate ? 'Rotated ' : 'Moved ') + label(entry) + '.' };
+  }
+
+  function removeCabinRoom(entry) {
+    if (isCabinStarter(entry)) return { ok: false, message: 'The starter cabin cannot be demolished.' };
+    if (entry.stage === 'built' && entry.features?.some(f=>f.type==='chimney')) return {ok:false,message:'Remove this room’s chimney before demolishing it.'};
+    if (deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before removing a cabin room.' };
+    if (!cabinClusterValid(homeRooms(entry.homeId).filter(room => room !== entry), entry.homeId))
+      return { ok: false, message: 'Removing this room would disconnect another room.' };
+    const planner = window.FarmhouseRoomPlanner, built = entry.stage === 'built';
+    const furnishing = built ? beginRoomFurnishingEdit(entry, true, false) : null;
+    if (built && !furnishing?.ok) return furnishing || { ok: false, message: 'Cabin furniture could not be checked.' };
+    const partitions = built ? planner.serialize() : null;
+    const fixtures = built ? captureExteriorFixtures() : []; // Refusing demolition of a furnished room avoids implicit recovery.
+    const pieces = deps.getHousePieces(), index = pieces.indexOf(entry);
+    const deed = !built && deps.getPieceCatalog()[entry.pieceKey]?.deedItem; // Cancelled foundations refund the original deed, not a new room.
+    if (!built && !deed) return { ok: false, message: 'Original deed is unavailable.' };
+    const previousCount = deed ? deps.inventory[deed] || 0 : 0;
+    if (deed) {
+      deps.inventory[deed] = previousCount + 1;
+      deps.clampInventoryStack(deed);
+      if (deps.inventory[deed] !== previousCount + 1) {
+        deps.inventory[deed] = previousCount;
+        return { ok: false, message: 'Make room in your bag for the returned deed.' };
+      }
+    }
+    const rebuild = () => { if (built) _rebuildAllStructureMeshes({ skipFurnitureRecovery: true }); };
+    const restore = () => {
+      pieces.splice(index, 0, entry);
+      if (deed) deps.inventory[deed] = previousCount;
+      furnishing?.restore?.();
+      if (partitions) planner.restore(partitions);
+      _registerFootprint(entry);
+      if (!built) entry._mesh = _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
+      rebuild();
+    };
+    let layoutSaved = false, error = '';
+    try {
+      _unregisterFootprint(entry); _disposeMesh(entry._mesh); entry._mesh = null;
+      pieces.splice(index, 1);
+      planner.onPieceRemoved(entry.id);
+      const staged = built ? stageCabinRoomEdit(entry,fixtures,furnishing) : {ok:true};
+      if (!staged.ok) error = staged.message;
+      else {
+        rebuild();
+        if (built && (!planner.cabinRoomsConnected(entry.homeId) || furnishing?.validate?.() === false)) error = 'The remaining cabin needs clear passages, furnishings, hearths and safe resident positions.';
+        else {
+          layoutSaved = deps.saveFarmLayout({ removeCabinRoomId: entry.id }) !== false;
+          if (!layoutSaved) error = 'Could not save removal.';
+          else if (deed && deps.saveMemberWorldData() === false) error = 'Could not save the returned deed.';
+        }
+      }
+    } catch (e) { error = 'Cabin removal failed: ' + (e?.message || e); }
+    if (error) {
+      restore();
+      if (layoutSaved && deps.saveFarmLayout() === false) {
+        // The saved layout still lacks the foundation. Align live state with that layout and keep the refund pending.
+        _unregisterFootprint(entry); _disposeMesh(entry._mesh); entry._mesh = null;
+        pieces.splice(index, 1); if (deed) deps.inventory[deed] = previousCount + 1;
+        deps.debugLog?.('Cabin foundation removal compensation failed. Save again before switching characters.', 'error');
+        return { ok: false, message: 'Removal was saved but the deed refund needs another save before switching characters.' };
+      }
+      return { ok: false, message: error + ' Original room restored.' };
+    }
+    furnishing?.commit?.();
+    return { ok: true, message: built ? 'Empty cabin room demolished.' : 'Foundation cancelled; deed returned.' };
+  }
+
+  const farmhousePieces = () => deps.getHousePieces().filter(entry => !isCabin(entry));
+  function cabinForHome(homeId) {
+    return homeId ? deps?.getHousePieces?.().find(entry => entry.homeId === homeId && isCabinStarter(entry)) || null : null;
+  }
+  function cabinDoor(entry) {
+    return { id: 'cabin_entry:' + entry.homeId, type: 'entrance', lx: 1, ly: 1, side: 'south', edgeSlot: 1, invalid: false };
+  }
+  function canPlaceCabinAt(col, row) {
+    if (![col, row].every(Number.isInteger)) return false;
+    if (!_footprintClearOfHazardsAndBarns(col, row, CABIN_SIZE, CABIN_SIZE)) return false;
+    // The south-facing tunnel/approach must remain usable; do not reserve
+    // an obstructed or cropped entrance.
+    const grid = deps.getGrid();
+    for (let r = row; r < row + CABIN_SIZE; r++) for (let c = col; c < col + CABIN_SIZE; c++) {
+      if (!cabinGround(grid[r]?.[c])) return false;
+    }
+    const approach = grid[row + CABIN_SIZE]?.[col + 1];
+    return cabinGround(approach) && !approach.crop
+      && _footprintClearOfHazardsAndBarns(col + 1, row + CABIN_SIZE, 1, 1);
+  }
+  function placeCabin(characterId, col, row) {
+    const entitlement = window.FarmAccess?.cabinEntitlement?.(characterId);
+    if (!entitlement) return { ok: false, message: 'Only the farm owner can place an accepted farmhand’s cabin.' };
+    if (cabinForHome(entitlement.id)) return { ok: false, message: 'This farmhand already has a cabin.' };
+    if (!canPlaceCabinAt(col, row)) return { ok: false, message: 'Choose clear ground with a free south-facing approach.' };
+    const pieces = deps.getHousePieces();
+    const used = new Set(pieces.filter(isCabin).map(entry => entry.cabinSlot));
+    const slot = Array.from({ length: window.FarmMembership.MAX_FARMHANDS }, (_, i) => i).find(i => !used.has(i));
+    if (slot == null) return { ok: false, message: 'All cabin positions are in use.' };
+    const entry = { id: 'cabin:' + entitlement.id, homeId: entitlement.id, cabinSlot: slot,
+      pieceKey: 'starter', stage: 'built', col, row, w: CABIN_SIZE, h: CABIN_SIZE, features: [] };
+    entry.features.push(cabinDoor(entry));
+    const fixtures = captureExteriorFixtures();
+    const windows = window.HouseWindowLinkage?.beginCabinRelocation?.(entry.homeId,0,0); // Existing homes' windows must remain exposed even on initial cabin placement.
+    if (windows?.ok === false) return windows;
+    pieces.push(entry);
+    let staged;
+    try { staged = exteriorFixturesStillExposed(fixtures) ? windows?.stage?.() : {ok:false,message:'That position would cover an existing entrance or chimney.'}; }
+    catch (error) { staged = {ok:false,message:'Could not check cabin fixtures: '+(error?.message || error)}; }
+    if (staged?.ok === false) {
+      pieces.splice(pieces.indexOf(entry),1);
+      windows?.rollback?.();
+      return staged;
+    }
+    let committed = false; // Placement and starter furniture commit as one farm layout.
+    const restoreWeeds = cutCabinWeeds([entry]);
+    try {
+      spawnEntry(entry);
+      if (entry.features[0]._doorObj && deps.seedCabinBed?.(entry) !== false) committed = deps.saveFarmLayout() !== false;
+    } catch (error) { deps.debugLog?.('Cabin placement failed: ' + error.message, 'error'); }
+    if (!committed) {
+      restoreWeeds();
+      windows?.rollback?.();
+      deps.removeCabinBed?.(entry);
+      _unregisterFeatureDoors(entry);
+      _unregisterFootprint(entry);
+      _disposeMesh(entry._mesh);
+      pieces.splice(pieces.indexOf(entry), 1);
+      _rebuildAllStructureMeshes();
+      return { ok: false, message: 'Could not save the cabin. No cabin was placed.' };
+    }
+    windows?.commit?.();
+    // Placement is authoritative in the world layout, never a second
+    // independently saved copy of its position in member metadata.
+    window.FarmAccess?.invalidateOtherHouseholds?.(); // A previously pending residence can now appear in family/social rosters.
+    return { ok: true, message: 'Starter cabin placed.', addition: entry };
+  }
+  function moveCabin(id, col, row) {
+    if (!window.FarmAccess?.isFarmOwner?.()) return { ok: false, message: 'Only the farm owner can move a cabin.' };
+    if (deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before moving a cabin.' };
+    const entry = deps.getHousePieces().find(piece => piece.id === id && isCabinStarter(piece));
+    if (!entry || ![col, row].every(Number.isInteger)) return { ok: false, message: 'Cabin not found or invalid position.' };
+    const dc = col - entry.col, dr = row - entry.row; // All built rooms and foundations retain their offsets.
+    if (!dc && !dr) return { ok: false, message: 'Already there.' };
+    const mounts = window.HouseWindowLinkage?.beginCabinRelocation?.(entry.homeId, dc, dr);
+    if (mounts?.ok === false) return mounts;
+    if (!mounts && cabinHasWindow(entry.homeId)) return { ok: false, message: 'Cabin windows could not be checked before relocation.' };
+    const fixtures = captureExteriorFixtures(); // A successful relocation may not cover another home’s wall fixtures.
+    const rooms = homeRooms(entry.homeId), original = rooms.map(piece => ({ piece, col:piece.col, row:piece.row }));
+    const unregister = () => rooms.forEach(piece => { _unregisterFeatureDoors(piece); _unregisterFootprint(piece); });
+    unregister();
+    if (!canPlaceCabinAt(col, row) || !rooms.every(p => cabinRoomGroundClear(p.col + dc, p.row + dr, p.w, p.h))) {
+      rooms.forEach(_registerFootprint); rooms.forEach(_registerFeatureDoors);
+      return { ok: false, message: 'Choose clear ground for every cabin room and its entrance.' };
+    }
+    function relocate(dx, dz) {
+      for (const prior of original) {
+        const p = prior.piece;
+        p.col = prior.col + dx; p.row = prior.row + dz;
+        if (p.stage === 'foundation' && p._mesh) p._mesh.position.set(p.col + p.w / 2, 0.07, p.row + p.h / 2);
+      }
+      rooms.forEach(_registerFootprint);
+    }
+    let error = '', restoreWeeds = null;
+    try {
+      relocate(dc, dr);
+      restoreWeeds = cutCabinWeeds(rooms);
+      const staged = exteriorFixturesStillExposed(fixtures) ? mounts?.stage?.() : {ok:false,message:'That position would cover an existing entrance or chimney.'}; // Stage wall records before geometry and save.
+      if (staged?.ok === false) error = staged.message;
+      else {
+        _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+        if (deps.saveFarmLayout() === false) error = 'Could not save the move.';
+      }
+    } catch (e) { error = 'Cabin move failed: ' + (e?.message || e); }
+    if (error) {
+      restoreWeeds?.();
+      unregister();
+      mounts?.rollback?.();
+      relocate(0, 0);
+      _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+      return { ok: false, message: error + ' The cabin was restored.' };
+    }
+    mounts?.commit?.(); // Primary farm layout has already committed. Publish matching wall sidecar and mesh transforms.
+    return { ok: true, message: 'Moved the cabin.' };
+  }
+
   function rectsOverlap(aCol, aRow, aW, aH, bCol, bRow, bW, bH) {
     return aCol < bCol + bW && aCol + aW > bCol && aRow < bRow + bH && aRow + aH > bRow;
   }
@@ -86,7 +435,7 @@
     for (let index = 0; index < pending.length; index++) {
       const room = pending[index]; // Expand this room's component using the same adjacency rule as placement.
       for (const candidate of pieces) {
-        if (connected.has(candidate.id) || !rectsAdjacent(room.col, room.row, room.w, room.h,
+        if (room.homeId !== candidate.homeId || connected.has(candidate.id) || !rectsAdjacent(room.col, room.row, room.w, room.h,
           candidate.col, candidate.row, candidate.w, candidate.h)) continue;
         connected.add(candidate.id);
         pending.push(candidate);
@@ -143,7 +492,7 @@
     for (const b of pieces) {
       if (rectsOverlap(col, row, w, h, b.col, b.row, b.w, b.h)) return false;
     }
-    if (pieces.length && !pieces.some(b => rectsAdjacent(col, row, w, h, b.col, b.row, b.w, b.h))) return false;
+    if (farmhousePieces().length && !farmhousePieces().some(b => rectsAdjacent(col, row, w, h, b.col, b.row, b.w, b.h))) return false;
     return true;
   }
 
@@ -237,13 +586,13 @@
     return !deps.worldObjects.get(col + ',' + row);
   }
 
-  function _recoverFixture(f, pieceId) {
+  function _recoverFixture(f, pieceId, homeId = null) {
     if (!f || f.autoGenerated) return;
     if (_fixtureInventory.some(x => x.id === f.id)) return;
-    _fixtureInventory.push({ id: f.id, type: f.type, recoveredFrom: { pieceId, lx: f.lx, ly: f.ly, side: f.side, edgeSlot: f.edgeSlot } });
+    _fixtureInventory.push({ id: f.id, type: f.type, ...(homeId ? { homeId } : {}), recoveredFrom: { pieceId, lx: f.lx, ly: f.ly, side: f.side, edgeSlot: f.edgeSlot } });
   }
-  function _takeFixtureFromInventory(type) {
-    const i = _fixtureInventory.findIndex(x => x.type === type);
+  function _takeFixtureFromInventory(type, homeId = null) {
+    const i = _fixtureInventory.findIndex(x => x.type === type && (x.homeId || null) === homeId);
     if (i < 0) return null;
     return _fixtureInventory.splice(i, 1)[0];
   }
@@ -283,7 +632,7 @@
     for (const entry of ordered) {
       for (const side of DOOR_SIDE_ORDER) {
         const tile = _autoEntranceLocalTile(entry, side);
-        if (tile && _exposedSidesAt(entry.col + tile.lx, entry.row + tile.ly).includes(side)) {
+        if (tile && _exposedSidesAt(entry.col + tile.lx, entry.row + tile.ly).includes(side) && _entranceExteriorClear(entry, { ...tile, side })) {
           return { entryId: entry.id, lx: tile.lx, ly: tile.ly, side };
         }
       }
@@ -423,7 +772,10 @@
   }
   function getExteriorRenderRect(pieceId) {
     const entry = deps.getHousePieces().find(piece => piece.id === pieceId && piece.stage === 'built'); // Window linkage follows the real exterior wall, never the roof-only overhang.
-    return entry ? (entry._exteriorRenderRect || { col: entry.col, row: entry.row, w: entry.w, h: entry.h }) : null;
+    if (!entry) return null;
+    const cached = entry._exteriorRenderRect; // A tentative edit may have updated the logical footprint before the mesh is rebuilt.
+    return cached && cached.col===entry.col && cached.row===entry.row && cached.w===entry.w && cached.h===entry.h
+      ? cached : {col:entry.col,row:entry.row,w:entry.w,h:entry.h};
   }
   // A partial (not full-length) same-axis shared edge can't expand the whole
   // source rectangle without spilling past the neighbor — just the 1-tile-
@@ -566,100 +918,118 @@
   // build/move/demolish always recomputes the whole cluster rather than
   // patching just the one piece that changed.
   let _extensionProxyMeshes = [];
-  function _rebuildAllStructureMeshes() {
-    if (typeof HousePieceGen === 'undefined') { deps.debugLog('HousePieceGen not loaded — house pieces shown as foundation slabs', 'warn'); return; }
-    const built = deps.getHousePieces().filter(p => p.stage === 'built');
-    // Clear every stale door registration up front — otherwise the first
-    // few pieces processed below would still see their OWN previous doors
-    // sitting in deps.worldObjects (not yet reached in this loop to be
-    // re-registered) and _exposedSidesAt would read that leftover
-    // registration as "something else is standing here."
-    built.forEach(entry => _unregisterFeatureDoors(entry));
-    _refreshArchitecturalFeatures(built);
-    const exts = _sameDirectionExtensions(built);
-    const crossGables = _crossGableConnections(built);
-    built.forEach(entry => { entry._exteriorRenderRect = { col: entry.col, row: entry.row, w: entry.w, h: entry.h }; }); // Window/door linkage always targets the actual walls.
-    for (const entry of built) {
+  // One roof plan per household. Cabin geometry is generated in a common
+  // authored lattice (two tiles per compact farm cell), then scaled only in
+  // X/Z. Odd deeds round their EXTERIOR up to this lattice; the planner still
+  // uses their exact authored interior dimensions.
+  function _rebuildHouseholdMeshes(entries) {
+    if (!entries.length) return;
+    const cabin = isCabin(entries[0]); // This group contains exactly one home.
+    const scale = cabin ? window.FarmMembership.CABIN_SCALE : { x: 1, y: 1, z: 1 };
+    const origin = cabin ? { col: Math.min(...entries.map(p => p.col)), row: Math.min(...entries.map(p => p.row)) } : { col: 0, row: 0 };
+    const rooms = entries.map(entry => ({
+      id: entry.id, col: (entry.col - origin.col) / scale.x, row: (entry.row - origin.row) / scale.z,
+      w: entry.w / scale.x, h: entry.h / scale.z, roofAxis: entry.roofAxis,
+    })); // Render-only rooms; never store them as gameplay footprints.
+    const plan = roofPlan(rooms);
+    const actual = new Map(entries.map(entry => [entry.id, entry]));
+    const opts = { farmNaturalColors: window.FarmWorldSettings?.current(),
+      topCoat: window.BrickTopCoat?.kindFor('farm'), ..._faceMats() };
+    const walls = { ...opts, wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults };
+    const addRoot = mesh => {
+      if (cabin) {
+        mesh.scale.set(scale.x, scale.y, scale.z);
+        mesh.position.x = origin.col;
+        mesh.position.z = origin.row;
+      }
+      deps.scene.add(mesh);
+    };
+    for (const { room, axis, roofRect, wallCuts } of plan.rooms) {
+      const entry = actual.get(room.id);
       _disposeMesh(entry._mesh);
-      const axis = _roofAxisDecision(entry, built);
-      const wallRect = entry._exteriorRenderRect;
-      const roofRect = _renderRectFor(entry, exts); // Only roof surfaces use same-axis overhangs.
+      entry._exteriorRenderRect = { col: entry.col, row: entry.row, w: entry.w, h: entry.h };
+      // Fixture metadata stays in farm cells. The fixed cabin door uses the
+      // first authored tile of its compressed wall cell; farmhouse indices
+      // retain their previous one-to-one mapping.
+      const visualTile = f => ({ col: room.col + f.lx / scale.x, row: room.row + f.ly / scale.z });
       const entrances = (entry.features || []).filter(f => f.type === 'entrance' && !f.invalid);
-      const buildOpts = {
-        bodyOnly: true,
-        farmNaturalColors: window.FarmWorldSettings?.current(),
-        axisOverride: axis, topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults,
-        windowCuts: window.HouseWindowLinkage?.getExteriorWindowCuts?.(wallRect) || [], // Linked windows cut the real wall, not the extended roof.
-        wallCuts: _sharedWallCutsFor(entry, built),
-        doorCuts: entrances.map(f => {
-          const { col, row } = _featureGlobalTile(entry, f);
-          return {
-            side: f.side,
-            idx: (f.side === 'south' || f.side === 'north') ? col - wallRect.col : row - wallRect.row,
-            len: (f.side === 'south' || f.side === 'north') ? wallRect.w : wallRect.h,
-          };
-        }),
-        ..._faceMats(),
+      const doorCuts = entrances.map(f => {
+        const tile = visualTile(f), horizontal = f.side === 'south' || f.side === 'north';
+        return { side: f.side, idx: horizontal ? tile.col - room.col : tile.row - room.row, len: horizontal ? room.w : room.h };
+      });
+      // The tunnel starts on the outside edge of the authored rectangle,
+      // not halfway into the last compact tile.
+      const tunnelTile = f => {
+        const tile = visualTile(f);
+        if (f.side === 'south') tile.row = room.row + room.h - 1;
+        if (f.side === 'east') tile.col = room.col + room.w - 1;
+        return tile;
       };
-      entry._mesh = HousePieceGen.buildGroup(THREE, wallRect.col, wallRect.col + wallRect.w - 1, wallRect.row, wallRect.row + wallRect.h - 1, buildOpts);
+      entry._mesh = HousePieceGen.buildGroup(THREE, room.col, room.col + room.w - 1, room.row, room.row + room.h - 1, {
+        ...walls, bodyOnly: true, axisOverride: axis, wallCuts, doorCuts,
+        // Physical cuts use compact farm coordinates, then map onto the same authored lattice as this room.
+        windowCuts: window.HouseWindowLinkage?.getExteriorWindowCuts?.(entry._exteriorRenderRect, entry.id) || [],
+      });
       const roofMesh = HousePieceGen.buildGroup(THREE, roofRect.col, roofRect.col + roofRect.w - 1, roofRect.row, roofRect.row + roofRect.h - 1, {
-        roofOnly: true, topCoat: window.BrickTopCoat?.kindFor('farm'),
-        farmNaturalColors: window.FarmWorldSettings?.current(),
-        axisOverride: axis,
-        ..._faceMats(),
+        ...opts, roofOnly: true, axisOverride: axis,
       });
       roofMesh.userData.housePieceRoofOnly = true;
-      roofMesh.userData.housePieceRoofExtension = roofRect.col !== wallRect.col || roofRect.row !== wallRect.row || roofRect.w !== wallRect.w || roofRect.h !== wallRect.h;
+      roofMesh.userData.housePieceRoofExtension = roofRect.col !== room.col || roofRect.row !== room.row || roofRect.w !== room.w || roofRect.h !== room.h;
       entry._mesh.add(roofMesh);
-      (entry.features || []).forEach(f => {
-        if (f.invalid) return;
-        const { col, row } = _featureGlobalTile(entry, f);
-        if (f.type === 'entrance') {
-          const tunnel = HousePieceGen.buildEntryTunnelGroup(THREE, col, row, f.side, {
-            farmNaturalColors: window.FarmWorldSettings?.current(),
-            topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults, ..._faceMats(),
-          });
-          entry._mesh.add(tunnel);
-        } else if (f.type === 'chimney') {
-          const chimney = HousePieceGen.buildChimneyGroup(THREE, col, row, {
-            farmNaturalColors: window.FarmWorldSettings?.current(),
-            topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults, ..._faceMats(),
-          });
-          entry._mesh.add(chimney);
+      for (const f of entry.features || []) {
+        if (f.invalid) continue;
+        const { col, row } = tunnelTile(f);
+        if (f.type === 'entrance') entry._mesh.add(HousePieceGen.buildEntryTunnelGroup(THREE, col, row, f.side, walls));
+        else if (f.type === 'chimney') {
+          // Centre the narrow authored stack along the compact exterior
+          // cell; its back touches the real wall rather than an indoor pad.
+          const along = cabin ? 0.5 : 0;
+          const horizontal = f.side === 'north' || f.side === 'south';
+          entry._mesh.add(HousePieceGen.buildChimneyGroup(THREE, col + (horizontal ? along : 0), row + (horizontal ? 0 : along), walls));
         }
-      });
-      deps.scene.add(entry._mesh);
+      }
+      entry._mesh.userData.housePieceId = entry.id; // Reticle hits identify the actual household mesh, not a nearby tapered surface.
+      entry._mesh.userData.householdHomeId = entry.homeId || null;
+      addRoot(entry._mesh);
       _registerFeatureDoors(entry);
     }
-    _extensionProxyMeshes.forEach(m => _disposeMesh(m));
-    _extensionProxyMeshes = [];
-    exts.filter(e => !e.fullSourceSide).forEach(e => {
-      const rect = _partialExtensionRect(e, built);
-      if (!rect || rect.w <= 0 || rect.h <= 0) return;
+    for (const { rect, axis } of plan.bridges) {
       const mesh = HousePieceGen.buildGroup(THREE, rect.col, rect.col + rect.w - 1, rect.row, rect.row + rect.h - 1, {
-        roofOnly: true, topCoat: window.BrickTopCoat?.kindFor('farm'),
-        farmNaturalColors: window.FarmWorldSettings?.current(),
-        axisOverride: e.axis, ..._faceMats(),
+        ...opts, roofOnly: true, axisOverride: axis,
       });
-      deps.scene.add(mesh);
+      addRoot(mesh);
       _extensionProxyMeshes.push(mesh);
-    });
-    crossGables.forEach(join => {
-      const piece = _crossGablePiece(join, built);
-      if (!piece) return;
-      const mesh = HousePieceGen.buildGroupFromPiece(THREE, piece, 0, 0, {
-        farmNaturalColors: window.FarmWorldSettings?.current(),
-        topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: null, ..._faceMats(),
-      });
+    }
+    for (const { piece } of plan.crossGables) {
+      const mesh = HousePieceGen.buildGroupFromPiece(THREE, piece, 0, 0, { ...opts, wallBuilder: null });
       mesh.userData.generatedCrossGable = true;
-      deps.scene.add(mesh);
+      addRoot(mesh);
       _extensionProxyMeshes.push(mesh);
-    });
-    deps.onPieceGeometryChanged();
-    window.HouseWindowLinkage?.onHouseGeometryRebuilt?.(); // Whole-room moves keep paired window meshes aligned to their stable piece-local wall binding after the new exterior geometry exists.
+    }
+  }
+
+  function _rebuildAllStructureMeshes(options) {
+    if (typeof HousePieceGen === 'undefined') { deps.debugLog('HousePieceGen not loaded — house pieces shown as foundation slabs', 'warn'); return; }
+    const allBuilt = deps.getHousePieces().filter(p => p.stage === 'built');
+    allBuilt.forEach(_unregisterFeatureDoors); // Remove stale reservations before resolving any door.
+    _extensionProxyMeshes.forEach(_disposeMesh);
+    _extensionProxyMeshes = [];
+    const homes = new Map(); // Build each cabin independently, even where two household footprints touch.
+    for (const entry of allBuilt.filter(isCabin)) {
+      if (!homes.has(entry.homeId)) homes.set(entry.homeId, []);
+      homes.get(entry.homeId).push(entry);
+    }
+    for (const entries of homes.values()) _rebuildHouseholdMeshes(entries);
+    const built = allBuilt.filter(p => !isCabin(p));
+    _refreshArchitecturalFeatures(built); // Cabin approaches are reserved before farmhouse auto-entrances resolve.
+    _rebuildHouseholdMeshes(built);
+    deps.onPieceGeometryChanged(options);
+    window.HouseWindowLinkage?.onHouseGeometryRebuilt?.();
   }
 
   function label(entry) {
+    if (isCabinStarter(entry)) return 'Cabin';
+    if (isCabin(entry)) return (deps.getPieceCatalog()[entry.pieceKey]?.label || 'Cabin Room').replace(/ Deed$/, '');
     return entry.pieceKey === 'starter' ? 'House' : (deps.getPieceCatalog()[entry.pieceKey]?.label || 'House Wing');
   }
 
@@ -697,9 +1067,10 @@
       if (doorOccupant && doorOccupant !== entry._worldObj) return;
       const doorObj = {
         id: 'house_entrance_' + f.id, type: 'house_entrance', col: door.col, row: door.row,
-        getButtons() { return [{ icon: '🚪', label: 'Enter', action: 'obj_enter_house', style: 'primary', allowed: true }]; },
+        getButtons() { return [{ icon: '🚪', label: 'Enter', action: 'obj_enter_house', style: 'primary', allowed: !isCabin(entry) || deps.canEnterCabin?.(entry.homeId) === true }]; },
         onAction(action) {
           if (action === 'obj_enter_house') {
+            if (isCabin(entry) && !deps.canEnterCabin?.(entry.homeId)) return { ok: false, message: 'Cabins are available to accepted farm residents.' };
             recordEnteredEntrance(entry.id, f.id);
             deps.startSceneTransition(() => deps.enterInterior(entry.id, f.id)); // Each attached doorway enters through its own interior landing, even when multiple doors share a room.
             return { ok: true, message: 'Entering the house…' };
@@ -747,7 +1118,7 @@
       getButtons() {
         // An interaction prompt must never destroy a house section with a stray Action 2 press.
         return entry.stage === 'foundation'
-          ? [{ icon: '🔨', label: 'Build ' + label(entry), action: 'obj_house_build_' + entry.id, style: 'primary', allowed: deps.hasFarmPermission('alterFarm') }]
+          ? [{ icon: '🔨', label: 'Build ' + label(entry), action: 'obj_house_build_' + entry.id, style: 'primary', allowed: canEditRoom(entry) }]
           : [];
       },
       onAction(action) {
@@ -764,15 +1135,50 @@
   function build(id) {
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can do that." };
     const entry = deps.getHousePieces().find(p => p.id === id);
-    if (!entry) return { ok: false, message: 'House piece not found.' };
+    if (!entry || !canEditRoom(entry) || isCabinStarter(entry)) return { ok: false, message: 'This room is not yours to build.' };
     if (entry.stage !== 'foundation') return { ok: false, message: 'Already built.' };
-    entry.stage = 'built';
-    _rebuildAllStructureMeshes();
-    deps.saveFarmLayout();
+    if (isCabin(entry) && deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before building a cabin room.' };
+    if (isCabin(entry) && !homeRooms(entry.homeId).some(p => p.stage === 'built'
+      && rectsAdjacent(entry.col, entry.row, entry.w, entry.h, p.col, p.row, p.w, p.h))) return { ok: false, message: 'Build the connecting cabin room first.' };
+    if (isCabin(entry)) {
+      const furnishing = beginRoomFurnishingEdit(entry,false,false);
+      if (!furnishing?.ok) return furnishing || {ok:false,message:'Cabin furnishings could not be checked.'};
+      const fixtures = captureExteriorFixtures(), planner = window.FarmhouseRoomPlanner;
+      const partitions = planner.serialize();
+      let error = '';
+      try {
+        entry.stage = 'built';
+        const staged = stageCabinRoomEdit(entry,fixtures,furnishing);
+        if (!staged.ok) error = staged.message;
+        else {
+          _rebuildAllStructureMeshes({skipFurnitureRecovery:true});
+          if (!planner.cabinRoomsConnected(entry.homeId) || furnishing.validate?.() === false) error = 'The new room would obstruct a household furnishing, hearth or resident.';
+          else if (deps.saveFarmLayout() === false) error = 'Could not save construction.';
+        }
+      } catch (e) {error = 'Cabin construction failed: '+(e?.message || e);}
+      if (error) {
+        furnishing.restore?.();
+        planner.restore(partitions);
+        _disposeMesh(entry._mesh);
+        entry.stage = 'foundation';
+        entry._mesh = _buildFoundationMesh(entry.col,entry.row,entry.w,entry.h);
+        _rebuildAllStructureMeshes({skipFurnitureRecovery:true});
+        return {ok:false,message:error+' The foundation was restored.'};
+      }
+      furnishing.commit?.();
+    } else {
+      entry.stage = 'built';
+      _rebuildAllStructureMeshes();
+      deps.saveFarmLayout();
+    }
     return { ok: true, message: `🔨 ${label(entry)} construction complete!` };
   }
 
   function spawnEntry(entry) {
+    if (isCabin(entry)) {
+      const chimneys = (entry.features || []).filter(f => f.type === 'chimney').map(f => ({ ...f, invalid: false }));
+      entry.features = [...(isCabinStarter(entry) ? [cabinDoor(entry)] : []), ...chimneys];
+    } // Only the starter's stable entrance is derived; manually placed chimneys persist.
     entry._worldObj = _makeWorldObject(entry);
     entry._mesh = entry.stage === 'built' ? null : _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
     _registerFootprint(entry);
@@ -806,29 +1212,117 @@
     return main;
   }
 
+  function previewDeedPlacement(pieceKey, col, row) {
+    const def = deps.getPieceCatalog()[pieceKey];
+    if (!def?.deedItem) return null;
+    const homeId = window.FarmAccess?.householdHomeId?.() || null;
+    const dimensions = deedDimensions(def, homeId);
+    const candidate = { id: 'preview', col, row, ...dimensions, homeId };
+    const allowed = deps.hasFarmPermission('alterFarm') && (!window.FarmAccess?.ownsHome || window.FarmAccess.ownsHome(homeId))
+      && (deps.inventory[def.deedItem] || 0) > 0;
+    return { ...candidate, valid: allowed && (homeId ? canPlaceCabinRoom(homeId, candidate) : canPlaceAt(col,row,candidate.w,candidate.h)) };
+  }
+
   function placeDeed(pieceKey, col, row) {
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can build here." };
     const def = deps.getPieceCatalog()[pieceKey];
     if (!def || !def.deedItem) return { ok: false, message: 'Unknown house deed.' };
     if ((deps.inventory[def.deedItem] || 0) < 1) return { ok: false, message: `No ${def.label} in your bag.` };
-    if (!canPlaceAt(col, row, def.w, def.h)) {
-      return { ok: false, message: 'Cannot build here — needs clear, untilled ground touching your house.' };
+    const homeId = window.FarmAccess?.householdHomeId?.() || null; // Only the active household receives the deed.
+    if (window.FarmAccess?.ownsHome && !window.FarmAccess.ownsHome(homeId)) return { ok: false, message: 'You need a built home before adding rooms.' };
+    const dimensions = deedDimensions(def, homeId);
+    const entry = { id: 'housepiece_' + Math.random().toString(36).slice(2, 10), pieceKey, col, row, ...dimensions, stage: 'foundation',
+      ...(homeId ? { homeId, cabinSlot: cabinForHome(homeId)?.cabinSlot } : {}) };
+    if (homeId ? !canPlaceCabinRoom(homeId, entry) : !canPlaceAt(col, row, entry.w, entry.h)) {
+      return { ok: false, message: 'Choose clear ground touching a built room of your own home, within its expansion limit.' };
     }
     deps.inventory[def.deedItem]--;
     deps.clampInventoryStack(def.deedItem);
-    const entry = { id: 'housepiece_' + Math.random().toString(36).slice(2, 10), pieceKey, col, row, w: def.w, h: def.h, stage: 'foundation' };
-    deps.getHousePieces().push(entry);
+    const pieces = deps.getHousePieces();
+    pieces.push(entry);
     spawnEntry(entry);
-    clearFootprint(col, row, entry.w, entry.h);
-    deps.saveFarmLayout();
-    deps.saveMemberWorldData();
-    return { ok: true, message: `Placed a ${def.label} foundation. Interact with it to build.` };
+    if (!homeId) {
+      clearFootprint(col, row, entry.w, entry.h);
+      deps.saveFarmLayout();
+      deps.saveMemberWorldData();
+      return { ok: true, message: `Placed a ${def.label} foundation. Interact with it to build.`, addition: entry };
+    }
+    // Cutting weeds never moves water; skip the farmhouse's recomputation.
+    const restoreWeeds = cutCabinWeeds([entry]);
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    const memberSaved = layoutSaved && deps.saveMemberWorldData() !== false;
+    if (!layoutSaved || !memberSaved) {
+      restoreWeeds();
+      _unregisterFootprint(entry); _disposeMesh(entry._mesh);
+      pieces.splice(pieces.indexOf(entry), 1);
+      deps.inventory[def.deedItem]++;
+      const rolledBack = !layoutSaved || deps.saveFarmLayout({ rollbackCabinFoundationId: entry.id }) !== false;
+      if (!rolledBack) {
+        // The primary layout still contains the foundation. Keep live state aligned with it rather than making a later capture erase housing.
+        pieces.push(entry); deps.inventory[def.deedItem]--; spawnEntry(entry);
+        deps.debugLog?.('House deed rollback failed: please save again before switching characters.', 'error');
+        return { ok: false, message: 'Placement was saved but the inventory could not be saved. Please save again before switching characters.' };
+      }
+      return { ok: false, message: 'Could not save placement. Your deed was restored.' };
+    }
+    return { ok: true, message: `Placed a ${def.label} foundation. Interact with it to build.`, addition: entry };
+  }
+
+  function demolishVacantCabin(homeId) {
+    const access = window.FarmAccess;
+    if (!access?.canDemolishVacantCabin?.(homeId) || !deps.hasFarmPermission('alterFarm'))
+      return {ok:false,message:'Only the owner may demolish an unassigned cabin. Finish pending farm jobs first.'};
+    const starter = cabinForHome(homeId), rooms = homeRooms(homeId);
+    if (!starter || starter.stage !== 'built') return {ok:false,message:'The cabin is not available.'};
+    if (deps.canChangeCabinGeometry?.() === false || deps.canEmptyCabin?.(homeId) !== true)
+      return {ok:false,message:'Step outside and wait for everyone to leave the cabin.'};
+    if (cabinHasWindow(homeId) || deps.hasMountedCabinDecor?.(homeId))
+      return {ok:false,message:'Remove all cabin windows and wall decorations first.'};
+    const checked = window.FarmEditor?.prepareVacantCabinRemoval?.(homeId,rooms);
+    if (!checked?.ok) return checked || {ok:false,message:'Cabin contents could not be verified.'};
+    const original = deps.getHousePieces().slice(), planner = window.FarmhouseRoomPlanner;
+    const partitions = planner.serialize(), fixtures = _fixtureInventory.slice(); // Rollback state; never recover furniture by deleting it.
+    const features = original.map(piece => ({piece,features:(piece.features || []).map(f=>({...f}))}));
+    try {
+      for (const room of rooms) {
+        _unregisterFeatureDoors(room);
+        _unregisterFootprint(room);
+        _disposeMesh(room._mesh); room._mesh = null;
+        planner.onPieceRemoved(room.id);
+        for (const f of room.features || []) if (f.type === 'chimney') _recoverFixture(f, room.id);
+      }
+      // Transfer already recovered architectural fixtures too. The starter
+      // door is part of the free structure; built rooms/deeds are not refunded.
+      _fixtureInventory = _fixtureInventory.map(f => f.homeId === homeId ? {...f,homeId:null} : f);
+      deps.setHousePieces(original.filter(piece => piece.homeId !== homeId));
+      _rebuildAllStructureMeshes({skipFurnitureRecovery:true});
+      if (deps.saveFarmLayout({removeVacantCabin:checked.plan}) === false) throw new Error('Could not save cabin demolition.');
+    } catch (error) {
+      deps.getHousePieces().filter(piece=>piece.stage==='built').forEach(_unregisterFeatureDoors);
+      deps.setHousePieces(original);
+      for (const {piece,features:old} of features) piece.features = old;
+      _fixtureInventory = fixtures;
+      planner.restore(partitions);
+      for (const room of rooms) {
+        _registerFootprint(room);
+        if (room.stage !== 'built' && !room._mesh) room._mesh = _buildFoundationMesh(room.col,room.row,room.w,room.h);
+      }
+      _rebuildAllStructureMeshes({skipFurnitureRecovery:true});
+      deps.debugLog?.('Cabin demolition rejected: '+error.message,'error');
+      return {ok:false,message:error.message+' Original cabin restored.'};
+    }
+    // Layout receipt is authoritative, even if a quota error prevents metadata
+    // cleanup. Reconciliation on Play or the next owner action is idempotent.
+    const finalized = access.finalizeCabinDemolitions();
+    return {ok:true,message:finalized ? 'Vacant cabin demolished. Architectural fixtures recovered.'
+      : 'Cabin demolished. Save records still need cleanup; Play or another owner action will retry.'};
   }
 
   function demolish(id) {
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
-    if (!entry) return { ok: false, message: 'House piece not found.' };
+    if (!entry || !canEditRoom(entry)) return { ok: false, message: 'This room is not yours to demolish.' };
+    if (isCabin(entry)) return removeCabinRoom(entry);
     if (entry.pieceKey === 'starter') return { ok: false, message: "The original house can't be demolished." };
     if (!_preservesHouseConnections(pieces.filter(piece => piece.id !== id)))
       return { ok: false, message: 'Cannot demolish this room while it connects other rooms. Move those rooms first.' };
@@ -861,8 +1355,8 @@
   // is the new position for the (main) starter piece; every other piece
   // keeps its offset from it.
   function moveHouse(newStarterCol, newStarterRow) {
-    if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can move the house." };
-    const pieces = deps.getHousePieces();
+    if (!deps.hasFarmPermission('alterFarm') || (window.FarmAccess?.ownsHome && !window.FarmAccess.ownsHome(null))) return { ok: false, message: 'Only the farmhouse owner can move this house.' };
+    const pieces = farmhousePieces();
     const starter = pieces.find(p => p.id === 'house_starter');
     if (!starter) return { ok: false, message: 'House not found.' };
     const dCol = newStarterCol - starter.col, dRow = newStarterRow - starter.row;
@@ -903,19 +1397,21 @@
   // most drags only nudge a piece a tile or two, so the new footprint
   // almost always overlaps the old one) doesn't spuriously read as
   // "occupied by something" and get rejected. Shared by movePiece's own
-  // commit path and the live drag-preview validity check in farm-panel.js,
-  // so the two can never disagree about what's actually a legal target.
+  // commit path and the live drag-preview ground/connectivity check in farm-panel.js.
+  // Cabin window, hearth and resident checks run only at commit; do not scan
+  // wall sidecars or rebuild indoor layouts on each preview frame.
   function canMovePieceTo(id, col, row) {
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
-    if (!entry || entry.id === 'house_starter') return false;
+    if (!entry || !canEditRoom(entry) || entry.id === 'house_starter') return false;
+    if (isCabin(entry)) return canRearrangeCabinRoom(entry, { ...entry, col, row });
     const others = pieces.filter(p => p.id !== id);
     if (!_preservesHouseConnections(pieces.map(piece => piece.id === id ? { ...piece, col, row } : piece))) return false;
     _unregisterFeatureDoors(entry);
     _unregisterFootprint(entry);
     const ok = _footprintClearOfHazardsAndBarns(col, row, entry.w, entry.h)
       && !others.some(b => rectsOverlap(col, row, entry.w, entry.h, b.col, b.row, b.w, b.h))
-      && others.some(b => rectsAdjacent(col, row, entry.w, entry.h, b.col, b.row, b.w, b.h));
+      && others.some(b => !isCabin(b) && rectsAdjacent(col, row, entry.w, entry.h, b.col, b.row, b.w, b.h));
     _registerFootprint(entry);
     _registerFeatureDoors(entry);
     return ok;
@@ -934,6 +1430,11 @@
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
     if (!entry) return { ok: false, message: 'House piece not found.' };
+    if (!canEditRoom(entry)) return { ok: false, message: 'This room cannot be edited here.' };
+    if (isCabin(entry)) {
+      if (newCol === entry.col && newRow === entry.row) return { ok: false, message: 'Already there.' };
+      return rearrangeCabinRoom(entry, { col: newCol, row: newRow, w: entry.w, h: entry.h, authoredW: entry.authoredW, authoredH: entry.authoredH }, false);
+    }
     if (entry.id === 'house_starter') return { ok: false, message: 'Move the whole house instead of the main room on its own.' };
     if (newCol === entry.col && newRow === entry.row) return { ok: false, message: 'Already there.' };
     if (!canMovePieceTo(id, newCol, newRow)) {
@@ -974,6 +1475,8 @@
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
     if (!entry) return { ok: false, message: 'House piece not found.' };
+    if (!canEditRoom(entry)) return { ok: false, message: 'This room cannot be edited here.' };
+    if (isCabin(entry)) return rearrangeCabinRoom(entry, { col: entry.col, row: entry.row, w: entry.h, h: entry.w, authoredW: entry.authoredH, authoredH: entry.authoredW }, true);
     if (entry.id === 'house_starter') return { ok: false, message: "The main room can't be rotated on its own." };
     const newW = entry.h, newH = entry.w;
     if (!_preservesHouseConnections(pieces.map(piece => piece.id === id ? { ...piece, w: newW, h: newH } : piece)))
@@ -984,7 +1487,7 @@
     _unregisterFootprint(entry);
     const clear = _footprintClearOfHazardsAndBarns(entry.col, entry.row, newW, newH)
       && !others.some(b => rectsOverlap(entry.col, entry.row, newW, newH, b.col, b.row, b.w, b.h))
-      && others.some(b => rectsAdjacent(entry.col, entry.row, newW, newH, b.col, b.row, b.w, b.h));
+      && others.some(b => !isCabin(b) && rectsAdjacent(entry.col, entry.row, newW, newH, b.col, b.row, b.w, b.h));
     if (!clear) {
       _registerFootprint(entry);
       _registerFeatureDoors(entry);
@@ -1022,12 +1525,17 @@
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
     if (!entry) return { ok: false, message: 'House piece not found.' };
+    if (!canEditRoom(entry)) return { ok: false, message: 'This roof cannot be edited here.' };
+    if (isCabin(entry) && deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before changing the cabin roof.' };
     if (entry.stage !== 'built') return { ok: false, message: 'Build it first.' };
-    const built = pieces.filter(p => p.stage === 'built');
+    const built = pieces.filter(p => p.stage === 'built' && (p.homeId || null) === (entry.homeId || null));
     const current = _roofAxisDecision(entry, built);
+    const previous = entry.roofAxis; // Restore the previous explicit or auto axis if the save is rejected.
     entry.roofAxis = current === 'x' ? 'z' : 'x';
-    _rebuildAllStructureMeshes();
-    deps.saveFarmLayout();
+    if (isCabin(entry)) {
+      if (!_commitCabinFixtureEdit(() => { entry.roofAxis = previous; }))
+        return { ok: false, message: 'Could not save the roof. Original roof restored.' };
+    } else { _rebuildAllStructureMeshes(); deps.saveFarmLayout(); }
     return { ok: true, message: `Rotated ${label(entry)}'s roof.` };
   }
 
@@ -1038,7 +1546,7 @@
   // rebuildStructureMeshes() afterward instead of one per piece.
   function setRoofAxis(id, axis) {
     const entry = deps.getHousePieces().find(p => p.id === id);
-    if (entry) entry.roofAxis = axis;
+    if (entry) entry.roofAxis = axis === 'x' || axis === 'z' ? axis : null;
   }
 
   // Whether (col,row) — a farm-grid tile, not a local piece offset — could
@@ -1046,7 +1554,7 @@
   // at least one exposed side, and not already hold a feature.
   function canPlaceFeatureAt(col, row) {
     const entry = deps.getHousePieces().find(p => p.stage === 'built' && col >= p.col && col < p.col + p.w && row >= p.row && row < p.row + p.h);
-    if (!entry) return false;
+    if (!entry || !canEditRoom(entry)) return false;
     if (!_exposedSidesAt(col, row).length) return false;
     return !_featureOnLocalTile(entry, col - entry.col, row - entry.row);
   }
@@ -1062,7 +1570,10 @@
   function placeFeature(col, row, worldX, worldZ, type) {
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can do that." };
     const entry = deps.getHousePieces().find(p => p.stage === 'built' && col >= p.col && col < p.col + p.w && row >= p.row && row < p.row + p.h);
-    if (!entry) return { ok: false, message: 'That tile is not part of a built room.' };
+    if (!entry || !canEditRoom(entry)) return { ok: false, message: 'That tile is not part of an editable household room.' };
+    if (!['entrance', 'chimney'].includes(type)) return { ok: false, message: 'Unknown architectural fixture.' };
+    if (isCabin(entry) && (type !== 'chimney' || deps.canChangeCabinGeometry?.() === false))
+      return { ok: false, message: 'Cabin entrances are fixed. Step outside to place a chimney.' };
     const sides = _exposedSidesAt(col, row);
     if (!sides.length) return { ok: false, message: 'That tile is not on the outer edge of the house — entrances and chimneys need an exposed wall.' };
     const lx = col - entry.col, ly = row - entry.row;
@@ -1082,16 +1593,34 @@
       : (orderedSides[0] || null);
     if (!side) return { ok: false, message: 'The ground just outside every exposed side of that tile is blocked — try a different spot.' };
     const edgeSlot = (side === 'north' || side === 'south') ? (fx < 0.5 ? 0 : 1) : (fz < 0.5 ? 0 : 1);
-    const recovered = _takeFixtureFromInventory(type);
+    const candidate = { type, lx, ly, side, edgeSlot: type === 'entrance' ? edgeSlot : undefined, autoGenerated: false, invalid: false };
+    if (isCabin(entry) && window.HouseWindowLinkage?.featureOverlapsWindow?.(entry, candidate)) return { ok: false, message: 'That wall slot already has a window or mounted decoration.' };
+    if (isCabin(entry)) {
+      const hearth=_chimneyHearthPlacement(entry,candidate); // Test the actual full-size interior wall as well as the compact exterior slot.
+      if (window.HouseWindowLinkage?.hearthOverlapsWindow?.(hearth)) return {ok:false,message:'The interior fireplace would cover an existing window.'};
+      if (deps.canPlaceCabinHearth?.(hearth, entry.homeId) !== true)
+        return { ok: false, message: 'The interior hearth needs two clear floor cells away from doors, residents and furniture.' };
+    }
+    const previousInventory = [..._fixtureInventory]; // Only mutate durable fixture storage after validation.
+    const recovered = _takeFixtureFromInventory(type, entry.homeId || null);
     if (!Array.isArray(entry.features)) entry.features = [];
-    entry.features.push({
-      id: recovered?.id || (type + '_' + Math.random().toString(36).slice(2, 9)),
-      type, lx, ly, side, edgeSlot: type === 'entrance' ? edgeSlot : undefined,
-      autoGenerated: false, invalid: false,
-    });
-    _rebuildAllStructureMeshes();
-    deps.saveFarmLayout();
+    const feature = { ...candidate, id: recovered?.id || (type + '_' + Math.random().toString(36).slice(2, 9)) };
+    entry.features.push(feature);
+    if (isCabin(entry)) {
+      if (!_commitCabinFixtureEdit(() => { entry.features = entry.features.filter(f => f !== feature); _fixtureInventory = previousInventory; }))
+        return { ok: false, message: 'Could not save the chimney. Original layout restored.' };
+    } else { _rebuildAllStructureMeshes(); deps.saveFarmLayout(); }
     return { ok: true, message: `${type === 'chimney' ? 'Chimney' : 'Entrance'} placed${recovered ? ' (restored from storage)' : ''}, facing ${side}.` };
+  }
+
+  function _commitCabinFixtureEdit(rollback) {
+    try {
+      _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+      if (deps.saveFarmLayout() !== false) return true;
+    } catch (error) { deps.debugLog?.('Cabin fixture edit failed: ' + error.message, 'error'); }
+    rollback();
+    _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+    return false;
   }
 
   // Removes whichever manual feature sits at farm tile (col,row) and
@@ -1101,19 +1630,24 @@
   function removeFeatureAt(col, row) {
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can do that." };
     const entry = deps.getHousePieces().find(p => p.stage === 'built' && col >= p.col && col < p.col + p.w && row >= p.row && row < p.row + p.h);
-    if (!entry) return { ok: false, message: 'No entrance or chimney there.' };
+    if (!entry || !canEditRoom(entry)) return { ok: false, message: 'No editable entrance or chimney there.' };
     const f = _featureOnLocalTile(entry, col - entry.col, row - entry.row);
     if (!f) return { ok: false, message: 'No entrance or chimney there.' };
+    if (isCabin(entry) && (f.type !== 'chimney' || deps.canChangeCabinGeometry?.() === false))
+      return { ok: false, message: 'Cabin entrances are fixed. Step outside to remove a chimney.' };
     if (f.autoGenerated) return { ok: false, message: 'That entrance is automatic — place a manual one elsewhere and it will disappear on its own.' };
+    const previous = entry.features, previousInventory = [..._fixtureInventory];
     entry.features = entry.features.filter(x => x.id !== f.id);
-    _recoverFixture(f, entry.id);
-    _rebuildAllStructureMeshes();
-    deps.saveFarmLayout();
+    _recoverFixture(f, entry.id, entry.homeId || null);
+    if (isCabin(entry)) {
+      if (!_commitCabinFixtureEdit(() => { entry.features = previous; _fixtureInventory = previousInventory; }))
+        return { ok: false, message: 'Could not save removal. Original chimney restored.' };
+    } else { _rebuildAllStructureMeshes(); deps.saveFarmLayout(); }
     return { ok: true, message: `${f.type === 'chimney' ? 'Chimney' : 'Entrance'} removed and stored — place it elsewhere any time.` };
   }
 
   function getInteriorShiftableFeatures() {
-    return deps.getHousePieces().filter(entry => entry.stage === 'built').flatMap(entry =>
+    return deps.getHousePieces().filter(entry => entry.stage === 'built' && !isCabin(entry) && canEditRoom(entry)).flatMap(entry =>
       (entry.features || []).filter(feature => !feature.invalid && (feature.type === 'entrance' || feature.type === 'chimney'))
         .map(feature => ({ pieceId: entry.id, featureId: feature.id, type: feature.type,
           label: feature.type === 'chimney' ? 'Fireplace' : 'Entrance',
@@ -1124,7 +1658,7 @@
   function shiftInteriorFeature(pieceId, featureId, direction) {
     if (!deps?.hasFarmPermission?.('alterFarm')) return { ok: false, message: 'You do not have permission to adjust farmhouse fixtures.' };
     const entry = deps.getHousePieces().find(piece => piece.id === pieceId && piece.stage === 'built');
-    const feature = entry?.features?.find(item => item.id === featureId && !item.invalid
+    const feature = canEditRoom(entry) && !isCabin(entry) && entry?.features?.find(item => item.id === featureId && !item.invalid
       && (item.type === 'entrance' || item.type === 'chimney'));
     const step = Math.sign(Number(direction) || 0);
     if (!feature || !step) return { ok: false, message: 'That farmhouse fixture cannot be shifted.' };
@@ -1141,7 +1675,7 @@
     return { ok: true, message: feature.type === 'chimney' ? 'Interior fireplace shifted.' : 'Interior entrance shifted.' };
   }
 
-  function getFixtureInventory() { return _fixtureInventory.map(x => ({ ...x })); }
+  function getFixtureInventory(homeId) { return _fixtureInventory.filter(x => homeId === undefined || (x.homeId || null) === homeId).map(x => ({ ...x })); }
   // Restores the fixture inventory from a save — replaces whatever's
   // currently held (called once at load, before any placement happens).
   function loadFixtureInventory(saved) {
@@ -1154,7 +1688,7 @@
   // pattern as setRoofAxis.
   function setFeatures(id, features) {
     const entry = deps.getHousePieces().find(p => p.id === id);
-    if (entry) entry.features = Array.isArray(features) ? features.map(f => ({ ...f })) : [];
+    if (entry && !isCabin(entry)) entry.features = Array.isArray(features) ? features.map(f => ({ ...f })) : [];
   }
 
   function clearAll() {
@@ -1178,6 +1712,7 @@
   // auto-derived entrances, but reflects where the player actually tapped
   // for a manually placed one (see placeFeature).
   function _entranceNubCells(entry, f) {
+    if (isCabin(entry)) { const rect = window.FarmhouseRoomPlanner.roomRect(entry); return [{ c: rect.col + 5, r: rect.row + rect.h }]; }
     const room = window.FarmhouseRoomPlanner?.roomRect?.(entry); // Exterior positions remain untouched; indoor origin includes room-only separation.
     const gx = (room?.col ?? entry.col * 2) + f.lx * 2, gy = (room?.row ?? entry.row * 2) + f.ly * 2;
     const slot = Math.max(0, Math.min(1, (f.edgeSlot === 0 ? 0 : 1) + (Math.trunc(Number(f.interiorShift) || 0) * ((f.side === 'north' || f.side === 'east') ? 1 : -1))));
@@ -1191,6 +1726,7 @@
   // One interior cell inward from the nub's center — where the player
   // spawns when entering through this feature's door.
   function _entranceEnterCell(entry, f) {
+    if (isCabin(entry)) { const rect = window.FarmhouseRoomPlanner.roomRect(entry); return { c: rect.col + 5, r: rect.row + rect.h - 1 }; }
     const room = window.FarmhouseRoomPlanner?.roomRect?.(entry); // Exterior positions remain untouched; indoor origin includes room-only separation.
     const gx = (room?.col ?? entry.col * 2) + f.lx * 2, gy = (room?.row ?? entry.row * 2) + f.ly * 2;
     const slot = Math.max(0, Math.min(1, (f.edgeSlot === 0 ? 0 : 1) + (Math.trunc(Number(f.interiorShift) || 0) * ((f.side === 'north' || f.side === 'east') ? 1 : -1))));
@@ -1203,8 +1739,27 @@
   // World-space (interior-grid-unit) center + facing for a chimney's
   // derived hearth, glued to the same wall the chimney backs onto — exact
   // port of the reference demo's derivedHearthGroup positioning.
+  function cabinHearthAlong(entry,f,room) {
+    const horizontal = f.side==='north' || f.side==='south';
+    const length = horizontal ? room.w : room.h;
+    const tile = horizontal ? f.lx : f.ly, outer = horizontal ? entry.w : entry.h;
+    const shift = Math.max(-1,Math.min(1,Math.trunc(Number(f.interiorShift)||0)))
+      * (f.side==='north'||f.side==='east'?1:-1);
+    return Math.max(1,Math.min(length-1,Math.round((tile+0.5)*length/outer)+shift));
+  }
   function _chimneyHearthPlacement(entry, f) {
     const room = window.FarmhouseRoomPlanner?.roomRect?.(entry); // Hearth follows its room without modifying its exterior chimney.
+    if (isCabin(entry)) {
+      // A compact cell represents up to four indoor cells. Project its
+      // centre onto the actual authored room edge, never a padded exterior.
+      const along = cabinHearthAlong(entry,f,room);
+      let cx = room.col + along, cz = room.row + along;
+      if (f.side === 'north') cz = room.row + 0.5;
+      else if (f.side === 'south') cz = room.row + room.h - 0.5;
+      else if (f.side === 'west') cx = room.col + 0.5;
+      else if (f.side === 'east') cx = room.col + room.w - 0.5;
+      return { pieceId: entry.id, featureId: f.id, cx, cz, yaw: HEARTH_YAW[f.side] ?? 0 };
+    }
     const gx = (room?.col ?? entry.col * 2) + f.lx * 2, gy = (room?.row ?? entry.row * 2) + f.ly * 2;
     const shift = Math.max(-1, Math.min(1, Math.trunc(Number(f.interiorShift) || 0))) * ((f.side === 'north' || f.side === 'east') ? 1 : -1); // Positive shifts to the viewer's right from inside the room.
     let cx = gx + 1, cz = gy + 0.5;
@@ -1247,6 +1802,23 @@
     return window.FarmhouseRoomPlanner?.apply?.({ floorSet, exitSet, doors, hearths }, deps.getHousePieces()) || { floorSet, exitSet, doors, hearths };
   }
 
+  // NPC links use the same resolved physical doors and room landing cells as
+  // player travel. Recomputed only when the house geometry changes.
+  function npcHouseTransitions(doors) {
+    const result = [];
+    for (const door of doors || []) {
+      const entry = deps.getHousePieces().find(piece => piece.id === door.pieceId);
+      const feature = entry?.features?.find(item => item.id === door.featureId);
+      if (feature?.invalid || !feature?._doorObj || !feature._approachKey) continue;
+      const [c, r] = feature._approachKey.split(',').map(Number);
+      if (![c, r, door.enter?.c, door.enter?.r].every(Number.isFinite)) continue;
+      const homeId = entry.homeId || null; // A cabin is a distinct route endpoint inside the shared scene.
+      result.push({ area: 'farm', col: c, row: r, target: 'interior', targetCol: door.enter.c, targetRow: door.enter.r, homeId },
+        { area: 'interior', col: door.enter.c, row: door.enter.r, target: 'farm', targetCol: c, targetRow: r, homeId });
+    }
+    return result;
+  }
+
   // Which entrance the player last went in by. Leaving the interior returns
   // the player to where they stood when entering (game.js's farmPlayerSave),
   // so this is also the door they come back out of — DoorstepVisits puts
@@ -1264,7 +1836,7 @@
   // without needing to poke module-private fields directly.
   function debugPieceFeatures() {
     return deps.getHousePieces().map(e => ({
-      id: e.id, pieceKey: e.pieceKey, stage: e.stage,
+      id: e.id, homeId: e.homeId || null, pieceKey: e.pieceKey, stage: e.stage,
       features: (e.features || []).map(f => ({
         id: f.id, type: f.type, lx: f.lx, ly: f.ly, side: f.side, edgeSlot: f.edgeSlot,
         autoGenerated: !!f.autoGenerated, invalid: !!f.invalid, hasDoorObj: !!f._doorObj,
@@ -1287,13 +1859,14 @@
 
   window.HousePieces = {
     roofPlan,
+    CABIN_SIZE, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin, demolishVacantCabin, npcHouseTransitions,
     init,
     canPlaceAt,
     clearFootprint,
     label,
     spawnEntry,
     seedStarter,
-    placeDeed,
+    placeDeed, previewDeedPlacement,
     build,
     demolish,
     moveHouse,

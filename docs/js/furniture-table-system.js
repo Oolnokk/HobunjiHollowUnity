@@ -326,6 +326,8 @@
   const wardrobeLockDebug = { attempts: 0, completed: 0, lastFurnitureId: null, lastOwnerId: null, lastResult: null }; // Captured by the existing mobile FurnitureTableSystem.snapshot().
 
   function wardrobeObject(area, entry) {
+    const permitted = () => areaId(area) !== 'interior' || deps?.canUseWardrobe?.(entry.record) !== false; // Revalidate on click and lock completion.
+    if (!permitted()) return null;
     const storage = window.NpcFurnitureWardrobes; // The existing NPC owner and household-member authority.
     const binding = storage?.ownerForPlacement?.(area, entry.record);
     if (!binding || !entry.root?.parent) return null;
@@ -336,7 +338,7 @@
     const needsPick = () => !storage.isFamilyOwner?.(npcId)
       && !window.NpcWardrobe?.hasPickedStorageLock?.(npcId, areaId(area), entry.id); // Family needs no key or pick; other NPCs need this specific lock picked once.
     const valid = () => { // The same piece, owner and area must still exist after any round or cancellation.
-      if (entries(area).get(entry.id) !== entry || !entry.root?.parent || areaId(deps?.getArea?.()) !== areaId(area)) return false;
+      if (!permitted() || entries(area).get(entry.id) !== entry || !entry.root?.parent || areaId(deps?.getArea?.()) !== areaId(area)) return false;
       return storage.ownerForPlacement?.(area, entry.record)?.npcId === npcId && !storage.isFamilyOwner?.(npcId);
     };
     const openOriginal = owner => storage.openWardrobe?.(owner.npcId, area, entry.id, owner)
@@ -350,6 +352,7 @@
       }],
       onAction: action => {
         if (action !== 'obj_open_wardrobe') return { ok: false, message: 'Unknown wardrobe action.' };
+        if (!permitted()) return { ok: false, message: 'This wardrobe belongs to another household.' };
         const owner = storage.ownerForPlacement?.(area, entry.record); // The live furniture assignment remains authoritative.
         if (owner?.npcId !== npcId) return { ok: false, message: 'Wardrobe assignment changed.' };
         if (!needsPick()) return openOriginal(owner); // Original immediate access for family and previously picked storage.

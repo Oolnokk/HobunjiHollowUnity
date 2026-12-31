@@ -93,11 +93,13 @@
   }
   // Friends who are near each other walk as a temporary group behind one leader
   // (js/social-groups.js); at the venue everyone takes their own place.
+  // Married residents spend weekends with their own household, whichever local character is playing.
+  const isMarried = id => { const other = window.FarmAccess?.otherHouseholdNpc?.(id); return window.RomanceSystem?.getSpouse?.()?.npcId === id || !!(other && !other.child); };
   const walkerOf = id => window.NpcActivityPlanner?.walkerFor?.(id);
   const social = window.SocialGroups?.create({
     kind: 'weekend-friends',
     walker: walkerOf,
-    available: id => window.RomanceSystem?.getSpouse?.()?.npcId !== id && !window.NpcFollowing?.isCompanion?.(id),
+    available: id => !isMarried(id) && !window.NpcFollowing?.isCompanion?.(id),
     leaderOf: ids => { const day=window.CalendarSystem.getRawDay(); return ids.reduce((best,id) => window.NpcAgenda.dailySeed(id,day,'clique-leader')<window.NpcAgenda.dailySeed(best,day,'clique-leader')?id:best); },
     gameHour: () => window.CalendarSystem.getRawDay()*24+window.CalendarSystem.getHour(),
     hash: text => Math.floor(window.NpcAgenda.dailySeed(text,0,'clique-group')*1000),
@@ -117,7 +119,7 @@
   }
   function targetFor(rec) {
     const member=MEMBERS.get(rec?.id);
-    if(!member||rec.dead||rec.deceased||rec.visitorPresence||window.RomanceSystem?.getSpouse?.()?.npcId===rec.id) return null;
+    if(!member||rec.dead||rec.deceased||rec.visitorPresence||isMarried(rec.id)) return null;
     const time=currentSlot();
     if(!time||window.WaterSystem?.isTownFloodEmergency?.()||(window.TothalBlizzard?.currentState?.()?.storm||0)>.01) return null;
     const {day,slot}=time;
@@ -129,7 +131,7 @@
     const {group,g,i}=member;
     let venue=buildPlans(day)[g][slot]; // A married host's old room is replaced with an inn outing for the remaining friends.
     let target;
-    if(venue.startsWith('home:')&&window.RomanceSystem?.getSpouse?.()?.npcId===venue.slice(5)) venue='inn';
+    if(venue.startsWith('home:')&&isMarried(venue.slice(5))) venue='inn';
     if(venue==='inn') target=innTarget(member,day,slot,rec.id);
     else if(venue==='river') target=floor('town',RIVER[g][i],'sitting by the river with friends',[RIVER[g][1][0],RIVER[g][1][1]+1]);
     else if(venue==='fish') {
