@@ -300,7 +300,7 @@
   // Rebuilt with each animal, since shaft length follows how far ahead it stands.
   function fitShafts() {
     releaseShafts();
-    rig.shafts = buildShafts((rig.animal?.wagonLead || def().hitchToAnimal) + 0.55, rig.record);
+    rig.shafts = buildShafts((rig.animal?.wagonLead || rig.swapLead || def().hitchToAnimal) + 0.55, effectiveRecord());
     rig.group.add(rig.shafts);
   }
   function poseShafts(shake) {
@@ -594,7 +594,7 @@
         const payload = record?.cargo?.[i];
         return typeof payload?.id === 'string' && typeof payload.kind === 'string' ? payload : null;
       }),
-      cargoRestoring: new Set(), cargoRetryAt: 0, cargoDirty: false,
+      cargoRestoring: new Set(), cargoRetryAt: 0, cargoDirty: false, draftOverride: null, tempLivery: null, swapLead: null,
       cargoRegistryDirty: false, pendingUnhitch: false,
     };
     mountAnchors();
@@ -643,7 +643,7 @@
     releaseShafts();
     rig.anchors.forEach(anchor => anchor.parent?.remove(anchor)); // Loads move to the new model untouched.
     releaseModel();
-    const model = buildModel(rig.record, wheelRadius(rig.animal));
+    const model = buildModel(effectiveRecord(), wheelRadius(rig.animal));
     rig.group = model.group; rig.parts = model;
     rig.scene.add(model.group);
     mountAnchors();
@@ -669,6 +669,18 @@
     if (clearedWall) clearWallToGround(rig.area === deps.getCurrentArea(), false);
     rig.pendingUnhitch = false;
     rig.record = record;
+    if (rig.draftOverride || swapController?.busy()) {
+      // Session draft override: the farm assignment updates underneath, but
+      // the animal between the shafts (or running in) is not replaced. A
+      // restore-farm run-in retargets to the newly assigned farm animal.
+      const pending = swapController?.state?.descriptor;
+      if (pending && !pending.stableId) Object.assign(pending, { kind: owned.kind, name: owned.name || deps.creatureLabel(owned.kind), genotype: owned.genotype ? structuredClone(owned.genotype) : null });
+      rig.livestock = owned;
+      if (rig.area === deps.getCurrentArea()) { rebuildModel(); pose(0); }
+      else rig.stale = true;
+      refreshHud();
+      return;
+    }
     if (rig.area !== deps.getCurrentArea()) { // Rebuilt in its own scene when someone next arrives there.
       rig.livestock = owned;
       rig.sim.draft = draftFor(owned.kind);
@@ -699,7 +711,9 @@
   }
   // Take the wagon out of the scene, without forgetting where the farm's wagon is parked.
   function unload() {
-    wallTravel = null; // Lifecycle removal ends any wall session before occupants/boarders step down.
+    wallTravel = null;
+    swapController?.cancel(); // Run-in/run-off animals leave with the wagon; overrides end.
+    window.WagonReinsMenu?.close?.(); // Lifecycle removal ends any wall session before occupants/boarders step down.
     clearBoarders(true); // Boarders step down beside the wagon before it leaves the world.
     clearOccupants(true); // Followers step down beside the wagon before it leaves the world.
     if (aboard() && !leave()) { seat = null; clearPassengerSeat(); deck = null; syncClaims(); }
@@ -786,6 +800,13 @@
   // The zone's scene was rebuilt, or the wagon changed while nobody was there.
   function rehome(scene, crossingArea = false) {
     rig.stale = false;
+    window.WagonReinsMenu?.close?.(); // A rebuilt scene invalidates any latched panel.
+    // A pending swap cannot run in the new scene: its descriptor takes the
+    // shafts directly. A steady override likewise survives the rebuild —
+    // rehome must never silently reinstall the farm animal under it.
+    const pending = swapController?.busy() ? swapController.state.descriptor : null;
+    if (pending) swapController.cancel();
+    const descriptor = pending || rig.draftOverride;
     // A rebuilt zone may have disposed the old mesh resources and burden
     // registry. Rebuild saved cargo, not the destroyed scene's objects.
     if (rig.record && rig.scene !== scene && !crossingArea) {
@@ -799,7 +820,10 @@
     rig.scene.remove(rig.group);
     rig.scene.remove(rig.fx.root);
     rig.scene = scene;
-    rig.animal = makeAnimal(rig.sim, rig.livestock);
+    rig.animal = makeAnimal(rig.sim, descriptor?.stableId ? descriptor : rig.livestock);
+    rig.draftOverride = descriptor?.stableId ? descriptor : null;
+    rig.swapLead = null;
+    if (descriptor) rig.sim.draft = draftFor(descriptor.stableId ? descriptor.kind : rig.livestock?.kind);
     rebuildModel();
     scene.add(rig.fx.root);
     pose(0);
@@ -1372,6 +1396,7 @@
 
   function leave() {
     if (wallTravel) return refuse('Wait until the wagon is on solid ground.');
+    window.WagonReinsMenu?.close?.();
     if (!aboard()) return false;
     const T = deps.TILE;
     const side = (standing() ? deck.w : def().seats[seatIndex()].right) < 0 ? -1 : 1;
@@ -1391,6 +1416,7 @@
   // camera colliders all derive from aboard state each frame, so clearing it here restores regular
   // framing on the next camera solve with no separate bookkeeping. The cart carries on its course.
   function forceLeave() {
+    window.WagonReinsMenu?.close?.();
     if (wallTravel) wallTravel.driverless = true; // Grab/death/prone: rig slides itself to the base (wagonWallStep).
     if (!aboard()) return false;
     seat = null; clearPassengerSeat(); deck = null; sideZoom = 0;
@@ -1419,6 +1445,188 @@
       pose(0);
     }
     refreshHud();
+  }
+
+
+  // ── Draft swap & temporary livery (session overrides) ───────────
+  // The farm draft assignment (rig.livestock / record.livestockId) and the
+  // current livery (record finish/paint/overpass) are never overwritten from
+  // the reins: a swapped-in stable mount and a worn livery live only on the
+  // rig, so savePark/restore/send-home/reload revert automatically.
+  let swapController = null;
+  const effectiveRecord = () => (rig?.tempLivery
+    ? window.WagonLiveries.applyToRecord(rig.record, rig.tempLivery.snapshot) : rig?.record);
+  const tempLiveryFor = wagonId => (rig?.record?.id === wagonId ? rig.tempLivery : null);
+  // Every stable id currently embodied at the wagon: hitched override,
+  // incoming run-in, and animals still running off. Summon/stow guards use
+  // this so a transition animal can never be duplicated.
+  const draftBusyIds = () => [...new Set([rig?.draftOverride?.stableId, ...(swapController?.busyIds?.() || [])].filter(Boolean))];
+
+  // Area change mid-swap: the run-in cannot finish there, so its descriptor
+  // takes the shafts immediately instead of leaving the wagon animal-less.
+  function cancelSwapRestore() {
+    if (!swapController?.busy()) return;
+    const descriptor = swapController.state.descriptor;
+    swapController.cancel();
+    rig.swapLead = null;
+    if (!rig.animal) {
+      rig.animal = makeAnimal(rig.sim, descriptor?.stableId ? descriptor : rig.livestock);
+      rig.draftOverride = descriptor?.stableId ? descriptor : null;
+      rig.sim.draft = draftFor(descriptor?.stableId ? descriptor.kind : rig.livestock?.kind);
+      if (rig.area === deps.getCurrentArea()) { rebuildModel(); pose(0); }
+      else rig.stale = true; // Rebuilt honoring the override on return.
+    }
+  }
+
+  function poseSwapEntity(entity, at, heading, dt) {
+    entity.x = at.x * deps.TILE; entity.y = at.z * deps.TILE;
+    entity.groupRot = -heading + Math.PI / 2;
+    deps.updateCreatureAnimFrame(entity, dt, true);
+    deps.updateCreatureMesh(entity, dt, heading);
+    const group = entity.avatarRef?.group?.position;
+    if (group) {
+      group.x = at.x; group.z = at.z;
+      entity.groundShadow?.position.set(at.x, entity.groundShadow.position.y, at.z);
+    }
+    if (entity._ringHud) entity._ringHud.visible = false;
+  }
+
+  function ensureSwapController() {
+    swapController ||= window.WagonDraftSwap.createController({
+      positionOf: entity => ({ x: entity.x / deps.TILE, z: entity.y / deps.TILE }),
+      moveEntity: poseSwapEntity,
+      despawn: entity => deps.despawnCreature(entity),
+      hitchSlot: () => {
+        const lead = rig.swapLead || def().hitchToAnimal;
+        return { x: rig.sim.x + Math.cos(rig.sim.heading) * lead, z: rig.sim.z + Math.sin(rig.sim.heading) * lead };
+      },
+      onHitch: (entity, descriptor, resumeCruise) => {
+        rig.animal = entity;
+        rig.swapLead = null;
+        rig.draftOverride = descriptor?.stableId ? descriptor : null;
+        rig.sim.draft = draftFor(descriptor.kind);
+        rebuildModel(); pose(0);
+        if (resumeCruise && riding()) rig.sim.cruising = true;
+        deps.showToast(`${descriptor.name} takes the shafts.`, true);
+        refreshHud();
+      },
+    });
+    return swapController;
+  }
+
+  function canSwapDraft() {
+    if (!rig?.record) return { ok: false, reason: 'Only an owned wagon can swap its draft animal.' };
+    if (!riding() || rig.area !== deps.getCurrentArea()) return { ok: false, reason: 'Take the reins first.' };
+    if (swapController?.busy()) return { ok: false, reason: 'Animals are already changing.' };
+    if (wallTravel) return { ok: false, reason: 'Finish climbing before swapping animals.' };
+    if (crossing || rig.pendingUnhitch) return { ok: false, reason: 'Wait until the wagon settles.' };
+    if (rig.sim.air) return { ok: false, reason: 'Wait until the wagon lands.' };
+    if (Math.abs(rig.sim.roll) > 0.3 || rig.sim.squeeze > 0) return { ok: false, reason: 'Level the wagon first.' };
+    if (rig.sim.speed < -0.05) return { ok: false, reason: 'Stop reversing first.' };
+    return { ok: true };
+  }
+
+  const stableRole = entry => window.CreatureGenetics?.stableEntryRole?.(entry) || 'companion';
+  const stableIsBaby = entry => !!(window.AnimalGrowth?.isBaby?.(entry) ?? window.LivestockNursery?.isBaby?.(entry));
+
+  // Preflight everything before detaching: a refused swap changes nothing.
+  function swapDraft(stableId) {
+    const gate = canSwapDraft();
+    if (!gate.ok) return refuse(gate.reason);
+    let descriptor;
+    if (stableId) {
+      const entry = (deps.stableEntries?.() || []).find(candidate => candidate.id === stableId);
+      const check = window.WagonDraftSwap.eligibility(entry && { ...entry, baby: stableIsBaby(entry) }, stableRole(entry));
+      if (!check.ok) return refuse(check.reason);
+      if (rig.draftOverride?.stableId === stableId) return refuse(`${entry.name} is already between the shafts.`);
+      descriptor = { stableId: entry.id, kind: entry.kind, name: entry.name || deps.creatureLabel(entry.kind), genotype: entry.genotype ? structuredClone(entry.genotype) : null };
+    } else {
+      if (!rig.draftOverride) return refuse('The farm animal is already between the shafts.');
+      if (!rig.livestock) return refuse('No farm animal is assigned to this wagon.');
+      descriptor = { stableId: null, kind: rig.livestock.kind, name: rig.livestock.name || deps.creatureLabel(rig.livestock.kind), genotype: rig.livestock.genotype ? structuredClone(rig.livestock.genotype) : null };
+    }
+    const poseNow = { x: rig.sim.x, z: rig.sim.z, heading: rig.sim.heading };
+    const preferred = Math.random() < 0.5 ? -1 : 1;
+    // Validate run-in spawn and run-off ground before detaching anything:
+    // neither animal materializes or veers through buildings/water/cliffs.
+    let side = 0, spawnAt = null;
+    for (const candidateSide of [preferred, -preferred]) {
+      const plan = window.WagonDraftSwap.plan(poseNow, candidateSide);
+      const spawn = window.WagonDraftSwap.spawnCandidates(poseNow, candidateSide)
+        .find(at => !blocked(at.x, at.z, 0.45, poseNow.x, poseNow.z));
+      if (spawn && !blocked(plan.runOffTarget.x, plan.runOffTarget.z, 0.45, poseNow.x, poseNow.z)) {
+        side = candidateSide; spawnAt = spawn; break;
+      }
+    }
+    if (!spawnAt) return refuse('No clear ground for animals to change here.');
+    const incoming = makeAnimal(rig.sim, descriptor);
+    if (!incoming) return refuse('That animal could not come to the wagon.');
+    poseSwapEntity(incoming, spawnAt, Math.atan2(poseNow.z - spawnAt.z, poseNow.x - spawnAt.x), 0);
+    const outgoing = rig.animal;
+    const outgoingId = rig.draftOverride?.stableId || null;
+    rig.animal = null;
+    rig.swapLead = incoming.wagonLead;
+    const resumeCruise = !!rig.sim.cruising;
+    rig.sim.cruising = false; rig.sim.boost = 0; presses = {}; tipped = false;
+    if (!ensureSwapController().begin({ outgoing, outgoingId, incoming, descriptor, pose: poseNow, resumeCruise, side })) {
+      deps.despawnCreature(incoming);
+      rig.animal = outgoing; rig.swapLead = null;
+      return refuse('Animals are already changing.');
+    }
+    deps.showToast(`${descriptor.name} is coming to take the shafts…`, true);
+    return true;
+  }
+
+  function applyTempLivery(livery) {
+    if (!rig?.record) return refuse('Only an owned wagon can wear a livery.');
+    if (!riding() || rig.area !== deps.getCurrentArea()) return refuse('Take the reins first.');
+    rig.tempLivery = livery
+      ? { id: livery.id, name: livery.name, snapshot: window.WagonLiveries.snapshotOf(livery) } : null;
+    rebuildModel(); pose(0);
+    deps.showToast(livery ? `Wearing “${livery.name}” for now.` : 'Back to the current livery.', true);
+    return true;
+  }
+
+  function openDraftLiveryMenu() {
+    if (!riding() || !rig?.record || window.WagonReinsMenu?.isOpen) return false;
+    window.WagonReinsMenu.open({
+      // Gate and roster are recomputed on every render: the wagon keeps
+      // cruising under the latched panel, so open-time state goes stale.
+      // Only the visible tab's data is built.
+      data: tab => {
+        const base = { wagonName: rig.record.name, draft: null, liveries: null };
+        if (tab === 'livery') {
+          base.liveries = {
+            collection: window.WagonLiveries.collection(),
+            tempId: rig.tempLivery?.id || null,
+            dyeHex: dyeId => window.DyeSystem?.getById?.(dyeId)?.hex,
+          };
+          return base;
+        }
+        const gate = canSwapDraft();
+        const entries = deps.stableEntries?.() || [];
+        const mounts = entries.filter(entry => stableRole(entry) === 'mount' && !entry.stowed)
+          .map(entry => ({ entry: { ...entry, baby: stableIsBaby(entry) }, role: 'mount', label: deps.creatureLabel(entry.kind) }));
+        base.draft = {
+          farmName: rig.livestock?.name || deps.creatureLabel(rig.livestock?.kind || ''),
+          overrideId: rig.draftOverride?.stableId || null,
+          mounts, stowedCount: entries.filter(entry => stableRole(entry) === 'mount' && entry.stowed).length, canSwap: gate.ok, swapReason: gate.reason || '',
+        };
+        return base;
+      },
+      onAction: action => {
+        if (action.type === 'swap-mount') return swapDraft(action.entry.id);
+        if (action.type === 'restore-farm') return swapDraft(null);
+        if (action.type === 'apply-livery') return applyTempLivery(action.livery);
+        if (action.type === 'revert-livery') return applyTempLivery(null);
+        return false;
+      },
+      onBack: () => { // Return to the latched wagon wheel.
+        window.NpcCommandWheel?.openCustom?.(wheelSource());
+        window.NpcCommandWheel?.release?.(false);
+      },
+    });
+    return true;
   }
 
   function seatWorldInto(index, out) {
@@ -1461,7 +1669,7 @@
   // ── Unstuck ──────────────────────────────────────────────────────
   // Any driver's way out of a jam: hop the whole rig to nearby clear ground, turned toward the longest open run.
   function unstick() {
-    if (!driving()) return false;
+    if (!driving() || swapController?.busy()) return false;
     const wall = wallTravel; wallTravel = null; // Search from the wall pose; restored below if nowhere clear.
     const from = rig.sim, level = deps.surfaceY(from.x, from.z);
     let best = null;
@@ -1545,6 +1753,7 @@
         ...seatSwapOptions(),
         { id: 'off', icon: '🦶', label: 'Hop off', run: () => riding() ? leave() : leaveSeatFor(leave) },
         ...(riding() ? [
+          ...(rig?.record ? [{ id: 'draft-livery', icon: '🐴', label: 'Draft & Livery', run: openDraftLiveryMenu }] : []),
           { id: 'unstuck', icon: '🧭', label: 'Unstuck', run: unstick },
           ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
           ...(!rig?.record || deps.canSummon() ? [{ id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove }] : []),
@@ -1555,6 +1764,7 @@
   const wheelOpen = () => window.NpcCommandWheel?.activeSource?.()?.owner === WHEEL_OWNER;
   function cancelHold() { if (wheelHold !== null) clearTimeout(wheelHold); wheelHold = null; }
   function pressWheel() {
+    if (window.WagonReinsMenu?.isOpen) return; // The latched panel owns Action 3 until Back.
     if (wheelOpen()) { window.NpcCommandWheel.commit(); return; }
     cancelHold();
     wheelHold = setTimeout(() => { wheelHold = null; window.NpcCommandWheel?.openCustom?.(wheelSource()); },
@@ -1572,7 +1782,7 @@
     if (phase === 'press') pressWheel(); else releaseWheel({ canceled: phase !== 'release' });
     return true;
   }
-  function press(action) { if (driving() && !wallTravel) presses[action] = true; return true; } // No queued jump/surge fires on wall exit.
+  function press(action) { if (driving() && !wallTravel && !swapController?.busy()) presses[action] = true; return true; } // No queued jump/surge fires on wall exit.
 
   function syncClaims() {
     const want = aboard() && rig.area === deps.getCurrentArea() ? (riding() ? 'seat' : standing() ? 'bed' : false) : false;
@@ -1591,7 +1801,7 @@
       { actionId: 'action3', label: 'Hold: wagon', hudIcon: '🛞', showInArch: true, priorityClass: 'equippedUtility', onPress: pressWheel, onRelease: releaseWheel },
       { actionId: 'dodge', label: 'Accelerate wagon', priorityClass: 'mounted', onPress: () => press('accelerate') },
       { actionId: 'jump', label: 'Jump wagon', priorityClass: 'mounted', onPress: () => press('jump') },
-      { actionId: 'crouch', label: 'Tip wagon', priorityClass: 'mounted', onPress: () => { if (driving() && !wallTravel) tipped = !tipped; return true; } },
+      { actionId: 'crouch', label: 'Tip wagon', priorityClass: 'mounted', onPress: () => { if (driving() && !wallTravel && !swapController?.busy()) tipped = !tipped; return true; } },
     ]);
   }
 
@@ -1615,7 +1825,7 @@
     presses = {};
     const keys = deps.getKeyboardVector();
     let ix = 0, iy = 0;
-    if (!wheelOpen()) { ix = keys.active ? keys.x : deps.input.x; iy = keys.active ? keys.y : deps.input.y; }
+    if (!wheelOpen() && !window.WagonReinsMenu?.isOpen) { ix = keys.active ? keys.x : deps.input.x; iy = keys.active ? keys.y : deps.input.y; }
     const back = iy > 0.2 && iy >= Math.abs(ix);
     const forward = iy < 0 && Math.abs(ix) <= -iy * FORWARD_SLOPE;
     const length = Math.hypot(ix, iy);
@@ -2562,17 +2772,22 @@
     if (!rig || rig.area !== deps.getCurrentArea()) sideZoom = 0;
     if (!rig) { decayFovKick(dt); return false; }
     if (crossing && rig.area === deps.getCurrentArea()) { decayFovKick(dt); updatePassengers(); if (aboard()) placeRider(); return aboard(); } // Holds at the road's end while the screen covers.
-    if (rig.area !== deps.getCurrentArea()) { decayFovKick(dt); rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (wallTravel) wallTravel.driverless = true; if (!crossing) { clearOccupants(false); clearBoarders(false); } if (aboard()) { seat = null; clearPassengerSeat(); deck = null; refreshHud(); } syncClaims(); return false; }
+    if (rig.area !== deps.getCurrentArea()) { cancelSwapRestore(); window.WagonReinsMenu?.close?.(); decayFovKick(dt); rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (wallTravel) wallTravel.driverless = true; if (!crossing) { clearOccupants(false); clearBoarders(false); } if (aboard()) { seat = null; clearPassengerSeat(); deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
-    if (wagonWallStep(dt, unhitching)) return aboard(); // Wall/approach/exit staging owns the rig (driverless included).
+    if (window.WagonReinsMenu?.isOpen && !riding()) window.WagonReinsMenu.close();
+    if (!swapController?.busy() && wagonWallStep(dt, unhitching)) return aboard(); // Wall/approach/exit staging owns the rig (driverless included).
     // With nobody at the reins the animal carries on (keeping to a path it is on), so a passenger can feel the ride.
     const course = unhitching || driving() ? null : pathCourse();
     if (unhitching) { rig.sim.cruising = false; rig.sim.boost = 0; presses = {}; }
-    const input = unhitching ? {} : driving() ? driverInput(dt) : course === null ? {} : { course, hands: false };
+    const swapping = !!swapController?.busy();
+    const input = unhitching ? {} : swapping
+      ? { brake: rig.sim.speed > 0.05, course: rig.sim.heading, hands: false } // Auto-brake while animals change; steering/jump/tip ignored.
+      : driving() ? driverInput(dt) : course === null ? {} : { course, hands: false };
     const drifts = rig.sim.drifts;
     window.WagonSim.step(rig.sim, input, env, dt);
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
+    if (swapController?.busy() || swapController?.runOffCount) swapController.update(dt, { x: rig.sim.x, z: rig.sim.z, heading: rig.sim.heading });
     updatePassengers();
     if (!unhitching) { trackPark(dt); restoreCargo(); }
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
@@ -2602,7 +2817,7 @@
       carry.lastX = spot.x; carry.lastZ = spot.z;
     }
     refreshHud();
-    if (!unhitching) seekRoadEnd();
+    if (!unhitching && !swapping) seekRoadEnd();
     return aboard();
   }
 
@@ -2660,11 +2875,14 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, forceLeave, nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, forceLeave, nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor, canSwapDraft, swapDraft, applyTempLivery, openDraftLiveryMenu, tempLiveryFor,
     get wallSession() { return wallTravel?.session || null; },
     get seatOccupants() { return def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, kind: occupants[i].kind, phase: occupants[i].phase, queued: occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
+    get draftOverrideId() { return rig?.draftOverride?.stableId || null; },
+    get draftBusyIds() { return draftBusyIds(); },
+    get tempLivery() { return rig?.tempLivery || null; },
     get hitchedLivestockId() { return rig?.livestock?.id || parked()?.livestockId || null; }, // Still in harness while parked out of sight.
     get parked() { return parked(); },
     get driving() { return driving(); },
@@ -2696,7 +2914,7 @@
     get cameraFovKickDeg() { return fovKick; },
     debugSnapshot() {
       return {
-        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, passengers: def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, phase: occupants[i].phase, queued: occupants[i].queued } : null), deck: deck ? { u: deck.u, w: deck.w } : null, boarders: boarders.map(e => ({ phase: e.phase, u: e.spot.u, w: e.spot.w })), duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey,
+        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, passengers: def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, phase: occupants[i].phase, queued: occupants[i].queued } : null), deck: deck ? { u: deck.u, w: deck.w } : null, boarders: boarders.map(e => ({ phase: e.phase, u: e.spot.u, w: e.spot.w })), duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey, draftOverride: rig?.draftOverride || null, tempLivery: rig?.tempLivery ? { id: rig.tempLivery.id, name: rig.tempLivery.name } : null, swap: swapController?.state || null,
         wall: wallTravel ? { phase: wallTravel.phase, u: wallTravel.u, lateral: wallTravel.lateral, driverless: wallTravel.driverless, pitch: wallTravel.pitch, animalPitch: wallTravel.animalPitch, hitchY: wallTravel.hitch.y, axleY: wallTravel.axle.y, animalY: wallTravel.animal.y } : null,
         audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,

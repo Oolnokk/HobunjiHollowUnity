@@ -23,6 +23,7 @@
   let animal = null;
   let lastAt = 0;
   let savedCamera = null;
+  let confirmDeleteId = null, confirmOverwriteId = null, currentView = 'wagon'; // Liveries delete/overwrite are two-press confirms, keyed by livery id.
   let covered = null;     // Pixels of the picture's left edge behind the menu; null until measured.
 
   // Orbit camera. Targets are wagon-local (axle at 0, +X forward); yaw 0 looks back from the front, PI/2 from the right.
@@ -203,6 +204,7 @@
         title: 'Categories', view: 'wagon', rows: [
           ...(garage().list().length > 1 ? [{ label: 'Wagon', value: record.name, to: 'wagons', help: 'Pick which of your wagons to work on.' }] : []),
           { label: 'Draft Animal', value: harnessed?.name || 'None', to: 'animals', view: 'animal', help: 'Any Large mount can stand between the shafts.' },
+          { label: 'Liveries', value: `${window.WagonLiveries.count()} / ${window.WagonLiveries.MAX_SLOTS}`, to: 'liveries', help: 'Saved finish-and-paint presets from your own collection. The wagon’s manually edited look is its current livery.' },
           ...garage().PARTS.map(part => ({ label: part.label, to: `part:${part.id}`, view: part.id, help: 'Varnish or paint it, or add a painted pattern.' })),
           { label: 'Overpass Patterns', to: 'sides', view: 'right', help: 'Patterns painted on the four outer sides.' },
         ],
@@ -230,6 +232,55 @@
           })),
         ],
         empty: 'No Large mounts among your livestock yet.',
+      };
+    }
+    if (kind === 'liveries') {
+      const collection = window.WagonLiveries.collection();
+      const full = window.WagonLiveries.firstFreeSlot(collection) < 0;
+      const manage = garage().canManage();
+      return {
+        title: 'Liveries', view: 'wagon', rows: [
+          { label: 'Current livery', installed: true, help: 'The finish and paint edited by hand on this wagon. Saving a livery copies this look; it does not change it.' },
+          { label: 'Save current as livery…', action: true, value: full ? 'Full' : '',
+            help: !manage ? 'Only the farm’s owner (or a granted farmhand) can copy this wagon’s look into a collection.'
+              : full ? `You already have ${window.WagonLiveries.MAX_SLOTS} liveries. Overwrite or delete one first.` : 'Save this wagon’s current finish and paint to your collection.',
+            apply: () => manage ? window.WagonLiveries.saveCurrent(record) : { ok: false, message: 'Only the farm’s owner (or a granted farmhand) can copy this wagon’s look.' } },
+          ...collection.slots.map((livery, slot) => livery ? {
+            label: livery.name, to: `livery:${slot}`, change: { livery },
+            swatch: window.WagonLiveries.swatches(livery, dyeId => garage().dye(dyeId)?.hex)[0],
+            help: `Preview “${livery.name}” on this wagon.`,
+          } : { label: `Empty slot ${slot + 1}`, help: 'Save the current livery to fill this slot.' }),
+        ],
+      };
+    }
+    if (kind === 'livery') {
+      const slot = Number(a);
+      const livery = window.WagonLiveries.collection().slots[slot];
+      if (!livery) return { title: 'Livery', view: 'wagon', rows: [{ label: 'That livery is gone.', help: 'Go back to the liveries list.' }] };
+      const manage = garage().canManage();
+      // CRUD resolves the slot by livery id at press time, so a stale row
+      // can never edit whatever later moved into its slot.
+      const slotOf = () => window.WagonLiveries.collection().slots.findIndex(entry => entry?.id === livery.id);
+      const gone = { ok: false, message: 'That livery is gone.' };
+      return {
+        title: livery.name, view: 'wagon', rows: [
+          { label: 'Apply as current livery', change: { livery }, help: 'Make this the wagon’s own finish and paint (permanent, owner/farmhand only). From the reins it can also be worn temporarily.',
+            apply: () => { const result = garage().applyLivery(wagonId, livery); return result.ok ? { ok: true, message: `“${livery.name}” is now the current livery.` } : result; } },
+          { label: confirmOverwriteId === livery.id ? 'Press again to overwrite' : 'Overwrite with current livery', action: true,
+            help: manage ? 'Replace this saved look with the wagon’s current finish and paint.' : 'Only the farm’s owner (or a granted farmhand) can copy this wagon’s look into a collection.',
+            apply: () => {
+              if (!manage) return { ok: false, message: 'Only the farm’s owner (or a granted farmhand) can copy this wagon’s look.' };
+              if (confirmOverwriteId !== livery.id) { confirmOverwriteId = livery.id; return { ok: true, message: `Overwrite “${livery.name}” with the current livery? Choose again to confirm.` }; }
+              confirmOverwriteId = null;
+              const at = slotOf(); return at < 0 ? gone : window.WagonLiveries.overwrite(at, record);
+            } },
+          { label: 'Rename…', action: true, help: 'Rename this livery in your collection.',
+            apply: () => { const name = window.prompt?.('Livery name', livery.name); if (name == null) return { ok: true }; const at = slotOf(); return at < 0 ? gone : window.WagonLiveries.rename(at, name); } },
+          { label: 'Duplicate', action: true, help: 'Copy this livery into a free slot.',
+            apply: () => { const at = slotOf(); return at < 0 ? gone : window.WagonLiveries.duplicate(at); } },
+          { label: confirmDeleteId === livery.id ? 'Press again to delete' : 'Delete', action: true, help: 'Remove this livery from your collection.',
+            apply: () => { if (confirmDeleteId !== livery.id) { confirmDeleteId = livery.id; return { ok: true, message: `Delete “${livery.name}”? Choose Delete again to confirm.` }; } confirmDeleteId = null; const at = slotOf(); return at < 0 ? gone : window.WagonLiveries.remove(at); } },
+        ],
       };
     }
     if (kind === 'sides') {
@@ -379,7 +430,7 @@
     ui.help.textContent = row.help || '';
     change = row.change || null;
     previewAnimalId = row.animalId !== undefined ? row.animalId : null;
-    setView(row.view || page(stack[stack.length - 1].id).view);
+    setView(row.view || currentView);
     renderStats(row.stats);
     syncSoon();
   }
@@ -392,10 +443,11 @@
     const result = row.apply?.() || { ok: true };
     change = null; previewAnimalId = null;
     render();
-    if (result.ok === false && result.message) ui.help.textContent = result.message;
+    if (result.message) ui.help.textContent = result.message;
   }
 
   function back() {
+    confirmDeleteId = null; confirmOverwriteId = null;
     if (stack.length <= 1) { close(); return; }
     stack.pop();
     render();
@@ -406,9 +458,10 @@
     if (!wagon()) { close(); return; }
     const at = stack[stack.length - 1];
     const view = page(at.id);
+    currentView = view.view;
     rows = view.rows;
     at.index ??= Math.max(0, rows.findIndex(row => row.installed));
-    ui.banner.textContent = wagon().name;
+    ui.banner.textContent = wagon().name + (window.WagonPrototype?.tempLiveryFor?.(wagonId) ? ' · temporary livery worn in the world' : '');
     ui.title.textContent = view.title;
     ui.backButton.textContent = stack.length > 1 ? 'Back' : 'Leave';
     const restoreFocusIndex = Math.max(0, Math.min(at.index, rows.length - 1));
@@ -513,6 +566,7 @@
     ensureUi();
     deps.closeMenu();
     open = true;
+    confirmDeleteId = null; confirmOverwriteId = null;
     wagonId = id;
     returnPanel = options.returnPanel || null;
     stack = [{ id: 'root', index: 0 }];
@@ -542,6 +596,7 @@
   function close() {
     if (!open) return;
     open = false;
+    confirmDeleteId = null; confirmOverwriteId = null;
     removeModel();
     releaseAnimal();
     const { camera } = deps;

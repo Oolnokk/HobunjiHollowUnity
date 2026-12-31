@@ -350,3 +350,21 @@ ranged weapon cannot sink the boom through the far board or under the bed. Seate
 unchanged, the follow camera stays outside the boards (its minimum-distance-plus-lift solve would zoom
 overhead; the peek frames that view instead), and the boards stay out of the enemy-sight/auto-target
 lists, whose centre-to-centre rays the front board would otherwise eat.
+
+## Draft swap & liveries (reins menu)
+
+Holding Action 3 at the reins offers **Draft & Livery**: swap the draft
+animal for a mount-role stable entry, or temporarily wear a saved livery.
+Both are session-only overrides on the live rig (`rig.draftOverride`,
+`rig.tempLivery` in `wagon-prototype.js`); the farm draft assignment and the
+wagon's current livery (its manually edited finish/paint/overpass) are never
+overwritten from the reins, so parking, sending home or reloading reverts.
+The transition (outgoing veers forward-side, incoming runs in to the hitch
+slot, wagon auto-brakes and resumes cruise) lives in
+`js/vehicles/wagon-draft-swap.js`; the latched panel in
+`js/vehicles/wagon-reins-menu.js`. Liveries are finish/paint/overpass
+snapshots (motifs materialized) in a 5-slot collection on the character save
+(`js/vehicles/wagon-liveries.js`); the workshop Liveries page saves/renames/
+duplicates/deletes them and can apply one permanently as the current livery
+through `WagonGarage.applyLivery`. Stowed mounts are excluded
+(counted in a footer row), matching the stable panel's available roster.

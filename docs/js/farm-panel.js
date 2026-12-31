@@ -401,6 +401,9 @@
     if (!stable.includes(entry)) return;
     if (entry.stowed) {
       entry.stowed = false;
+    } else if (window.WagonPrototype?.draftBusyIds?.includes(entry.id)) {
+      stableDeps?.showToast?.('That mount is with the wagon.', false);
+      return;
     } else {
       const role = stableRole(entry);
       if (activeStableIdForRole(role) === entry.id) setActiveStableIdForRole(role, null);
