@@ -60,7 +60,8 @@
     window.StableAnimalTrainingRefinements?.prepareFuriousSpecial?.(c, special.id); // The forced move uses its existing Stable damage/affliction focus.
     const paid = window.ResourceSystem.removeAffliction(c, 'furiousStamina', price); // Consume ONLY Furious; ordinary/black Stamina and Moralized are untouched.
     if (paid + 0.0001 < price) { cancel(c); return false; }
-    c._furiousSpecial = { id: special.id, cost: paid, cooldownBefore, hadRearKickCooldown, rearKickRemainingMs };
+    c._furiousSpecial = { id: special.id, cost: paid, cooldownBefore, hadRearKickCooldown, rearKickRemainingMs,
+      conditionLease: window.ConditionVisuals?.beginAction?.(c, 'creatureSpecial', { conditionIds: ['furiousStamina'], animal: true, durationMs: 3000 }) }; // Furious body trail.
     c._lastFuriousSpecial = { id: special.id, cost: paid, speedMultiplier: 2, state: 'active' }; // Mobile-readable combat diagnostic survives after the move ends.
     window.__farmLog?.('[furious-companion] ' + (c.id || c.creatureKey || 'animal') + ' triggered ' + special.id + ' at 2x for ' + paid + ' Furious Stamina', 'combat');
     return true;
@@ -72,6 +73,7 @@
     c.attackCooldownT = special.cooldownBefore; // Resume the exact ordinary cooldown remaining before the interrupt.
     if (special.hadRearKickCooldown) c._voorgRearKickCooldownUntil = performance.now() + special.rearKickRemainingMs; // Pause the independently timestamped Rear Kick cooldown too.
     else delete c._voorgRearKickCooldownUntil; // An auto-triggered Rear Kick must not silently start a new ordinary special cooldown.
+    window.ConditionVisuals?.endLease?.(special.conditionLease);
     c._lastFuriousSpecial = { ...c._lastFuriousSpecial, state: 'finished', remainingCooldownS: c.attackCooldownT };
     c._furiousSpecial = null;
   }
@@ -139,6 +141,7 @@
     c.scaleY = 1; c._banditLungeHopCurrent = 0; // The first leap/burrow cannot leave a vertical offset behind before the new authored stage starts.
     hype.phase = 1;
     hype.hits = 0;
+    hype.conditionLease = window.ConditionVisuals?.beginAction?.(c, 'creatureSpecial', { conditionIds: hype.conditionIds, animal: true, durationMs: 2000 }); // Animal extra special: body trail, no weapon mesh.
     const ctx = { ...aa.ctx, feyHypedEcho: true }; // Attack-specific target, training and pose data are unchanged.
     const phase = beginSpecialPhase(c, aa.def, ctx, deps, hype.ratio);
     aa.state = phase.state;
@@ -243,6 +246,7 @@
       const hype = aa.hyped;
       window.FeyHypedAttacks?.noteCreatureEcho?.(c, status, aa.id, hype, hype.hits);
       c._lastHypedCreatureAttack = { id: aa.id, used: hype.used, ratio: hype.ratio, stage: status, hits: hype.hits };
+      window.ConditionVisuals?.endLease?.(hype.conditionLease); hype.conditionLease = null;
       hype.deps = null; // Release the actor-local damage wrappers when the attack's final state completes.
     }
     if (aa?.state?.acceleratingCharge && !c.isCompanion) c._mootChargeNeedsSpace = true; // Hit, miss, block, or cancellation all require a new run-up.

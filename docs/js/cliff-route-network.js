@@ -423,6 +423,7 @@
       append(facePoint(at.x + tangent.x * sign * 0.58, at.y + 0.02, at.z + tangent.z * sign * 0.58), [i, i + 1]);
     }
     const route = { id, a: c.a, b: c.b, aComp: c.aComp, bComp: c.bComp, dir: c.dir, tangent, normal, nodes, upperNode: spans,
+      faceProjected: !!sampleFace, // Holds sit 0.24 off the sampled rock; wall travel bakes the raw face profile from them.
       project: sampleFace && ((x, y, z) => sampleFace(c, x, y, z)) };
     attachResetData(route);
     return route;
@@ -432,29 +433,39 @@
   // continuous climber's anchor resets -- ground entrance, every handhold
   // (including side branches and balcony landings), and the top exit. The
   // rim transfer node is excluded: it sits above the top and is not a hold.
+  // `mainChain` marks the foot -> holds -> plateau chain; side/balcony
+  // points may reset a climber who reaches them, but they never prove the
+  // route feasible (see maxResetGap).
   function resetPointsForRoute(route) {
     if (!route || !Array.isArray(route.nodes) || !route.nodes.length) return [];
     const base = route.nodes[0];
     const tangent = route.tangent || { x: 0, z: 0 };
+    const upper = Number.isInteger(route.upperNode) ? route.upperNode : route.nodes.length - 1;
     const points = [];
     for (const node of route.nodes) {
       if (!node || node.transfer || !Number.isFinite(node.y)) continue;
+      const mainChain = Number.isInteger(node.id) && node.id >= 0 && node.id <= upper;
       points.push({
-        id: node.id, x: node.x, y: node.y, z: node.z,
+        id: node.id, x: node.x, y: node.y, z: node.z, mainChain,
         lateral: (node.x - base.x) * tangent.x + (node.z - base.z) * tangent.z,
         kind: node.id === 0 ? 'ground'
           : node.id === route.upperNode ? 'top'
-          : node.balconyId ? 'balcony' : 'node',
+          : node.balconyId ? 'balcony' : mainChain ? 'node' : 'side',
       });
     }
     points.sort((a, b) => a.y - b.y || a.id - b.id);
     return points;
   }
-  // Largest vertical gap between consecutive reset points. A route is
-  // climbable under a height budget B exactly when this gap fits in B:
-  // each reset must be reachable from the previous anchor's ceiling.
+  // Largest vertical gap between consecutive MAIN-CHAIN reset points. A
+  // route is climbable under a height budget B exactly when this gap fits
+  // in B: each reset must be reachable from the previous anchor's ceiling
+  // along the chain a climber actually travels. Side-branch and balcony
+  // holds are excluded -- their heights must not mask a main-chain gap
+  // they sit too far laterally (or on a cap) to bridge. Plain point arrays
+  // without mainChain flags are measured whole.
   function maxResetGap(routeOrPoints) {
-    const points = Array.isArray(routeOrPoints) ? routeOrPoints : resetPointsForRoute(routeOrPoints);
+    const all = Array.isArray(routeOrPoints) ? routeOrPoints : resetPointsForRoute(routeOrPoints);
+    const points = all.some(p => p.mainChain) ? all.filter(p => p.mainChain) : all;
     let gap = 0;
     for (let i = 1; i < points.length; i++) gap = Math.max(gap, points[i].y - points[i - 1].y);
     return gap;
@@ -468,6 +479,28 @@
     route.resetPoints = resetPointsForRoute(route);
     route.maxResetGap = maxResetGap(route.resetPoints);
     route.feasibleForBudget = budget => feasibleForBudget(route, budget);
+    // Baked raw-face profile for continuous wall travel: the main chain's
+    // normal coordinate (relative to the foot node) at each height. Holds
+    // on a face-projected route sit 0.24 off the sampled rock, so that
+    // offset is removed here and the climber's own wallOffset re-added by
+    // CliffWallTravel.position(). Baked now because route.project (the
+    // triangle sampler) is deleted after rendering to release its index.
+    const base = route.nodes?.[0], normal = route.normal, tangent = route.tangent;
+    const upper = Number.isInteger(route.upperNode) ? route.upperNode : (route.nodes?.length || 1) - 1;
+    if (base && normal && tangent) {
+      const chain = [];
+      for (let i = 0; i <= upper && i < route.nodes.length; i++) {
+        const node = route.nodes[i];
+        if (node && !node.transfer && Number.isFinite(node.x) &&
+            Number.isFinite(node.y) && Number.isFinite(node.z)) chain.push(node);
+      }
+      route.faceProfile = chain.length >= 2 ? chain.map((node, i) => ({
+        y: node.y,
+        normal: (node.x - base.x) * normal.x + (node.z - base.z) * normal.z -
+          (route.faceProjected && i > 0 && i < chain.length - 1 ? 0.24 : 0),
+        lateral: (node.x - base.x) * tangent.x + (node.z - base.z) * tangent.z,
+      })) : null;
+    }
     return route;
   }
 

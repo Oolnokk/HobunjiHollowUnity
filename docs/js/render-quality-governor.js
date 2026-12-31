@@ -176,6 +176,12 @@
       read: () => held().getActorXrayEnabled('animals'), write: on => held().setActorXrayEnabled('animals', on),
       checkboxId: 'settingActorXray-animals', defaultOn: true,
     }),
+    makeTier('condition-streaks', 'Condition streak density', {
+      available: () => typeof root.MovementStreakRenderer?.setQualityScale === 'function',
+      read: () => (root.MovementStreakRenderer.getQualityScale?.() ?? 1) > 0.5,
+      write: on => root.MovementStreakRenderer.setQualityScale(on ? 1 : 0.35), // Sheds NPC streaks first; player reserve kept.
+      defaultOn: true,
+    }),
     makeTier('player-xray', 'Player X-ray replays', {
       available: () => typeof held()?.setActorXrayEnabled === 'function',
       read: () => held().getActorXrayEnabled('player'), write: on => held().setActorXrayEnabled('player', on),

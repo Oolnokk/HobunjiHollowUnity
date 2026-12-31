@@ -60,12 +60,27 @@
   // Footing ran out and the shared prone/knockdown path was entered).
   function land(entity, { dropWorld = 0, dirX = 0, dirY = 0, deliberate = false, source = 'fall' } = {}) {
     if (!entity) return null;
+    // Cliff NaN interaction guard: non-finite drop/direction/position must
+    // not manufacture a landing cost, a prone direction, or a callout.
+    dropWorld = Number.isFinite(Number(dropWorld)) ? Math.max(0, Number(dropWorld)) : 0;
+    dirX = Number.isFinite(Number(dirX)) ? Number(dirX) : 0;
+    dirY = Number.isFinite(Number(dirY)) ? Number(dirY) : 0;
     const rolled = !!(entity.dodging || num(entity.dodgeT) > 0);
     const cost = landingCost(dropTiers(dropWorld), { deliberate, rolled });
     cost.source = source;
     cost.prone = false;
     if (cost.footing > 0) {
-      window.ResourceSystem?.spendFooting?.(entity, cost.footing, source);
+      const footingLost = window.ResourceSystem?.spendFooting?.(entity, cost.footing, source) || 0;
+      cost.footingLost = footingLost;
+      // An ordinary landing that costs Footing is fall impact, even though
+      // it bypasses the cliff-fall collision profile: report it through
+      // that owner's IMPACT!!! gate (nearby/coalesce/cap/threshold
+      // included). The callout keys on the landing cost, not only on
+      // Footing actually lost: a hard fall onto already-depleted Footing
+      // (or a prone/protected body) is still an impact. Safe drops cost
+      // nothing above and stay silent.
+      window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(entity, deps?.TILE, null, false,
+        { appliedTotal: Math.max(footingLost, cost.footing), strengthTiles: cost.tiers });
       if (num(entity.footing, 1) <= 0 && !entity.prone) {
         cost.prone = deps?.enterProneIfDepleted?.(entity, dirX, dirY) === true;
       }
