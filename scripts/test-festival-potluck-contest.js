@@ -172,8 +172,13 @@ assert.equal(awardedPack.at(-1).slot,'mask','festival animal masks use their ind
 const cosmetic = JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/hat/replica_bzabag_helm.json','utf8'));
 const catalog = JSON.parse(fs.readFileSync('docs/config/cosmetics/index.json','utf8'));
 assert(catalog.entries.some(entry=>entry.id===rules.HELM_ID));
-assert(cosmetic.onlyExactSpeciesVariant && Object.keys(cosmetic.parts).length===0,'non-illustrated characters cannot render Mao-ao male art');
-assert.deepEqual(Object.keys(cosmetic.speciesVariants),['mao-ao_male']);
+assert(cosmetic.onlyExactSpeciesVariant && Object.keys(cosmetic.parts).length===0,'unlisted species cannot borrow helm art');
+for (const [art, speciesList] of [['faceguard_m',['mao-ao','tletingan','nuhongan','longoran','engh-sho']],['faceguard_kenkari_m',['kenkari','rakakoan']],['faceguard_mashtz_m',['mashtzarr','mammakhbuur']]])
+  for (const species of speciesList) for (const gender of ['male','female']) {
+    const url = cosmetic.speciesVariants[`${species}_${gender}`]?.parts.head.layers.front.image.url;
+    assert.equal(url, `./assets/cosmetics/clothes/hat/replica_bzabag's_helm-${art}.png`, `${species} ${gender} wears ${art}`);
+    assert(fs.existsSync('docs/'+url.slice(2)), 'helm art exists: '+url);
+  }
 assert.equal(cosmetic.material,'mixed');
 const helmLayers=cosmetic.speciesVariants['mao-ao_male'].parts.head.layers; // The cap must share the head-front plane with the faceguard, not sit behind the skull.
 assert.deepEqual(Object.keys(helmLayers),['front_cap','front'],'wool cap draws above the character head, then faceguard draws above the cap');

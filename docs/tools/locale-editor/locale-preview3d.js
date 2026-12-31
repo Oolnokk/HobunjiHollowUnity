@@ -186,7 +186,7 @@
     await loadScript('../../js/authored-furniture-runtime.js?v=20261231hbb73f7b', () => !!window.AuthoredFurniture?.buildGroup);
     await loadScript('../../js/color-fill.js?v=20261215statueRevival1', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
-    await loadScript('../../js/portrait-utils.js?v=20261231h184b8bc', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
+    await loadScript('../../js/portrait-utils.js?v=20261231h0605771', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
     await loadScript('../../js/wilderness-roads.js', () => !!window.WildernessRoads?.planCorridor); // The generator reserves road corridors with it.
     await loadScript('../../js/wilderness-placement-rules.js?v=20261226hb67036d', () => !!window.WildernessPlacementRules?.sourceAreaFree);

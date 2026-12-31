@@ -99,7 +99,7 @@ async function loadRepositoryData(){
     if(!R.speciesCfg.size)throw new Error('Could not load any species data. Check Docs base and use Reload data.');
 
     const entries=ci.entries||[];
-    const priority=entries.filter((entry,i)=>i<20||['fur_hood','fine_hood','ragged_hood'].includes(entry.id)); // Hood art and the original body-fitting choices load before the large cosmetic catalog.
+    const priority=entries.filter((entry,i)=>i<20||entry.id===savedSelection||['fur_hood','fine_hood','ragged_hood'].includes(entry.id)); // Hood art and the original body-fitting choices load before the large cosmetic catalog.
     const remaining=entries.filter(entry=>!priority.includes(entry)); // Secondary choices populate without blocking the first usable canvas.
     const fetchGarment=async entry=>({entry,cfg:await fetchJson('config/cosmetics/'+String(entry.path||'').replace(/^\.\//,''))});
     const addGarments=results=>{

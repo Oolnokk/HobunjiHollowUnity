@@ -92,6 +92,23 @@
       sourceHex: '#4F6F6C', hueToleranceDeg: 35, saturationTolerance: 0.22, // Sampled from the actual faceguard PNG. Excludes the separate black ink outlines from metal and verdigris masks.
       spriteByAppearance: Object.freeze({
         'mao-ao::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'mao-ao::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'tletingan::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'tletingan::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'nuhongan::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'nuhongan::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'longoran::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'longoran::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'engh-sho::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'engh-sho::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png",
+        'mashtzarr::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png",
+        'mashtzarr::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png",
+        'kenkari::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png",
+        'kenkari::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png",
+        'rakakoan::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png",
+        'rakakoan::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png",
+        'mammakhbuur::male': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png",
+        'mammakhbuur::female': "assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png",
       }),
     }),
     tangedcirclet: Object.freeze({
@@ -228,7 +245,7 @@
     const speciesId = normalizeSpecies(appearance?.speciesId || appearance?.species);
     const gender = normalizeGender(appearance?.gender);
     const sprites = blueprint.spriteByAppearance || {};
-    if (blueprint.strictAppearance) return sprites[`${speciesId}::${gender}`] || null; // Never borrow male Mao'ao artwork for unsupported helm appearances.
+    if (blueprint.strictAppearance) return sprites[`${speciesId}::${gender}`] || null; // Only species explicitly listed for the helm get its art.
     return sprites[`${speciesId}::${gender}`]
       || sprites[`mao-ao::${gender}`]
       || sprites['mao-ao::male']
