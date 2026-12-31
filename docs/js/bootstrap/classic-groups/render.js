@@ -16,7 +16,7 @@
     "js/portrait-backface-skip.js?v=20261213backface1", // Render scope: back-facing portrait/body cards are not submitted (world-render-pipeline.js).
     "js/character-held-tools.js?v=20261225hf16a40b", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261229he596081", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261228h32ae052", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/world-render-pipeline.js?v=20261231h93bad80", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261226h7369df1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261212hbc04fa7", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",

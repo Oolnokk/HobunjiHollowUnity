@@ -382,9 +382,15 @@ console.log('Knockback collision + ledge fall + Burning Health regression passed
 {
   const calls = []; // Records semantic sound requests from the real resolver.
   windowStub.AudioSystem = { captureImpactHeight: actor => actor.height ?? 0, playCollisionImpactSfx(...args) { calls.push(args); } };
+  // Paired presentation gate needs a local viewpoint (as in game) and time
+  // past the per-actor coalesce window between distinct collisions.
+  const localPlayer = { x: 0, y: 0, areaId: 'farm' };
+  windowStub.ActorRegistry = { getLocalPlayer: () => localPlayer, areaOf: e => e?.areaId ?? null };
+  windowStub.WorldPopupText = { showImpactCallout: () => ({}), showCombatEffect: () => ({}) };
   const hostile = entity({hostile:true,areaId:'farm',x:30,y:40,height:12});
   const hooks = {dealHealthDamage: (_target, amount) => ({applied:amount,lethal:false})};
   for (const [descriptor,cue] of [[{kind:'stone'},'blunt'],[{kind:'wood'},'sharp'],[{bladedHazard:true},'sharp'],[{fireHazard:true,bladedHazard:true},'fire']]) {
+    nowMs += 700; // Past coalesce: each is a distinct shown impact.
     const before = calls.length;
     Impact.begin(hostile,TILE,1);
     const result = Impact.resolve(hostile,descriptor,TILE,hooks);
@@ -409,4 +415,6 @@ console.log('Knockback collision + ledge fall + Burning Health regression passed
   Impact.resolveStrength(lethal,{kind:'stone'},1,TILE,{dealHealthDamage(target,amount){target.x=999;target.height=0;return {applied:amount,lethal:true};}});
   assert.deepEqual(calls.at(-1),['blunt',12,34,'farm',12],'lethal collision retains original location');
   delete windowStub.AudioSystem;
+  delete windowStub.ActorRegistry;
+  delete windowStub.WorldPopupText;
 }

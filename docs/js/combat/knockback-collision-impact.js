@@ -61,8 +61,45 @@
   // know the magnitude pass it so the minimum threshold applies to them
   // too; priority (local player / credited hit) may use the reserved cap
   // slots so a herd cannot starve the player's own IMPACT!!!.
+
+  // Localized GPU air refraction at the colliding face/edge. Derivation:
+  // contact.dirX/dirY is incoming direction (game axes); face point is the
+  // leading edge centre+dir*radius, normal faces back along -dir, tangent
+  // runs along the face. Ground contacts refract upward from the surface.
+  // No contact data (direct callers): radial burst at body centre, normal
+  // up -- never invent a wall from facing. Spawn-only CPU; shader animates.
+  function spawnImpactRefraction(entity, tilePx, x, y, opts) {
+    try {
+    const spawn = window.ImpactRefraction?.spawn;
+    if (typeof spawn !== 'function') return;
+    const tile = Math.max(0.001, finite(tilePx, finite(window.Combat?.deps?.TILE, 64)));
+    const contact = opts.contact || {};
+    const radiusPx = Math.max(1, finite(contact.radiusPx, tile * 0.32));
+    let dirX = finite(contact.dirX), dirY = finite(contact.dirY);
+    const dirLen = Math.hypot(dirX, dirY);
+    if (dirLen > 0.001) { dirX /= dirLen; dirY /= dirLen; } else { dirX = 0; dirY = 0; }
+    const ground = contact.kind === 'ground';
+    const pointPx = contact.pointPx && Number.isFinite(contact.pointPx.x) && Number.isFinite(contact.pointPx.y) ? contact.pointPx
+      : { x: x + dirX * radiusPx, y: y + dirY * radiusPx };
+    // Height is captured pre-damage by the caller (opts.surfaceWorldY /
+    // contact.surfaceWorldY); capturing here would read post-lethal respawn
+    // height. Only direct callers without a snapshot fall back to live capture.
+    const height = Number.isFinite(contact.surfaceWorldY) ? contact.surfaceWorldY
+      : Number.isFinite(opts.surfaceWorldY) ? opts.surfaceWorldY
+      : finite(window.AudioSystem?.captureImpactHeight?.(entity), NaN);
+    const strengthTiles = Math.max(0, finite(opts.strengthTiles, 0.5));
+      spawn({
+        position: { x: pointPx.x / tile, y: (Number.isFinite(height) ? height : 0.6) + (ground ? 0.05 : 0.35), z: pointPx.y / tile },
+        normal: ground || !dirLen ? { x: 0, y: 1, z: 0 } : { x: -dirX + 0, y: 0, z: -dirY + 0 },
+        tangent: ground || !dirLen ? { x: 1, y: 0, z: 0 } : { x: -dirY + 0, y: 0, z: dirX },
+        radius: Math.min(2.5, Math.max(0.35, radiusPx / tile + strengthTiles * 0.45)),
+        strength: Math.min(1, 0.35 + strengthTiles * 0.45),
+      });
+    } catch (_) { /* Presentation failure cannot interrupt the collision. */ }
+  }
+
   function showImpactCalloutIfNearby(entity, tilePx, position = null, forceNearby = false, opts = {}) {
-    if (!entity || typeof window.WorldPopupText?.showImpactCallout !== 'function') return false;
+    if (!entity) return false; // Popup is best-effort below; paired ripple/SFX must not depend on popup success.
     const x = position ? position.x : entity.x, y = position ? position.y : entity.y;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false; // Cliff NaN guard.
     if (Number.isFinite(opts.strengthTiles) && opts.strengthTiles < IMPACT_CALLOUT.minStrengthTiles) return false;
@@ -79,8 +116,20 @@
     const cap = priority ? IMPACT_CALLOUT.maxPerWindow
       : IMPACT_CALLOUT.maxPerWindow - IMPACT_CALLOUT.priorityReserve;
     if (impactCalloutWindow.length >= cap) return false;
-    const shown = window.WorldPopupText.showImpactCallout(entity); // Scene/anchor rejection returns null.
-    if (shown === null || shown === false) return false; // A rejected popup consumes neither coalesce nor cap.
+    try { window.WorldPopupText?.showImpactCallout?.(entity); } catch (_) { /* Popup rejection/failure cannot veto paired ripple/SFX. */ }
+    spawnImpactRefraction(entity, tilePx, x, y, opts); // Shares IMPACT radius/coalesce/cap/threshold semantics.
+    // Paired SFX: the pitched collision cue shares this gate (nearby /
+    // coalesce / cap / threshold) instead of firing per resolved impact, so
+    // a herd cannot be audible without ripples or vice versa. Self/companion
+    // impacts keep no collision SFX (existing impactSoundSource rule).
+    if (opts.sfxCue && entity !== local && !(entity.isCompanion && !entity.banditCompanion)) {
+      try {
+        const areaId = opts.sfxAreaId || window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.area
+          || window.ActorRegistry?.areaOf?.(local) || local?.areaId || local?.area;
+        window.AudioSystem?.playCollisionImpactSfx?.(opts.sfxCue, x, y, areaId,
+          Number.isFinite(opts.surfaceWorldY) ? opts.surfaceWorldY : opts.contact?.surfaceWorldY);
+      } catch (_) { /* Audio failure cannot interrupt the collision. */ }
+    }
     lastImpactCalloutAt.set(entity, now);
     impactCalloutWindow.push(now);
     return true;
@@ -200,6 +249,8 @@
     const resource = window.ResourceSystem;
     const impactPosition = { x: entity.x, y: entity.y }; // Captured before lethal hooks can move/respawn the victim; the callout radius reads this.
     const soundSource = impactSoundSource(entity, descriptor, meta.popupCredit); // One potential cue for the whole resolved collision.
+    const impactHeight = Number.isFinite(meta.contact?.surfaceWorldY) ? meta.contact.surfaceWorldY
+      : finite(window.AudioSystem?.captureImpactHeight?.(entity), NaN); // Pre-damage snapshot; lethal hooks may respawn the victim elsewhere.
     let lethal = false;
 
     if (effects.health > 0) {
@@ -226,13 +277,7 @@
       resource?.enforceCaps?.(entity);
     }
 
-    let impactSfx = null; // Requested cue in mobile impact diagnostics; null means no sound was requested.
-    if (soundSource && Object.keys(appliedEffects).length > 0 && window.AudioSystem?.playCollisionImpactSfx) {
-      try {
-        window.AudioSystem.playCollisionImpactSfx(soundSource.cue, soundSource.x, soundSource.y, soundSource.areaId, soundSource.worldY);
-        impactSfx = soundSource.cue;
-      } catch (_) { impactSfx = 'audio-error'; } // Audio failure cannot interrupt the completed gameplay collision.
-    }
+    let impactSfx = null; // Set below only when the paired presentation gate actually shows.
 
     let popupCount = 0; // Counts successfully spawned numbers, distinct from applied gameplay effects.
     if (meta.popupCredit === true) {
@@ -248,7 +293,11 @@
     const impactCallout = appliedTotal > 0
       && showImpactCalloutIfNearby(entity, tilePx, impactPosition,
         meta.popupCredit === true && popupCount > 0,
-        { strengthTiles: strength, appliedTotal, priority: meta.popupCredit === true });
+        { strengthTiles: strength, appliedTotal, priority: meta.popupCredit === true,
+          contact: meta.contact || (finite(meta.dropTiers) > 0 ? { kind: 'ground' } : null),
+          surfaceWorldY: Number.isFinite(impactHeight) ? impactHeight : undefined,
+          sfxCue: soundSource?.cue, sfxAreaId: soundSource?.areaId });
+    if (impactCallout && soundSource) impactSfx = soundSource.cue;
 
     const tile = Math.max(0.001, finite(tilePx, 1));
     lastImpact = {
@@ -286,7 +335,10 @@
     // The consumed shove receipt owns one prop hit. Classification alone
     // never spends prop durability.
     if (measure.deficitTiles > 0) descriptor?.onKnockback?.(entity);
-    return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
+    const travelX = entity.x - state.startX, travelY = entity.y - state.startY;
+    const contact = meta.contact || (Math.hypot(travelX, travelY) > 0.001
+      ? { kind: 'wall', dirX: travelX, dirY: travelY } : null); // Net shove direction = incoming face normal axis.
+    return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, contact, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
   }
 
   function resolveStrength(entity, descriptor, strengthTiles, tilePx, hooks = {}, meta = {}) {
@@ -296,8 +348,10 @@
     // These two movement owners already consume each actual collision once.
     // Landings, lunges and unrelated explicit effects do not damage props.
     if (meta.mode === 'hook-throw' || meta.mode === 'windblown-prone') descriptor?.onKnockback?.(entity);
+    const contact = meta.contact || ((finite(meta.dirX) || finite(meta.dirY))
+      ? { kind: 'wall', dirX: meta.dirX, dirY: meta.dirY, radiusPx: meta.radiusPx } : null);
     return applyResolvedImpact(entity, descriptor, tilePx, hooks, strength, { intendedPx: 0, traveledPx: 0 }, {
-      ...meta,
+      ...meta, contact,
       mode: meta.mode || 'explicit',
     });
   }
@@ -317,9 +371,12 @@
     const strengthScale = Math.max(0, finite(strengthMultiplier, 1)); // Player trinket copies add linearly; existing NPC callers retain 1×.
     if (!(deficitPx > 0.001) || !(strengthScale > 0)) return null;
     const tile = Math.max(0.001, finite(tilePx, 1));
+    const dirX = finite(state.contact?.dirX, finite(state.dirX, finite(entity.vx, finite(entity.knockbackVX))));
+    const dirY = finite(state.contact?.dirY, finite(state.dirY, finite(entity.vy, finite(entity.knockbackVY))));
+    const contact = state.contact || ((dirX || dirY) ? { kind: 'wall', dirX, dirY } : null);
     return applyResolvedImpact(entity, descriptor || { kind: 'stone', label: 'Airborne lunge impact' },
       tile, hooks, deficitPx / tile * strengthScale, { intendedPx, traveledPx },
-      { mode: 'aerial-lunge', clearState: false });
+      { mode: 'aerial-lunge', clearState: false, contact });
   }
 
   function coolBurningOnDodge(entity) {

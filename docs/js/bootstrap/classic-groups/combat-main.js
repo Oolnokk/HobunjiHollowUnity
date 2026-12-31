@@ -23,7 +23,7 @@
     "js/combat/combat-hip-grip-pose.js?v=20261214wildlifeCpu20",
     "js/combat/combo-maneuvers.js?v=20261227banditManuals1",
     "js/combat/combat-loadout.js?v=20261217h2833324",
-    "js/combat/combat-progression.js?v=20261231ha647130",
+    "js/combat/combat-progression.js?v=20261228he0e272c",
     "js/combat/combat-attack-events.js?v=20261228h33327a3",
     "js/combat/companion-offense.js?v=20261215animalBalanceAudit2",
     "js/companion-combat-response.js?v=20261224hdae79b0",
@@ -39,10 +39,10 @@
     "js/combat/combat-blink-dodge.js?v=20261220hf36351b",
     "js/combat/combat-charged-breaker.js?v=20261231h41cb755",
     "js/combat/combat-flurry.js?v=20261231h813669c",
-    "js/combat/combat-loadout-ui.js?v=20261231h0c1ca51",
+    "js/combat/combat-loadout-ui.js?v=20261228h15a333e",
     "js/combat/combat-enchantments.js?v=20261228h63b44f4",
     "js/combat/player-attack-reach.js?v=20261215reticleAudit4",
-    "js/combat/fey-illusions.js?v=20261231he88cf5b",
+    "js/combat/fey-illusions.js?v=20261231h15ee4c3",
     "js/combat/fey-hyped-attacks.js?v=20261231h5bdd2f6",
     "js/combat/weapon-enchantment-vfx.js?v=20261228h496bc9b",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
@@ -51,4 +51,3 @@
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.
   document.write(scriptUrls.map(src => '<script src="' + src.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"><\/script>').join('\n'));
 })();
-

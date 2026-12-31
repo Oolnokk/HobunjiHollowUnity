@@ -1357,7 +1357,9 @@
     const volume = Math.max(0, Math.min(1, Number(cfgEntry.volume) || 0.8))
       * Math.max(0, Number(audioCfg.sfxVolume ?? 1)) * Math.max(0, volumeScale);
     if (volume <= 0.002) return null;
-    const pitchVariance = Number(cfgEntry.pitchVarianceMul) || 0;
+    // Impact transposition is exact (-12 semitones): authored pitch
+    // variance must not detune it. Ordinary hits keep their variance.
+    const pitchVariance = transposeNative ? 0 : Number(cfgEntry.pitchVarianceMul) || 0;
     const rate = Math.max(0.3, (Number(pitch) || 1) * (1 + (Math.random() * 2 - 1) * pitchVariance));
     if (spatial?.position3d) {
       prepareCombatPositionalClip(cfgEntry.url, true); // Prioritize sounds actually needed in combat above the low-priority warmup queue.
@@ -2348,12 +2350,13 @@
   function playCollisionImpactSfx(cue, x, y, areaId, worldY = null) {
     if (!deps || !Number.isFinite(x) || !Number.isFinite(y) || !areaId || areaId !== deps.getCurrentArea()) return;
     if (gameAudioConfig().enabled === false || combatSfxConfig().enabled === false) return; // Every impact is combat feedback, including the reused object ignition cue.
-    const pitch = 0.65; // Deep collision transposition (~7.5 semitones), shared by all three cue families.
     if (cue === 'fire') {
       const source = { x, y, areaId, worldY, earshotTiles: 9 }; // Actor gameplay coordinates, not Three.js world units.
-      playObjectSfxKey('igniteLarge', 1, pitch, source);
+      playObjectSfxKey('igniteLarge', 1, 0.65, source); // Fire keeps its deep collision transposition.
     } else if (cue === 'sharp' || cue === 'blunt') {
-      playWeaponHitSfx(cue, x, y, areaId, pitch, 'medium', true, worldY);
+      // Impact-triggered sharp/blunt hits play exactly -12 semitones
+      // (playbackRate 0.5); ordinary weapon hits keep their authored pitch.
+      playWeaponHitSfx(cue, x, y, areaId, 0.5, 'medium', true, worldY);
     }
   }
 
