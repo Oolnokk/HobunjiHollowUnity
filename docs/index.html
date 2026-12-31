@@ -959,7 +959,7 @@
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
   <script src="js/vehicles/vehicle-defs.js?v=20261230h1ea2bab"></script>
   <script src="js/path-follow.js?v=0"></script> <!-- Mounts and wagons keep to paths when the reins are let go. -->
-  <script src="js/vehicles/wagon-sim.js?v=20261229hf6277f1"></script>
+  <script src="js/vehicles/wagon-sim.js?v=20261231he7798dc"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
   <script src="js/vehicles/wagon-audio.js?v=20261229hfd55a1d"></script>
   <script src="js/wall-tumble.js?v=20261230h40a6187"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
@@ -2894,6 +2894,14 @@
               <div class="settings-desc">Spawn (or remove) a box wagon on the current outdoor map to try the driving. Board with the on-screen button or V / D-pad down. Push forward or back to change gait, hold back to brake. Not saved.</div>
             </div>
             <button type="button" id="devWagonBtn" class="settings-small-btn">Spawn</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Driven Wagons</div>
+              <div class="settings-desc">Add a wagon that drives itself after you on the current outdoor map (up to 6). They are solid, push people aside, and leave when you change maps. Not saved.</div>
+            </div>
+            <button type="button" id="devDrivenWagonBtn" class="settings-small-btn">Add</button>
+            <button type="button" id="devDrivenWagonClearBtn" class="settings-small-btn">Clear</button>
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">

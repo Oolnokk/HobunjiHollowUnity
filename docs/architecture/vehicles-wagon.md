@@ -38,6 +38,15 @@ and exits (player leaves the reins, dismissal/wait/date end, combat at a stop) q
 shares finished materials between wagons. Whatever needs separate parts (the solid body, camera obstacles) takes them
 in `buildModel` before that; a new consumer must do the same. Painted overlays still draw per part.
 
+**Several wagons.** `rig` in `wagon-prototype.js` is the wagon being worked on: always the player's own, except inside
+`withWagon`. State that belongs to one wagon (riders, boarders, reins input, wall climb, draft swap) lives on it as
+`cart()`; `seat`, `passenger` and `deck` are the local player's body and only ever refer to their own wagon.
+`WagonPrototype.spawnDriven({ at, kind, record, drive, onGone })` adds a wagon steered by `drive(wagon, dt)`, which returns
+the simulation's intents (`steerToward` makes them for a point). It shares the simulation, model, solid body, shoving and
+sound, and moves with game.js's hostile pass (`tickDriven`). `record` dresses it (finish, paint). It has no seats for the player, no cargo and no crew yet, is never saved, does
+not climb cliffs or take roads out of the map, and leaves when the player changes maps (`onGone` says why). Settings →
+developer → Driven Wagons adds some that follow the player.
+
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
 and shots all collide with the cart's actual shape. A body off the ground may vault an edge up to `VAULT_REACH` above it
