@@ -23,7 +23,7 @@
     "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
     "js/combat/combat-lich.js?v=20261231h6fec402",
     "js/combat/combat-special-liches.js?v=20261231h8eb07a1",
-    "js/enemy-target-gaze.js?v=script-2fdc4be7a8488fef"
+    "js/enemy-target-gaze.js?v=script-85304fc8500df3a4"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.

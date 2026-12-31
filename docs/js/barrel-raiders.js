@@ -139,7 +139,7 @@
     def.aggroRangePx = 24 * deps.TILE;
     if (!mounted) return;
     c._footSpeeds = { moveSpeed: def.moveSpeed, chaseSpeed: def.chaseSpeed };
-    const pace = Math.max((window.VehicleDefs?.wagon?.cruiseSpeed || 4.7) * deps.TILE, window.Mounts?.mountedTopSpeedPxS?.() || 0) * RAID.mountedPace;
+    const pace = Math.max((wagon()?.location?.cruiseSpeed || window.VehicleDefs?.wagon?.cruiseSpeed || 4.7) * deps.TILE, window.Mounts?.mountedTopSpeedPxS?.() || 0) * RAID.mountedPace;
     def.moveSpeed = Math.max(def.moveSpeed * 1.4, pace * 0.8);
     def.chaseSpeed = Math.max(def.chaseSpeed * 1.4, pace);
     c.onDismount = freeAnimal;

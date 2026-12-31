@@ -360,7 +360,7 @@ assert.equal(genetics.makeDefaultGenotype('nazgraku').base != null, true);
 
 // The game's normal portrait URLs are retained for Nazgraku riding, not the
 // separate mounted sprite files that lack whiskers.
-const game = read('docs/game.js');
+const game = read('docs/game.js') + read('docs/js/creature-zone-data.js');
 assert(game.includes("sprites: { idle: 'assets/creaturesprites/nazgraku_idle.png'"),
   'Nazgraku mounted source must stay on the regular whiskered portrait');
 assert(game.includes("typeof blinkShut === 'string' ? ':eye-'"),

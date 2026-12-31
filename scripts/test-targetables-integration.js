@@ -96,7 +96,7 @@ WorldEvents.on('blast', p => events.push(p));
 Shattercasks.applyBlast(area, 5.5, 4.5, { radius: 2.5, y: 1.2, sourceId: 'bomb1', tag: 'fire' });
 Shattercasks.applyBlast(area, 1, 2, {});
 assert.equal(events.length, 2);
-assert.deepEqual({ ...events[0] }, { scope: area, x: 5.5, z: 4.5, y: 1.2, radius: 2.5, tag: 'fire', sourceId: 'bomb1' });
+assert.deepEqual({ ...events[0] }, { scope: area, x: 5.5, z: 4.5, y: 1.2, radius: 2.5, damage: 34, tag: 'fire', sourceId: 'bomb1' });
 assert.equal(events[1].tag, 'blunt', 'defaults fill in'); assert.equal(events[1].y, undefined); assert.equal(events[1].sourceId, null);
 assert(events[1].radius > 0);
 const scoped = []; WorldEvents.on('blast', p => scoped.push(p), { scope: 'elsewhere' });

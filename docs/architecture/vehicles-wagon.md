@@ -34,6 +34,19 @@ and seat swaps all refuse an occupied seat, the wagon pins a seated follower's r
 and exits (player leaves the reins, dismissal/wait/date end, combat at a stop) queue until the wagon settles
 — never an ejection at speed. Seated followers travel through road crossings with the wagon.
 
+**Drawing.** `wagon-batches.js` bakes each rigid piece (bed, wheel, shafts) into one mesh per look once it is built, and
+shares finished materials between wagons. Whatever needs separate parts (the solid body, camera obstacles) takes them
+in `buildModel` before that; a new consumer must do the same. Painted overlays still draw per part.
+
+**Several wagons.** `rig` in `wagon-prototype.js` is the wagon being worked on: always the player's own, except inside
+`withWagon`. State that belongs to one wagon (riders, boarders, reins input, wall climb, draft swap) lives on it as
+`cart()`; `seat`, `passenger` and `deck` are the local player's body and only ever refer to their own wagon.
+`WagonPrototype.spawnDriven({ at, kind, record, drive, onGone })` adds a wagon steered by `drive(wagon, dt)`, which returns
+the simulation's intents (`steerToward` makes them for a point). It shares the simulation, model, solid body, shoving and
+sound, and moves with game.js's hostile pass (`tickDriven`). `record` dresses it (finish, paint). It has no seats for the player, no cargo and no crew yet, is never saved, does
+not climb cliffs or take roads out of the map, and leaves when the player changes maps (`onGone` says why). Settings →
+developer → Driven Wagons adds some that follow the player.
+
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
 and shots all collide with the cart's actual shape. A body off the ground may vault an edge up to `VAULT_REACH` above it
@@ -145,7 +158,12 @@ Holding the stick hard over at speed swings the rear out (`VehicleDefs.wagon.dri
   junction, obstacle or enemy. The driver can look around, use an item or move
   to the back. This is the main comfort feature for long trips.
 - **Bumping into things** gives a jolt, a complaint from the animal and a loss of
-  speed. No wagon damage and no repair chore.
+  speed. Only blast damage hurts the wagon: at 0 HP its wheels shatter and it
+  is repaired by holding interact anywhere on the chassis, 0/10 wood in
+  permanent stages. Blueprint upgrades (fort/cave/tent chests; jump springs
+  super-rare in buried chests) set speed (base 0.60xRUN, max 1.40), jump
+  height (max x2.4), cargo, handling and health; the draft animal is
+  cosmetic for stats, though a stable mount in the shafts earns mount XP.
 
 Speeds, as multiples of the player's run speed on a road: walk 0.55, trot 1.0,
 canter 1.25. A ridden mount (1.1, plus wheat surges) stays better off road.
@@ -372,5 +390,5 @@ through `WagonGarage.applyLivery`. Stowed mounts are excluded
 ## Trade barrels and mounted boarding
 
 Raiders after a trade barrel can jump into the bed from an animal's back, and so can the player (Jump while riding beside
-the wagon). A blast close by jars the wagon and cuts its speed; it still cannot be destroyed. Cargo with a `payloadId`
+the wagon). A blast close by jars the wagon and cuts its speed, on top of the damage blasts do to its health. Cargo with a `payloadId`
 is a world-saved burden. See [deliveries-and-trade-barrels.md](deliveries-and-trade-barrels.md).

@@ -2709,7 +2709,7 @@
   }
   function applyBlast(mapId,x,z,options={}) {
     const radius=Math.max(.1,Number(options.radius)||RADIUS);
-    window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y:Number.isFinite(Number(options.y))?Number(options.y):undefined,radius,tag:options.tag||'blunt',sourceId:options.sourceId||null}); // Every explosion passes here, so subscribers (cracked props, mechanisms) see them all.
+    window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y:Number.isFinite(Number(options.y))?Number(options.y):undefined,radius,damage:Math.max(0,Number(options.damage??DAMAGE)||0),tag:options.tag||'blunt',sourceId:options.sourceId||null}); // Every explosion passes here, so subscribers (cracked props, mechanisms) see them all.
     const blastDamage=Math.max(0,Number(options.damage??DAMAGE)||0);
     const minimumDamage=Math.max(0,Number(options.minimumDamage??8)||0);
     const knockback=Math.max(0,Number(options.knockbackPxS??220)||0);
@@ -2813,6 +2813,7 @@
   }
 
   function applyFruitBlast(mapId,x,z,y) {
+    window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y,radius:FRUIT_RADIUS,damage:FRUIT_DAMAGE,tag:'blunt',sourceId:'soursap-fruit'});
     const d=deps(),tile=tileSize();
     const targets=[...blastPlayers(d),...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
     const seen=new Set();

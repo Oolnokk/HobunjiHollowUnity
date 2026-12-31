@@ -1,0 +1,16 @@
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const window={SCRATCHBONES_CONFIG:{game:{wildlife:{creatureModelWidths:{nelk:2}}}}};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/creature-zone-data.js'),'utf8'),{window});
+assert(window.CreatureZoneData&&typeof window.CreatureZoneData.create==='function');
+assert.strictEqual(window.CREATURE_DB,undefined,'window.CREATURE_DB must stay unassigned in slice 1');
+const a=window.CreatureZoneData.create({TILE:32});
+const b=window.CreatureZoneData.create({TILE:32});
+assert(a.CREATURE_DB['dabinggi-hound']&&a.EXTERIOR_ZONES.map_southern_cloud_forest);
+assert.strictEqual(a.EXTERIOR_ZONES.map_opening_cloud_forest.cloudForest,true);
+assert.strictEqual(a.WILDLIFE_CREATURE_MODEL_WIDTHS.nelk,2);
+assert.strictEqual(a,b,'create() returns the one shared instance');
+const index=fs.readFileSync(path.join(__dirname,'../docs/index.html'),'utf8');
+const game=fs.readFileSync(path.join(__dirname,'../docs/game.js'),'utf8');
+assert(index.indexOf('creature-zone-data.js')<index.indexOf('game.js?v='),'script order: data before game.js');
+assert(game.includes('CreatureZoneData.create'),'game.js calls the factory');
+console.log('creature-zone-data ok',Object.keys(a.CREATURE_DB).length,'species',Object.keys(a.EXTERIOR_ZONES).length,'zones');
