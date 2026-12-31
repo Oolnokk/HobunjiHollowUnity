@@ -97,10 +97,12 @@
   // patch: the map supplies coverage only, color stays the material color.
   // noMapAlpha: the alpha with no map (the GLSL `#else diffuseColor.a = 0.0`),
   // or null to leave the material as it is.
-  function mapAlphaOnly(material, key = 'map-alpha-only', noMapAlpha = null) {
-    return extend(material, 'setupDiffuseColor', key + (noMapAlpha === null ? '' : ':' + noMapAlpha), function mapAlphaOnlyNode(builder, base) {
+  function mapAlphaOnly(material, key = 'map-alpha-only', noMapAlpha = null, alphaMul = null) {
+    return extend(material, 'setupDiffuseColor', key + (noMapAlpha === null ? '' : ':' + noMapAlpha) + (alphaMul === null ? '' : ':mul' + alphaMul), function mapAlphaOnlyNode(builder, base) {
       const { vec4, materialReference } = window.THREE.TSL;
-      if (this.map) this.colorNode = vec4(materialReference('color', 'color'), drawnMapSample().a);
+      // alphaMul carries the perception fury encoded alpha; GLSL gets it via
+      // material opacity, WebGPU must multiply it into the map alpha here.
+      if (this.map) this.colorNode = vec4(materialReference('color', 'color'), alphaMul === null ? drawnMapSample().a : drawnMapSample().a.mul(alphaMul));
       else if (noMapAlpha !== null) this.colorNode = vec4(materialReference('color', 'color'), noMapAlpha);
       return base();
     });

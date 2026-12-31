@@ -333,7 +333,7 @@
       const desc = document.createElement('div');
       desc.className = 'loadout-option-desc';
       const numbers = window.CombatProgression.describeNumbers?.(toolKey, abilityId, option);
-      desc.textContent = option.desc + (numbers ? ` On this weapon: ${numbers}.` : '') + lockedText + (found ? ` Found: ${found}.` : '');
+      desc.textContent = option.desc + (option.numericLabel ? ` Effect: ${option.numericLabel}.` : '') + (numbers ? ` On this weapon: ${numbers}.` : '') + lockedText + (found ? ` Found: ${found}.` : '');
       btn.append(name, desc);
     }
 
@@ -461,7 +461,7 @@
           row.className = 'loadout-levels';
           for (let level = 1; level <= 5; level++) {
             const state = progression.secondaryLevelState(toolKey, abilityId, level);
-            const cost = progression.moteCostForLevel(level);
+            const cost = progression.secondarySelectionCost?.(toolKey, abilityId, level) ?? progression.moteCostForLevel(level);
             const chosen = progression.secondaryRows(toolKey, abilityId, level).find(entry => entry.chosen);
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -472,7 +472,7 @@
             rankLabel.textContent = 'Lv' + level;
             const label = document.createElement('span');
             label.className = 'lv-label';
-            label.textContent = chosen?.option.label || (state === 'available' ? (motes >= cost ? 'Choose · ' + cost + '◆' : 'Need ' + cost + '◆') : 'Locked');
+            label.textContent = chosen?.option.label || (state === 'chosen' && cost === 0 ? 'Choose replacement · Free' : '') || (state === 'available' ? (motes >= cost ? 'Choose · ' + cost + '◆' : 'Need ' + cost + '◆') : 'Locked');
             btn.append(rankLabel, label);
             btn.addEventListener('click', () => {
               expandedFor = expandedFor?.secondary && expandedFor.abilityId === abilityId && expandedFor.level === level ? null : { abilityId, level, secondary: true };
@@ -482,7 +482,7 @@
           }
           secondaryPanel.appendChild(row);
           if (expandedFor?.secondary && expandedFor.abilityId === abilityId) {
-            const level = expandedFor.level, cost = progression.moteCostForLevel(level);
+            const level = expandedFor.level, cost = progression.secondarySelectionCost?.(toolKey, abilityId, level) ?? progression.moteCostForLevel(level);
             const state = progression.secondaryLevelState(toolKey, abilityId, level);
             const donor = progression.getSecondaryQuickAttack(toolKey, abilityId);
             const hidden = new Map();
@@ -765,7 +765,7 @@
   function masteryPickerSpec(toolKey, abilityId, level, secondary, strip, options) {
     const progression = window.CombatProgression;
     const motes = window.Combat.deps?.getMotesOfProwess?.() ?? 0;
-    const cost = secondary ? progression.moteCostForLevel(level)
+    const cost = secondary ? (progression.secondarySelectionCost?.(toolKey, abilityId, level) ?? progression.moteCostForLevel(level))
       : progression.selectionCost?.(toolKey, abilityId, level) ?? progression.moteCostForLevel(level);
     const state = secondary ? progression.secondaryLevelState(toolKey, abilityId, level) : progression.getLevelState(toolKey, abilityId, level);
     const status = state === 'mastery-locked' ? `needs weapon Mastery ${level}`

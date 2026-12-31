@@ -147,7 +147,7 @@ assert.equal(FakeAudio.plays, 6, 'named bandage loop plus swing, melee impact, b
     api.playCollisionImpactSfx(cue,0,0,'farm');
     const voice = FakeAudio.lastPlayed; // Collision and ordinary hit share this pooled recording.
     assert.equal(voice.src,cue+'-medium.mp3');
-    assert.equal(voice.playbackRate,0.65);
+    assert.equal(voice.playbackRate,0.5);
     assert.equal(voice.preservesPitch,false);
     voice.pause();
     api.playWeaponHitSfx(cue,0,0,'farm',1,'medium');

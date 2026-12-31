@@ -27,7 +27,7 @@
   const finite = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 
   function loadMap(area) {
-    if (!isInteriorMap(area)) return Promise.resolve(null);
+    if (!isInteriorMap(area) || area.startsWith('map_i_town_mine_f_')) return Promise.resolve(null); // Procedural mine floors have no authored config; skip the guaranteed 404.
     if (!mapCache.has(area)) {
       mapCache.set(area, fetch('config/maps/' + encodeURIComponent(area) + '.json', { cache: 'no-store' })
         .then(response => {

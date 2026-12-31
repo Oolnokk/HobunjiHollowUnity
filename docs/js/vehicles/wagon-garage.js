@@ -154,6 +154,14 @@
   }
   const setDecal = (id, field, key, choice) => edit(id, wagon => applyDecal(wagon, field, key, choice));
 
+  // Make a saved livery the wagon's current livery (workshop Apply). The
+  // reins menu's temporary livery never comes through here.
+  function applyLivery(id, livery) {
+    if (!livery) return fail('That livery is gone.');
+    const snapshot = window.WagonLiveries.snapshotOf(livery);
+    return edit(id, wagon => { for (const field of window.WagonLiveries.FIELDS) wagon[field] = structuredClone(snapshot[field]); });
+  }
+
   // A copy of the wagon with a not-yet-bought change on it, for the workshop's live preview. Nothing is saved.
   function preview(record, change) {
     const copy = structuredClone(record);
@@ -162,6 +170,7 @@
       if (change.dyeId) copy.finish[change.key] = change.dyeId;
       else delete copy.finish[change.key];
     } else if (change?.field === 'paint' || change?.field === 'overpass') applyDecal(copy, change.field, change.key, change.choice);
+    else if (change?.livery) return window.WagonLiveries.applyToRecord(copy, window.WagonLiveries.snapshotOf(change.livery));
     return copy;
   }
 
@@ -184,7 +193,8 @@
 
   window.WagonGarage = {
     init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
-    setFinish, setDecal, preview, dye, summon, isHitched,
+    setFinish, setDecal, applyLivery, preview, dye, summon, isHitched,
     canSummon: () => !!deps?.canSummon(),
+    canManage: () => !!deps?.canManage(),
   };
 })();

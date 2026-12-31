@@ -34,7 +34,7 @@ const gameContext = vm.createContext({
   TOOL_ITEM_DEFS: { shovel: { label: 'Shovel' }, torch: { label: 'Torch' }, plainssword: { label: 'Sword' } },
   equipmentSelectionEpoch: 0, activeTool: equipment.activeTool, heldMode: equipment.heldMode, activeAction: equipment.activeAction,
   lastHeldFarmTool: equipment.lastHeldFarmTool, pendingAction: null,
-  combatSwingAnim: null, combatSwingPose: null, combatSwingCone: null, toolSwingT: 0,
+  combatSwingAnim: null, combatSwingPose: null, combatSwingCone: null, toolSwingT: 0, combatSwingBurdenCarry: false,
   toolBtnIcon: {}, toolBtnLabel: {}, toolMeshMap: {},
   toolHolder: { remove() {}, add() {} },
   toolSelectIconHTML() { return ''; }, refreshActionBar() {}, refreshWeaponSwitchBtn() {},

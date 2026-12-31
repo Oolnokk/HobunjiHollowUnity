@@ -65,8 +65,8 @@
       result.quickBonusInstantEffect={id:'bleedout',amount:6}; // Half the full humanoid 12-point instant effect.
       result.desc='On contact, instantly realizes up to 6 existing Bleeding Health as Health loss. Cannot create Bleeding.'+(basic?'':' Triggers once every 4 seconds per target for this attack.');
     }
-    const relabel=window.CombatProgression?.accurateLabel; // Names follow the animal's own numbers, not the humanoid ones.
-    if(relabel)result.label=relabel(result);
+    const numericLabel=window.CombatProgression?.accurateLabel; // Keep the shared descriptive name; display the companion-specific numbers separately.
+    if(numericLabel)result.numericLabel=numericLabel(result);
     return result;
   }
   // The attack that animals fall back on: ordinary rows at every rank, plus the Quick/finisher bonuses at 2 and 4.
@@ -83,10 +83,10 @@
   function lightOption(option) {
     const light=window.CombatProgression?.lightBonus?.(option);
     if(!light||light===option)return option;
-    const relabel=window.CombatProgression.accurateLabel;
+    const numericLabel=window.CombatProgression.accurateLabel;
     if(light.quickBonusDebuff)light.desc=String(option.desc).replace(/adds 8 stacks/i,'adds '+light.quickBonusDebuff.stacks+' stacks');
     if(light.quickBonusInstantEffect)light.desc=String(option.desc).replace(/up to 6 existing/i,'up to '+light.quickBonusInstantEffect.amount+' existing');
-    if(relabel)light.label=relabel(light);
+    if(numericLabel)light.numericLabel=numericLabel(light);
     return light;
   }
   function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
@@ -125,7 +125,7 @@
     for(const type of TYPES)for(let rank=1;rank<=5;rank++)for(const option of lessonOptions(type,rank,getTree)){
       const key=itemKey(type,rank,option.effectId),cask=type==='biological';
       const label=option.label+' — '+type[0].toUpperCase()+type.slice(1)+' '+rank+' '+(cask?'Companion Elixir Cask':'Training Manual');
-      deps.ITEM_DEFS[key]={...deps.ITEM_DEFS[key],label,icon:cask?'🛢️':'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Mastery','Companion','Consumable'],masteryUnlock:{type:lessonType(type),rank,effectId:option.effectId},desc:'Permanently unlocks this option at rank '+rank+' for all compatible animal companions. '+(cask?'Contains enough elixir for every companion. Found only.':'Read once to teach the training method.')};
+      deps.ITEM_DEFS[key]={...deps.ITEM_DEFS[key],label,icon:cask?'🛢️':'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Mastery','Companion','Consumable'],masteryUnlock:{type:lessonType(type),rank,effectId:option.effectId},desc:(option.numericLabel ? 'Effect: '+option.numericLabel+'. ' : '')+'Permanently unlocks this option at rank '+rank+' for all compatible animal companions. '+(cask?'Contains enough elixir for every companion. Found only.':'Read once to teach the training method.')};
       if(!known.has(key))deps.inventoryItems.push({key,icon:deps.ITEM_DEFS[key].icon,label:label.toUpperCase(),max:99});
     }
     // Preserve owned manuals for Quick-only choices no longer offered at this rank.
@@ -333,7 +333,7 @@
         const placeholder=document.createElement('option');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
         const choices=available(type,ability.id,rank); // Undiscovered lessons are not listed.
         for(const option of choices){
-          const el=document.createElement('option');el.value=option.effectId;el.textContent='Rank '+rank+' · '+option.label;select.append(el);
+          const el=document.createElement('option');el.value=option.effectId;el.textContent='Rank '+rank+' · '+option.label+(option.numericLabel?' — '+option.numericLabel:'');select.append(el);
         }
         const hidden=row(type,ability.id,rank).length-choices.length;
         const description=document.createElement('div'); // Selected effect description remains visible on touch/controller without opening a dropdown.

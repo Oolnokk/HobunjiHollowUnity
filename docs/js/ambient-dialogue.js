@@ -558,6 +558,7 @@
   }
 
   function drawText(event, visibleText) {
+    if (event.textPart.disposed) return; // Never touch a texture whose disposal is already queued.
     const { canvas, context, fontPx, text, lines, lineAdvance } = event.textPart;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.font = `400 ${fontPx}px ${FONT}`;
@@ -629,11 +630,31 @@
     return window.DialogueSpeechCadence?.buildSchedule(text, cfg) || [];
   }
 
+  // Remove from the scene immediately, but defer GPU disposal by two frames
+  // (plus WebGPU queue completion when reachable): disposing a 200x200
+  // chathead texture while its last submission is still in flight makes
+  // WebGPU report a destroyed texture. Runs once per bubble end, never
+  // per frame, so the closures below are not frame-loop allocations.
   function disposePart(part) {
+    if (!part || part.disposed) return;
+    part.disposed = true; // Guards needsUpdate/draw paths racing this disposal.
     part.plane.parent?.remove(part.plane);
-    part.geometry.dispose();
-    part.material.dispose();
-    part.texture.dispose();
+    const release = () => {
+      part.geometry.dispose();
+      part.material.dispose();
+      part.texture.dispose();
+    };
+    const afterFrames = (framesLeft) => {
+      if (framesLeft <= 0) {
+        const queue = window.__hobunjiGameRenderer?.backend?.device?.queue;
+        if (queue?.onSubmittedWorkDone) queue.onSubmittedWorkDone().then(release, release);
+        else release();
+        return;
+      }
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => afterFrames(framesLeft - 1));
+      else setTimeout(() => afterFrames(framesLeft - 1), 17);
+    };
+    afterFrames(2);
   }
 
   function playerHeadMaxYawRad() {
@@ -753,7 +774,7 @@
   }
 
   function renderChathead(event, now, force = false) {
-    if (!event.headPart || !event.profile || event.headPart.busy || (!force && now < event.headPart.nextFrameAt)) return;
+    if (!event.headPart || event.headPart.disposed || !event.profile || event.headPart.busy || (!force && now < event.headPart.nextFrameAt)) return;
     const source = event.headSource || (event.headSource = Object.assign(document.createElement('canvas'), { width: 200, height: 200 }));
     event.headPart.busy = true;
     const portraitFps = Math.max(1, Number(window.SCRATCHBONES_CONFIG?.game?.npcDialogue?.portrait?.maxFps) || 30);
@@ -763,7 +784,7 @@
         seatId: event.seatId,
         breathingComposer: window.portraitBreathingComposer || null,
       });
-      if (!state.active.includes(event)) return;
+      if (!state.active.includes(event) || event.headPart.disposed) return; // Disposed mid-render: no composite, no needsUpdate.
       // Fit every visible head/head-cosmetic pixel into the square; torso, arms,
       // and body cosmetics were omitted from the render-only profile above.
       // The crop box is rescanned (a full-canvas getImageData) only every couple

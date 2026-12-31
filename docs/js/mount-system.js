@@ -178,6 +178,7 @@
 
   function pressMountedAction(actionId) {
     if (mountRideState !== 'mounted' || gameInputBlocked()) return false;
+    if (mountRideEntity?._cliffWall) return true; // Mid-wall dodge/jump are consumed, never a wheat surge or vault off the face.
     return actionId === 'dodge' ? accelerateMount() : actionId === 'jump' ? (mountRideEntity?._mountHop || wheatRemaining <= 0 ? true : jumpMount()) : false; // Mounted Jump always uses the physical vault; it consumes repeat presses in flight and presses with no wheat left.
   }
 
@@ -236,7 +237,7 @@
   }
 
   function accelerateMount() {
-    if (mountRideState !== 'mounted' || !mountRideEntity || wheatRemaining <= 0) return false;
+    if (mountRideState !== 'mounted' || !mountRideEntity || mountRideEntity._cliffWall || wheatRemaining <= 0) return false;
     spendWheat();
     mountCurrentSpeedPxS += Math.max(0, mountedWheatPeakSpeedPxS() - mountCurrentSpeedPxS) * WHEAT_KICK_FRACTION;
     mountBoostS = Math.max(mountBoostS, BOOST_DURATION_S);
@@ -557,6 +558,10 @@
 
   function toggleMount() {
     if (mountRideState === 'none') beginSummonMount();
+    else if (mountRideState === 'mounted' && mountRideEntity?._cliffWall) {
+      deps.showToast('Finish climbing before dismissing your mount.', false); // Dismount is blocked mid-wall; the session stays intact.
+      window.__farmLog?.('[mount] dismiss blocked during cliff wall travel', 'wildlife');
+    }
     else if (mountRideState === 'mounted' || mountRideState === 'rushingIn') beginDismissMount();
     // 'mountingUp'/'dismountingDown'/'rushingOut': mid-transition, ignore
     // extra presses until it settles into a steady state.
@@ -610,6 +615,10 @@
       return;
     }
     const activeMountId = deps.getActiveMountId();
+    if (activeMountId && window.WagonPrototype?.draftBusyIds?.includes(activeMountId)) {
+      deps.showToast('Your mount is with the wagon.', false);
+      return;
+    }
     const activeStabled = activeMountId ? deps.getStable().find(s => s.id === activeMountId) : null;
     if (!activeStabled || !deps.CREATURE_DB[activeStabled.kind]) {
       deps.showToast('No mount set in your stable.', false);
@@ -625,6 +634,7 @@
     mountRideEntity = mount;
     const priorSurfaceOverride = mount.surfaceYOverride; // Preserves any authored dynamic height override outside town.
     mount.surfaceYOverride = () => {
+      if (mount._cliffWall && Number.isFinite(mount._cliffWallSurfaceY)) return mount._cliffWallSurfaceY; // Wall session is the absolute feet-Y authority (mesh also reads _cliffClimb.surfaceY first).
       const hop = mount._mountHop; // Manual vaults own absolute feet Y, even when flying between different terrain heights.
       if (hop?.manual || hop?.obstacleHop) return hop.feetY - (mount._banditLungeHopCurrent || 0);
       const townY = mountedTownSurfaceY(mount); // The creature mesh samples this on each pose update, before rider pinning.
@@ -649,6 +659,7 @@
   }
 
   function beginDismissMount() {
+    if (mountRideEntity?._cliffWall) return false; // Mid-wall dismount is blocked, not a detach into the face.
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
     mountActionsClaimed = false;
@@ -678,7 +689,7 @@
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
     mountActionsClaimed = false;
     window.Combat?.input?.abortAllPresses?.();
-    if (m) clearMountHop(m, true);
+    if (m) { clearCliffWall(m, { feetY: null }); clearMountHop(m, true); } // Grab/death rush-out never carries the wall session or its stale feet Y.
     mountCurrentSpeedPxS = 0; mountRushFovDeg = 0;
     if (m && m.health > 0) {
       mountRideState = 'rushingOut';
@@ -696,6 +707,7 @@
   // carrier. Release in place instead of lerping a ragdoll through a wall.
   function releaseProneMountedPair(m) {
     if (!m || !['mounted', 'mountingUp'].includes(mountRideState) || !(m.prone || deps.player.prone)) return false;
+    clearCliffWall(m); // Prone release settles feet Y at the wall base instead of leaving the face height behind.
     clearMountHop(m, true);
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
@@ -722,7 +734,7 @@
     if (mountRideState === 'none') return;
     const m = mountRideEntity;
     if (!m || m.health <= 0) {
-      if (m) { clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
+      if (m) { clearCliffWall(m, { feetY: null }); clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
       mountRideState = 'none'; mountRideEntity = null;
       return;
     }
@@ -738,6 +750,7 @@
     if (!mountAllowedInArea(currentArea)) {
       // Covers rushing, mounting, mounted, and dismissing states alike; no
       // mount mesh is ever relocated into an interior scene.
+      clearCliffWall(m, { feetY: null });
       resetMountVaultPose(m);
       m._mountHop = null; m._banditLungeHopCurrent = 0; // No airborne presentation or stale vault on an indoor-dismissed carrier.
       deps.despawnCreature(m);
@@ -832,6 +845,7 @@
       // through the one shared gait/contact hook.
       updateMountLocomotion(m, dt, moving, movedPx, true);
       if (Math.hypot(deps.player.x - m.x, deps.player.y - m.y) >= deps.TILE * MOUNT_DESPAWN_DIST_TILES || mountRushOutT >= 3) {
+        clearCliffWall(m, { feetY: null }); // Despawn never leaves a wall session or stale feet Y behind.
         deps.despawnCreature(m);
         deps.companionObjects.delete(m);
         mountRideState = 'none';
@@ -987,6 +1001,20 @@
     }
     deps.updateCreatureMesh(mount, dt, angle); // Native rig, HUD and normal locomotion remain authoritative.
     const position = mount.avatarRef?.group?.position;
+    if (position && mount._cliffWall && Number.isFinite(mount._cliffWallSurfaceY)) {
+      // Wall height is absolute: pin the carrier flush to the session surface
+      // (no mesh Y lag trailing below the face), shadow stays at the base.
+      const x = mount.x / deps.TILE, z = mount.y / deps.TILE;
+      const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1);
+      const compositor = window.ActorRigCompositor;
+      if (compositor) compositor.setSolvedVector(mount.avatarRef.group, 'position', x, mount._cliffWallSurfaceY + rootHeight, z);
+      else position.set(x, mount._cliffWallSurfaceY + rootHeight, z);
+      const shadowY = mount._cliffWall.session.baseY + deps.characterGroundShadowSurfaceOffset();
+      mount.groundShadow?.position?.set(x, shadowY, z);
+      mount._ringHud?.position?.set(x, shadowY, z);
+      applyMountVaultTilt(mount);
+      return;
+    }
     if (position && exactVault) {
       const x = mount.x / deps.TILE, z = mount.y / deps.TILE;
       const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1);
@@ -1042,7 +1070,7 @@
     // Non-town animals still receive their terrain lift in the render hook,
     // *after* this pin. Mirror that single visual delta on the rider there;
     // in town the carrier already stands on the absolute deck top instead.
-    const laterAnimalLift = m._mountedTownSurfaceActive ? 0
+    const laterAnimalLift = m._mountedTownSurfaceActive || m._cliffWall ? 0 // Wall carrier Y is already the absolute session surface.
       : (m._mountHop?.manual || m._mountHop?.obstacleHop) ? 0 // Both flight types carry absolute terrain height.
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
@@ -1055,7 +1083,9 @@
       targetZ += seatShift * Math.sin(m._mountVaultHeading || 0);
       targetY = carrierPosition.y + riderSeatOffsetY * Math.cos(pitch) + visualLiftY;
     }
-    if (m._mountHop?.manual || m._mountHop?.obstacleHop) {
+    if (m._cliffWall && Number.isFinite(m._cliffWallSurfaceY)) {
+      deps.player.physicalFeetY = m._cliffWallSurfaceY; // Rider, interactions and shoulder-camera focus rise with the wall surface.
+    } else if (m._mountHop?.manual || m._mountHop?.obstacleHop) {
       deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
     } else if (Number.isFinite(m._mountVaultLandingY)) {
       deps.player.physicalFeetY = m._mountVaultLandingY; // Native player mesh may resample another floor before saddle pin.
@@ -1063,7 +1093,7 @@
       deps.player.physicalFeetY = m._mountedTownSurfaceY; // Dismount, jumping, and reachable stair probes inherit the mount's actual floor.
     }
     mountRenderSync.visualLiftY = visualLiftY; // Pixel Probe can distinguish renderer-time animal lift from physical bridge footing.
-    mountRenderSync.surfaceGroundY = m._mountedTownSurfaceActive ? m._mountedTownSurfaceY : null; // Mobile ground diagnostic, no console required.
+    mountRenderSync.surfaceGroundY = m._cliffWall ? m._cliffWallSurfaceY : m._mountedTownSurfaceActive ? m._mountedTownSurfaceY : null; // Mobile ground diagnostic, no console required.
     mountRenderSync.active = true;
     mountRenderSync.beforeXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     mountRenderSync.verticalCorrectionTiles = targetY - riderMesh.position.y;
@@ -1092,6 +1122,7 @@
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
     const interruptedVault = !!(m._mountHop?.manual || m._mountHop?.obstacleHop); // Reset old absolute air height only when crossing areas mid-vault.
+    const interruptedWall = clearCliffWall(m, { feetY: null }); // Area change ends any wall session; new-area surface below replaces stale feet Y.
     resetMountVaultPose(m);
     m._mountHop = null; m._banditLungeHopCurrent = 0; // Relocation owns the new area's coordinates; do not settle back into the old map.
     mountRockScanS = 0;
@@ -1102,7 +1133,7 @@
     const col = deps.clamp(Math.floor(m.x / deps.TILE), minCol, m.areaCols - 1);
     const row = deps.clamp(Math.floor(m.y / deps.TILE), 0, m.areaRows - 1);
     const surfY = m.areaGrid[row]?.[col] ? deps.tileSurfaceYInArea(m.areaGrid[row][col], m.areaId) : 0;
-    if (interruptedVault && Number.isFinite(surfY)) deps.player.physicalFeetY = surfY; // Do not carry a high plateau's airborne datum into the new map.
+    if ((interruptedVault || interruptedWall) && Number.isFinite(surfY)) { deps.player.physicalFeetY = surfY; m.physicalFeetY = surfY; } // Do not carry a high plateau's airborne datum into the new map.
     m.avatarRef.group.position.set(m.x / deps.TILE, surfY + (m.groundLift ?? m.halfHeight) * (m.scaleY ?? 1), m.y / deps.TILE);
     newScene.add(m.avatarRef.group);
     if (m.groundShadow) {
@@ -1115,7 +1146,7 @@
   // Player mounts use the very same small-rock surface crossing as tribal
   // and barbarian travel. Only the ride owns input and rider presentation.
   function planMountHop(m, area) {
-    if (!deps._isZoneArea?.(area)) return null;
+    if (m._cliffWall || !deps._isZoneArea?.(area)) return null; // No rock hop can start or resume from the wall.
     const reach = 4.65 * deps.TILE; // Bounded forward lookahead; the shared planner verifies every part.
     return window.CreatureCliffClimb?.planObstacleHop?.(m, m.x + Math.cos(mountAngle) * reach,
       m.y + Math.sin(mountAngle) * reach, mountCurrentSpeedPxS) || null;
@@ -1241,7 +1272,7 @@
 
   function jumpMount() {
     const m = mountRideEntity;
-    if (mountRideState !== 'mounted' || !m || m._mountHop || wheatRemaining <= 0) return false;
+    if (mountRideState !== 'mounted' || !m || m._mountHop || m._cliffWall || wheatRemaining <= 0) return false; // No vault hop can start (or resume stale) from the wall.
     const plan = planManualVault(m);
     if (!plan) return false;
     spendWheat();
@@ -1456,12 +1487,282 @@
     mountGaitRateMul = deps.clamp(ratio, 1, MOUNT_RUSH_GAIT_MAX);
   }
 
+
+  // Cliff wall travel: drive into an exterior handhold route face with
+  // forward intent; continuous movement bounded by budget above the last
+  // handhold, sliding back and catching holds on the way down. The session
+  // surface is the single height authority: _cliffClimb.surfaceY (read first
+  // by game.js's updateCreatureMesh), surfaceYOverride, both physicalFeetY
+  // fields, the exact carrier mesh pin and the rider pin all read it, so
+  // body, rider and shoulder-camera focus rise flush together.
+  const WALL_BUDGET = 1.1;
+  const WALL_ENTRY_RADIUS = 0.85; // Tiles from an entry node; proximity alone never captures.
+  const WALL_FACE_OFFSET = 0.24; // Settled distance from the face plane along its normal.
+  const WALL_PROBE_CELL = 2; // Coarse spatial grid cell, tiles.
+  const WALL_PROBE_COOLDOWN_S = 0.15; // Re-probe at most this often while barely moving.
+  const wallProbe = { net: null, index: null, cooldownS: 0, lastX: NaN, lastZ: NaN, lastHeading: NaN, lastIntent: NaN };
+  const wallIntentScratch = { x: 0, y: 0, strength: 0 }; // Reused every frame; no per-frame allocation.
+
+  // End a wall session (and its _cliffClimb height record) exactly once.
+  // opts.feetY: settle height for carrier+rider; null clears stale feet Y
+  // (grab/despawn/area change, where another owner recomputes ground);
+  // omitted settles at the wall base. opts.keepPitch lets a natural exit
+  // ease the flush pitch out through updateMountVaultPose instead of snapping.
+  function clearCliffWall(m, opts = {}) {
+    if (!m) return false;
+    const wall = m._cliffWall;
+    const had = !!wall || !!m._cliffClimb?.mountWall;
+    if (!had) return false;
+    m._cliffWall = null;
+    if (m._cliffClimb?.mountWall) m._cliffClimb = null;
+    m._cliffWallSurfaceY = null;
+    if (!opts.keepPitch) { removeMountVaultTilt(m); m._mountVaultPitch = 0; }
+    const feetY = 'feetY' in opts ? opts.feetY : (wall?.session?.baseY ?? null);
+    m.physicalFeetY = feetY;
+    if (m === mountRideEntity && deps?.player) deps.player.physicalFeetY = feetY;
+    return true;
+  }
+
+  // Camera-relative reins transform for wall input, mirroring ground riding:
+  // shoulder mode stick space (W = camera forward, A/D = camera right/left)
+  // rotates into world space by the camera bearing; other modes already use
+  // world-axis reins. Affliction intent transforms run first, as on ground.
+  function wallWorldIntent(m, ix, iy, inputStrength, relativeReins, rs, readCamera = true, alreadyTransformed = false) {
+    wallIntentScratch.x = 0; wallIntentScratch.y = 0; wallIntentScratch.strength = inputStrength;
+    if (inputStrength <= 0.001) return wallIntentScratch;
+    // Ground reins already ran the affliction transforms on this vector;
+    // only the ground-ignored diagonal needs its own pass.
+    const riderIntent = alreadyTransformed ? { x: ix, y: iy } : rs?.movementIntent?.(deps.player, ix, iy) || { x: ix, y: iy };
+    const carrierIntent = alreadyTransformed ? riderIntent : rs?.movementIntent?.(m, riderIntent.x, riderIntent.y) || riderIntent;
+    if (!relativeReins) {
+      wallIntentScratch.x = carrierIntent.x; wallIntentScratch.y = carrierIntent.y;
+      return wallIntentScratch;
+    }
+    // Ground-ignored diagonals must not read the camera before capture;
+    // heading is the entry proxy there, the real bearing takes over on-wall.
+    const bearing = readCamera ? Number(deps.cameraFacingAngleRad?.()) : NaN;
+    const a = Number.isFinite(bearing) ? bearing : mountAngle;
+    const fwdX = Math.cos(a), fwdY = Math.sin(a); // Camera forward on the ground plane.
+    const rightX = -fwdY, rightY = fwdX; // Camera right in logical (x east, y south) space.
+    wallIntentScratch.x = fwdX * -carrierIntent.y + rightX * carrierIntent.x;
+    wallIntentScratch.y = fwdY * -carrierIntent.y + rightY * carrierIntent.x;
+    return wallIntentScratch;
+  }
+
+  // Entry candidates indexed once per route network into a coarse grid, so
+  // the per-frame probe only inspects entries near the mount instead of
+  // scanning every route. Rebuilt only when the network object changes.
+  function wallEntryIndex(net) {
+    if (wallProbe.net === net && wallProbe.index) return wallProbe.index;
+    const index = new Map();
+    for (const route of net.routes) {
+      if (!route?.nodes) continue;
+      for (const entry of [0, route.upperNode]) {
+        const node = route.nodes[entry];
+        if (!node || !Number.isFinite(node.x) || !Number.isFinite(node.z)) continue;
+        const key = Math.floor(node.x / WALL_PROBE_CELL) + ',' + Math.floor(node.z / WALL_PROBE_CELL);
+        let bucket = index.get(key);
+        if (!bucket) index.set(key, bucket = []);
+        bucket.push({ route, entry, node });
+      }
+    }
+    wallProbe.net = net; wallProbe.index = index;
+    wallProbe.cooldownS = 0; wallProbe.lastX = NaN; wallProbe.lastZ = NaN;
+    return index;
+  }
+
+  function mountGroundYAt(m) {
+    const tile = (m.areaGrid || deps.getActiveGrid?.())?.[Math.floor(m.y / deps.TILE)]?.[Math.floor(m.x / deps.TILE)];
+    const tileY = tile ? Number(deps.tileSurfaceYInArea?.(tile, deps.getCurrentArea())) : NaN;
+    if (Number.isFinite(tileY)) return tileY;
+    if (Number.isFinite(m.physicalFeetY)) return m.physicalFeetY;
+    return Number.isFinite(deps.player.physicalFeetY) ? deps.player.physicalFeetY : NaN;
+  }
+
+  // Drive-into-face entry: correct side of the plane, entry elevation,
+  // heading toward the face and forward intent (held input toward the face,
+  // or latched cruise carrying the mount into it). Returns a session-ready
+  // candidate or null. The session starts at the mount's current lateral and
+  // normal distance, so entry never snaps XZ.
+  function probeWallEntry(m, dt, wx, wy, inputStrength, braking) {
+    if (m._mountHop) return null; // A hop in flight cannot be captured by the face.
+    const cruiseIntent = !braking && mountCruiseEnabled && mountCurrentSpeedPxS > 20;
+    if (inputStrength < 0.3 && !cruiseIntent) return null;
+    const net = window.CliffRouteNetwork?.forArea?.(deps.getCurrentArea());
+    if (!net?.routes) return null;
+    if (wallProbe.net !== net) wallProbe.cooldownS = 0; // New area network: probe immediately.
+    const mx = m.x / deps.TILE, mz = m.y / deps.TILE;
+    const intentAngle = inputStrength >= 0.3 ? Math.atan2(wy, wx) : mountAngle;
+    // Throttle: a failed probe repeats only after real movement, a heading
+    // or intent change, or the cooldown — never a full scan every frame.
+    wallProbe.cooldownS -= dt;
+    const moved = Math.hypot(mx - wallProbe.lastX, mz - wallProbe.lastZ);
+    const turned = Math.abs(deps.angleDiff(mountAngle, wallProbe.lastHeading)) > 0.35
+      || Math.abs(deps.angleDiff(intentAngle, wallProbe.lastIntent)) > 0.35;
+    if (wallProbe.cooldownS > 0 && !(moved > 0.4) && !turned) return null;
+    wallProbe.cooldownS = WALL_PROBE_COOLDOWN_S;
+    wallProbe.lastX = mx; wallProbe.lastZ = mz;
+    wallProbe.lastHeading = mountAngle; wallProbe.lastIntent = intentAngle;
+    const index = wallEntryIndex(net);
+    const cellX = Math.floor(mx / WALL_PROBE_CELL), cellZ = Math.floor(mz / WALL_PROBE_CELL);
+    const headingX = Math.cos(mountAngle), headingY = Math.sin(mountAngle);
+    const groundY = mountGroundYAt(m);
+    let best = null, bestD = WALL_ENTRY_RADIUS;
+    for (let cx = cellX - 1; cx <= cellX + 1; cx++) for (let cz = cellZ - 1; cz <= cellZ + 1; cz++) {
+      const bucket = index.get(cx + ',' + cz);
+      if (!bucket) continue;
+      for (const cand of bucket) {
+        const { route, entry, node } = cand;
+        const d = Math.hypot(node.x - mx, node.z - mz);
+        if (d >= bestD) continue;
+        const normal = route.normal, tangent = route.tangent;
+        if (!normal || !tangent) continue;
+        const fromTop = entry !== 0;
+        // Into the face from the base is -normal; over the lip from the top
+        // is +normal (outward, toward the drop).
+        const intoX = fromTop ? normal.x : -normal.x, intoY = fromTop ? normal.z : -normal.z;
+        if (headingX * intoX + headingY * intoY < 0.5) continue; // Heading must drive into the face.
+        const intentDot = inputStrength >= 0.3 ? (wx * intoX + wy * intoY) * inputStrength : 0;
+        if (intentDot < 0.3 && !cruiseIntent) continue; // Forward intent, not proximity or a sideways brush.
+        if (Number.isFinite(groundY) && Math.abs(groundY - node.y) > 0.75) continue; // Entry elevation.
+        const base = route.nodes[0];
+        const relX = mx - base.x, relZ = mz - base.z;
+        const sideDist = relX * normal.x + relZ * normal.z; // Signed distance from the face plane.
+        const entrySide = (node.x - base.x) * normal.x + (node.z - base.z) * normal.z; // Top node sits inward of the base plane.
+        if (Math.abs(sideDist - entrySide) > 0.95
+            || (fromTop ? sideDist > entrySide + 0.45 : sideDist < -0.25)) continue; // Correct side: not behind the face / beyond the lip.
+        const lateral = relX * tangent.x + relZ * tangent.z;
+        if (window.CliffRouteNetwork.feasibleForBudget &&
+            !window.CliffRouteNetwork.feasibleForBudget(route, WALL_BUDGET)) continue;
+        bestD = d;
+        best = { route, entry, fromTop, lateral, sideDist, cruise: intentDot < 0.3 };
+      }
+    }
+    return best;
+  }
+
+  function beginWallSession(m, cand) {
+    const session = window.CliffWallTravel.createSession(cand.route, {
+      budget: WALL_BUDGET, lateralPad: 0.6, fromTop: cand.fromTop,
+      lateral: cand.lateral, // Start where the mount actually is along the face.
+      entryX: m.x / deps.TILE, entryZ: m.y / deps.TILE, // Core blends from the exact entry point: no XZ snap.
+      wallOffset: WALL_FACE_OFFSET,
+    });
+    if (!session) return false;
+    if (cand.lateral < session.lateralMin - 0.05 || cand.lateral > session.lateralMax + 0.05) return false; // Would snap sideways.
+    m._cliffWall = { session, route: cand.route, entry: cand.entry, cruiseEntry: cand.cruise };
+    m._cliffClimb = { phase: 'climb', wall: true, mountWall: true,
+      surfaceY: session.baseY + session.s, originX: m.x, originY: m.y,
+      originSurfaceY: cand.fromTop ? session.topY : session.baseY, descending: cand.fromTop };
+    m._cliffWallSurfaceY = m._cliffClimb.surfaceY;
+    m.physicalFeetY = m._cliffWallSurfaceY;
+    deps.player.physicalFeetY = m._cliffWallSurfaceY;
+    mountCruiseEnabled = false; mountCurrentSpeedPxS = 0;
+    window.GroundObstacleAvoidance?.reset('mounted');
+    return true;
+  }
+
+  // wx/wy: world-space intent (camera-relative already applied), unit-ish.
+  function mountWallStep(m, dt, wx, wy, inputStrength, braking = false) {
+    const api = window.CliffWallTravel;
+    if (!api?.createSession) return false;
+    if (m.health <= 0 || m.prone || m.tzatzulCapturedBy || deps.player.prone
+        || deps.player.tzatzulCapturedBy || deps.player.health <= 0
+        || m.areaId !== deps.getCurrentArea()) {
+      clearCliffWall(m, { feetY: null });
+      return false;
+    }
+    if (!m._cliffWall) {
+      // A knocked-off wall fall (CreatureCliffClimb.knockOff cleared the
+      // session) still owns the pair until it lands; never re-enter mid-fall.
+      if (m._cliffClimb?.mountWall) {
+        const climb = m._cliffClimb;
+        const endY = climb.surfaceEndY;
+        window.CreatureCliffClimb?.update?.(m, dt, null);
+        if (m._cliffClimb?.mountWall) {
+          m._cliffWallSurfaceY = climb.surfaceY;
+          m.physicalFeetY = climb.surfaceY;
+          deps.player.x = m.x; deps.player.y = m.y;
+          deps.player.physicalFeetY = climb.surfaceY;
+          m._mountVaultPitch = Math.max(0, (m._mountVaultPitch || 0) - dt * 3);
+        } else {
+          m._cliffWallSurfaceY = null;
+          m.physicalFeetY = Number.isFinite(endY) ? endY : null;
+          deps.player.x = m.x; deps.player.y = m.y;
+          deps.player.physicalFeetY = m.physicalFeetY;
+          m._mountVaultPitch = 0;
+        }
+        return true;
+      }
+      const cand = probeWallEntry(m, dt, wx, wy, inputStrength, braking);
+      if (!cand || !beginWallSession(m, cand)) return false;
+    }
+    const wall = m._cliffWall, session = wall.session;
+    // Companion recovery / external relocation clears _cliffClimb and moves
+    // the body; a session that no longer matches the body is discarded
+    // instead of snapping the mount back onto the face.
+    const before = api.position(session, wall._pos ||= {});
+    if (!m._cliffClimb?.mountWall
+        || Math.hypot(m.x / deps.TILE - before.x, m.y / deps.TILE - before.z) > 1.25) {
+      clearCliffWall(m, { feetY: null });
+      return false;
+    }
+    const n = session.plane.normal, t = session.plane.tangent;
+    // Input in wall-local terms: pushing into the face climbs, pulling away
+    // descends, sideways traverses. Cruise momentum carries the entry frame.
+    let forward = -(wx * n.x + wy * n.z) * inputStrength;
+    const lateral = (wx * t.x + wy * t.z) * inputStrength;
+    if (wall.cruiseEntry) { if (inputStrength < 0.3) forward = wall.entry !== 0 ? -1 : 1; wall.cruiseEntry = false; }
+    const startX = m.x, startY = m.y, startSurfaceY = m._cliffWallSurfaceY;
+    const events = api.step(session, { forward, lateral }, dt);
+    const pos = api.position(session, wall._pos); // Profile + entry blend keep XZ continuous.
+    m.x = pos.x * deps.TILE; m.y = pos.z * deps.TILE;
+    m.vx = 0; m.vy = 0;
+    mountAngle = Math.atan2(-n.z, -n.x); m.facing = mountAngle;
+    mountCruiseHeading = mountAngle;
+    m._mountVaultHeading = mountAngle;
+    m._mountVaultPitch = session.pitchBlend * 1.35; // Flush with the cliffside.
+    m._cliffWallSurfaceY = pos.y;
+    m._cliffClimb.surfaceY = pos.y;
+    m.physicalFeetY = pos.y;
+    deps.player.x = m.x; deps.player.y = m.y; deps.player.vx = 0; deps.player.vy = 0;
+    deps.player.physicalFeetY = pos.y;
+    deps.player.dodging = false; deps.player.dodgeT = 0; // No roll can start or resume on the face.
+    deps.player.inputX = wx; deps.player.inputY = wy; deps.player.inputStrength = inputStrength;
+    if (deps.getFacingAngle && deps.setFacingAngle) {
+      const diff = deps.angleDiff(mountAngle, deps.getFacingAngle());
+      const facing = deps.getFacingAngle() + diff * Math.min(1, (deps.FACING_LERP || 8) * dt);
+      deps.setFacingAngle(facing); deps.player.angle = facing;
+    }
+    const movedPx = Math.hypot(m.x - startX, m.y - startY,
+      (pos.y - (Number.isFinite(startSurfaceY) ? startSurfaceY : pos.y)) * deps.TILE);
+    updateMountLocomotion(m, dt, movedPx > 0.01, movedPx);
+    updateWheatAndBreathing(m, dt, movedPx);
+    updateMountRush(dt, mountedTopSpeedPxS()); // Gallop FOV/gait ease back to neutral on the face.
+    ridingDebug.steeringOwner = 'cliff-wall';
+    for (const e of events) {
+      if (e.type === 'exitTop' || e.type === 'exitBase') {
+        const top = e.type === 'exitTop';
+        const node = wall.route.nodes[top ? wall.route.upperNode : 0];
+        // Keep the exit-line XZ (current lateral); snapping to the node
+        // would teleport sideways along the lip/foot.
+        clearCliffWall(m, { feetY: node ? node.y : pos.y, keepPitch: true });
+        deps.player.x = m.x; deps.player.y = m.y;
+        mountCruiseEnabled = top; // Cresting continues onto the plateau; backing out at the base must not re-capture.
+        mountCurrentSpeedPxS = 0;
+        return true;
+      }
+    }
+    return true;
+  }
+
   // Replaces game.js's normal on-foot updateMovement while mounted.
   function updateMountedMovement(dt) {
     const m = mountRideEntity;
     if (!m) { mountRideState = 'none'; return; }
     const currentArea = deps.getCurrentArea();
     if (!mountAllowedInArea(currentArea)) {
+      clearCliffWall(m, { feetY: null });
       resetMountVaultPose(m);
       m._mountHop = null; m._banditLungeHopCurrent = 0; // Match updateMountRide's indoor-dismissal cleanup.
       deps.despawnCreature(m);
@@ -1483,15 +1784,24 @@
     const backReins = iy > 0.2 && iy >= Math.abs(ix); // Raw S/downward stick, before camera or affliction transforms.
     const forwardReins = iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only; the existing input-strength threshold gates actual steering.
     const ignoredForwardDiagonal = !usingKeyboard && iy < 0 && !forwardReins && Math.abs(ix) > -iy * MOUNT_FORWARD_SECTOR_SLOPE && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // NW/NE act like released reins, not a steering or throttle command.
+    // Wall input keeps the full stick: a diagonal climbs and traverses at
+    // once, even though ground reins ignore that sector.
+    let wallIx = ix, wallIy = iy;
     if (ignoredForwardDiagonal) { ix = 0; iy = 0; }
     const forwardPressed = forwardReins || (usingKeyboard && iy < 0 && !backReins); // W alone or with A/D; picks the walking-style nudge over mount pathing.
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
-    ix *= reverse; iy *= reverse;
+    ix *= reverse; iy *= reverse; wallIx *= reverse; wallIy *= reverse;
     const inputLen = Math.hypot(ix, iy);
     let inputStrength = 0;
     if (inputLen > 0.001) {
       inputStrength = usingKeyboard ? 1 : deps.clamp(inputLen, 0, 1);
       ix /= inputLen; iy /= inputLen;
+    }
+    const wallInputLen = Math.hypot(wallIx, wallIy);
+    let wallInputStrength = 0;
+    if (wallInputLen > 0.001) {
+      wallInputStrength = usingKeyboard ? 1 : deps.clamp(wallInputLen, 0, 1);
+      wallIx /= wallInputLen; wallIy /= wallInputLen;
     }
 
     // Straight forward deliberately aligns the intended heading to the camera; free-look alone never steers.
@@ -1508,6 +1818,13 @@
         reinTurn = Math.abs(lateral) < MOUNT_REIN_DEADZONE ? 0 : Math.sign(lateral) * (Math.abs(lateral) - MOUNT_REIN_DEADZONE) / (1 - MOUNT_REIN_DEADZONE);
       }
     }
+    // Cliff wall owns the pair while attached (and captures a drive into the
+    // face, including latched cruise with released reins). Back reins here
+    // descend instead of braking, so this precedes the ground brake logic.
+    const wallIntent = ignoredForwardDiagonal
+      ? wallWorldIntent(m, wallIx, wallIy, wallInputStrength, relativeReins, rs, !!m._cliffWall)
+      : wallWorldIntent(m, ix, iy, inputStrength, relativeReins, rs, true, true);
+    if (mountWallStep(m, dt, wallIntent.x, wallIntent.y, wallIntent.strength, backReins)) return;
     const alignForward = forwardReins && inputStrength > 0.01 && iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // Respect movement-direction afflictions rather than overriding their transformed input.
     let cameraAligned = false; // True only when a valid camera bearing is actually committed this tick.
     if (!relativeReins && !alignForward) { deps.player.inputX = ix; deps.player.inputY = iy; } // Camera-aligned reins publish world-space intent below.
@@ -1748,17 +2065,20 @@
     get cameraFovKickDeg() { return mountRideState === 'mounted' ? mountRushFovDeg : 0; },
     isMountedActor: actor => !!actor && actor === deps?.player && mountRideState === 'mounted' && !!mountRideEntity, // Combat reads the actual rider owner, not an unrelated attacker's deps.
     get heading() { return mountAngle; },
+    get wallSession() { return mountRideEntity?._cliffWall?.session || null; },
+    get wallSurfaceY() { return mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null; }, // Absolute wall feet Y; null off the wall.
+    get cameraFocusY() { return mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null; }, // Focus height while on the face (shoulder cam already follows the pinned rider mesh).
     get intendedHeading() { return mountCruiseHeading; }, // Where the mount is trying to go; the camera follows this, never the detouring body.
     consumeHeadingRebase() { const rebased = mountHeadingRebased; mountHeadingRebased = false; return rebased; }, // One-shot: true once after an intent snap the camera already matches.
     get renderSync() { return { ...mountRenderSync }; },
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
     mountedWheatPeakSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, autoRockSurface: !!mountRideEntity?._mountHop?.legs?.[mountRideEntity._mountHop.legIndex]?.surface, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, vaultSurgeSeconds: vaultSurgeS, rushFovDeg: mountRushFovDeg, gaitRateMul: mountGaitRateMul, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
+    get ridingDebug() { return { ...ridingDebug, autoRockSurface: !!mountRideEntity?._mountHop?.legs?.[mountRideEntity._mountHop.legIndex]?.surface, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, vaultSurgeSeconds: vaultSurgeS, rushFovDeg: mountRushFovDeg, gaitRateMul: mountGaitRateMul, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed, wallPhase: mountRideEntity?._cliffWall?.session?.phase || null, wallSurfaceY: mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null, wallLateral: mountRideEntity?._cliffWall?.session?.lateral ?? null }; },
     accelerateMount, jumpMount,
     showWheat, applyVaultTilt: applyMountVaultTilt, clearVaultTilt: removeMountVaultTilt,
     canOccupyRockGround: (x, y) => deps?.canPlayerOccupy?.(x, y) === true, // Shared obstacle planner checks the native riding ground predicate.
-    settleRockHopOnDeath: m => { if (m === mountRideEntity && m?._mountHop?.obstacleHop) clearMountHop(m, m.areaId === deps.getCurrentArea()); },
+    settleRockHopOnDeath: m => { if (m === mountRideEntity && m?._cliffWall) clearCliffWall(m, { feetY: null }); if (m === mountRideEntity && m?._mountHop?.obstacleHop) clearMountHop(m, m.areaId === deps.getCurrentArea()); },
     beginMountedCombatBurst, setMountedCombatWindupBoost, clearMountedCombatWindupBoost, mountedMeleeDamageMultiplier, mountedMeleeStaminaMultiplier,
   };
 })();

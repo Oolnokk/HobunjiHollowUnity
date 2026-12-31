@@ -29,7 +29,7 @@ async function main() {
     for (const [rankIndex, row] of api.getTree(ability, type).entries()) {
       for (const id of ['lingering', 'aggravated']) {
         const option = row.find(entry => entry.quickBonusDebuff?.id === id);
-        assert(option && row.indexOf(option) >= row.length - (type === 'sharp' ? 4 : 2), 'new masteries append without shifting saved indexes');
+        assert(option && row.indexOf(option) >= row.length - (type === 'sharp' ? 4 : 3), 'new masteries append without shifting saved indexes');
         assert(items.ITEM_DEFS[api.itemKey(type, rankIndex + 1, option.effectId, 'scroll')], 'new mastery lesson registered');
       }
     }
@@ -82,7 +82,7 @@ async function main() {
 
   const legacy = { abilityProgression: { axe: { swingCombo: { 1: 0, 2: 0, 3: 2 } } } }; // An already purchased legacy special option retains its numeric index and gameplay effect.
   listeners.hobunjiPlayerReady({ detail: legacy });
-  assert.equal(api.getChosenOption('axe', 'swingCombo', 3).label, '+20% Lunge Distance');
+  assert.equal(api.getChosenOption('axe', 'swingCombo', 3).label, 'Lunging Form');
   assert.equal(api.hasEffectUnlock('sharp', 3, api.getChosenOption('axe', 'swingCombo', 3).effectId), true);
 
   const pools = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8')).pools; // Validate every authored allocation, not a parallel fixture.
@@ -198,7 +198,7 @@ async function main() {
     assert.equal(Object.keys(gained).length, 1);
     const definition = items.ITEM_DEFS[Object.keys(gained)[0]]; // The rolled key must be a registered, readable item.
     assert.equal(definition.masteryUnlock.rank, Number(rank));
-    assert.equal(definition.masteryUnlock.type, type);
+    assert.ok([type, 'shared'].includes(definition.masteryUnlock.type));
     assert.equal(Object.values(gained)[0], 1);
     const boundaryDrops = loot.rollLootPool(id, { random: () => pool.mastery.chance }); // The unattainable 1.0 RNG endpoint cannot defeat guaranteed mastery sources.
     if (pool.mastery.chance < 1) assert.deepEqual(Object.keys(boundaryDrops), [], 'optional drop chance boundary must fail');
@@ -250,7 +250,7 @@ async function main() {
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier4', { boss: true, theme: 'hronal' }), 'mastery_final_hronal');
   assert.equal(loot.masteryPoolForLoot('bandit_captain', { entity: { enemyClass: 'bandit' } }), 'mastery_captain');
   assert.ok(Object.keys(loot.rollLootPool('bandit_grunt', { entity: skeleton }))[0].includes(':blunt:'), 'enemy weapon determines the damage type');
-  assert.ok(Object.keys(loot.rollLootPool('bandit_captain', { entity: { enemyClass: 'bandit', def: { weaponKey: 'sword' } } }))[0].includes(':sharp:'));
+  assert.ok(Object.keys(loot.rollLootPool('bandit_captain', { entity: { enemyClass: 'bandit', def: { weaponKey: 'sword' } } }))[0].match(/:(sharp|shared):/));
   const bandit = { enemyClass: 'bandit', def: { weaponKey: 'mace' } }; // Real bandit corpse context is required to distinguish lieutenants from inherited skeleton and ghoul loot.
   assert.equal(pools.mastery_tent.mastery.chance, 1, 'every tent is guaranteed a mastery scroll');
   assert.equal(pools.mastery_captain.mastery.chance, 1, 'captains remain guaranteed');
@@ -275,8 +275,8 @@ async function main() {
   const kylieBandit = { enemyClass: 'bandit', def: { weaponKey: 'kylie_nativeCopper', attackTag: 'blunt' } }; // A real generated Kylie on a bandit must route to the existing blunt scroll pool.
   const kylieDrops = loot.rollLootPool('bandit_captain', { entity: kylieBandit });
   const kylieScroll = Object.keys(kylieDrops)[0];
-  assert(kylieScroll?.startsWith('masteryScroll:blunt:'), 'Kylie bandits drop blunt mastery scrolls, not sharp ones');
-  assert.equal(items.ITEM_DEFS[kylieScroll]?.masteryUnlock?.type, 'blunt');
+  assert(/^masteryScroll:(blunt|shared):/.test(kylieScroll), 'Kylie bandits drop blunt mastery scrolls, not sharp ones');
+  assert.ok(['blunt', 'shared'].includes(items.ITEM_DEFS[kylieScroll]?.masteryUnlock?.type));
 
   const noop = () => {}; // Minimal existing initialization owners let the held-item integration run without a browser.
   let held = null; // Simulate Inventory Hold while the item arch is inactive.

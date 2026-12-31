@@ -324,6 +324,7 @@
       {
         "id": "torso",
         "url": "portraitsprites/torso_ghoul_f.png",
+        "behindUrl": "portraitsprites/torso-behind_ghoul_f.png",
         "tintSlot": "A",
         "pos": "back",
         "xform": {

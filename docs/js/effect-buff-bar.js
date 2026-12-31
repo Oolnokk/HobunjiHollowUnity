@@ -13,8 +13,9 @@
   const TIMED_DEBUFF_ICONS = Object.freeze({
     exposed: '🎯', sapped: '🔋', unsteady: '⚖️', reeling: '💥', heavy: '⚓',
     sluggish: '🐌', brittle: '🧊', taxed: '💧', enfeebled: '💔', inhibited: '🚫',
-    sicced: '🐾', falseBearing: '🧭', lingering: '⏳', aggravated: '🩸',
+    sicced: '🐾', lingering: '⏳', aggravated: '🩸',
     disoriented: '💫', trembling: '〰️', startled: '❗', potionTolerance: '🧪', knockdown: '⬇️',
+    tarred: '🛢️', falseBearing: '🧭',
   }); // Presentation palette for ResourceSystem's timed status IDs.
   const styleDebug = { refreshes: 0, rebuilds: 0, appliedWrites: 0, skippedWrites: 0 }; // Summarized in the mobile Pixel Probe report.
 
@@ -36,6 +37,7 @@
       if (!raw || (onlyBanes && raw.kind !== 'bane') || (raw.persistent !== true && !(Number(raw.remainingS) > 0))) continue;
       const key = String(raw.key || raw.id || 'effect'); // Namespaces identical IDs from distinct providers.
       entries.push({ ...raw, sourceId, domId: `${sourceId}:${key}`, kind: raw.kind === 'bane' ? 'bane' : 'boon',
+        glowColor: raw.glowColor || window.ConditionVisuals?.describe?.(key)?.colorCss || null,
         durationS: raw.persistent === true ? null : Math.max(0.001, Number(raw.durationS) || Number(raw.remainingS) || 1),
         remainingS: raw.persistent === true ? null : Math.max(0, Number(raw.remainingS) || 0),
         stacks: Math.max(1, Math.floor(Number(raw.stacks) || 1)) });
@@ -75,7 +77,7 @@
   function renderStrip(bar, entries, state, forceRebuild = false, debug = null) {
     const iconNodes = state.iconNodes; // Reuses the strip's existing DOM nodes.
     if (bar !== state.lastBar) { state.lastBar = bar; state.lastRenderKey = null; iconNodes.clear(); }
-    const renderKey = entries.map(entry => `${entry.domId}:${entry.stacks}:${entry.label}:${entry.icon}:${entry.kind}:${entry.sourceLabel || entry.sourceId}:${entry.fractionLabel ? 'with-fraction' : 'without-fraction'}`).join('|'); // Presence changes need a badge node; changing the fraction text alone does not rebuild it.
+    const renderKey = entries.map(entry => `${entry.domId}:${entry.stacks}:${entry.label}:${entry.icon}:${entry.kind}:${entry.sourceLabel || entry.sourceId}:${entry.glowColor || ''}:${entry.fractionLabel ? 'with-fraction' : 'without-fraction'}`).join('|'); // Presence changes need a badge node; changing the fraction text alone does not rebuild it.
     if (forceRebuild || renderKey !== state.lastRenderKey) {
       if (debug) debug.rebuilds++;
       state.lastRenderKey = renderKey;
@@ -83,7 +85,10 @@
         const sourceLabel = entry.sourceLabel || entry.sourceId; // Used in the accessible tooltip.
         const stackBadge = entry.stacks > 1 ? `<span class="buff-icon-stacks">${entry.stacks}</span>` : '';
         const fractionBadge = entry.fractionLabel ? `<span class="buff-icon-fraction" data-fraction="${escapeHtml(entry.domId)}" style="position:absolute;bottom:-1.2em;left:50%;transform:translateX(-50%);font-size:9px;white-space:nowrap;text-shadow:0 1px 2px #000">${escapeHtml(entry.fractionLabel)}</span>` : ''; // Timed festival meals show in-game hours left out of their ten-portion duration.
-        return `<div class="buff-icon ${entry.kind}" data-buff="${escapeHtml(entry.domId)}" title="${escapeHtml(`${entry.label} · ${sourceLabel} · ${entry.stacks} stack${entry.stacks === 1 ? '' : 's'}${entry.persistent ? ' · '+(entry.remainingLabel || 'Conditional') : ''}`)}">
+        // --condition-glow carries the registry color (condition-visuals.js)
+        // for streak/glow conditions; style.css owns how the icon uses it.
+        const glowStyle = entry.glowColor ? ` style="--condition-glow:${escapeHtml(entry.glowColor)}"` : '';
+        return `<div class="buff-icon ${entry.kind}" data-buff="${escapeHtml(entry.domId)}"${glowStyle} title="${escapeHtml(`${entry.label} · ${sourceLabel} · ${entry.stacks} stack${entry.stacks === 1 ? '' : 's'}${entry.persistent ? ' · '+(entry.remainingLabel || 'Conditional') : ''}`)}">
           <span class="buff-icon-glyph">${escapeHtml(entry.icon || '✦')}</span>${stackBadge}${fractionBadge}
           <div class="buff-icon-track"><div class="buff-icon-fill" data-fill="${escapeHtml(entry.domId)}"></div></div>
         </div>`;
@@ -123,6 +128,7 @@
     return (window.ResourceSystem?.getStackEffects?.(actor) || []).map(effect => ({
       key: effect.id, label: effect.name, icon: STACK_ICONS[effect.id] || '✦', kind: effect.buff ? 'boon' : 'bane',
       sourceLabel: effect.desc, stacks: effect.stacks, persistent: true, remainingLabel: 'Stacks',
+      glowColor: window.ConditionVisuals?.describe?.(effect.id)?.colorCss || null,
     }));
   }
 
@@ -134,6 +140,7 @@
       key: effect.id, label: effect.name || rs?.TIMED_DEBUFFS?.[effect.id]?.name || effect.id,
       icon: TIMED_DEBUFF_ICONS[effect.id] || '☣', kind: 'bane', sourceLabel: 'Combat',
       durationS: effect.durationS, remainingS: effect.remainingS, stacks: effect.stacks,
+      glowColor: window.ConditionVisuals?.describe?.(effect.id)?.colorCss || null,
     })), true);
     appendEntries(entries, 'stacks', stackEntries(actor), true);
     appendEntries(entries, 'rangedImpact', window.RangedWeapons?.actorDebuffEntries?.(actor), true);

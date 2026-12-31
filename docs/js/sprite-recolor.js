@@ -359,8 +359,8 @@
   }
   function loadAmphibiousFishingForGame(){
     if(typeof document==='undefined'||!document.getElementById('fishingOverlay'))return;
-    parserOrderedScript('amphibious-fishing.js','amphibious-fishing','20261214constitutionAudit2',()=>!!window.AmphibiousFishing);
-    parserOrderedScript('amphibious-fish-corpse-cleanup.js','amphibious-corpse-cleanup','20260826a');
+    parserOrderedScript('amphibious-fishing.js','amphibious-fishing','20261231h9b9919b',()=>!!window.AmphibiousFishing);
+    parserOrderedScript('amphibious-fish-corpse-cleanup.js','amphibious-corpse-cleanup','20261231h4d23c9b');
     parserOrderedScript('fishing-presentation-debug.js','fishing-presentation-debug','20261115fishStyleCounters1',()=>!!window.FishingPresentationDebug);
   }
 

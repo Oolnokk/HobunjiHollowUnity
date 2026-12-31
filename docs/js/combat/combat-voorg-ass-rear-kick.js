@@ -56,9 +56,14 @@
     return true;
   }
 
+  function renderGenotypeFor(creature) {
+    return window.VeteranWildlife?.renderGenotypeFor?.(creature) ?? creature?.genotype ?? null; // Veteran owner: kick art must carry scars like ordinary animation.
+  }
+
   function frameKey(creature, rest) {
     const kind = 'voorg-ass'; // Both the herd mother and the adult use exactly the same keyed coat art.
-    const signature = window.CreatureGeneticsRender?.genotypeSignature?.(kind, creature.genotype) || JSON.stringify(creature.genotype || null);
+    const genotype = renderGenotypeFor(creature);
+    const signature = window.CreatureGeneticsRender?.genotypeSignature?.(kind, genotype) || JSON.stringify(genotype || null);
     return kind + '|' + signature + '|' + (Number(rest?.frameShiftX) || 0.5).toFixed(4) + '|' + (Number(rest?.separatorRotationDeg) || 0).toFixed(3);
   }
 
@@ -95,13 +100,15 @@
 
   async function buildKickFrame(creature, rest) {
     const renderer = window.CreatureGeneticsRender;
-    let idle = null, run1 = null;
+    let idle = null, run1 = null, composed = false; // Fallback raw-sprite frames must never be cached under a scarred key.
     if (typeof renderer?.composeFrame === 'function') {
       try {
+        const genotype = renderGenotypeFor(creature); // Scarred for veterans, so scars persist through kick hold/recovery.
         [idle, run1] = await Promise.all([
-          renderer.composeFrame('voorg-ass', 'idle', creature.genotype, false),
-          renderer.composeFrame('voorg-ass', 'run1', creature.genotype, false),
+          renderer.composeFrame('voorg-ass', 'idle', genotype, false),
+          renderer.composeFrame('voorg-ass', 'run1', genotype, false),
         ]);
+        composed = !!(idle && run1);
       } catch (_) { idle = null; run1 = null; }
     }
     if (!idle || !run1) {
@@ -123,6 +130,7 @@
       clipFrame(ctx, idle, width, height, rest, false); // Front/head remains visually anchored throughout recovery.
       frames.push(canvas.toDataURL('image/png'));
     }
+    frames.cacheable = composed; // A transient compositor failure must not permanently un-scar this veteran's kick.
     return frames;
   }
 
@@ -137,7 +145,7 @@
     }
     if (spritePromises.has(key)) return spritePromises.get(key);
     const promise = buildKickFrame(creature, rest).then(frames => {
-      if (frames?.length) {
+      if (frames?.length && frames.cacheable !== false) {
         spriteCache.set(key, frames);
         while (spriteCache.size > MAX_CACHED_KICK_FRAMES) spriteCache.delete(spriteCache.keys().next().value); // Evicts stale data URLs, never live avatar textures.
       }
@@ -199,7 +207,7 @@
     const frameIndex = Math.max(0, Math.min(REAR_LIFT_STEPS, Math.round(liftDeg / REAR_LIFT_DEG * REAR_LIFT_STEPS))); // Uses pre-rendered five-degree steps for fast, deterministic easing.
     const url = state.frames?.[frameIndex] || state.frame;
     if (state.frameApplied && state.frameIndex === frameIndex) return; // Hold is perfectly still until recovery actually begins.
-    deps.setCreatureFrame?.(creature.avatarRef, url, null, 'idle', null);
+    deps.setCreatureFrame?.(creature.avatarRef, url, null, 'idle', null, false, { keepGenotypePin: true }); // Custom composite: don't unpin the scarred frame set it was built from.
     creature.currentFrameUrl = url; // The normal idle/run animator restores the next frame after the move.
     state.frameIndex = frameIndex;
     state.frameApplied = true;
@@ -359,7 +367,7 @@
         state.t = 0;
         const fallback = creature.def?.sprites?.run?.[0]; // Missing/failed compositing cannot prevent a combat strike indefinitely.
         if (fallback && creature.avatarRef) {
-          deps.setCreatureFrame?.(creature.avatarRef, fallback, creature.genotype ? 'voorg-ass' : null, 'run1', creature.genotype);
+          deps.setCreatureFrame?.(creature.avatarRef, fallback, creature.genotype ? 'voorg-ass' : null, 'run1', renderGenotypeFor(creature) /* one genotype owner for every kick path */);
           creature.currentFrameUrl = fallback;
         }
       }

@@ -191,7 +191,7 @@
       if (!rendered || creature.state === 'corpse') return;
       cloneCreaturePresentationDef(creature, rendered.frameUrl);
       const genotypeKind = spawnDeps?.genotypeKindFor?.(creature) || null;
-      spawnDeps?.setCreatureFrame?.(creature.avatarRef, rendered.frameUrl, genotypeKind, 'idle', creature.genotype);
+      spawnDeps?.setCreatureFrame?.(creature.avatarRef, rendered.frameUrl, genotypeKind, 'idle', spawnDeps?.renderGenotypeFor?.(creature) ?? creature.genotype);
       groundAvatarPlanes(creature.avatarRef, rendered.bottomRatio);
       creature._amphibiousLandBottomRatio = rendered.bottomRatio;
       creature._amphibiousLandPresentationApplied = true;

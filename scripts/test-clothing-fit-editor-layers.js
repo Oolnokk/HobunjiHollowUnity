@@ -98,8 +98,8 @@ async function main() {
   const tunic = await api.buildVariantGarmentCanvas('tunic', 'kenkari', 'female', 128, 128);
   assert.equal(tunic._layers.length, 1, 'Simple garments continue exporting as one fitted PNG');
   assert(tunic._layers[0].url.endsWith('tankantunic_kenk_f.png'));
-  assert(!api.sourceHasGarmentArt(cosmetics[0], 'kenkari', 'female'),
-    'The source picker never claims the Mao-only replica helm has Kenkari artwork');
+  assert(!api.sourceHasGarmentArt(cosmetics[0], 'harlyao', 'female'),
+    'The source picker never claims artwork for a species the replica helm does not list');
 
   assert.equal(api.targetKey('kenkari', 'male'), 'kenkari_male',
     'Old Mao-ao same-gender body transforms stay intact');
@@ -255,18 +255,18 @@ async function main() {
   hoodTarget.front_trim.image.url='./assets/cosmetics/clothes/hood/engh_finehood_trim_f.png';
 
   archiveGarment = cosmetics[0];
-  selection = {sourceSpecies:'mao-ao',sourceGender:'male',targetSpecies:'kenkari',targetGender:'female'};
+  selection = {sourceSpecies:'mao-ao',sourceGender:'male',targetSpecies:'harlyao',targetGender:'female'};
   plan = archiveApi.buildFittedLayerArchivePlan(helm._layers, selection);
   assert.equal(plan.files.length, 3, 'Front cloth, faceguard and alternate rear metal all get individual paths');
-  assert(plan.files[0].outputName.endsWith("replica_bzabag's_helm-cap_kenkari_f.png"),
+  assert(plan.files[0].outputName.endsWith("replica_bzabag's_helm-cap_harlyao_f.png"),
     'A new target name retains the original -cap material name');
-  assert(plan.files[1].outputName.endsWith("replica_bzabag's_helm-faceguard_kenkari_f.png"),
+  assert(plan.files[1].outputName.endsWith("replica_bzabag's_helm-faceguard_harlyao_f.png"),
     'A new target name retains the original -faceguard material name');
-  assert(plan.files[2].outputName.endsWith('headband_kenkari_f.png'),
+  assert(plan.files[2].outputName.endsWith('headband_harlyao_f.png'),
     'The distinct rear headband image retains its source image name');
-  assert.equal(plan.config.speciesVariants.kenkari_female.parts.head.layers.front_cap.behindImage.url,
+  assert.equal(plan.config.speciesVariants.harlyao_female.parts.head.layers.front_cap.behindImage.url,
     './'+plan.files[0].outputName, 'An equal front/behind cap asset continues pointing to the same new PNG');
-  assert.equal(plan.config.speciesVariants.kenkari_female.parts.head.layers.front.behindImage.url,
+  assert.equal(plan.config.speciesVariants.harlyao_female.parts.head.layers.front.behindImage.url,
     './'+plan.files[2].outputName, 'The separate back-view metal PNG gets its own target config URL');
   const rearNamed=archiveApi.buildFittedLayerArchivePlan([{...helm._layers[2],
     url:'./assets/cosmetics/clothes/hat/tl_headband_behind.png'}],

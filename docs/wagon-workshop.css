@@ -57,3 +57,12 @@ body.wagon-workshop-open :is(#threeContainer, #threeContainer *, #wagonWorkshop,
 
 .ww-busy { display: none; padding: 4px 14px; color: #ffe38a; font-size: 0.8rem; }
 .ww-busy.on { display: block; }
+
+/* Reins Draft & Livery panel (js/vehicles/wagon-reins-menu.js): latched list over the world. */
+#wagonReinsMenu { position: fixed; inset: 0; z-index: 390; display: none; color: var(--text); font-family: var(--gameplay-font-family); text-shadow: var(--game-ui-text-outline); }
+#wagonReinsMenu.open { display: block; }
+#wagonReinsMenu .wrm-menu { pointer-events: auto; }
+.wrm-tabs { display: flex; gap: 4px; padding: 6px; background: var(--game-ui-surface-strong); }
+.wrm-tab { flex: 1; min-height: 32px; background: transparent; border: 1px solid transparent; border-radius: 8px; color: inherit; font: inherit; font-size: 13px; cursor: pointer; text-shadow: var(--game-ui-text-outline); }
+.wrm-tab.current { background: var(--game-ui-active-fill); border-color: rgba(249,226,138,.48); color: var(--accent); }
+#wagonReinsMenu .ww-row:disabled { opacity: .45; cursor: default; }

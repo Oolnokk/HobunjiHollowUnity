@@ -7,6 +7,7 @@
   const DEFAULT_SLEEP_HEAD_DOWN_DEG = 30; // Fallback downward pitch when an animal head rig does not publish its authored max angle.
   const STATIC_SLEEP_PREFIXES = ['barn_sleep_', 'nest_sleep_', 'incubator_sleep_']; // Names emitted by the three existing static sleeper builders.
   const SLEEP_COMPOSE_RETRY_MS = 2000; // Back off before retrying an unavailable closed-eye artwork frame.
+  const MAX_CACHED_SLEEP_FRAMES = 96; // LRU bound: scar routing adds an entry per veteran signature, so the cache must not grow for a whole session.
 
   let farmDeps = null; // Captured from FarmAnimals.init for live outdoor livestock.
   let combatDeps = null; // Captured from Combat.init for live wilderness animals.
@@ -203,6 +204,12 @@
     return { front, back };
   }
 
+  function renderGenotypeFor(entity, genotype) {
+    // Veteran owner: sleep composites must carry scars like ordinary
+    // animation, or a sleeping veteran shows colored-but-unscarred all night.
+    return window.VeteranWildlife?.renderGenotypeFor?.(entity) ?? genotype ?? null;
+  }
+
   function frameCacheKey(kind, frame, genotype, eyesClosed = true) {
     let signature = '';
     try {
@@ -218,7 +225,11 @@
     const key = frameCacheKey(kind, descriptor.frame, genotype, eyesClosed);
     let entry = frameCache.get(key);
     if (entry) {
-      if (!entry.retryAt || nowMs() < entry.retryAt) return entry; // Never retry an unavailable texture every render frame.
+      if (!entry.retryAt || nowMs() < entry.retryAt) {
+        frameCache.delete(key); // Refresh LRU order for frames sleepers actually reuse.
+        frameCache.set(key, entry);
+        return entry; // Never retry an unavailable texture every render frame.
+      }
       frameCache.delete(key);
     }
     entry = { key, descriptor, blinkOverlay: blinkOverlayFor(kind), pair: null, promise: null, retryAt: 0 }; // Failure state expires after a short cooldown.
@@ -247,6 +258,15 @@
       return pair;
     })();
     frameCache.set(key, entry);
+    while (frameCache.size > MAX_CACHED_SLEEP_FRAMES) {
+      const oldestKey = frameCache.keys().next().value;
+      const oldest = frameCache.get(oldestKey);
+      frameCache.delete(oldestKey);
+      // A still-bound evicted pair re-uploads from its canvas on next use;
+      // disposing only releases the GPU copy of a frame nobody reuses.
+      oldest?.pair?.front?.dispose?.();
+      oldest?.pair?.back?.dispose?.();
+    }
     return entry;
   }
 
@@ -331,7 +351,7 @@
     state = captureOriginalMaps(entity, group);
     if (!state.sleeping) state.sleepBodyYaw = null; // A fresh sleep period captures a fresh last-travel heading below.
     state.sleeping = true;
-    const entry = sleepTextureEntry(kind, genotype, def, eyesClosed, frameOverride);
+    const entry = sleepTextureEntry(kind, renderGenotypeFor(entity, genotype), def, eyesClosed, frameOverride);
     if (!entry) return;
     if (entry.pair) {
       state.entry = entry; // Keep ownership of the visible sleep maps until the replacement composite is ready.

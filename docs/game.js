@@ -920,10 +920,13 @@
             const impactHealth = Math.min(4, Math.max(0, (Number.isFinite(currentHealth) ? currentHealth : 1) - 1));
             const healthLost = impactHealth > 0 ? window.ResourceSystem?.applyDamage?.(target, impactHealth, { tag: 'blunt', source: 'fell from branch' }) : 0; // Actual branch impact loss.
             const footingLost = window.ResourceSystem?.spendFooting?.(target, 47.5, 'fell from branch'); // Actual branch impact Footing.
+            let popupShown = false;
             if (popupCredit) {
               const healthPopup = window.WorldPopupText?.showCombatEffect?.(target, 'health', healthLost, true, 'impact'); // Actual branch-landing Health popup, if visible.
-              const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact'); if (healthPopup != null || footingPopup != null) window.WorldPopupText?.showImpactCallout?.(target);
+              const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact');
+              popupShown = healthPopup != null || footingPopup != null;
             }
+            if (healthLost > 0 || footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(target, TILE, null, popupShown, { contact: { kind: 'ground' }, appliedTotal: healthLost + footingLost, strengthTiles: 0.5, sfxCue: 'blunt' }); // IMPACT!!! from any source, nearby; ground face + paired SFX.
             if (target === player) { _nestHoldT = 0; target._nestTakeActive = false; window.DenNestSystem?.interruptNestHold?.(); }
             if (target.lunging) {
           if (target === player && !Number.isFinite(target.lungeFlightWorldY)
@@ -1370,7 +1373,7 @@
           const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY, entity);
           const strength = Math.min(100, Math.max(0, window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0)) * .02; // 100 Windblown = two tiles of ordinary collision strength; independent of FPS.
           const impact = window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, strength, TILE,
-            knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false });
+            knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false, contact: { kind: 'wall', dirX, dirY, radiusPx: radius, pointPx: { x: entity.x + dirX * radius, y: entity.y + dirY * radius } } });
           if (impact?.lethal || entity._deathTransitionStarted || entity._downed) {
             if (entity._knockbackLedgeAir) clearKnockbackLedgeMotion(entity);
             return true;
@@ -4311,7 +4314,7 @@
         return api.resolveStrength(
           entity, descriptor, fall.dropTiers, TILE,
           knockbackImpactHooks(entity, descriptor, fall.dirX, fall.dirY),
-          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true },
+          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true, contact: { kind: 'ground', surfaceWorldY: fall.endSurfaceY } },
         );
       }
 
@@ -4372,7 +4375,7 @@
         const dirY = speed > 1e-6 ? velocityY / speed : 0;
         const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y }; // First rejected swept center retained specifically for collider classification.
         const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
-        if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY)); // Capture current shove before the resolver consumes it.
+        if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY), { contact: { kind: 'wall', dirX, dirY, radiusPx, pointPx: { x: entity.x + dirX * radiusPx, y: entity.y + dirY * radiusPx } } }); // Exact swept contact: face point even for point-blank shoves with zero net travel.
       }
 
       // Which placed decorative-furniture keys the player can interact with
@@ -6221,11 +6224,18 @@
       // frame/genotype completed, permanently stranding it on the plain
       // fallback if its own specific frame wasn't ready at that exact
       // moment and nothing else ever bumped the counter again).
+      const renderGenotypeFor = (c) => window.VeteranWildlife?.renderGenotypeFor?.(c) || c?.genotype || null; // Delegates to the veteran owner; scars are presentation-only.
       function _showingSameGenotype(avatarRef, kind, genotype) {
         const boundKey = _genotypeTextureResidency.keyFor(avatarRef);
         if (!boundKey || !_genotypeTexCache.front.has(boundKey)) return false; // Nothing colored is actually on screen yet.
         const sig = window.CreatureGeneticsRender?.genotypeSignature?.(kind, genotype);
-        return sig != null && window.CreatureTextureCache.genotypeFrameSetKey(boundKey) === `${kind}|${sig}`;
+        if (sig == null) return false;
+        const boundSet = window.CreatureTextureCache.genotypeFrameSetKey(boundKey);
+        const requestedSet = `${kind}|${sig}`;
+        // A scarred bound frame also satisfies an unscarred request for the same
+        // base genotype: never flash the raw sprite (or unpin the scarred
+        // composite) because a caller asked without veteran scars.
+        return boundSet === requestedSet || boundSet.startsWith(requestedSet + '|scar:');
       }
       function setCreatureFrame(avatarRef, url, genotypeKind, frameKey, genotype, blinkShut = false, priority = 'normal') {
         if (window.CreatureTextureCache.isDisposed(avatarRef)) return false; // Prevent a late visual update from reacquiring removed-avatar memory.
@@ -6249,7 +6259,12 @@
           else continue;
           if (!hadMap) child.material.needsUpdate = true; // Ordinary frame swaps only change the map uniform.
         }
-        _genotypeTextureResidency.retain(avatarRef, genoTex?.key || null); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
+        // Custom composites built from the bound genotype (voorg kick pose) pass
+        // keepGenotypePin: bind their URL without unpinning the scarred frame
+        // set, so it cannot be evicted during the pose hold/recovery.
+        const keepGenotypePin = !genoTex && priority?.keepGenotypePin === true;
+        _genotypeTextureResidency.retain(avatarRef, genoTex?.key || (keepGenotypePin ? _genotypeTextureResidency.keyFor(avatarRef) : null)); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
+        avatarRef._genotypePlainFallback = !genoTex && !!(genotypeKind && genotype); // Plain fallback bound: anim must keep retrying this frame until its composite lands, even if it was once ready.
         return !!genoTex;
       }
 
@@ -6262,7 +6277,7 @@
         const sourceDef = opts.def || CREATURE_DB[creatureKey];
         const originalDef = window.HipGrip?.withDefinition(creatureKey,sourceDef)||sourceDef; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
-        const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
+        const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, {...opts, creatureKey}, TILE) || veteranDef;
         if (!wildlifeDef) return null;
         const def = window.CompanionOffense?.authoredDefinition(creatureKey, wildlifeDef, opts) || wildlifeDef; // Select authored companion stats, never calculate them from the owner.
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
@@ -6789,8 +6804,11 @@
         // freeze below and letting it resume where it left off once knockback
         // decays.
         if (dmgOpts?.noStagger || window.Combat?.attach?.suppressesStagger(c)) { c.lastAttackReceivedAt = window.SimClock?.now?.() ?? performance.now(); return true; } // Damage-over-time ticks and an attached rider take the damage without being staggered, knocked back or scared off.
-        window.Combat?.telegraph?.cancel(c);
-        window.Combat?.animalAttacks?.cancel(c);
+        const bossRadialActive = window.BossRadialThrow?.isActive?.(c); // Radial windup is not interruptible by hits; counterplay is leaving the radius. Footing-break prone/death below still cancel it.
+        if (!bossRadialActive) {
+          window.Combat?.telegraph?.cancel(c);
+          window.Combat?.animalAttacks?.cancel(c);
+        }
         // Getting hit breaks a bandit's in-progress ability the same way it
         // cancels any other mid-attack state above, rather than letting a
         // combo silently resume its step count once it recovers.
@@ -6798,8 +6816,8 @@
           const groundY = knockbackSurfaceAtPixel(c.x, c.y);
           const hopY = Number(c._banditLungeHopCurrent) || 0; // Snapshot used if this hit also causes knockdown after cancelLunge clears the hop.
           c._proneAirFallStartY = Number.isFinite(groundY) && hopY > KNOCKBACK_LEDGE_HEIGHT_EPSILON ? groundY + hopY : null;
-          c._banditAction?.cancel(); c._banditAction = null;
-          window.RangedWeapons?.cancelBanditAction?.(c); c.telegraphState = null; c._banditComboIndex = 0;
+          if (!bossRadialActive) { c._banditAction?.cancel(); c._banditAction = null; window.RangedWeapons?.cancelBanditAction?.(c); c.telegraphState = null; }
+          c._banditComboIndex = 0;
           window.BanditCombat?.cancelLunge?.(c);
         }
         // Referenced by wildlife-territorial.js's own attackedDuringWarning
@@ -6853,6 +6871,7 @@
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
+        if (bossRadialActive && c.prone) window.BossRadialThrow?.cancel?.(c); // Footing break topples the boss out of its radial windup; routine stagger does not.
         const footingLost = Math.max(0, footingBefore - (Number(c.footing) || 0)) +
           Math.max(0, reserveBefore - (window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0));
         if (footingLost > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, footingLost);
@@ -8156,6 +8175,7 @@
         const resolvedVelocity = dt > 0 && (motion?.wind || localRoute || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
         c.vx = resolvedVelocity ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = resolvedVelocity ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
         if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), moved);
+        window.BossRadialThrow?.noteMovement?.(c, dt, step, moved, blockedX, blockedY, movementOptions?.bossRadialIntent || null); // Wall-pinned boss tracking at the locomotion choke point.
         if (moved > 0) {
           window.DevRandomRuin?.syncShaftCreatureFloor?.(c);
           if (c.ruinSkeletonTheme === 'kanthic') window.MinionCombat?.trailMovement?.(c, prevX, prevY, c.x, c.y, 'move', TILE); // Accepted walking, including wander and return-home; no render-dependent sampling.
@@ -8430,7 +8450,7 @@
         const vocalHeadNodDeg = kickPoseHeld ? 0 : (window.AnimalVocalizations?.headNodOffsetDeg?.(c) || 0); // Suppress additive head motion while the authored kick silhouette is held.
         c.avatarRef?.setHeadAdditiveRotation?.(vocalHeadNodDeg);
         const meleeLeapY = c._banditLungeHopCurrent || 0; // Used by pitched enemy lunges to raise the actual rendered body/hitbox volume.
-        const tx = c.x / TILE, tz = c.y / TILE, ty = surfY + (c.groundLift ?? c.halfHeight) * scaleY + meleeLeapY;
+        const tx = c.x / TILE, tz = c.y / TILE, ty = surfY + (c.groundLift ?? c.halfHeight) * scaleY + meleeLeapY + (Number(c._warningHopY) || 0); // Territorial hop composes into the mesh target, never accumulates post-lerp.
         const headtakerAttached = c.maskboundTroop === 'headtaker' && c._attachment?.id === 'maskbound-headtaker' && c._attachment.stage === 'attached'; // Shared grapple owns its exact world-space position until dodge, death or completion.
         const headtakerDescending = c.maskboundTroop === 'headtaker' && window.MaskboundHeadtaker?.isDescending?.(c) === true; // During skyfall, combat owns Y; ordinary renderer still updates feet and other animations.
         const headtakerOwnsFacing = headtakerAttached || headtakerDescending; // Only this pose is excluded from the generic target-facing billboard deadzone.
@@ -8463,7 +8483,7 @@
             grp.position.y += Math.sin(performance.now() / 120) * (MOVE_BOB_WALK_AMP + (MOVE_BOB_RUN_AMP - MOVE_BOB_WALK_AMP) * bobEffort);
           }
         }
-        const breathScaleY = kickPoseHeld ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Keep the whole held kick silhouette truly still, without idle breathing.
+        const breathScaleY = kickPoseHeld || c._bossRadialCrouch ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Fury crouch hold stays still like the kick pose. // Keep the whole held kick silhouette truly still, without idle breathing.
         const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
           ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
         const petShoulderScale = authoredPetPerchScale ? window.CreatureGenetics.creatureShoulderScale(c.creatureKey) : 1; // Per-species shoulder-only size (eye-line fit); ground size is untouched.
@@ -8504,7 +8524,10 @@
         // Prism (group) tracks the raw aim angle freely — deadzone only governs
         // the interior PNG plane, not the prism's spatial orientation or the
         // movement/targeting logic that drives aimAngle.
+        const furySpinYaw = Number.isFinite(c._furySpinYaw) ? c._furySpinYaw : null; // Boss radial spin owns facing unwrapped through the perp deadzone.
+        if (furySpinYaw !== null) c.groupRot = furySpinYaw;
         if (headtakerOwnsFacing) { /* Skyfall/grapple already authored groupRot parallel to the target portrait, including its 15-degree forward lean. */ }
+        else if (Number.isFinite(c._furySpinYaw)) { /* Boss radial spin already authored groupRot above. */ }
         else if (c._enemyDodge?.animal) c.groupRot = rawTargetRotY; // Turn the body into the committed headward roll before pitching it.
         else if (kickPoseHeld) c.groupRot = rawTargetRotY; // Finish the 180° turn at impact rather than leaving the render rig slowly rotating through the held pose.
         else c.groupRot += angleDiff(rawTargetRotY, c.groupRot) * Math.min(1, dt * 10);
@@ -8528,7 +8551,9 @@
         c.perpState.correctiveYawOffset = -(c.def.aimAngleOffset || 0); // Convert world-bearing hints into this creature's sprite yaw convention.
         window.PerpRotation.setMovementHint(c.perpState, creatureIsMoving ? Math.atan2(creatureMoveX, creatureMoveY) : null);
         const shoulderPetBypassesPlaneDeadzone = c.stableRole === 'shoulderPet';
-        if (headtakerOwnsFacing) {
+        if (Number.isFinite(c._furySpinYaw)) {
+          c.pngRot = c._furySpinYaw; // Sprite planes rotate with the spin instead of halting edge-on in the deadzone.
+        } else if (headtakerOwnsFacing) {
           c.pngRot = c.groupRot; // Portrait, legs, and hands stay in the grapple frame even while the victim turns or moves.
         } else if (c._enemyDodge?.animal) {
           c.pngRot = c.groupRot; // Keep the side plane aligned to the physical roll axis during the somersault.
@@ -8649,7 +8674,7 @@
         // knows, otherwise composeFrame silently no-ops for them (spec not
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
-        const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
+        const renderGenotype = renderGenotypeFor(c); // Scars are never inherited.
         const ownedAppearance = c.health > 0 && (c.master || player) === player && (c.stableRole === 'companion' || c.stableRole === 'mount' || c.stableRole === 'shoulderPet'); // First fully colored appearance outranks ordinary pet animation frames.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
@@ -8694,7 +8719,7 @@
         if (!moving) {
           const frameKey = 'idle';
           const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
-          const needsRetry = genotypeKind && !c._genotypeReadyFrames?.has(blinkFrameKey);
+          const needsRetry = genotypeKind && (!c._genotypeReadyFrames?.has(blinkFrameKey) || c.avatarRef?._genotypePlainFallback);
           if (needsRetry && !c._genotypeLogged?.has(blinkFrameKey)) {
             (c._genotypeLogged || (c._genotypeLogged = new Set())).add(blinkFrameKey);
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
@@ -8737,7 +8762,7 @@
         const url = c.def.sprites.run[c.runFrame];
         const frameKey = 'run' + (c.runFrame + 1);
         const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
-        const needsRetry = genotypeKind && !c._genotypeReadyFrames?.has(blinkFrameKey);
+        const needsRetry = genotypeKind && (!c._genotypeReadyFrames?.has(blinkFrameKey) || c.avatarRef?._genotypePlainFallback);
         if (needsRetry && !c._genotypeLogged?.has(blinkFrameKey)) {
           (c._genotypeLogged || (c._genotypeLogged = new Set())).add(blinkFrameKey);
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
@@ -9077,6 +9102,15 @@
         for (const c of currentHostilesFrame) {
           if(c._herdOffAreaActive)window.HerdOffAreaSimulation?.leave(c); // Resume native AI immediately on observation, not at the next population pass.
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
+          { const _gazeGroup = c.avatarRef?.group; // Viewer visibility for every enemy class, refreshed before any early-continue owner.
+            c._gazeVisible = _areaScopeDepth === 0 && (window.EnemyTargetGaze
+              ? window.EnemyTargetGaze.visible(c, window.OffscreenRigLod?.inView?.(c.x / TILE, (_gazeGroup?.position?.y || 0) + 1, c.y / TILE), Math.hypot(player.x - c.x, player.y - c.y) / TILE)
+              : true);
+            if (c._gazeActive && window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c, !!c.onPerch)
+                && !window.VoorgAssRearKick?.isHoldingKickPose?.(c)) { // Rest once when capture/climb/trap/sleep takes over; no frozen glance.
+              if (c.isBandit) window.BanditCombat?.restNeckLook?.(c, dt); else _restoreCompanionHead(c, dt);
+              c._gazeActive = false;
+            } }
           if(hookActive&&battleTactics.hookOwnsMovement(c)) {
             tickCreatureResources(c,dt,false); // Captured and airborne actors keep real afflictions but never run ground AI or mesh updates.
             continue;
@@ -9403,6 +9437,7 @@
           } else if (c._wagonAboard && (c.prone || c.knockbackT > 0)) {
             if (c.knockbackT > 0) c.knockbackT = Math.max(0, c.knockbackT - entityDt); // WagonPrototype.pinBoarders slides it to a board / launches a prone body over the side.
           } else if (c.prone) {
+            if (c._animalAttack?.id === 'radialThrow') window.BossRadialThrow?.cancel?.(c); // Prone cancels the fury telegraph; ordinary hits do not.
             // The dedicated throw channel survives the general prone-motion
             // cleanup adapters and moves through the same swept terrain test
             // as ordinary knockback. ImpactRagdollPlayback simultaneously
@@ -9483,11 +9518,14 @@
                 c._voorgRearKickThreat = null;
                 c.targetCreature = null;
               } else {
+                if (c.veteran && !window.Combat?.animalAttacks?.isBusy(c) && window.BossRadialThrow?.tryStartVeteran?.(c, prey)) {
+                  aimAngle = c.facing; // Same wall-pinned radial throw against a creature opponent.
+                } else {
                 const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Preserve existing Voorg-Ass defense.
-                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
+                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget || c._animalAttack?.id === 'radialThrow') && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
-                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
+                } else if (!defensiveKick&&!isCreatureSwimming(c)&&((rnd()<1/3&&window.HipGrip?.tryWildlife(c,prey,pdist))||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
                   aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
@@ -9511,6 +9549,7 @@
                   }
                 }
               }
+                }
             }
           } else if (c.state === 'searching') {
             aimAngle = updateEnemySearch(c, entityDt, targetPlayer);
@@ -9550,6 +9589,8 @@
               // scale, and sprite frame for its full duration.
               window.Combat.animalAttacks.update(c, entityDt);
               aimAngle = c.facing;
+            } else if (c.veteran && window.BossRadialThrow?.tryStartVeteran?.(c, targetPlayer)) {
+              aimAngle = c.facing; // Wall-pinned veteran crouches, glows, and spins instead of dying against the wall.
             } else if (c._voorgRearKickThreat && window.VoorgAssRearKick?.isVoorgAss?.(c)
               && (targetPlayer.health <= 0 || c.stamina < def.attackStaminaCost || isCreatureSwimming(c))) {
               c._voorgRearKickSpent = true; // Match creature-target retaliation: an unavailable kick ends the defense instead of chasing forever.
@@ -9582,7 +9623,19 @@
                   return false;
                 }
                 c.facing = alignment.desiredFacing;
-                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, dist, rnd); // Charge only within its grounded range; species specials keep their original reach.
+                // Latched grip intent: roll once per attempt; closing to melee
+                // defers without cooldown/stamina/stage-end so grip is a real
+                // melee outcome instead of losing to pounce at aim reach.
+                const stage = c._stage;
+                let gripIntentReady = false;
+                if (def.attacks?.includes('hipGrip') && window.HipGrip?.slotFree?.(c, targetPlayer)) {
+                  if (!stage || stage._gripIntentTarget !== targetPlayer) { if (stage) { stage._gripIntent = rnd() < 1/3; stage._gripIntentTarget = targetPlayer; } }
+                  if (stage?._gripIntent) {
+                    if (!window.HipGrip.canStart(c, targetPlayer)) return false; // Keep closing.
+                    gripIntentReady = true; stage._gripIntent = false; stage._gripIntentTarget = null;
+                  }
+                } else if (stage) { stage._gripIntent = false; stage._gripIntentTarget = null; }
+                const creatureSpecialId = gripIntentReady ? 'hipGrip' : window.EnemyTierProgression.chooseWildAttack(c, dist, rnd, targetPlayer, { excludeHipGrip: true });
                 if (!creatureSpecialId) return false;
                 const specialCost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1); // The selected wild mastery governs the same base payment as a companion.
                 if (c.stamina < specialCost) { c.attackCooldownT = .1; return false; } // Never pay an unaffordable committed charge.
@@ -9861,7 +9914,8 @@
             // pitch rig) is driven separately by
             // combat-bandit.js's _updateBanditLookAtTarget.
             const combatTarget = c.state === 'patrol-chase' ? c.targetCreature
-              : c.state === 'chase' ? c.targetPlayer
+              : c.state === 'chase' ? (festivalOpponent || c.targetPlayer)
+              : c._territorialBehavior?.phase === 'warning' ? c.targetPlayer
               : null;
             // evasiveOrbit's own body-facing decision (see
             // updateCreatureBehaviorStage) already checked whether this
@@ -9870,8 +9924,9 @@
             // separately capped back down to the tighter ordinary-chase
             // default underneath it.
             const evasiveOrbitActive = c._stage?.mode === 'active' && c._stage.stages[c._stage.idx] === 'evasiveOrbit';
-            if (combatTarget && !c.prone) _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined);
-            else _restoreCompanionHead(c, entityDt);
+            if (combatTarget && !c.prone && c._gazeVisible === true && (!window.EnemyTargetGaze || window.EnemyTargetGaze.guardsClear(c))
+                && window.RangedWeapons?.hasLineOfSight?.(c, combatTarget) !== false) { _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined); c._gazeActive = true; }
+            else { _restoreCompanionHead(c, entityDt); c._gazeActive = false; }
           }
           const attackBusyNow = enemyAttackBusy(c); // Compared with the prior frame to start the shared turn-recovery ramp for every enemy attack system.
           if (c._enemyAttackBusyLastFrame && !attackBusyNow) window.Combat?.noteAttackFinished?.(c);
@@ -9923,7 +9978,12 @@
             continue;
           }
           window.WildlifeFoodWeb?.applyPose?.(c, entityDt); // Burrow-first-phase reversal and staggered chewing applied before final creature mesh placement.
+          { const _wd = c._warningDisplayOut || (c._warningDisplayOut = {hopY:0,shakeDeg:0});
+            const _wdActive = !!c._warningDisplay && c._gazeVisible === true && window.EnemyTargetGaze?.stepWarningDisplay(c, _wd, performance.now()/1000, c.def?.modelHeight || c.modelHeight);
+            c._warningHopY = _wdActive ? _wd.hopY : 0; c._warningShakeDeg = _wdActive ? _wd.shakeDeg : 0;
+            if (!_wdActive && c._warningDisplay) window.EnemyTargetGaze?.cancelWarningDisplay?.(c); }
           updateCreatureMesh(c, entityDt, aimAngle);
+          if (c._warningShakeDeg) c.avatarRef?.updateHeadYaw?.(c._warningShakeDeg, entityDt); // Yaw shake over gaze; zeroed on expiry/cancel above.
           // Runs AFTER updateCreatureMesh, not before -- during an active
           // swing, updateBanditToolMesh leans the avatar body's own rotation
           // into the same bodyYaw the weapon uses (see its own comment),
@@ -9936,8 +9996,10 @@
           if (c.isBandit) {
             // Combat-head tracking wins during engagement; outside combat, moving
             // humanoids get the same hidden forward carrot as town NPCs.
-            const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle); // A travel gaze owns the neck instead of fighting the idle reset.
-            if (c.state !== 'chase' && !hasMovementGaze) window.BanditCombat?.restNeckLook?.(c, entityDt); // Clear only after there is neither combat nor movement gaze.
+            if (c._speechLook && performance.now() > c._speechLook.untilMs) c._speechLook = null; // Expire even during chase/movement.
+            const hasGaze = (c.state !== 'chase' && window.BanditCombat?.updateSpeechLook?.(c, entityDt, performance.now()))
+              || window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle); // Combat > speech > movement > rest.
+            if (c.state !== 'chase' && !hasGaze) window.BanditCombat?.restNeckLook?.(c, entityDt);
             window.BanditCombat.updateToolMesh(c);
             window.BanditCombat.updateTrailArc(c, entityDt);
           }
@@ -10280,12 +10342,14 @@
         const horizontalPx = Math.hypot(dx, dy);
         const horizontalWorld = Math.max(0.15, horizontalPx / TILE);
         // Negated — see _updateCreatureLookAtFace's identical fix above.
-        const pitchDeg = -Math.atan2(head.worldY - _creatureHeadWorldY(c), horizontalWorld) * 180 / Math.PI;
+        const _gs = _updateCreatureHeadLookAtWorldPoint._gazeScratch || (_updateCreatureHeadLookAtWorldPoint._gazeScratch = { yawDeg: 0, pitchDeg: 0 });
+        const _solved = window.EnemyTargetGaze?.solve(_gs, c.facing || 0, dx, dy, head.worldY - _creatureHeadWorldY(c), horizontalWorld, yawLimitDeg);
+        const pitchDeg = _solved ? _gs.pitchDeg : -Math.atan2(head.worldY - _creatureHeadWorldY(c), horizontalWorld) * 180 / Math.PI;
         _updateCompanionHeadRotation(c, pitchDeg, dt);
         _setLookAtDebug(c, head.x, head.y, head.worldY);
         if (horizontalPx > 1 && typeof c.avatarRef?.updateHeadYaw === 'function') {
           const rawBearing = Math.atan2(dy, dx);
-          const residualRad = angleDiff(rawBearing, c.facing || 0);
+          const residualRad = _solved ? _gs.yawDeg * Math.PI / 180 : angleDiff(rawBearing, c.facing || 0);
           // Negated — the head bone's local yaw is composed underneath the
           // group's own rotation.y, which is itself -aimAngle (see
           // rawTargetRotY above updateCreatureMesh's plane rotation). A
@@ -10894,7 +10958,7 @@
               } else target = c._companionCombatTarget || null; // A valid committed target needs no full-enemy rescan.
             } else {
               for (const h of hostileObjects) {
-                if (h.health > 0 && h.areaId === currentArea && !h._denHidden && h.def?.hostile !== false
+                if (h.health > 0 && h.areaId === currentArea && !h._denHidden && (h.def?.hostile !== false || h._territorialBehavior?.phase === 'fight')
                     && Math.hypot(h.x - master.x, h.y - master.y) <= ALERT_RANGE_PX) { target = h; break; }
               }
             }
@@ -11090,7 +11154,7 @@
                 const companionCanCommit = attackReady && (window.CompanionCombatResponse?.canAttackThroughTerrain?.(c, target) ?? true); // Don't begin attacks that would immediately exhaust a pet.
                 if (!companionCanCommit && (attackReady || c._travelPath?.length || dist > def.attackRangePx * 0.8)) moving = travelCreatureToward(c, target.x, target.y, def.chaseSpeed, dt); // Reuse the existing delayed ground detour solver rather than walking into a wall forever.
                 if (companionCanCommit) {
-                  const tacticalAttack = window.StableAnimalTrainingRefinements?.chooseAttack?.(c); // Selection happens once, before any action cost or committed lunge.
+                  const tacticalAttack = window.StableAnimalTrainingRefinements?.chooseAttack?.(c, target); // Selection happens once, before any action cost or committed lunge.
                   if (tacticalAttack?.waiting && dist > def.attackRangePx * 0.8) moving = travelCreatureToward(c, target.x, target.y, def.chaseSpeed, dt); // Waiting for tactical cooldown must not strand an animal at the outer burst radius.
                   if (!tacticalAttack?.waiting) {
                     c.attackCooldownT = def.attackCooldownS * (companionTempo?.cooldown || 1);
@@ -11099,9 +11163,10 @@
                     c._behaviorActionCount = (c._behaviorActionCount || 0) + 1;
                     const useRealAttack = def.attacks?.length > 0 && (c._behaviorActionCount % (def.realAttackEvery || 4) === 0); // Species whose signature attack is not a lunge (honeyfuzzle Swarm) set realAttackEvery: 1.
                     const kickSpecies = window.VoorgAssRearKick?.isVoorgAss?.(c) && def.attacks?.includes('rearKick'); // Only Voorg-Ass companions use a distinct special cooldown.
-                    const attackId = tacticalAttack?.id || (kickSpecies
+                    const ownedHoundGrip = c.creatureKey === 'dabinggi-hound' && (c.banditCompanion || c.npcCompanionOwnerId) && def.attacks?.includes('hipGrip') && window.HipGrip?.canStart?.(c, target) && rnd() < 1/3;
+                    const attackId = tacticalAttack?.id || (ownedHoundGrip ? 'hipGrip' : kickSpecies
                       ? (window.VoorgAssRearKick.canUse(c) ? 'rearKick' : 'guardCharge')
-                      : (useRealAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : 'guardCharge')); // Legacy cadence remains the fallback for enemy pets or unavailable training.
+                      : (useRealAttack ? (def.attacks.filter(id => id !== 'hipGrip' || window.HipGrip?.canStart?.(c, target))[Math.floor(rnd() * Math.max(1, def.attacks.filter(id => id !== 'hipGrip' || window.HipGrip?.canStart?.(c, target)).length))] || 'guardCharge') : 'guardCharge'));
                     const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,attackId,{target},companionAttackCost * (window.AnimalAttackMastery?.stat(c,attackId,'staminaCostMul') ?? 1)); // Generic and extra costs share one funding decision.
                     const startedModular = window.Combat?.animalAttacks?.start(c, attackId, attackCtx) ||
                       (dist > def.attackRangePx && attackId !== 'guardCharge' && window.Combat?.animalAttacks?.start(c, 'guardCharge', { target })); // At lunge range a rejected special needs a real approach, not an out-of-range bite.
@@ -12460,6 +12525,7 @@
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
         player.dodgeT = DODGE_DUR_S;
         window.FeyIllusions?.onDodgeStarted?.(player); // Panic multiplies the full authored roll time before the first swept movement step.
+        player._conditionLease = window.ConditionVisuals?.beginAction?.(player, 'dodge', { payment: dodgeSpendResult, durationMs: player.dodgeT * 1000 }); // Panicked/Current/storm streaks follow the roll.
         player._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Input already includes the current steering offset.
         player.dodgeDirX = dirX;
         player.dodgeDirY = dirY;
@@ -22632,6 +22698,7 @@
               remainingPx: DODGE_SPEED_PX * Math.max(0, player.dodgeT) * heavyDistanceMul,
             })) {
               window.FeyIllusions?.endDodge?.(player);
+              window.ConditionVisuals?.endLease?.(player._conditionLease); player._conditionLease = null;
               player.dodging = false; player.dodgeT = 0;
               player.vx = 0; player.vy = 0;
               return; // The physical impact owner may already have killed/respawned the actor; do not overwrite that state.
@@ -22643,6 +22710,7 @@
           if (player.prone) return; // The normal depletion path cancelled the action.
           if (player.dodgeT <= 0) {
             window.FeyIllusions?.endDodge?.(player);
+            window.ConditionVisuals?.endLease?.(player._conditionLease); player._conditionLease = null;
             player.dodging = false;
             player.vx = 0; player.vy = 0;
             window.AudioSystem?.playHeavyLandingSfx(currentArea, window.AudioSystem?.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid()));
@@ -23571,11 +23639,11 @@
       // Full-circle burst at the player's position with an explicit color —
       // used for non-attack feedback like shield blocks. halfConeRad = π gives
       // a full 360° fan in weaponTrailParticleSeeds.
-      function spawnBurstEffect({ color, rangePx }) {
+      function spawnBurstEffect({ color, rangePx, x, y }) {
         const fx = {
           isCone: true,
-          x: player.x / TILE,
-          z: player.y / TILE,
+          x: Number.isFinite(x) ? x / TILE : player.x / TILE,
+          z: Number.isFinite(y) ? y / TILE : player.y / TILE,
           y: weaponTrailCenterY(),
           angle: 0,
           halfConeRad: Math.PI,
@@ -27071,6 +27139,8 @@
       let combatSwingAimTargetOverride = null; // Optional finite world point used by fishing so a camera move cannot redirect the held throw away from the selected water tile.
       let combatSwingToolEndFlip = false; // Requests the same visible tip↔handle in-plane reversal previewed by the Attack Animation Editor.
       let fishingThrowSpinVisual = null; // Carries the shared thrown-weapon spin basis/revolutions while the harpoon slot owns a fishing throw pose.
+      let combatSwingBurdenCarry = false; // A carried Burden (shattercask/statue/baby) owns the throw pose/hands until it ends, whatever heldMode a mid-aim selection set; the held-item holder is its socket.
+      let combatSwingBurdenAnimation = null; // Authored throw animation sampled onto heldItemHolder during a burden carry throw.
       // Swing interpolation, per-style rest poses and pose / legacy-arc sampling
       // are shared with every BanditCombat humanoid (bandits, ghouls, skeletons,
       // ...): editing js/combat/shared-attack-pose.js changes the player and
@@ -27253,6 +27323,8 @@
         combatSwingAimTargetOverride = null;
         combatSwingToolEndFlip = false;
         fishingThrowSpinVisual = null;
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingWindupSlowdown = Math.max(0, Number(opts.windupSlowdown) || 0);
         combatSwingWindupPoseProgress = 0;
         combatSwingSequence = 'attack';
@@ -27286,7 +27358,15 @@
       // authored playback sequences. Fishing uses the same pose timeline on
       // the harpoon slot, but never enters RangedWeapons' projectile state.
       function triggerPoseDrivenToolVisual(requiredTool, durationS, opts = {}) {
-        if (activeTool !== requiredTool) return false;
+        // burdenCarry is the one legitimate entry without the tool out: pickup
+        // stowed held equipment (heldMode 'none') and activeTool is whatever
+        // was last selected, but the hands still owe the throw windup.
+        if (activeTool !== requiredTool && opts.burdenCarry !== true) return false;
+        combatSwingBurdenCarry = opts.burdenCarry === true;
+        combatSwingBurdenAnimation = combatSwingBurdenCarry ? (opts.animation || null) : null;
+        // Seat the socket at the authored neutral immediately so the burden's
+        // socket-delta starts at identity instead of jumping from a stale pose.
+        if (combatSwingBurdenAnimation) applyHeldDrinkPose(combatSwingBurdenAnimation, 0);
         toolSwingDur = Math.max(0.05, durationS);
         toolSwingT = toolSwingDur;
         toolSwingStartedAtMs = Number.isFinite(opts.startedAtMs) ? opts.startedAtMs : performance.now();
@@ -27401,6 +27481,10 @@
         if (combatSwingHeld && Number.isFinite(requestedPoseProgress)) {
           const poseProgress = window.FormatUtils.clamp(requestedPoseProgress, 0, 1);
           if (combatSwingPose) combatSwingPose = partialCombatPoseAtCharge(combatSwingPose, poseProgress);
+          if (combatSwingBurdenCarry && combatSwingBurdenAnimation?.poses) {
+            combatSwingBurdenAnimation = { ...combatSwingBurdenAnimation,
+              poses: partialCombatPoseAtCharge(combatSwingBurdenAnimation.poses, poseProgress) }; // Same partial windup, sampled on the burden socket.
+          }
           // Move the timeline to the windup boundary while replacing that
           // boundary with the current partial pose. The next frame therefore
           // proceeds directly into Strike with no hidden remainder of windup
@@ -27430,6 +27514,8 @@
       // back to its rest pose (progress 0, same as the start of any other
       // swing's windup) instead of carrying on into the strike.
       function cancelWeaponSwingHold() {
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingHeld = false;
         combatSwingWindupDriver = null;
         combatSwingWindupSlowdown = 0;
@@ -27763,21 +27849,25 @@
       let _heldDrinkAnimDuration = 0;
       const _heldDrinkIdleStart = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), active: false }; // Saved visible carry transform used by drinking and processor insertion.
 
-      function heldActionPoseAt(animation, progress) {
+      const _heldPoseScratch = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false }; // Reused by applyHeldDrinkPose every frame; external poseAt callers still get a fresh object.
+      const _heldEmptyPose = Object.freeze({});
+      function heldActionPoseAt(animation, progress, out = null) {
         const windupFrac = window.FormatUtils.clamp(Number(animation.windupFrac) || 0.38, 0.01, 0.97);
         const strikeFrac = window.FormatUtils.clamp(Number(animation.strikeFrac) || 0.62, windupFrac + 0.01, 0.98);
         const holdFrac = window.FormatUtils.clamp(Number(animation.holdFrac) || 0.78, strikeFrac, 0.99);
-        const neutral = animation.poses?.neutral || {};
+        const neutral = animation.poses?.neutral || _heldEmptyPose;
         const windup = animation.poses?.windup || neutral;
         const strike = animation.poses?.strike || windup;
-        const channel = key => fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac,
-          Number(windup[key]) || 0, Number(strike[key]) || 0, Number(neutral[key]) || 0);
-        return {
-          x: channel('x'), y: channel('y'), z: channel('z'),
-          pitch: channel('pitch'), yaw: channel('yaw'), roll: channel('roll'),
-          bodyYaw: channel('bodyYaw'),
-          headRelative: animation.headRelative === true || neutral.headRelative === true,
-        };
+        const pose = out || { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false };
+        pose.x = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.x) || 0, Number(strike.x) || 0, Number(neutral.x) || 0);
+        pose.y = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.y) || 0, Number(strike.y) || 0, Number(neutral.y) || 0);
+        pose.z = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.z) || 0, Number(strike.z) || 0, Number(neutral.z) || 0);
+        pose.pitch = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.pitch) || 0, Number(strike.pitch) || 0, Number(neutral.pitch) || 0);
+        pose.yaw = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.yaw) || 0, Number(strike.yaw) || 0, Number(neutral.yaw) || 0);
+        pose.roll = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.roll) || 0, Number(strike.roll) || 0, Number(neutral.roll) || 0);
+        pose.bodyYaw = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.bodyYaw) || 0, Number(strike.bodyYaw) || 0, Number(neutral.bodyYaw) || 0);
+        pose.headRelative = animation.headRelative === true || neutral.headRelative === true;
+        return pose;
       }
 
       // Consumed by procedural-hand-frame-driver.js: bag items have no toolHolder, so the
@@ -27934,7 +28024,7 @@
         heldItemHolder.scale.lerp(_heldDrinkIdleStart.scale, idleWeight);
       }
       function applyHeldDrinkPose(animation, progress) {
-        const pose = heldActionPoseAt(animation, progress);
+        const pose = heldActionPoseAt(animation, progress, _heldPoseScratch); // Sampled and consumed this frame; no per-frame pose object.
         const windupFrac = Math.max(0.01, Number(animation.windupFrac) || 0.38); // Transition completes at the original authored windup.
         const t = Math.max(0, Math.min(1, progress / windupFrac));
         const idleBlend = t * t * (3 - 2 * t); // Smooth wrist ascent from the actual idle hand position.
@@ -27942,7 +28032,8 @@
         if (_heldItemPlane) _heldItemPlane.rotation.x = Math.PI / 2;
         if (pose.headRelative && SharedAttackPose.headFrame(_headFrame, playerAvatarGroup)) {
           SharedAttackPose.placeAtMouth(heldItemHolder, _headFrame, pose, 0.5, heldItemAperture(), playerMesh); // Bottle opening mates with the mouth; rotation/scale come from the head.
-          Object.assign(_heldAttachJob.pose, { x: pose.x, y: pose.y, z: pose.z, pitch: pose.pitch, yaw: pose.yaw, roll: pose.roll });
+          _heldAttachJob.pose.x = pose.x; _heldAttachJob.pose.y = pose.y; _heldAttachJob.pose.z = pose.z;
+          _heldAttachJob.pose.pitch = pose.pitch; _heldAttachJob.pose.yaw = pose.yaw; _heldAttachJob.pose.roll = pose.roll;
           _heldAttachJob.stamp = _heldAttachStamp; // Replayed against the drawn head by the composer's post-head-aim hook.
           _heldAttachJob.idleBlend = idleBlend; // The render-time head correction uses the same neutral-start blend.
         } else {
@@ -28210,6 +28301,8 @@
 
       function cancelPlayerToolAnimationForInteraction() {
         toolSwingT = 0;
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingHeld = false;
         combatSwingAnim = null;
         combatSwingPose = null;
@@ -28564,6 +28657,23 @@
         }),
       });
 
+      // The swing pose clock, owned here rather than buried behind tool-mesh
+      // visibility: a burden carry throw advances it while heldMode==='none'
+      // and no tool holder is drawn. Returns normalized progress 0..1.
+      function advanceCombatSwingClock(swingDt) {
+        if (!(toolSwingT > 0)) return toolSwingDur > 0 ? 1 : 0;
+        if (combatSwingHeld) {
+          const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
+          const driven = combatSwingWindupDriver?.();
+          toolSwingT = Number.isFinite(driven)
+            ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
+            : Math.max(holdFloorT, toolSwingT - swingDt);
+        } else {
+          toolSwingT = Math.max(0, toolSwingT - swingDt);
+        }
+        return 1 - toolSwingT / toolSwingDur;
+      }
+
       function updateToolMesh(dt) {
         if (toolHolder.userData) toolHolder.userData.authoredToolActionActive = false; // Clear an old work pose on instrument/lock returns; isolated instrument previews may supply a holder without metadata.
         _toolPoseCentroidDebug.reticleOrbitApplied = false;
@@ -28588,6 +28698,39 @@
             heldItemHolder.visible = false; // Flute uses a mouth-mounted sprite rather than duplicating it on the chest.
           }
           return;
+        }
+        // A burden throw owns the hands until its pose ends naturally,
+        // whatever equipment selection did mid-aim: pickup stowed gear
+        // (heldMode 'none'), but a mid-hold arch/second-pointer selection can
+        // flip heldMode to 'tool'/'item' while the burden stays in the throw
+        // (the equipment poll absorbs that change). Advancing here, before
+        // the heldMode branches, keeps the socket sampling and clears the
+        // carry ownership at natural end in every mode instead of freezing
+        // in 'item', leaking the flags past the tool branch's natural end,
+        // or resurrecting a tool/held plane over the burden. The absorbed
+        // selection takes visual effect once the throw pose finishes.
+        // (Quick-drink/action-lock/music returns above still preempt: a
+        // quick drink cannot queue while a burden is held, and a tools lock
+        // freezes presentation until it releases, then this resumes/clears.)
+        if (combatSwingBurdenCarry) {
+          if (!combatSwingAnim) {
+            combatSwingBurdenCarry = false; // Self-heal a stale carry flag; no pose owns the hands.
+            combatSwingBurdenAnimation = null;
+          } else {
+            toolHolder.visible = false;
+            heldItemHolder.visible = false;
+            const progress = advanceCombatSwingClock(dt);
+            if (combatSwingBurdenAnimation) applyHeldDrinkPose(combatSwingBurdenAnimation, progress);
+            if (toolSwingT <= 0 && !combatSwingHeld) {
+              combatSwingBurdenCarry = false;
+              combatSwingBurdenAnimation = null;
+              combatSwingAnim = null; combatSwingPose = null; combatSwingHoldS = 0;
+              combatSwingWindupSlowdown = 0; combatSwingWindupPoseProgress = 0;
+              combatSwingAlignToReticle = false; combatSwingAimTargetOverride = null;
+              combatSwingToolEndFlip = false; combatSwingSequence = 'attack'; combatSwingSequenceHoldFrac = null;
+            }
+            return;
+          }
         }
         if (heldMode === 'none') {
           toolHolder.visible = false;
@@ -28658,16 +28801,7 @@
         if (toolSwingT > 0) {
           const swingDt = combatSwingAnim && (activeTool === 'weapon' || activeTool === 'ranged')
             ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
-          if (combatSwingHeld) {
-            const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            const driven = combatSwingWindupDriver?.();
-            toolSwingT = Number.isFinite(driven)
-              ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
-              : Math.max(holdFloorT, toolSwingT - swingDt);
-          } else {
-            toolSwingT = Math.max(0, toolSwingT - swingDt);
-          }
-          progress   = 1 - toolSwingT / toolSwingDur;
+          progress = advanceCombatSwingClock(swingDt);
         }
 
         _qFac.setFromAxisAngle(_tUp, θ);
@@ -29191,6 +29325,7 @@
         if (combatSwingAnim && toolSwingT <= 0) {
           const finishedFishingThrow = fishingThrowSpinVisual !== null; // Used to clear the temporary palm-parallel fishing grip only after Strike/return finishes.
           combatSwingAnim = null; combatSwingPose = null; combatSwingHoldS = 0; combatSwingHeld = false; combatSwingWindupSlowdown = 0; combatSwingWindupPoseProgress = 0; combatSwingAlignToReticle = false; combatSwingAimTargetOverride = null; combatSwingToolEndFlip = false; combatSwingSequence = 'attack'; combatSwingSequenceHoldFrac = null; combatSwingAfflictionIds = []; combatSwingAfflictionMuls = {}; combatSwingCone = null; fishingThrowSpinVisual = null;
+          combatSwingBurdenCarry = false; combatSwingBurdenAnimation = null; // A burden pose normally ends in its own branch above; never leak its ownership past a natural end.
           if (finishedFishingThrow) window.ProceduralHandGripRuntime?.clear?.();
         }
       }
@@ -30380,7 +30515,7 @@
         arrivalArtGeneration=generation;arrivalArtPending=0;
         const needsArrivalColor=c=>{ // Bound first composited frame, not an unrelated queue counter.
           const kind=c.genotype&&(window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey);
-          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,c._veteranRenderGenotype||c.genotype));
+          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,renderGenotypeFor(c)));
         };
         for (const {c,d2} of nearby) {
           const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
@@ -30702,8 +30837,10 @@
         // update's targetY) already compose into playerMesh.position.y every
         // frame before this runs, so mounting a tall creature or wading into
         // water carries straight through to the camera for free.
+        const mountWallFocusY = window.Mounts?.cameraFocusY;
         const wy = targetPosition ? targetPosition.y
-          : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY());
+          : (Number.isFinite(mountWallFocusY) ? mountWallFocusY
+            : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY()));
         const dialogueFollowAlpha = updateDialogueCameraFraming(dt); // Orbits the dialogue camera onto the NPC's face side before this frame's updateCameraPosition().
         const followLerp = cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
         const camLerp = dialogueFollowAlpha ?? (wagonTarget ? 1 - Math.pow(1 - Math.max(followLerp, 0.22), dt * 60) : followLerp); // Frame-rate independent; a slow lerp would slide back to the rider at a gallop.
@@ -31202,9 +31339,14 @@
       function setActiveTool(tool, opts = {}) {
         if (!toolActions[tool]) return;
         equipmentSelectionEpoch++;
+        // A burden throw owns the hands/pose until it ends naturally; a
+        // mid-aim selection is absorbed (see the equipment poll) and takes
+        // visual effect afterward, so it must not cancel the shared pose
+        // the way a jug/adventuring switch normally cancels a swing hold.
+        const burdenThrowOwnsPose=combatSwingBurdenCarry&&!!combatSwingAnim;
         const selectingJug=tool==='adventuring'&&equipmentSlots.adventuring==='jug'; // Separates the liquid pose owner from all legacy attack/charge clocks.
         if(!selectingJug)window.AdventuringJug?.cancelGesture?.('tool-switch');
-        else if(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose){
+        else if(!burdenThrowOwnsPose&&(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose)){
           cancelChargeAction('jug-equipped');
           (window.Combat?.deps?.cancelWeaponSwingHold||cancelWeaponSwingHold)(); // Clears the shared visual and procedural grip owner too.
           cancelPlayerToolAnimationForInteraction();
@@ -31213,7 +31355,7 @@
         releaseManualClothingForEquipmentSwitch(); // Tool and weapon selection relinquish an explicit clothing Hold.
         if (activeTool === 'adventuring' && tool !== 'adventuring') {
           if (pendingAction?.tool === 'adventuring') pendingAction = null;
-          if (combatSwingAnim && toolSwingT > 0) {
+          if (!burdenThrowOwnsPose && combatSwingAnim && toolSwingT > 0) {
             (window.Combat?.deps?.cancelWeaponSwingHold || cancelWeaponSwingHold)();
             combatSwingAnim = null;
             combatSwingPose = null;
@@ -35214,6 +35356,10 @@
         }, // One ordinary undoubled combo step; queried only when starting a lunge.
         hostileObjects,
         companionObjects,
+        npcWalkers, // Boss radial throw friendly-fire roster.
+        creatureCanEnterTile, // Boss radial throw bearing-confirmation probe.
+        isCreatureSwimming, // Boss radial guard.
+        getPlayerSeat: () => sitInteraction, // Boss radial seated-victim exclusion.
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
         visualCompanionObjects,
         getCurrentArea: () => currentArea,
@@ -35286,7 +35432,7 @@
         describeFeyDodgeCollision: (actor, swept, radiusPx, dirX, dirY) => {
           const contact = swept?.blockedAt || { x: actor?.x || 0, y: actor?.y || 0 }; // Physical swept rejection shared with knockback.
           const descriptor = knockbackCollisionDescriptorAt(contact.x, contact.y, radiusPx, dirX, dirY);
-          return { descriptor, hooks: knockbackImpactHooks(actor, descriptor, dirX, dirY) }; // Reuse material hazards and lethal impact hooks.
+          return { descriptor, hooks: knockbackImpactHooks(actor, descriptor, dirX, dirY), contact: { kind: 'wall', dirX, dirY, radiusPx, pointPx: { x: (actor?.x || 0) + dirX * radiusPx, y: (actor?.y || 0) + dirY * radiusPx } } }; // Reuse material hazards/hooks; exact face for refraction.
         },
         weaponAbility,
         combatConfig,
@@ -35298,6 +35444,7 @@
         setCreatureFrame,
         releaseCreatureTemporaryFrameTexture, // Lets the shoulder presenter release each generated PNG's GPU pair when it releases the URL.
         genotypeKindFor: (c) => (c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null),
+        renderGenotypeFor, // Frame-lock callers must request the scarred render genotype, not c.genotype.
         showToast,
         triggerWeaponSwingVisual,
         getWeaponAttackTimeline,
@@ -35623,6 +35770,7 @@
         loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
         saveParked: value => window.WorldMetaStore.saveParkedWagon(_tothalWorldId(), value),
         canSummon: () => hasFarmPermission('wagon'),
+        stableEntries: () => stable, // Reins draft swap reads the character stable; overrides never write it.
         travelTo: (areaId, col, row) => startSceneTransition(() => areaId === 'farm' || areaId === 'town'
           ? performTravel({ target: areaId, targetCol: col, targetRow: row }) : enterZone(areaId, col, row)),
         snapCamera: () => _snapCameraTarget(),
@@ -35661,7 +35809,7 @@
           const len = Math.hypot(dirX, dirY) || 1;
           return window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, deficitTiles, TILE,
             knockbackImpactHooks(entity, descriptor, dirX / len, dirY / len),
-            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false });
+            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false, contact: { kind: 'wall', dirX: dirX / len, dirY: dirY / len } });
         },
         showToast,
         closeMenu,
@@ -35825,6 +35973,7 @@
           const pos = window.CreatureHeadCache.getHeadWorld(player, 'player', { x: player.x, y: player.y, mesh: playerMesh, avatarModelHeight: playerAvatarModelHeight });
           return { x: pos.x, y: pos.z, worldY: pos.worldY };
         },
+        getCombatTargetHeadWorld: target => _combatTargetHeadWorld(target), // Actual foe head for gaze pitch, not always local player.
         PLAYER_RADIUS,
         JUMP_BACK_DUR_S,
         JUMP_BACK_SPEED,
@@ -36175,15 +36324,15 @@
         if(reason==='despawn'||reason==='target-death'||reason==='interrupted'||!(c.health>0)||c.areaId!==currentArea)return;
         const deficit=Math.max(0,(s.distance-s.traveled)/TILE),api=window.KnockbackCollisionImpact;
         if(hit&&deficit>0){
-          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses};
+          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses,contact:{kind:'wall',dirX:s.dirX,dirY:s.dirY,radiusPx:s.stats.radius*TILE}};
           const descriptor=hit.descriptor;
           api?.resolveStrength?.(c,descriptor,deficit,TILE,knockbackImpactHooks(c,descriptor,s.dirX,s.dirY),meta);
-          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false});
+          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false,contact:{kind:'body',dirX:-s.dirX,dirY:-s.dirY}});
         }
         // A clear full-distance throw has no horizontal deficit; use only the real height loss at landing.
         if(c.health>0&&!hit&&reason==='landed'){
           const drop=Math.max(0,s.peakY-activeSurfaceYAtWorld(c.x/TILE,c.y/TILE)-s.stats.radius);
-          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses});
+          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses,contact:{kind:'ground'}});
         }
       }
 
@@ -36245,13 +36394,13 @@
           if(c._knockbackCollisionImpact){
             const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
             const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
-            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true}); // Same collision-facing direction as an ordinary sharp wall.
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true,contact:{kind:'wall',dirX:Math.cos(a),dirY:Math.sin(a)}}); // Same collision-facing direction as an ordinary sharp wall.
           }
           c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=c.proneThrowVX=c.proneThrowVY=0;impact?.cancel?.(c);
         },
         resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
           const angle=Math.atan2(c.y-fromY,c.x-fromX);
-          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true});
+          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true,contact:{kind:'wall',dirX:Math.cos(angle),dirY:Math.sin(angle)}});
         },
         onActivated:id=>interruptBandagingForAction('battle-tactic:'+id),
       });
@@ -37192,7 +37341,7 @@
         getCurrentArea: () => currentArea,
         setCurrentArea: (v) => { currentArea = v; },
         getActiveScene: window.GridTileAccessors.getActiveScene,
-        playerMesh, playerGroundShadow, toolHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
+        playerMesh, playerGroundShadow, toolHolder, heldItemHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
         _isBuildingArea,
         enterBuilding, // Empty Test Room teleport enters its authored interior through the ordinary door path.
         setCurrentBuildingMapId: (v) => { _currentBuildingMapId = v; },
@@ -39417,7 +39566,7 @@
         const first=[],extras=[]; // One first-visible request per signature before optional animation/blink variants.
         for(const c of actors){
           const kind=window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey;
-          const genotype=c._veteranRenderGenotype||c.genotype; // Exactly the genotype used by ordinary playback, including veteran scars.
+          const genotype=renderGenotypeFor(c); // Exactly the genotype used by ordinary playback, including veteran scars.
           if(!genotype||!api.SPECIES?.[kind])continue;
           const signature=api.genotypeSignature(kind,genotype);
           const initialEye=c._cfDrenkirra?.mode==='sleeping'; // Matches updateCreatureAnimFrame's canonical first idle request, including boolean Nelk eyes.
@@ -39466,12 +39615,13 @@
           for (const entity of entities.values()) {
             const c = entity.creature, kind = c && (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey); // Shared alias matches normal animated texture playback.
             if (!c?.genotype || !window.CreatureGeneticsRender?.SPECIES?.[kind]) continue;
+            const genotype = renderGenotypeFor(c); // Scarred for veterans: preload the frames gameplay will actually bind.
             for (const frame of ['idle', ...(c.def.sprites.run || []).map((_, i) => 'run' + (i + 1))]) for (const blink of window.CreatureGeneticsRender.eyeStatesForKind(kind)) {
-              const key = `${kind}|${frame}|${window.CreatureGeneticsRender.genotypeSignature(kind, c.genotype)}|${window.CreatureGeneticsRender.eyeStateKey(blink)}`; // Same cache key as normal gameplay, no duplicate asset pipeline.
+              const key = `${kind}|${frame}|${window.CreatureGeneticsRender.genotypeSignature(kind, genotype)}|${window.CreatureGeneticsRender.eyeStateKey(blink)}`; // Same cache key as normal gameplay, no duplicate asset pipeline.
               const pin = {}; // A distinct temporary owner lets every preloaded frame stay resident.
               preloadPins.push(pin);
               _genotypeTextureResidency.retain(pin, key);
-              _getGenotypeTextures(kind, frame, c.genotype, blink);
+              _getGenotypeTextures(kind, frame, genotype, blink);
               jobs.push(Promise.resolve(_genotypeTexPending.get(key)).then(() => {
                 if (!_genotypeTexCache.front.has(key)) throw new Error('Introduction animal texture failed: ' + key);
               }));

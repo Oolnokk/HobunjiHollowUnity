@@ -186,7 +186,7 @@
     await loadScript('../../js/authored-furniture-runtime.js?v=20261231hbb73f7b', () => !!window.AuthoredFurniture?.buildGroup);
     await loadScript('../../js/color-fill.js?v=20261215statueRevival1', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
-    await loadScript('../../js/portrait-utils.js?v=20261229h72b4580', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
+    await loadScript('../../js/portrait-utils.js?v=20261231h0605771', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
     await loadScript('../../js/wilderness-roads.js', () => !!window.WildernessRoads?.planCorridor); // The generator reserves road corridors with it.
     await loadScript('../../js/wilderness-placement-rules.js?v=20261226hb67036d', () => !!window.WildernessPlacementRules?.sourceAreaFree);
@@ -195,7 +195,7 @@
     await loadScript('../../js/wilderness-object-footprints.js?v=20261226he956e14', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
     await loadScript('../../js/locale-terrain-placement.js?v=20261229hc87acfe', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);
-    await loadScript('../../js/zone-den-totem-features.js?v=20261226h3eeaab8', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
+    await loadScript('../../js/zone-den-totem-features.js?v=20261231h0c45e1d', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
     await loadMaterialConfig();
   }
   async function ensureLifeTotemRuntime() {

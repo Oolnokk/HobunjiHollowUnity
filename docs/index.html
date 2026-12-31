@@ -156,7 +156,7 @@
        Storage and IndexedDB before any actual game or save writer is loaded. -->
   <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
-  <script src="js/all-settings-reset.js?v=20261230hcc4a7c0"></script>
+  <script src="js/all-settings-reset.js?v=20261231h96fab82"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
        WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
@@ -186,7 +186,7 @@
   <script src="js/render-hooks.js?v=20261208perfIntegration2"></script>
   <script src="js/renderer-build-counters.js?v=20261209smoothstride02c4"></script>
   <script src="js/renderer-backend.js?v=20261210smoothstrideMerge1"></script>
-  <script src="js/node-material-ports.js?v=20261205nodePorts1"></script>
+  <script src="js/node-material-ports.js?v=20261231hac9f974"></script>
   <script src="js/substance-cover-shell.js?v=20261102coverShell4"></script> <!-- Shared static-mesh surface covering; must load after THREE and before gameplay modules. -->
   <script src="js/audio-mix.js?v=20261222h8139d11"></script> <!-- Master/Music/Effects volume; must load before any audio code creates an AudioContext or <audio>. -->
   <script src="js/sprite-raycast-guard.js?v=20261205hd808c7d"></script> <!-- Skips Sprite hit tests for camera-less world rays (r128 otherwise logs + throws per ray). -->
@@ -225,7 +225,7 @@
   <!-- Player/companion portrait depth-write ranking, extracted out of game.js;
        must load before game.js, which calls window.AvatarDepthPriority.init(...). -->
   <script src="js/avatar-depth-priority.js?v=20261227a"></script>
-  <script src="js/format-utils.js?v=20261225h1c1825c"></script>
+  <script src="js/format-utils.js?v=20261231hdfbe0a5"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -341,23 +341,23 @@
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
-  <script src="config/config.js?v=20261228h6fc7475"></script>
+  <script src="config/config.js?v=20261231h682d63c"></script>
   <script src="config/scratchbones-config.js?v=20261231h5cbf1be"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261227engraving5"></script>
+  <script src="js/pixel-work-yield.js?v=20261231h902430f"></script>
   <script src="js/tool-metal-recolor.js?v=20261227h5ef416d"></script>
-  <script src="js/metal-armor-system.js?v=20261215statueRevival1"></script>
+  <script src="js/metal-armor-system.js?v=20261231h4446735"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
-  <link rel="stylesheet" href="style.css?v=20261223supplies5">
+  <link rel="stylesheet" href="style.css?v=20261231wallstreak1">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
   <link rel="stylesheet" href="gameplay-ui-theme.css?v=20261025fontpolicy2">
-  <link rel="stylesheet" href="wagon-workshop.css?v=1">
+  <link rel="stylesheet" href="wagon-workshop.css?v=2">
   <!-- Portrait system (ScratchbonesGame) -->
   <script>
     /* scratchbones-config uses repo-root paths; fix them for docs/ serving */
@@ -367,7 +367,7 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261229h72b4580"></script>
+  <script src="js/portrait-utils.js?v=20261231h0605771"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -386,7 +386,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261231hf8c12ce"></script>
+  <script src="js/held-action-animations.js?v=20261231h82681b9"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261230h8e8197c"></script>
@@ -401,7 +401,7 @@
   <!-- Accepted alcohol handoff + NPC playback; game.js supplies private-state adapters. -->
   <script src="js/npc-drink-interaction.js?v=20261119komaRigIdle5"></script>
   <script src="js/player-yawn-stretch-presentation.js?v=20261206h4aabe44"></script> <!-- Final-render player yawn stretch; temporarily hides held visuals without unequipping them. -->
-  <script src="js/npc-yawn-rest.js?v=20261219h6b88c2e"></script> <!-- NPC fatigue, waking yawns, untrimmed 0.350x intensity-5 breath fallback, player stretch and daily Slagothim Koma. -->
+  <script src="js/npc-yawn-rest.js?v=20261231h2e8ec70"></script> <!-- NPC fatigue, waking yawns, untrimmed 0.350x intensity-5 breath fallback, player stretch and daily Slagothim Koma. -->
   <!-- Inventory/HUD serving-fraction badges for alcohol bottles. -->
   <script src="js/alcohol-inventory-ui.js?v=20261028packpreview2"></script>
   <!-- Shared 2-bone leg solver (hip->thigh->calf) used by procedural-leg-animation.js -->
@@ -429,8 +429,8 @@
   <script src="js/skeeri-livestock-registration.js?v=20261222ha5e5c07"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261222ha4339b9"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
-  <script src="js/animal-attack-mastery.js?v=20261228hed911c4"></script>
-  <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
+  <script src="js/animal-attack-mastery.js?v=20261231h210d28b"></script>
+  <script src="js/veteran-wildlife.js?v=20261231h28e2d2f"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
   <script src="js/creature-texture-cache.js?v=20261210residency2"></script>
@@ -548,14 +548,18 @@
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
-  <script src="js/combat/resource-system.js?v=20261228h0b81880"></script>
+  <script src="js/combat/resource-system.js?v=20261231hbf9088a"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
-  <script src="js/combat/knockback-collision-impact.js?v=20261227h181590c"></script>
+  <script src="js/combat/knockback-collision-impact.js?v=20261231h2e76350"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
   <script src="js/combat/burning-affliction-vfx.js?v=20261129perchedAudit1"></script>
   <script src="js/combat/resource-rings.js?v=20261220hf01d428"></script>
+  <script src="js/movement-streak-renderer.js?v=1"></script> <!-- GPU condition movement streaks (pooled instanced quads). -->
+  <script src="js/impact-refraction.js?v=1"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
+  <script src="js/combat/weapon-glow.js?v=1"></script> <!-- Weapon silhouette glow extracted from Counter Shield presentation. -->
+  <script src="js/combat/condition-visuals.js?v=1"></script> <!-- Condition registry/leases: streak + weapon-glow presentation owner. -->
   <!-- Shared attack-pose math (window.SharedAttackPose): swing interpolation, per-style rest poses, pose / legacy-arc sampling and Light/Heavy stance baking.
        Used by game.js's updateToolMesh AND every BanditCombat humanoid, so it must load before combat-core.js, combat-bandit.js, the lazily loaded
        weapon-tool-stances.js / enemy-weapon-stances.js, and game.js. -->
@@ -603,7 +607,7 @@
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
-  <script src="js/enemy-tier-progression.js?v=20261215animalBalanceAudit2"></script>
+  <script src="js/enemy-tier-progression.js?v=20261231h91cdf92"></script>
   <script src="js/bounty-board.js?v=20261225h87353b9"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
@@ -611,7 +615,7 @@
   <!-- Shared timed-effect HUD, skill progression, food processing rules, and
        hearth cooking. These modules own their state/UI and expose narrow
        adapters to game.js. -->
-  <script src="js/effect-buff-bar.js?v=20261228h0a57085"></script>
+  <script src="js/effect-buff-bar.js?v=20261231h526ee4b"></script>
   <script src="js/skill-system.js?v=20261206worldSkillsAudit2"></script>
   <script src="js/perk-system.js?v=20261226h6673887"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
@@ -793,13 +797,14 @@
   <script src="js/flying-animal-flight.js?v=20261211quickConditionAudit2"></script> <!-- Shared Tzatzul-derived leg movement, heading and flight pose. -->
   <script src="js/attack-readiness.js?v=20261204hitLockAudit2"></script> <!-- Shared player-activity attack staging; other predator AIs may opt in without changing minigames. -->
   <script src="js/flying-combat-orbit.js?v=20261118circleFallback1"></script> <!-- Shared foe-centred aerial evasion geometry; flight owners still perform their own collision checks. --> <!-- Point/line perches and shared branch-fall release on prone, death, or knockback. -->
-  <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
-  <script src="js/fall-system.js?v=20261107fall1"></script>
+  <script src="js/cliff-route-network.js?v=20261231hddb9b18"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
+  <script src="js/cliff-wall-travel.js?v=20261231h06341ed"></script> <!-- Continuous wall movement with handhold-node budget resets (window.CliffWallTravel). -->
+  <script src="js/fall-system.js?v=20261231hc9a6dbb"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
   <script src="js/player-jump.js?v=20261229hbda954b"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261227h2d89dab"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
-  <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
+  <script src="js/creature-cliff-climb.js?v=20261231h35e46d6"></script>
   <script src="js/companion-follow-navigation.js?v=20261226h638af29"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
        Pure data/math with no dependencies, so load order doesn't matter.
@@ -838,12 +843,12 @@
   <script src="js/perp-rotation.js?v=20261129perchedAudit1"></script>
   <script src="js/animal-shoulder-spline.js?v=20261220hdbef6b4"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
-  <script src="js/tzatzul-registration.js?v=20261222ha7453df"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
+  <script src="js/tzatzul-registration.js?v=20261231h0585d28"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
   <script src="js/skeeri-ruins.js?v=20261223haebf41b"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
-  <script src="js/tzatzul-live-visuals.js?v=20261213tzatzulAppearance2"></script>
+  <script src="js/tzatzul-live-visuals.js?v=20261231hc4f0b08"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
-  <script src="js/tzatzul-flight-runtime.js?v=20261230h0adc715"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
-  <script src="js/tzatzul-nest-encounter.js?v=20261130tzatzulEggAtomic2"></script> <!-- Authoritative indoor mother and hatchling combat in the existing wildlife tick. -->
+  <script src="js/tzatzul-flight-runtime.js?v=20261231hb874225"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
+  <script src="js/tzatzul-nest-encounter.js?v=20261231hba2e871"></script> <!-- Authoritative indoor mother and hatchling combat in the existing wildlife tick. -->
   <!-- Funji & Son's General Store (window.GeneralStore) — self-contained
        aside from deps injected via init(), and reads window.DyeSystem/
        window.ConditionRegistry at render time (already global by then), so
@@ -863,7 +868,7 @@
        injection and everything on it fails soft, so load order doesn't
        matter beyond being available before pattern-authoring.js's save
        flow and the weaving/verdigris render paths call it. -->
-  <script src="js/motif-store.js?v=20260920patterns1"></script>
+  <script src="js/motif-store.js?v=20261231hd4b0abf"></script>
   <!-- Generic motif-sketch + placement/tiling editor modal
        (window.PatternAuthoring) — knows nothing about verdigris or
        clothing, just hands a caller-supplied preview hook a placement
@@ -960,11 +965,14 @@
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
   <script src="js/vehicles/wagon-combat.js?v=1"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261230h6d73b76"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=20261230h0b8a286"></script>
+  <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
+  <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
+  <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231hd37677d"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
-  <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
+  <script src="js/vehicles/wagon-workshop.js?v=20261231hea052da"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
@@ -1024,7 +1032,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20261231h6fa29d3"></script>
+  <script src="js/farm-panel.js?v=20261231h5ea1e52"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1156,7 +1164,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261230h0a74e17"></script>
+  <script src="js/shattercasks.js?v=20261231ha8f0acf"></script>
   <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
   <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1178,7 +1186,7 @@
   <script src="js/key-statues.js?v=20261224h0ec7bb7"></script>
   <script src="js/dungeon-fire.js?v=20261213tribalAudit2"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
-  <script src="js/zone-den-totem-features.js?v=20261226h3eeaab8"></script>
+  <script src="js/zone-den-totem-features.js?v=20261231h0c45e1d"></script>
   <script src="js/life-sapling.js?v=20261227h689ed6b"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
   <script src="js/transition-markers.js?v=20261225h5d3a6fd"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
@@ -1205,9 +1213,9 @@
   <script src="js/crop-growth.js?v=20261218h16b4aec"></script>
   <!-- Perception Mode: toggleable eagle-vision highlights + crop/livestock
        info lists (window.PerceptionMode; game.js calls init/update/renderOverlay). -->
-  <script src="js/perception-mask-renderer.js?v=20261229h77dce39"></script>
+  <script src="js/perception-mask-renderer.js?v=20261231haudit2995"></script>
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
-  <script src="js/perception-mode.js?v=20261226hf15e298"></script>
+  <script src="js/perception-mode.js?v=20261231h57479b6"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
   <script src="js/world-portrait-life.js?v=20261229h304e887"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
@@ -2246,6 +2254,17 @@
               <div class="settings-desc">Extra fading portraits during lunges, dodges and Blink. Off by default for smoother combat</div>
             </div>
             <span class="settings-toggle"><input type="checkbox" id="settingCombatAfterimages"><span class="toggle-slider"></span></span>
+          </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Condition Streaks</div>
+              <div class="settings-desc">Colored streaks and weapon glow when a buff, debuff or enhanced resource affects an action, plus air refraction on impacts</div>
+            </div>
+            <select id="settingConditionStreaks" aria-label="Condition Streaks">
+              <option value="off">Off</option>
+              <option value="reduced" selected>Reduced</option>
+              <option value="full">Full</option>
+            </select>
           </label>
           </div>
           <div data-ctrl-subtab id="settingsSection1" aria-label="Billboard Sprites">
@@ -3319,7 +3338,7 @@
   <!-- Completed world-space loot and XP rewards move into the five-row, screen-fixed reading queue. -->
   <script src="js/reward-readout.js?v=20261201compendiumDiscovery1"></script>
   <!-- World-space Float+ combat text and centered five-row reward lists. -->
-  <script src="js/world-popup-text.js?v=20261228h2a22247"></script>
+  <script src="js/world-popup-text.js?v=20261231hbe83ce2"></script>
   <!-- Quick Attack opportunity reticle needs WorldPopupText's avatar centroid
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
@@ -3346,7 +3365,7 @@
   <script src="js/jail-system.js?v=20261213guardCustodyMerge1"></script>
   <script src="js/guard-system.js?v=20261213guardCustodyAudit3"></script>
   <script src="js/public-indecency.js?v=20261213guardCustodyMerge1"></script>
-  <script src="js/ambient-dialogue.js?v=20261230h0e3bfa1"></script>
+  <script src="js/ambient-dialogue.js?v=20261231h1f4bc8d"></script>
   <script src="js/player-social-poses.js?v=20260810a"></script>
   <script src="js/player-chat.js?v=20260810a"></script>
   <!-- Spearfishing minigame + fishing FX particles (window.Fishing) — must
@@ -3474,7 +3493,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h3fab449"></script>
+  <script src="game.js?v=20261231h826d844"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

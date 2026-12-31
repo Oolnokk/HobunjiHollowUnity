@@ -49,6 +49,7 @@ frame never see render-only state. Keep it that way.
 | 6a | `screenInkBeforeAtmosphere`, `screenInkCopy` | screen ink before active mist or GPU Kanthic darkness | fullscreen | color-only scratch → `mainRT` (depth/stencil preserved) | world-render-pipeline.js |
 | 6b | `mist` | Cloud Forest / blizzard mist redraw (when active) | `MIST_REDRAW` | `mainRT` | cloud-forest-fog.js |
 | 6c | `kanthicEngraving` | GPU darkness, then depth-tested emissive room glyphs | glyph proxies | `mainRT` | cloud-forest-fog.js |
+| 6d | `impactRefraction` | localized air refraction at impact face/edge (only while an impact is live) | private scene | scratch copy of `mainRT` colour → `mainRT` | impact-refraction.js |
 | 7 | `seamId` | material-ID buffer (off by default) | `MATERIAL_SEAM_ID` | `seamIdRT` | world-render-pipeline.js |
 | 8 | `composite` | `mainRT` → canvas, with painterly if enabled | — | canvas | outline-composite-material.js, painterly-postprocess.js |
 | 9 | `perception` | Perception Mode silhouettes | `PERCEPTION_MODE` | canvas | perception-mode.js |
@@ -90,6 +91,10 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | PNG sprite material/texture path | `js/portrait-utils.js` | `HobunjiSpritePngSurface` (see AGENTS.md) |
 | Which characters exist (player, NPCs, enemies, creatures, companions, mounts, shoulder pets, corpses, farm animals) and which visual systems cover which kind | `js/character-visuals.js` | `CharacterVisuals` |
 | Held tool/weapon planes for any holder (mastery/metal from the holder) | `js/character-held-tools.js` | `CharacterHeldTools` |
+| Condition movement streaks (buff/debuff/enhanced-resource trails) | `js/movement-streak-renderer.js` | `MovementStreakRenderer` |
+| Impact air refraction (shockwave distortion) | `js/impact-refraction.js` | `ImpactRefraction` |
+| Weapon silhouette glow (condition extra strikes, held swings) | `js/combat/weapon-glow.js` | `WeaponGlow` |
+| Which conditions streak/glow, colors, action leases | `js/combat/condition-visuals.js` | `ConditionVisuals` |
 | Frozen Tzizkhanash-style Ghost Army sculpture on skeleton-defense Key Statues (stone portrait/weapon + fitted size; original Burden physics unchanged) | `js/key-statue-figures.js` via `js/festival-ancestor-figures.js`; attached/removed by `js/key-statues.js` | `KeyStatueFigures` |
 | Shoulder-pet perch/grip solver (one instance per owner) | `js/shoulder-pet-attachment-runtime.js` | `ShoulderPetAttachmentRuntime` |
 | Mist depth silhouettes for characters in Cloud Forest mist / blizzard | `js/cloud-forest-avatar-depth-occluder.js` | `CloudForestAvatarDepthOccluder` |
@@ -639,3 +644,24 @@ parameters. PNG ghosts keep their authored ink and never generate outlines.
 Changed portrait pixels still use independent frozen texture sources; there is
 no per-frame GPU readback. Gameplay trajectory, damage, and resource values
 remain CPU authoritative. Browser readbacks are for regression tests only.
+
+
+### Condition streaks and weapon glow (2026-12-31)
+
+`ConditionVisuals` is the registry/lease authority for non-longterm
+offensive/movement conditions: colors derive from the affliction bar
+palette (timed debuffs from `resourceRings.timedDebuffColors`, also the
+buff-bar `--condition-glow`), payment identity is retained through
+credits, and action-start leases snapshot lanes once (no per-frame
+condition polling; a bounded 4 Hz watcher owns regular-movement leases).
+`MovementStreakRenderer` draws pooled instanced-quad streaks (one batch
+per scene, 768 cap, TSL+GLSL, `noOutline`, Settings Off/Reduced/Full
+default Reduced); `WeaponGlow` draws alpha-silhouette scaled copies of
+the held weapon PNG (silhouette presentation shared in style with
+Counter Shield, whose collector excludes condition-glow meshes and
+whose live silhouette suppresses condition glow until it clears;
+two-tone by payment proportion, no generated outline on
+PNG planes). Lunge rings (ground stamps), enchantment motes (effect
+trails) and condition glow/streaks are three distinct visual languages.
+
+`ImpactRefraction` is almost entirely GPU: CPU writes one spawn record per resolved impact (position, face normal/tangent, birth, radius, strength; cap 16 ring, 8 Reduced) and the TSL/GLSL instanced-quad shader computes age, expansion, ripple and fade from a clock uniform, sampling a half-resolution scratch copy of `mainRT` colour in all modes (the `screenInkCopy` precedent; soft sample, quarter copy bandwidth) with displaced UVs, depth-tested against scene depth, pre-composite so painterly treats it as one picture. It shares the Condition Streaks Off/Reduced/Full setting and governor quality; idle cost is zero draws. Outlines-off direct frames have no `mainRT` colour to sample and deliberately skip it.

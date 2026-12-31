@@ -641,10 +641,12 @@
   }
 
   function triggerPlayerVisual(durationS, options = {}) {
+    const started = deps.triggerRangedWeaponVisual?.(durationS, options);
+    if (started !== true) return false; // Only an explicit start counts: a refused/absent pose must not leave a held grip behind or report a shared pose.
     const grip = window.ProceduralHandGripRuntime;
     if (options?.held) grip?.beginHeld?.(options.gripMode);
     else if (options?.gripMode) grip?.beginTemporary?.(options.gripMode, durationS);
-    return deps.triggerRangedWeaponVisual?.(durationS, options);
+    return true;
   }
 
   function playerWindupPoseProgress() {

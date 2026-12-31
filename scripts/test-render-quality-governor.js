@@ -139,7 +139,7 @@ function run(controller, clock, seconds, frameMsFor) {
   assert.equal(registered.length, 1, 'registers exactly one scheduler subscriber');
   assert.equal(registered[0].id, 'render-quality-governor');
   assert.equal(registered[0].opts.phase, 'post-game');
-  assert.deepEqual(Array.from(api.snapshot().tiers), ['animal-xray', 'player-xray']);
+  assert.deepEqual(Array.from(api.snapshot().tiers), ['animal-xray', 'condition-streaks', 'player-xray']);
   const tick = registered[0].fn;
   const cost = () => 90 - (xray.animals ? 0 : 12) - (xray.player ? 0 : 10);
   let t = 1000;

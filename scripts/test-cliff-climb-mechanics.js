@@ -14,6 +14,7 @@ const context = { window: {}, Date, performance: { now: () => 0 }, queueMicrotas
 context.window.window = context.window;
 vm.runInNewContext(fs.readFileSync('docs/js/map-boundary-guard.js', 'utf8'), context);
 vm.runInNewContext(fs.readFileSync('docs/js/climb-system.js', 'utf8'), context);
+vm.runInNewContext(fs.readFileSync('docs/js/combat/knockback-collision-impact.js', 'utf8'), context); // Owns the IMPACT!!! callout gate cliff falls report through.
 vm.runInNewContext(fs.readFileSync('docs/js/creature-cliff-climb.js', 'utf8'), context);
 const { ClimbSystem, CreatureCliffClimb, MapBoundaryGuard } = context.window;
 

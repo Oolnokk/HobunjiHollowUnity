@@ -176,6 +176,7 @@
       debugState.lastLungeDurationS = lungeDurationS;
 
       strikePending = true;
+      const conditionLease = window.ConditionVisuals?.beginAction?.(deps.player, 'held', { durationMs: (attackDurationS + 0.25) * 1000 }); // Held conditions glow every qualifying swing.
       window.AttackCommit.begin({
         // Combat fires onStrike at windupS, not at windupS + strikeS.
         // Like combo attacks, resolve damage at the visual/lunge endpoint.
@@ -189,10 +190,11 @@
         getFeyHypedPursuitPx: () => Math.max(0, combo?.livePursuitDistance?.(impactContacts, area, deps.hostileObjects) ?? 0),
         onFeyHypedEchoHit: recordPursuitContact,
         onComplete: () => {
+          window.ConditionVisuals?.endLease?.(conditionLease);
           strikePending = false;
           if (active && stanceSerial === strikeStance && deps.player === strikePlayer && deps.getCurrentArea() === area && deps.currentWeaponKey() === strikeWeapon) pursuitReceipt = impactContacts ? { contacts: impactContacts, player: strikePlayer, weapon: strikeWeapon, area } : null;
         },
-        onCancel: action => { strikePending = false; pursuitReceipt = null; if (action?.cancelledByDodge) onHoldEnd(); }, // Cancelled actions cannot fund a pursuit.
+        onCancel: action => { window.ConditionVisuals?.endLease?.(conditionLease); strikePending = false; pursuitReceipt = null; if (action?.cancelledByDodge) onHoldEnd(); }, // Cancelled actions cannot fund a pursuit.
         attackContext,
         onStrike: () => {
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {

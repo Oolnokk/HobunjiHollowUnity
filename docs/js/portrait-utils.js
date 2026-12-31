@@ -69,7 +69,7 @@ const _PORTRAIT_DEFAULTS = {
       headUrl: 'fightersprites/mao-ao-f/head.png',
       bodyLayers: [
         { id: 'armL', url: 'portraitsprites/arm-L_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
-        { id: 'torso', url: 'portraitsprites/torso_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
+        { id: 'torso', url: 'portraitsprites/torso_mao-ao_f.png', behindUrl: 'portraitsprites/torso-behind_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
         { id: 'armR', url: 'portraitsprites/arm-R_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
       ],
       urLayers: [
@@ -296,7 +296,48 @@ class PortraitPixelCache extends Map {
 }
 const IMG_CACHE = new PortraitPixelCache(48 * 1024 * 1024);
 const PORTRAIT_IMAGE_RETRY_BASE_MS = 1000; // First failed image retries on demand after a one-second cooldown.
-const PORTRAIT_IMAGE_RETRY_MAX_MS = 30000; // Persistent missing optional art backs off instead of retrying every portrait frame.
+const PORTRAIT_IMAGE_RETRY_MAX_MS = 30000; // Persistent missing required art backs off instead of retrying every portrait frame.
+const PORTRAIT_OPTIONAL_IMAGE_MAX_ATTEMPTS = 3; // Optional art (blink/mouth/behind overlays) stops probing after this many failed attempts per session.
+const PORTRAIT_OPTIONAL_LOAD = Object.freeze({ optional: true }); // Shared flag object: threading optional through callers allocates nothing per render.
+// Authored paths confirmed absent from the repo: never probe any serving
+// root or mirror for them. Remove an entry when its PNG is authored; the
+// mouth/behind generators and donor-head fallback then pick it up again.
+const KNOWN_MISSING_PORTRAIT_ASSETS = new Set([
+  'portraitsprites/expressions/mouth/yap_mashtz_m.png', // Mashtzarr/Mammakhbuur male yap mouth not authored yet.
+  'fightersprites/engh-sho-f/head_harlyao_f.png', // Harlyao female head not authored yet; donor fallback still applies.
+  'fightersprites/engh-sho-m/untinted_regions/ur-head-behind_omgurku_m.png', // Omgurku rear skull reserved but not authored yet.
+]);
+const KNOWN_MISSING_PORTRAIT_SUFFIXES = [...KNOWN_MISSING_PORTRAIT_ASSETS].map(known => '/' + known); // Precomputed: suffix checks allocate nothing per render.
+const _portraitOptionalNegatives = new Map(); // relPath -> rejected promise, retained outside the evicting pixel cache for the session.
+const _portraitKnownMissingRejections = new Map(); // relPath -> one shared rejection; known-missing art allocates/requests nothing per render.
+
+function _knownMissingPortraitAsset(relPath) {
+  if (typeof relPath !== 'string') return false;
+  if (KNOWN_MISSING_PORTRAIT_ASSETS.has(relPath)) return true;
+  let normalized = relPath; // Only allocate when a marker below is actually present.
+  if (normalized.includes('/./')) normalized = normalized.replace('/./', '/'); // Chathead profiles insert ./ before the filename.
+  if (normalized.includes('?')) normalized = normalized.split('?')[0];
+  if (KNOWN_MISSING_PORTRAIT_ASSETS.has(normalized)) return true;
+  for (const suffix of KNOWN_MISSING_PORTRAIT_SUFFIXES) {
+    if (normalized.endsWith(suffix)) return true; // Absolute/assets-prefixed forms of the same authored path.
+  }
+  return false;
+}
+
+function _knownMissingPortraitRejection(relPath) {
+  let rejection = _portraitKnownMissingRejections.get(relPath);
+  if (!rejection) {
+    const error = new Error(`Failed to load portrait asset "${relPath}"`);
+    error.name = 'PortraitImageLoadError';
+    error.relPath = relPath;
+    error.attemptedUrls = []; // No candidate root/mirror was probed.
+    error.knownMissingPortraitAsset = true;
+    rejection = Promise.reject(error);
+    rejection.catch(() => {}); // Shared rejection: callers still observe it via their own await/catch.
+    _portraitKnownMissingRejections.set(relPath, rejection);
+  }
+  return rejection;
+}
 const portraitImageLoadDebug = { failures: 0, retries: 0, recoveries: 0,
   cacheHits: 0, pendingHits: 0, requests: 0, slowLoads: 0, longestLoadMs: 0, slowestAsset: null, // Existing mobile pixel-cache panel uses these counters to identify a slow image path.
   latestChange: 'Head-only rendering skips all non-head PNGs; static portraits skip blink assets. Cold image-load timings are tracked.' }; // Included in existing mobile pixel-cache diagnostics.
@@ -316,6 +357,7 @@ const DEFAULT_BEHIND_LAYER_ORDER = [
 function setPortraitAssetBase(base) {
   _puAssetBase = base;
   IMG_CACHE.clear();
+  _portraitOptionalNegatives.clear(); // A new asset base is a new session for optional negatives; known-missing paths stay unprobed.
 }
 
 function resolvePortraitAssetUrl(relPath) {
@@ -363,12 +405,23 @@ async function fetchPortraitJson(url, options) {
   throw lastError;
 }
 
-function loadImg(relPath) {
+function loadImg(relPath, options) {
+  const optional = options?.optional === true; // Optional art caps attempts; required art keeps recovering after backoff.
   const cached = IMG_CACHE.get(relPath);
   // Fast path: image already resolved — return a pre-resolved promise so callers
   // can still await it uniformly, but the microtask queue is not involved.
+  // Checked first so a donor image cached under a known-missing head still wins.
   if (cached instanceof Image) { portraitImageLoadDebug.cacheHits++; return Promise.resolve(cached); }
-  if (cached !== undefined && (!cached.portraitRetryAtMs || Date.now() < cached.portraitRetryAtMs)) { portraitImageLoadDebug.pendingHits++; return cached; }
+  if (_knownMissingPortraitAsset(relPath)) return _knownMissingPortraitRejection(relPath); // Never probe docs/root x raw/jsDelivr candidates.
+  if (optional) {
+    const negative = _portraitOptionalNegatives.get(relPath);
+    if (negative) return negative; // Permanent session negative: no request, no new allocation.
+  }
+  if (cached !== undefined && (optional || _portraitOptionalNegatives.get(relPath) !== cached)
+      && (!cached.portraitRetryAtMs || Date.now() < cached.portraitRetryAtMs)) {
+    if (optional) cached.portraitOptional = true; else cached.portraitRequired = true; // A required joiner preserves recovery for a shared attempt.
+    portraitImageLoadDebug.pendingHits++; return cached;
+  }
   const startedAtMs = Date.now(); // One wall-clock start for the complete source/fallback attempt in mobile diagnostics.
   const previousFailures = cached?.portraitFailureCount || 0; // A retry replaces only an expired failure; pending loads still deduplicate.
   if (previousFailures) portraitImageLoadDebug.retries++;
@@ -435,6 +488,7 @@ function loadImg(relPath) {
     throw error;
   });
 
+  if (optional) promise.portraitOptional = true; else promise.portraitRequired = true; // Joiners above may upgrade a shared attempt to required.
   globalThis.HobunjiLiveLoadingStatus?.track?.(promise, 'portrait art').catch(() => {}); // Corner status; failures are handled below.
 
   // Once the image resolves, upgrade the cache entry from Promise → Image so
@@ -449,6 +503,7 @@ function loadImg(relPath) {
   }; // Shared by successful and failed loads so neither delay disappears from the slow-asset report.
   promise.then(img => {
     recordLoadDuration();
+    _portraitOptionalNegatives.delete(relPath); // Recovered art is no longer a session negative.
     if (IMG_CACHE.get(relPath) !== promise) return; // Cleared/evicted requests cannot resurrect their cache entries.
     IMG_CACHE.set(relPath, img);
     if (previousFailures) portraitImageLoadDebug.recoveries++;
@@ -456,8 +511,14 @@ function loadImg(relPath) {
     recordLoadDuration();
     if (IMG_CACHE.get(relPath) !== promise) return;
     promise.portraitFailureCount = previousFailures + 1;
-    promise.portraitRetryAtMs = Date.now() + Math.min(PORTRAIT_IMAGE_RETRY_MAX_MS,
-      PORTRAIT_IMAGE_RETRY_BASE_MS * 2 ** Math.min(previousFailures, 5));
+    if (promise.portraitOptional && !promise.portraitRequired
+        && promise.portraitFailureCount >= PORTRAIT_OPTIONAL_IMAGE_MAX_ATTEMPTS) {
+      promise.portraitRetryAtMs = Infinity; // Optional-only art: permanent session negative, no further candidate probing.
+      _portraitOptionalNegatives.set(relPath, promise);
+    } else {
+      promise.portraitRetryAtMs = Date.now() + Math.min(PORTRAIT_IMAGE_RETRY_MAX_MS,
+        PORTRAIT_IMAGE_RETRY_BASE_MS * 2 ** Math.min(previousFailures, 5)); // Required art keeps its recovery backoff.
+    }
     portraitImageLoadDebug.failures++;
   });
 
@@ -1505,7 +1566,8 @@ function _getMouthSpriteUrl(expression, speciesId, gender) {
     ? '_' + (String(gender || '').toLowerCase() === 'female' ? 'f' : 'm')
     : '';
   if (mapping.sprite === 'mashtz' && suffix === '_f') return null; // Female Mashtzarr and Mammakhbuur use the mouth drawn on their head sprite.
-  return `portraitsprites/expressions/mouth/${expr}_${mapping.sprite}${suffix}.png`;
+  const url = `portraitsprites/expressions/mouth/${expr}_${mapping.sprite}${suffix}.png`;
+  return _knownMissingPortraitAsset(url) ? null : url; // e.g. mashtz male yap: do not generate a path known to 404.
 }
 
 function _isMouthMask(speciesId) {
@@ -1688,6 +1750,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // layer that is simply skipped until its PNG has been authored.
   const behindUrLayers = renderBehindView && renderHeadSprite
     ? (resolvedFighter?.behindUrLayers || fighter?.behindUrLayers || [])
+      .filter(layer => !_knownMissingPortraitAsset(layer?.url) || layerImageOverrides?.has(layer.url)) // e.g. ur-head-behind_omgurku: reserved, unauthored, never probed (fitting overrides still draw).
     : [];
   const blinkOverlayUrlsByBase = new Map();
   for (const layer of urLayerSource) {
@@ -1907,11 +1970,13 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       elevatedEyeAccessoryLayers, maskLayers, hoodBackLayers, hoodLayers, pauldronLayers, hatUnderLayers,
       hatOverLayers,
     ].forEach(useBehindLayers);
-    // The base body (arms/torso) needs the same pre-flip as every cosmetic
-    // above -- these aren't cosmetics so there's no dedicated back art to look
-    // up, just the orientation compensation via _behindFlippedLayer directly.
+    // The base body (arms/torso) needs the same pre-flip as every cosmetic above. A species
+    // layer may name its own back art (behindUrl: female torsos); otherwise the front art is reused.
     const flipBehindLayers = (layerList) => {
-      for (const entry of layerList) entry.layer = _behindFlippedLayer(entry.layer);
+      for (const entry of layerList) {
+        const layer = entry.layer;
+        entry.layer = _behindFlippedLayer(layer?.behindUrl ? { ...layer, url: layer.behindUrl } : layer);
+      }
     };
     [baseLeftArmLayers, baseTorsoLayers, baseRightArmLayers].forEach(flipBehindLayers);
   }
@@ -1970,6 +2035,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   ].filter(Boolean));
 
   const optionalBehindUrls = new Set(behindUrLayers.filter(layer => layer.optional).map(layer => layer.url));
+  const blinkUrls = new Set(blinkOverlayUrlsByBase.values()); // Blink overlays are optional: many species have no blink art.
+  const headFallbackUrls = resolvedFighter?.headFallbackUrls || fighter?.headFallbackUrls || []; // Donor heads for a missing required head.
   const hatOnlyBackLayers = hatOnly ? preBackLayers.filter(entry => entry.group === hat) : null; // Hat rear art shares preBackLayers with back hair.
   const hatOnlyUrls = hatOnly ? [...hatOnlyBackLayers, ...hatUnderLayers, ...hatOverLayers].map(({ layer }) => layer.url).filter(Boolean) : null;
   let imgMap;
@@ -1977,9 +2044,29 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const _allUrls = onlyOverwear ? [...new Set(overwearLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
   const overwearExtras = new Set(onlyOverwear && Array.isArray(renderOptions?.overwearExtras) ? renderOptions.overwearExtras : []); // Opt-in coverage additions (currently 'pauldron'); the game's wing stencil passes none.
   if (overwearExtras.has('pauldron')) for (const { layer } of pauldronLayers) if (layer.url && !_allUrls.includes(layer.url)) _allUrls.push(layer.url);
-  const _allResolved = _allUrls.every(url => layerImageOverrides?.has(url) || IMG_CACHE.get(url) instanceof Image);
+  // Drop known-missing art entirely, except a head with donors: its instant
+  // rejection is what routes into the donor fallback below (no probing).
+  for (let i = _allUrls.length - 1; i >= 0; i--) {
+    const url = _allUrls[i];
+    if (_knownMissingPortraitAsset(url) && !layerImageOverrides?.has(url)
+        && !(url === headUrl && headFallbackUrls.length > 0)) _allUrls.splice(i, 1);
+  }
+  const _allResolved = _allUrls.every(url => {
+    if (layerImageOverrides?.has(url)) return true;
+    const cached = IMG_CACHE.get(url);
+    if (cached instanceof Image) return true;
+    // Optional art known absent for now counts as resolved, keeping the sync
+    // path; expired cooldowns fall through so this render triggers the next
+    // capped attempt.
+    return _portraitOptionalNegatives.has(url)
+      || !!(cached && cached.portraitOptional && !cached.portraitRequired && cached.portraitRetryAtMs > Date.now());
+  });
   if (_allResolved) {
-    imgMap = new Map(_allUrls.map(url => [url, layerImageOverrides?.get(url) || IMG_CACHE.get(url)]));
+    imgMap = new Map();
+    for (const url of _allUrls) {
+      const image = layerImageOverrides?.get(url) || IMG_CACHE.get(url);
+      if (image instanceof Image || layerImageOverrides?.has(url)) imgMap.set(url, image);
+    }
   } else {
     // Load every layer independently — a missing/404ing sprite (e.g. a
     // species/gender combo whose art isn't drawn yet) should just omit that
@@ -1987,10 +2074,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     // expected path, this starts drawing it with no further code changes.
     const settled = await Promise.allSettled(
       _allUrls.map(async (url) => {
-        try { return [url, layerImageOverrides?.get(url) || await loadImg(url)]; }
+        const optional = optionalBehindUrls.has(url) || blinkUrls.has(url); // Thread optional only from genuinely optional callers.
+        try { return [url, layerImageOverrides?.get(url) || await loadImg(url, optional ? PORTRAIT_OPTIONAL_LOAD : undefined)]; }
         catch (error) {
           if (url === headUrl) {
-            for (const fallbackUrl of (resolvedFighter?.headFallbackUrls || fighter?.headFallbackUrls || [])) {
+            for (const fallbackUrl of headFallbackUrls) {
               try {
                 const image = await loadImg(fallbackUrl); // Cache the temporary donor under the requested head for this page session.
                 IMG_CACHE.set(url, image);
@@ -2008,9 +2096,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         imgMap.set(result.value[0], result.value[1]);
       } else {
         const err = result.reason;
-        if (optionalBehindUrls.has(err?.relPath) ||
+        if (err?.knownMissingPortraitAsset || optionalBehindUrls.has(err?.relPath) || blinkUrls.has(err?.relPath) ||
           (Array.isArray(err?.attemptedUrls) && err.attemptedUrls.some(url =>
             [...optionalBehindUrls].some(optional => String(url).includes(optional))))) continue;
+        if (err?.portraitWarned) continue; // One warning per failed attempt, not one per render during cooldown.
+        if (err && typeof err === 'object') err.portraitWarned = true;
         console.warn('[portrait] image load error — omitting layer', {
           message: err?.message || String(err),
           name: err?.name || 'Error',
@@ -2020,14 +2110,20 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       }
     }
   }
-  // Load mouth expression sprite separately — it may not exist for all species/gender combos.
+  // Mouth expression sprite is optional and may not exist for all
+  // species/gender combos: never await it. Use the cached image, or skip it
+  // this frame and trigger the capped optional load for later frames.
   let mouthImg = null;
+  let mouthPending = false;
   if (!onlyOverwear && !onlyHeadSprite && !hatOnly && mouthSpriteUrl && renderHeadSprite) { // Head masks have no separate expression mouth.
     const _mouthCached = IMG_CACHE.get(mouthSpriteUrl);
     if (_mouthCached instanceof Image) {
       mouthImg = _mouthCached;
-    } else {
-      try { mouthImg = await loadImg(mouthSpriteUrl); } catch (_) { /* sprite absent — skip */ }
+    } else if (!_knownMissingPortraitAsset(mouthSpriteUrl) && !_portraitOptionalNegatives.has(mouthSpriteUrl)) {
+      mouthPending = true; // Kept composites redraw later (see hobunjiPortraitIncomplete) once it arrives or caps out.
+      if (!_mouthCached || (_mouthCached.portraitRetryAtMs && Date.now() >= _mouthCached.portraitRetryAtMs)) {
+        loadImg(mouthSpriteUrl, PORTRAIT_OPTIONAL_LOAD).catch(() => {}); // Trigger only; pending/cooldown frames allocate nothing here.
+      }
     }
   }
 
@@ -2055,8 +2151,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const isBlinkFrame = !onlyOverwear && !forceEyesOpen && (typeof renderOptions?.blinkOverride === 'boolean'
     ? renderOptions.blinkOverride && headBlinkState?.supported === true
     : shouldRenderBlink(headUrl, nowMs));
-  const absentBlinks = new Set(blinkOverlayUrlsByBase.values()); // Many species have no blink art; that is not a missing layer.
-  canvas.hobunjiPortraitIncomplete = _allUrls.some(url => !imgMap.has(url) && !absentBlinks.has(url)); // Kept composites (js/world-portrait-life.js) are redrawn later when a layer image failed to load.
+  canvas.hobunjiPortraitIncomplete = mouthPending || _allUrls.some(url => !imgMap.has(url) && !blinkUrls.has(url)
+    && !_knownMissingPortraitAsset(url) && !_portraitOptionalNegatives.has(url)); // Kept composites (js/world-portrait-life.js) are redrawn later when a layer image failed to load; permanently absent optional art does not force redraws.
   canvas.hobunjiPortraitDrawnAtMs = nowMs;
   canvas.hobunjiBlinkHeadUrl = onlyOverwear ? null : (headUrl || null); // Key for PortraitBlink.shouldRender without another composite.
   const resolveXform = (layer) => layer.frame
@@ -3946,17 +4042,18 @@ function randomProfileSeeded(rng, fighters, hairFrontOptions, hairBackOptions, h
 
 
 async function preloadAllPortraitSprites(cosmeticsData) {
-  const relPaths = new Set();
+  const relPaths = new Set(); // Required art: recovery backoff applies.
+  const optionalRelPaths = new Set(); // Blink/mouth art: capped optional attempts apply.
   const EXPRESSIONS = ['neutral', 'smile', 'frown', 'laugh'];
   const seenFighters = new Set();
   for (const fighter of FIGHTERS) {
     if (fighter.headUrl) relPaths.add(fighter.headUrl);
-    for (const layer of fighter.bodyLayers || []) { if (layer.url) relPaths.add(layer.url); }
+    for (const layer of fighter.bodyLayers || []) { if (layer.url) relPaths.add(layer.url); if (layer.behindUrl) relPaths.add(layer.behindUrl); }
     for (const layer of fighter.urLayers || []) {
       if (layer.url) {
         relPaths.add(layer.url);
         const blinkUrl = blinkUrlFor(layer.url); // Warm the same overlays the portrait renderer requests.
-        if (blinkUrl) relPaths.add(blinkUrl);
+        if (blinkUrl) optionalRelPaths.add(blinkUrl);
       }
     }
     // Mouth expression sprites are dynamically computed, not in optionCache
@@ -3965,7 +4062,7 @@ async function preloadAllPortraitSprites(cosmeticsData) {
       seenFighters.add(fKey);
       for (const expr of EXPRESSIONS) {
         const url = _getMouthSpriteUrl(expr, fighter.speciesId, fighter.gender);
-        if (url) relPaths.add(url);
+        if (url) optionalRelPaths.add(url);
       }
     }
   }
@@ -3977,7 +4074,11 @@ async function preloadAllPortraitSprites(cosmeticsData) {
       }
     }
   }
-  await Promise.all([...relPaths].map(url => loadImg(url).catch(() => null)));
+  await Promise.all([
+    ...[...relPaths].map(url => loadImg(url).catch(() => null)), // Known-missing paths reject instantly with no probing.
+    ...[...optionalRelPaths].filter(url => !relPaths.has(url)) // Required use of the same path wins over optional.
+      .map(url => loadImg(url, PORTRAIT_OPTIONAL_LOAD).catch(() => null)),
+  ]);
 }
 
 window.setPortraitConfig = setPortraitConfig;
