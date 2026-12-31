@@ -26617,6 +26617,8 @@
       let combatSwingAimTargetOverride = null; // Optional finite world point used by fishing so a camera move cannot redirect the held throw away from the selected water tile.
       let combatSwingToolEndFlip = false; // Requests the same visible tip↔handle in-plane reversal previewed by the Attack Animation Editor.
       let fishingThrowSpinVisual = null; // Carries the shared thrown-weapon spin basis/revolutions while the harpoon slot owns a fishing throw pose.
+      let combatSwingBurdenCarry = false; // A carried Burden (shattercask/statue/baby) owns the throw pose while heldMode==='none'; the held-item holder is its socket.
+      let combatSwingBurdenAnimation = null; // Authored throw animation sampled onto heldItemHolder during a burden carry throw.
       // Swing interpolation, per-style rest poses and pose / legacy-arc sampling
       // are shared with every BanditCombat humanoid (bandits, ghouls, skeletons,
       // ...): editing js/combat/shared-attack-pose.js changes the player and
@@ -26799,6 +26801,8 @@
         combatSwingAimTargetOverride = null;
         combatSwingToolEndFlip = false;
         fishingThrowSpinVisual = null;
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingWindupSlowdown = Math.max(0, Number(opts.windupSlowdown) || 0);
         combatSwingWindupPoseProgress = 0;
         combatSwingSequence = 'attack';
@@ -26832,7 +26836,15 @@
       // authored playback sequences. Fishing uses the same pose timeline on
       // the harpoon slot, but never enters RangedWeapons' projectile state.
       function triggerPoseDrivenToolVisual(requiredTool, durationS, opts = {}) {
-        if (activeTool !== requiredTool) return false;
+        // burdenCarry is the one legitimate entry without the tool out: pickup
+        // stowed held equipment (heldMode 'none') and activeTool is whatever
+        // was last selected, but the hands still owe the throw windup.
+        if (activeTool !== requiredTool && opts.burdenCarry !== true) return false;
+        combatSwingBurdenCarry = opts.burdenCarry === true;
+        combatSwingBurdenAnimation = combatSwingBurdenCarry ? (opts.animation || null) : null;
+        // Seat the socket at the authored neutral immediately so the burden's
+        // socket-delta starts at identity instead of jumping from a stale pose.
+        if (combatSwingBurdenAnimation) applyHeldDrinkPose(combatSwingBurdenAnimation, 0);
         toolSwingDur = Math.max(0.05, durationS);
         toolSwingT = toolSwingDur;
         toolSwingStartedAtMs = Number.isFinite(opts.startedAtMs) ? opts.startedAtMs : performance.now();
@@ -26947,6 +26959,10 @@
         if (combatSwingHeld && Number.isFinite(requestedPoseProgress)) {
           const poseProgress = window.FormatUtils.clamp(requestedPoseProgress, 0, 1);
           if (combatSwingPose) combatSwingPose = partialCombatPoseAtCharge(combatSwingPose, poseProgress);
+          if (combatSwingBurdenCarry && combatSwingBurdenAnimation?.poses) {
+            combatSwingBurdenAnimation = { ...combatSwingBurdenAnimation,
+              poses: partialCombatPoseAtCharge(combatSwingBurdenAnimation.poses, poseProgress) }; // Same partial windup, sampled on the burden socket.
+          }
           // Move the timeline to the windup boundary while replacing that
           // boundary with the current partial pose. The next frame therefore
           // proceeds directly into Strike with no hidden remainder of windup
@@ -26976,6 +26992,8 @@
       // back to its rest pose (progress 0, same as the start of any other
       // swing's windup) instead of carrying on into the strike.
       function cancelWeaponSwingHold() {
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingHeld = false;
         combatSwingWindupDriver = null;
         combatSwingWindupSlowdown = 0;
@@ -27756,6 +27774,8 @@
 
       function cancelPlayerToolAnimationForInteraction() {
         toolSwingT = 0;
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingHeld = false;
         combatSwingAnim = null;
         combatSwingPose = null;
@@ -28110,6 +28130,23 @@
         }),
       });
 
+      // The swing pose clock, owned here rather than buried behind tool-mesh
+      // visibility: a burden carry throw advances it while heldMode==='none'
+      // and no tool holder is drawn. Returns normalized progress 0..1.
+      function advanceCombatSwingClock(swingDt) {
+        if (!(toolSwingT > 0)) return toolSwingDur > 0 ? 1 : 0;
+        if (combatSwingHeld) {
+          const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
+          const driven = combatSwingWindupDriver?.();
+          toolSwingT = Number.isFinite(driven)
+            ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
+            : Math.max(holdFloorT, toolSwingT - swingDt);
+        } else {
+          toolSwingT = Math.max(0, toolSwingT - swingDt);
+        }
+        return 1 - toolSwingT / toolSwingDur;
+      }
+
       function updateToolMesh(dt) {
         if (toolHolder.userData) toolHolder.userData.authoredToolActionActive = false; // Clear an old work pose on instrument/lock returns; isolated instrument previews may supply a holder without metadata.
         _toolPoseCentroidDebug.reticleOrbitApplied = false;
@@ -28138,6 +28175,18 @@
         if (heldMode === 'none') {
           toolHolder.visible = false;
           heldItemHolder.visible = false;
+          // Carrying a Burden stows held equipment, but a held throw still
+          // owes its windup: advance the shared pose clock and sample the
+          // authored throw onto the held-item socket the burden follows.
+          // The holder stays invisible (no tool/held plane resurrects).
+          if (combatSwingBurdenCarry && combatSwingAnim && combatSwingBurdenAnimation) {
+            const progress = advanceCombatSwingClock(dt);
+            applyHeldDrinkPose(combatSwingBurdenAnimation, progress);
+            if (toolSwingT <= 0 && !combatSwingHeld) {
+              combatSwingBurdenCarry = false;
+              combatSwingBurdenAnimation = null;
+            }
+          }
           return;
         }
         // While a bag item is selected (heldMode === 'item' — the arch shows
@@ -28204,16 +28253,7 @@
         if (toolSwingT > 0) {
           const swingDt = combatSwingAnim && (activeTool === 'weapon' || activeTool === 'ranged')
             ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
-          if (combatSwingHeld) {
-            const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            const driven = combatSwingWindupDriver?.();
-            toolSwingT = Number.isFinite(driven)
-              ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
-              : Math.max(holdFloorT, toolSwingT - swingDt);
-          } else {
-            toolSwingT = Math.max(0, toolSwingT - swingDt);
-          }
-          progress   = 1 - toolSwingT / toolSwingDur;
+          progress = advanceCombatSwingClock(swingDt);
         }
 
         _qFac.setFromAxisAngle(_tUp, θ);
@@ -36684,7 +36724,7 @@
         getCurrentArea: () => currentArea,
         setCurrentArea: (v) => { currentArea = v; },
         getActiveScene: window.GridTileAccessors.getActiveScene,
-        playerMesh, playerGroundShadow, toolHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
+        playerMesh, playerGroundShadow, toolHolder, heldItemHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
         _isBuildingArea,
         enterBuilding, // Empty Test Room teleport enters its authored interior through the ordinary door path.
         setCurrentBuildingMapId: (v) => { _currentBuildingMapId = v; },
