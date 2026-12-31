@@ -1456,6 +1456,65 @@
     mountGaitRateMul = deps.clamp(ratio, 1, MOUNT_RUSH_GAIT_MAX);
   }
 
+
+  // Cliff wall travel: drive into an exterior handhold route face with
+  // forward intent; continuous movement bounded by budget above the last
+  // handhold, sliding back and catching holds on the way down.
+  function mountWallStep(m, dt, ix, iy, inputStrength) {
+    const api = window.CliffWallTravel;
+    if (!api?.createSession) return false;
+    if (m.health <= 0 || m.prone || deps.player.tzatzulCapturedBy || deps.player.health <= 0) {
+      m._cliffWall = null; return false;
+    }
+    if (!m._cliffWall) {
+      if (inputStrength < 0.3 || m._mountHop) return false;
+      const net = window.CliffRouteNetwork?.forArea?.(deps.getCurrentArea());
+      if (!net?.routes) return false;
+      const mx = m.x / deps.TILE, mz = m.y / deps.TILE;
+      let best = null, bestD = 0.75;
+      for (const route of net.routes) {
+        if (window.CliffRouteNetwork.feasibleForBudget &&
+            !window.CliffRouteNetwork.feasibleForBudget(route, 1.1)) continue;
+        for (const idx of [0, route.upperNode]) {
+          const n = route.nodes[idx]; if (!n) continue;
+          const d = Math.hypot(n.x - mx, n.z - mz);
+          if (d < bestD) { bestD = d; best = { route, entry: idx }; }
+        }
+      }
+      if (!best) return false;
+      const session = api.createSession(best.route, {
+        budget: 1.1, lateralPad: 0.6, fromTop: best.entry !== 0, wallOffset: 0.24 });
+      if (!session) return false;
+      m._cliffWall = { session, route: best.route, entry: best.entry };
+      mountCruiseEnabled = false; mountCurrentSpeedPxS = 0;
+    }
+    const wall = m._cliffWall, session = wall.session;
+    const n = session.plane.normal, t = session.plane.tangent;
+    // Input in wall-local terms: pushing into the face climbs.
+    const forward = -(ix * n.x + iy * n.z) * inputStrength;
+    const lateral = (ix * t.x + iy * t.z) * inputStrength;
+    const events = api.step(session, { forward, lateral }, dt);
+    const pos = api.position(session, wall._pos ||= {});
+    m.x = pos.x * deps.TILE; m.y = pos.z * deps.TILE;
+    m.vx = 0; m.vy = 0;
+    mountAngle = Math.atan2(-n.z, -n.x); m.facing = mountAngle;
+    m._mountVaultHeading = mountAngle;
+    m._mountVaultPitch = session.pitchBlend * 1.35; // Flush with the cliffside.
+    m._cliffWallSurfaceY = pos.y;
+    deps.player.x = m.x; deps.player.y = m.y;
+    deps.player.physicalFeetY = pos.y;
+    for (const e of events) {
+      if (e.type === 'exitTop' || e.type === 'exitBase') {
+        const node = wall.route.nodes[e.type === 'exitTop' ? wall.route.upperNode : 0];
+        if (node) { m.x = node.x * deps.TILE; m.y = node.z * deps.TILE; }
+        m._cliffWall = null; m._cliffWallSurfaceY = null;
+        deps.player.x = m.x; deps.player.y = m.y;
+        return true;
+      }
+    }
+    return true;
+  }
+
   // Replaces game.js's normal on-foot updateMovement while mounted.
   function updateMountedMovement(dt) {
     const m = mountRideEntity;
@@ -1494,6 +1553,7 @@
       ix /= inputLen; iy /= inputLen;
     }
 
+    if (mountWallStep(m, dt, ix, iy, inputStrength)) return;
     // Straight forward deliberately aligns the intended heading to the camera; free-look alone never steers.
     // Shoulder-camera left/right still rotate the intended heading, with obstacle pathing owning the body turn.
     // Letting go keeps the intent; back brakes. Other camera modes keep their world-axis lateral reins.
@@ -1748,6 +1808,7 @@
     get cameraFovKickDeg() { return mountRideState === 'mounted' ? mountRushFovDeg : 0; },
     isMountedActor: actor => !!actor && actor === deps?.player && mountRideState === 'mounted' && !!mountRideEntity, // Combat reads the actual rider owner, not an unrelated attacker's deps.
     get heading() { return mountAngle; },
+    get wallSession() { return mountRideEntity?._cliffWall?.session || null; },
     get intendedHeading() { return mountCruiseHeading; }, // Where the mount is trying to go; the camera follows this, never the detouring body.
     consumeHeadingRebase() { const rebased = mountHeadingRebased; mountHeadingRebased = false; return rebased; }, // One-shot: true once after an intent snap the camera already matches.
     get renderSync() { return { ...mountRenderSync }; },

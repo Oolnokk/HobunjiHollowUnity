@@ -39,6 +39,7 @@
   let rebase = false;
   let animPhase = 0;      // wagon rattle
   let fovKick = 0;
+  let wallTravel = null; // Cliff wall session {session,route} while rig is flush on a face.
   const debug = { spawnedIn: null, lastRefusal: null };
 
   const defs = () => window.VehicleDefs;
@@ -407,7 +408,7 @@
       if (sim.lift[0].y !== null) at.y = sim.lift[0].y + (animal.groundLift ?? animal.halfHeight);
     }
     animal._mountVaultHeading = sim.heading;
-    animal._mountVaultPitch = sim.air ? Math.atan2(sim.lift[0].vy, Math.max(1.5, Math.abs(sim.speed))) * 0.7 : 0;
+    animal._mountVaultPitch = wallTravel ? wallTravel.session.pitchBlend * 1.35 : sim.air ? Math.atan2(sim.lift[0].vy, Math.max(1.5, Math.abs(sim.speed))) * 0.7 : 0;
     if (animal._mountVaultPitch) window.Mounts?.applyVaultTilt?.(animal);
     else window.Mounts?.clearVaultTilt?.(animal);
     if (animal.avatarRef) {
@@ -433,9 +434,11 @@
     const roll = sim.roll + sim.rockRoll; // About the drawbar, not the ground.
     const beam = def().beamHeight, swing = beam * Math.sin(roll);
     const raise = beam * (1 - Math.cos(roll)) + 0.35 * Math.abs(Math.sin(sim.roll)); // On its side, keep the low wheel out of the dirt.
-    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rig.shake + raise - parts.drop, a.z - Math.cos(sim.wagonHeading) * swing);
+    const wallY = wallTravel ? wallTravel.session.baseY + wallTravel.session.s : null;
+    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, (wallY ?? ay) + rig.shake + raise - parts.drop, a.z - Math.cos(sim.wagonHeading) * swing);
     const lean = sim.sliding ? (sim.wagonHeading - sim.heading) : 0; // Body rolls outward as the rear kicks out.
-    parts.wagon.rotation.set(roll + jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
+    parts.wagon.rotation.set(roll + jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, wallTravel ? wallTravel.session.pitchBlend * 1.35 : Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
+    parts.wagon.updateMatrixWorld?.();
     const spin = sim.speed * dt / (parts.radius + 0.03); // To the rim's middle.
     for (const wheel of parts.wheels) wheel.rotation.z -= spin;
     poseShafts(rattle);
@@ -452,7 +455,7 @@
   const VAULT_REACH = 0.22;
   const solid = {
     get area() { return rig ? rig.area : '__no_wagon__'; },
-    enabled: () => !!rig && !selfQuery,
+    enabled: () => !!rig && !selfQuery && !wallTravel, // Yaw AABB is wrong flush on a wall.
     // A walker (worldY null) is stopped at any height; a sampled body or shot only where it overlaps a piece.
     blocksBox: (x, z, half, worldY) => window.WagonBody.blocks(bodyPose(), rig.parts.body, x, z, half,
       worldY === null ? -Infinity : worldY - half + VAULT_REACH, worldY === null ? Infinity : worldY + half + VAULT_REACH),
@@ -463,7 +466,7 @@
   };
   // A jump or a step brought the player down on the cart: from here the bed's own footing takes over.
   function landAboard() {
-    if (!rig || aboard() || rig.area !== deps.getCurrentArea() || Math.abs(rig.sim.roll) > 0.3) return false;
+    if (wallTravel || !rig || aboard() || rig.area !== deps.getCurrentArea() || Math.abs(rig.sim.roll) > 0.3) return false;
     const at = window.WagonBody.local(bodyPose(), deps.player.x / deps.TILE, deps.player.y / deps.TILE);
     deck = window.WagonDeck.create(at.u, at.w);
     carry.lastX = NaN; duckT = Infinity;
@@ -704,7 +707,7 @@
     deps.saveParked(next);
   }
   function savePark() {
-    if (!rig?.record) return; // The dev wagon is never saved.
+    if (!rig?.record || wallTravel) return; // Dev wagon unsaved; mid-wall pose never parked.
     const { sim } = rig;
     storePark({ wagonId: rig.record.id, livestockId: rig.livestock.id, areaId: rig.area, x: sim.x, z: sim.z, heading: sim.wagonHeading });
   }
@@ -870,7 +873,7 @@
     // followers to cover, so seating them again here would loop alight/board
     // every pass (releaseOccupant re-arms assignment immediately). A moving
     // wagon is the cover, so catch-up boarding at speed stays allowed.
-    const settled = Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED && !rig.sim.air;
+    const settled = !wallTravel && Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED && !rig.sim.air;
     if (combatAtStop ?? (settled && !!deps.isCombatActive?.())) {
       assignRetryAt = performance.now() + 500; // Board once the fight ends (or the wagon rolls).
       return;
@@ -956,7 +959,7 @@
   function updatePassengers() {
     if (!rig) return;
     const changed = refreshFollowerModes();
-    const settled = !crossing && Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED
+    const settled = !wallTravel && !crossing && Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED
       && Math.abs(rig.sim.roll) <= 0.3 && !rig.sim.air;
     // One combat scan per pass (it walks every hostile), only at a settled
     // stop where it can change anything, and only with occupants aboard or
@@ -1374,7 +1377,15 @@
   }
 
   function seatWorldInto(index, out) {
-    const s = def().seats[index], a = axle(rig.sim), h = rig.sim.wagonHeading;
+    const s = def().seats[index];
+    if (wallTravel && rig.parts.wagon.matrixWorld) {
+      const e = rig.parts.wagon.matrixWorld.elements, lx = s.fwd, ly = s.height - rig.parts.drop, lz = s.right;
+      out.x = e[0]*lx + e[4]*ly + e[8]*lz + e[12];
+      out.y = e[1]*lx + e[5]*ly + e[9]*lz + e[13];
+      out.z = e[2]*lx + e[6]*ly + e[10]*lz + e[14];
+      return out;
+    }
+    const a = axle(rig.sim), h = rig.sim.wagonHeading;
     const tilt = Math.sin(rig.parts.wagon.rotation.z) * s.fwd; // Riders see-saw with the bed.
     const height = s.height - rig.parts.drop;
     const roll = rig.sim.roll + rig.sim.rockRoll, beam = def().beamHeight, up = height - beam;
@@ -2135,6 +2146,59 @@
     if (Math.abs(fovKick) < 0.01) fovKick = 0;
   }
 
+
+  // Cliff wall travel for the whole rig: hitch anchor, articulation frozen,
+  // budget above last handhold, slide catches holds or reaches the base.
+  function wagonWallStep(dt) {
+    const api = window.CliffWallTravel;
+    if (!api?.createSession || !rig) return false;
+    if (deps.player.tzatzulCapturedBy || deps.player.health <= 0 || deps.player.prone) {
+      if (wallTravel) { wallTravel = null; forceLeave(); }
+      return false;
+    }
+    const keys = deps.getKeyboardVector();
+    let ix = keys.active ? keys.x : deps.input.x, iy = keys.active ? keys.y : deps.input.y;
+    const len = Math.hypot(ix, iy); if (len > 1) { ix /= len; iy /= len; }
+    if (!wallTravel) {
+      if (!driving() || iy > -0.3) return false;
+      const net = window.CliffRouteNetwork?.forArea?.(deps.getCurrentArea());
+      if (!net?.routes) return false;
+      let best = null, bestD = 0.9;
+      for (const route of net.routes) {
+        if (window.CliffRouteNetwork.feasibleForBudget &&
+            !window.CliffRouteNetwork.feasibleForBudget(route, 1.1)) continue;
+        for (const idx of [0, route.upperNode]) {
+          const n = route.nodes[idx]; if (!n) continue;
+          const d = Math.hypot(n.x - rig.sim.x, n.z - rig.sim.z);
+          if (d < bestD) { bestD = d; best = { route, entry: idx }; }
+        }
+      }
+      if (!best) return false;
+      const session = api.createSession(best.route, { budget: 1.1, lateralPad: 0.8,
+        catchRadius: 0.65, fromTop: best.entry !== 0, wallOffset: 0.3 });
+      if (!session) return false;
+      wallTravel = { session, route: best.route };
+      rig.sim.cruising = false; rig.sim.speed = 0; rig.sim.boost = 0;
+    }
+    const session = wallTravel.session, n = session.plane.normal, t = session.plane.tangent;
+    const events = api.step(session, {
+      forward: -(ix * n.x + iy * n.z), lateral: ix * t.x + iy * t.z }, dt);
+    const pos = api.position(session, wallTravel._pos ||= {});
+    rig.sim.x = pos.x; rig.sim.z = pos.z;
+    rig.sim.heading = rig.sim.wagonHeading = Math.atan2(-n.z, -n.x);
+    rig.sim.speed = 0; rig.sim.cruising = false;
+    for (const e of events) {
+      if (e.type === 'exitTop' || e.type === 'exitBase') {
+        const node = wallTravel.route.nodes[e.type === 'exitTop' ? wallTravel.route.upperNode : 0];
+        if (node) { rig.sim.x = node.x; rig.sim.z = node.z; }
+        wallTravel = null;
+        break;
+      }
+    }
+    pose(dt); updatePassengers(); if (aboard()) placeRider(); refreshHud();
+    return true;
+  }
+
   // Called from updateMovement. Returns true while the player is aboard (walking is skipped).
   function update(dt) {
     // Safety net for involuntary exits that bypass the capture hook: a grabbed or dead rider is not aboard,
@@ -2170,6 +2234,7 @@
     const course = unhitching || driving() ? null : pathCourse();
     if (unhitching) { rig.sim.cruising = false; rig.sim.boost = 0; presses = {}; }
     const input = unhitching ? {} : driving() ? driverInput(dt) : course === null ? {} : { course, hands: false };
+    if (wagonWallStep(dt)) return aboard();
     const drifts = rig.sim.drifts;
     window.WagonSim.step(rig.sim, input, env, dt);
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
@@ -2262,6 +2327,7 @@
 
   window.WagonPrototype = {
     init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, forceLeave, nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor,
+    get wallSession() { return wallTravel?.session || null; },
     get seatOccupants() { return def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, kind: occupants[i].kind, phase: occupants[i].phase, queued: occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
