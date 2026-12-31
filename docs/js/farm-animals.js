@@ -1563,6 +1563,24 @@
     }
     return jobs;
   }
+  // A paid chore identifies the real barn/animal. This does not read stock,
+  // check readiness, pet, feed or collect again.
+  function inactiveWorkSite(task) {
+    const barn = (deps?.getFarmBuildings?.() || []).find(b => b.id === task.barnId && b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery');
+    if (!barn) return null;
+    const front = { c:barn.col + Math.floor((barn.w || 1) / 2), r:barn.row + (barn.h || 1) - 1 };
+    if (task.job === 'livestockFeed') return barn.troughs?.[task.troughIndex] ? front : null;
+    for (const animal of deps.animalObjects || []) {
+      if (animal?.livestockId !== task.livestockId) continue;
+      if (animal._harvestFrozen || animal._vatWorkPose) return null;
+      const c = Math.floor(animal.col), r = Math.floor(animal.row);
+      return Number.isFinite(c) && Number.isFinite(r) ? { c, r } : null;
+    }
+    // Route an off-area resident toward the farm, but never animate petting
+    // a non-existent animal in an observed farm scene.
+    return deps.getCurrentArea?.() === 'farm' ? null : front;
+  }
+
   function applyFamilyJob(job, workerId) {
     if (!workerId) return false;
     const current = familyJobs().find(candidate => candidate.key === job.key && candidate.job === job.job && candidate.itemKey === job.itemKey);
@@ -1627,7 +1645,7 @@
       family.awardSavedWork(romance, worker, job.job, day);
       if (updated !== rec) world.livestock = list.map(entry => entry === rec ? updated : entry);
       world.storage = stock;
-      completed.push({ characterId, worker, job: job.job, livestockId: rec.id, itemKey: job.itemKey || null, stars });
+      completed.push({ characterId, worker, job: job.job, livestockId: rec.id, barnId: rec.barnId, troughIndex: job.troughIndex ?? null, itemKey: job.itemKey || null, stars });
     }
     if (changedBarns.size && !window.WorldMetaStore?.stageInactiveLayoutPatch?.(world, { troughs:[...changedBarns.values()] })) return [];
     return completed;
@@ -2337,7 +2355,7 @@
     feedKeysForDiet,
     tickResources,
     tickHearts,
-    livestockStatus, familyJobs, applyFamilyJob, stageInactiveLivestockJobs, applyInactiveTroughChanges, onInactiveHouseholdHour, inactiveLivestockDebug: () => lastInactiveLivestock,
+    livestockStatus, familyJobs, inactiveWorkSite, applyFamilyJob, stageInactiveLivestockJobs, applyInactiveTroughChanges, onInactiveHouseholdHour, inactiveLivestockDebug: () => lastInactiveLivestock,
     isHarvesting,
     updateHarvestInteraction,
     addToStable,

@@ -122,7 +122,10 @@
   // ── Who is free to work ───────────────────────────────────────────────
   // A lineup NPC is skipped while they are following you (companion), on a date with you, or married to you.
   function unavailable(npcId, plot) {
-    if (plot?.family && window.FarmAccess?.otherHouseholdNpc?.(npcId)) return true; // Never charge another household's workers to the active member.
+    const resident = window.FarmAccess?.otherHouseholdNpc?.(npcId);
+    if (plot?.family && resident) return true; // Never charge another household's workers to the active member.
+    const paid = resident?.household?.lastInactiveTask;
+    if (!plot?.family && paid?.worker === npcId && paid.stamp === currentWorkStamp()) return true; // A paid family duty outranks a previous town field claim.
     if (window.RomanceSystem?.isOnDateWith?.(npcId)) return true;
     if (!plot?.family && window.RomanceSystem?.getSpouse?.()?.npcId === npcId) {
       // Only the spouse's scheduled town visit may operate their previous town field. The
@@ -138,6 +141,7 @@
     return false;
   }
   const ROLE_JOB = { tillers: 'till', seeders: 'seed', harvesters: 'harvest', diggers: 'dig' };
+  const JOB_ROLE = Object.fromEntries(Object.entries(ROLE_JOB).map(([role, job]) => [job, role])); // Reverse lookup for paid crop presentations.
   const budget = () => window.WorkBudget;
   const affordable = (id, job) => budget()?.canAfford?.(id, job) !== false;
   function activeWorker(plot, role) {
@@ -365,6 +369,11 @@
   }
 
   // ── Schedule override ─────────────────────────────────────────────────
+  function plotWorkTool(job) {
+    return job === 'till' ? { toolKey: 'bronzehoe', toolIntervalSec: 1.6 }
+      : job === 'dig' ? { toolKey: window.ToolActivityStages?.toolKeyFor?.('dig') || 'pickshovel', toolActivity: 'dig', toolFlip: true }
+      : {};
+  }
   const claimTargetId = claim => `farm-${claim.job}-${claim.plotId}-${claim.c},${claim.r}`;
   // A claim is only a plan; a walker that publishes a schedule target must have chosen this one.
   const choseTarget = (walker, targetId) => !walker || !('currentScheduleTarget' in walker) || walker.currentScheduleTarget?.id === targetId;
@@ -401,13 +410,10 @@
     if (walker?._doorstepVisitor) return null;
     const claim = claimFor(rec.id, walker, { familyOnly });
     if (!claim) return null;
-    const tool = claim.job === 'till' ? { toolKey: 'bronzehoe', toolIntervalSec: 1.6 }
-      : claim.job === 'dig' ? { toolKey: window.ToolActivityStages?.toolKeyFor?.('dig') || 'pickshovel', toolActivity: 'dig', toolFlip: true }
-      : {};
     return {
       area: claim.area, c: claim.standC, r: claim.standR, pose: 'stand', id: claimTargetId(claim),
       activity: JOB_LABEL[claim.job], rotY: (-Math.atan2(claim.r - claim.standR, claim.c - claim.standC) + Math.PI / 2) * 180 / Math.PI,
-      ...tool,
+      ...plotWorkTool(claim.job),
     };
   }
 
@@ -467,6 +473,7 @@
     const hiredId = budget()?.HIRED_ID;
     if (hiredId && budget().isHired(hiredId) && budget().purse() > 0 && !claims.has(hiredId) && !familyClaims.has(hiredId) && !deps.findWalker?.(hiredId)) targetFor({ id: hiredId }, { familyOnly: true });
     if (familyClaims.size) tickFamilyChores(dt);
+    if (inactivePresentations.size) tickInactivePresentations(dt);
     if (!plotsById.size) return; // Family chores also work without a crop plot.
     const raining = !!deps.isRaining?.();
     if (raining) rainShower();
@@ -523,6 +530,86 @@
   const PLOT_PERMISSIONS = { dig: ['alterFarm'], harvest: ['harvest', 'storage'], seed: ['plant', 'storage'], till: ['plant'] }; // Active and inactive plot authorization.
   const plotGrant = (permissions, job) => !!PLOT_PERMISSIONS[job]?.every(key => permissions[key]);
   const activePlotGrant = job => !!PLOT_PERMISSIONS[job]?.every(key => window.FarmAccess?.hasFarmPermission?.(key) !== false);
+  const inactivePresentations = new Map(); // Worker -> stand target and short observed animation progress. Never a payable job/claim.
+  function currentWorkStamp() {
+    const C = window.CalendarSystem, day = C?.getRawDay?.(), hour = Math.floor(C?.getHour?.());
+    return Number.isSafeInteger(day) && Number.isInteger(hour) ? day * 24 + hour : NaN;
+  }
+  const INACTIVE_CHORE_LABEL = {
+    livestockCollect:'collecting livestock goods', livestockPet:'petting livestock', livestockFeed:'refilling livestock troughs',
+    processingCollect:'collecting processed goods', processingLoad:'loading the processor',
+  };
+
+  function inactiveTargetFor(rec, household) {
+    const task = household?.lastInactiveTask, id = rec?.id;
+    if (!deps || !task || task.worker !== id) return null; // Only called inside an absent family's own schedule.
+    const hour = Math.floor(window.CalendarSystem?.getHour?.());
+    if (task.stamp !== currentWorkStamp() || !budget()?.inWorkDay?.(hour)) return null;
+    const targetId = `inactive-farmwork:${household.characterId}:${task.stamp}:${id}`;
+    let presentation = inactivePresentations.get(id);
+    if (presentation?.target.id !== targetId) presentation = null;
+    if (presentation?.done) return null; // One short visible action, not an hour-long repeat of the same harvest/hoe swing.
+    if (window.FamilyMeals?.MEALS?.some(meal => meal.hour === hour)
+        || window.NpcFollowing?.isCompanion?.(id) || window.RomanceSystem?.isOnDateWith?.(id)) return null;
+    const { romance, homeId, permissions } = household;
+    if (!romance?.spouse?.npcId || !permissions || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) return null;
+    const child = romance.family?.children?.find(c => c?.id === id);
+    if (id !== romance.spouse.npcId && (!child || child.vatId || child.carryBy || child.followPlayer
+        || window.RomanceFamily?.isBasketBaby?.(id) || window.FamilyBabyBurdens?.isProxyActive?.(id))) return null;
+    const pregnancy = romance.family?.pregnancy;
+    if (id === romance.spouse.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '')) return null;
+    const chores = romance.family?.farmChores, walker = deps.findWalker?.(id);
+    if (walker?._doorstepVisitor) return null;
+    let plot = null, site = null;
+    if (PLOT_PERMISSIONS[task.job]) {
+      if (!plotGrant(permissions, task.job)) return null;
+      plot = plotsById.get(task.plot);
+      const role = JOB_ROLE[task.job];
+      if (!plot?.grid || !plot.managed || (plot.kind === 'dig') !== (task.job === 'dig')
+          || !role || !plot[role].includes(id) || (presentation?.plot !== plot && !plotTileAt(plot, task.c, task.r))) return null;
+      const tile = tileOf(plot, task.c, task.r);
+      // A player or edit may have replaced the paid after-state; don't play
+      // a hoe/dig/harvest loop over a different tile or removed field.
+      const matches = task.job === 'dig' ? tile.dug : task.job === 'till' ? tile.tilled && !tile.crop
+        : task.job === 'seed' ? tile.crop === task.crop : tile.tilled && !tile.crop;
+      if (!matches) return null;
+      site = task;
+    } else if (task.job.startsWith('livestock')) {
+      if (chores?.livestock !== id || !permissions.livestock || (task.job !== 'livestockPet' && !permissions.storage)) return null;
+      site = window.FarmAnimals?.inactiveWorkSite?.(task);
+    } else if (task.job.startsWith('processing')) {
+      if (!permissions.storage || chores?.processing?.[task.stationId]?.workerId !== id) return null;
+      site = window.FarmProduction?.inactiveWorkSite?.(task.stationId);
+    }
+    if (!site || !Number.isInteger(site.c) || !Number.isInteger(site.r)) return null;
+    if (presentation?.siteC === site.c && presentation.siteR === site.r && presentation.plot === plot
+        && window.NpcPathfinding?.isNpcTileWalkable?.('farm', presentation.target.c, presentation.target.r) !== false) return presentation.target;
+    const spot = standSpot(plot || { area:'farm', tiles:[] }, site, walker);
+    if (window.NpcPathfinding?.isNpcTileWalkable?.('farm', spot.c, spot.r) === false) return null;
+    const target = {
+      area:'farm', c:spot.c, r:spot.r, pose:'stand', id:targetId,
+      activity:JOB_LABEL[task.job] || INACTIVE_CHORE_LABEL[task.job],
+      rotY:(-Math.atan2(site.r - spot.r, site.c - spot.c) + Math.PI / 2) * 180 / Math.PI,
+      ...plotWorkTool(task.job), inactiveFarmwork:true,
+    };
+    inactivePresentations.set(id, { stamp:task.stamp, plot, siteC:site.c, siteR:site.r, target,
+      seconds:0, duration:JOB_SECONDS[task.job] || 3, done:false });
+    return target; // Presentation only: never enters claims/familyClaims or live pay/applyJob.
+  }
+
+  function tickInactivePresentations(dt) {
+    const stamp = currentWorkStamp(), observed = deps.getCurrentArea?.() === 'farm';
+    for (const [id, p] of inactivePresentations) {
+      if (p.stamp !== stamp) { inactivePresentations.delete(id); continue; }
+      if (!observed || p.done) continue; // No hidden/off-area animation progress.
+      const walker = deps.findWalker?.(id), pos = walker?.root?.position;
+      const at = walker?.area === 'farm' && pos && walker.root.parent && walker.root.visible !== false && walker.currentScheduleTarget?.id === p.target.id
+        && Math.hypot(pos.x - (p.target.c + .5), pos.z - (p.target.r + .5)) <= .8;
+      p.seconds = at ? p.seconds + dt : 0;
+      if (p.seconds >= p.duration) p.done = true; // The next normal schedule decision releases the worker without any economic side effect.
+    }
+  }
+
   function stageInactivePlotJobs(world, activeId, info) {
     const B = budget(), family = window.RomanceFamily, editor = window.FarmEditor;
     const day = Number(info?.day), hour = Number(info?.hour);
@@ -879,22 +966,29 @@
     states = saved && typeof saved === 'object' && saved.states && typeof saved.states === 'object' ? JSON.parse(JSON.stringify(saved.states)) : {};
     rainedToday = saved?.rainedToday === true;
     budget()?.restore?.(saved?.work); // Points used today, prepaid wages and the mining order travel with this member's field state.
-    claims.clear(); claimedKeys.clear(); invalidateFamilyChores();
+    claims.clear(); claimedKeys.clear(); invalidateFamilyChores(); inactivePresentations.clear();
     for (const v of visuals.values()) for (const key of [...v.tiles.keys()]) disposeTile(v, key);
     syncedVersion = 0;
+  }
+
+  function inactivePresentationSnapshot(household) {
+    const task = household.lastInactiveTask, entry = inactivePresentations.get(task.worker);
+    return { characterId:household.characterId, task, presentation:entry?.stamp === task.stamp
+      ? { target:entry.target, seconds:entry.seconds, done:entry.done } : null };
   }
 
   const api = {
     registersCropSpritePlaceholders: true, // Both gameplay crop producers now notify the sprite bridge.
     init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore, stageInactivePlotJobs, hasPlotAssignment: id => workerIds.has(id), hasFamilyChoreClaim: key => choreOwners.has(key),
-    targetFor, isWorking, tick, onClockHour, workedSkippedHour: id => skippedWorkers.has(id), invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
+    targetFor, inactiveTargetFor, isWorking, tick, onClockHour, workedSkippedHour: id => skippedWorkers.has(id), invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
     plots: () => [...plotsById.values()],
     snapshot: () => ({
       plots: [...plotsById.values()].map(p => ({ id: p.id, area: p.area, kind: p.kind, managed: p.managed, tiles: p.tiles.length, hours: p.hours })),
       claims: [...claims].map(([npc, c]) => ({ npc, ...c })),
       drawn: Object.fromEntries([...visuals].map(([areaId, v]) => [areaId, { tiles: v.tiles.size, meshes: v.group.children.length, attached: !!v.group.parent }])),
+      inactivePresentation: (window.FarmAccess?.otherHouseholds?.() || []).filter(h => h.lastInactiveTask).map(inactivePresentationSnapshot), // Mobile diagnostics show the paid task and its last resolved stand target, without creating a claim.
       familyChores: [...familyClaims].map(([worker, claim]) => ({ worker, ...claim })), // Existing Dev Companion plot diagnostics include new chores.
-      debug: { ...debug, latestChange: 'Assigned livestock and production chores share the family scheduler' },
+      debug: { ...debug, latestChange: 'Paid inactive household jobs use the native NPC work destination and tool animation' },
     }),
     _test: { states: () => states, applyJob, jobsFor, pickJob, seedForTile, onNewDay, tick, rainShower },
   };

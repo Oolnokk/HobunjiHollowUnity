@@ -26,6 +26,7 @@
   let minedToday = 0;
   let lastInactivePlotHour = -1; // Durable crop-work clock receipt survives character switching.
   let lastInactiveLivestockHour = -1; // Preserve the detached chore receipt across active-character save cycles.
+  let lastInactiveTask = null; // Latest natural-hour paid chore, retained on character switches for read-only schedule presentation.
   let log = {}; // day -> worker id -> what they did -> { count, points }; the Household tab's last-week list.
   const LOG_DAYS = 7;
   const JOB_NAME = { till: 'Tilled soil', dig: 'Dug a trench', seed: 'Sowed seeds', harvest: 'Harvested a crop', livestockFeed: 'Fed livestock', livestockPet: 'Petted livestock', livestockCollect: 'Collected livestock goods', processingLoad: 'Loaded a processor', processingCollect: 'Collected processed goods', mine: 'Mined ore' };
@@ -180,7 +181,40 @@
     return debug.lastMine;
   }
 
-  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, lastInactiveLivestockHour, lastInactivePlotHour, log: JSON.parse(JSON.stringify(log)) }; }
+  // The transaction records only the site identity, never a live claim, resource
+  // or executable action. Validate on restore and when projecting the task.
+  function savedTask(value) {
+    if (!value || typeof value.worker !== 'string' || !value.worker || !Number.isSafeInteger(value.stamp)) return null;
+    const task = { worker: value.worker, job: value.job, stamp: value.stamp };
+    const id = key => typeof value[key] === 'string' && !!value[key];
+    if (['till', 'dig', 'seed', 'harvest'].includes(task.job)) {
+      if (!id('plot') || !Number.isInteger(value.c) || !Number.isInteger(value.r)) return null;
+      return { ...task, plot:value.plot, c:value.c, r:value.r, crop:id('crop') ? value.crop : null };
+    }
+    if (['livestockCollect', 'livestockPet', 'livestockFeed'].includes(task.job)) {
+      if (!id('livestockId') || !id('barnId')) return null;
+      if (task.job === 'livestockFeed' && (!Number.isInteger(value.troughIndex) || value.troughIndex < 0)) return null;
+      return { ...task, livestockId:value.livestockId, barnId:value.barnId, troughIndex:value.troughIndex ?? null };
+    }
+    if (['processingCollect', 'processingLoad'].includes(task.job) && id('stationId')) return { ...task, stationId:value.stationId };
+    return null; // Dedicated vat batches already own their own ongoing schedule.
+  }
+  function paidSavedTask(work) {
+    const task = savedTask(work?.lastInactiveTask);
+    if (!task) return null;
+    const paidHour = task.job.startsWith('livestock') ? work.lastInactiveLivestockHour : work.lastInactivePlotHour;
+    return paidHour === task.stamp ? task : null;
+  }
+  function rememberSavedTask(member, job, info) {
+    const work = member?.npcFarmPlotState?.work;
+    if (!work) return;
+    const task = savedTask({ ...job, stamp:Number(info?.day) * 24 + Number(info?.hour) });
+    if (!task) return;
+    // Skipped hours settle their economy but do not pretend to have live animation time.
+    work.lastInactiveTask = info.source === 'natural' ? task : null;
+  }
+
+  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, lastInactiveLivestockHour, lastInactivePlotHour, lastInactiveTask: savedTask(lastInactiveTask), log: JSON.parse(JSON.stringify(log)) }; }
   function restore(saved) {
     day = num(saved?.day);
     energy = saved?.energy && typeof saved.energy === 'object' ? { ...saved.energy } : {};
@@ -189,6 +223,7 @@
     minedToday = Math.max(0, num(saved?.minedToday));
     lastInactiveLivestockHour = num(saved?.lastInactiveLivestockHour, -1);
     lastInactivePlotHour = num(saved?.lastInactivePlotHour, -1);
+    lastInactiveTask = paidSavedTask(saved);
     log = saved?.log && typeof saved.log === 'object' ? JSON.parse(JSON.stringify(saved.log)) : {};
   }
 
@@ -197,6 +232,6 @@
     init, isHired, costOf, capacity, remaining, feed, feedSaved, savedRemaining, chargeSaved, recordSaved, canAfford, charge, inWorkDay,
     deposit, withdraw, purse: () => purse, record, activity, itemName,
     mining: () => mining && { ...mining }, mineFloors, setMining, miningActive, onClockHour,
-    serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),
+    paidSavedTask, rememberSavedTask, serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),
   };
 })();

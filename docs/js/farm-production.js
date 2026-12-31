@@ -413,6 +413,17 @@
     }
     return large;
   }
+  function buildingWorkSite(entry) {
+    const size = footprint(entry.key, entry.rot); // The existing accessible front edge.
+    return { c:entry.col + Math.floor(size.w / 2), r:entry.row + size.h - 1 };
+  }
+  function inactiveWorkSite(id) {
+    const small = smallStation(id);
+    if (small) return { c:small.col, r:small.row };
+    const entry = buildings.find(candidate => candidate.id === id);
+    const def = catalog[entry?.key];
+    return def?.method && def.family !== 'seedMaker' ? buildingWorkSite(entry) : null;
+  }
   function familyJob(id, inputKey) {
     const storage = familyStorageAccess();
     if (!storage) return null;
@@ -427,9 +438,7 @@
       return itemKey ? { ...common, job: 'processingLoad', inputKey: itemKey, activity: 'loading the processor' } : null;
     }
     const entry = buildings.find(candidate => candidate.id === id);
-    const size = footprint(entry.key, entry.rot); // Work at the accessible front edge, rather than inside a building.
-    const c = entry.col + Math.floor(size.w / 2), r = entry.row + size.h - 1;
-    const common = { source: 'processing', key: 'processing:' + id, stationId: id, c, r };
+    const common = { source: 'processing', key: 'processing:' + id, stationId: id, ...buildingWorkSite(entry) };
     if (entry.sharedDelivery || entry.ready.some(result => result.count > 0))
       return { ...common, job: 'processingCollect', activity: 'collecting processed goods' };
     // Never grow unattended queues or consume ingredients other than the selected recipe.
@@ -1083,6 +1092,6 @@
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
   window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, refreshStatusRows, renderShop, refreshColors,
-    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, forgetSharedDeliveries, isFamilyStation, familyStations, familyJob, applyFamilyJob, stageInactiveProcessingJobs, applyInactiveProcessorChanges,
+    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, forgetSharedDeliveries, isFamilyStation, familyStations, familyJob, inactiveWorkSite, applyFamilyJob, stageInactiveProcessingJobs, applyInactiveProcessorChanges,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

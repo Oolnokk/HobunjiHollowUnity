@@ -911,6 +911,8 @@
         const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
         if (spot) return { area: 'farm', ...spot, activity: 'working the squeezing vat', vatId: vat.id };
       }
+      const chore = window.NpcFarmPlots?.inactiveTargetFor?.({ id:child.id, isChild:true }, household);
+      if (chore) return chore;
       if (hour >= 7 && hour < 20) {
         const chores = household.romance.family?.farmChores;
         const assigned = window.NpcFarmPlots?.hasPlotAssignment?.(child.id) || chores?.livestock === child.id

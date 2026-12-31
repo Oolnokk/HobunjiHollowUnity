@@ -812,6 +812,35 @@ covers observed nursery pickups/returns, not cross-map inactive baby
 transport or back-stow while doing farm chores; live in-game visual
 verification, inactive farmwork walking and actual meal service remain.
 
+**Stage 20 (implemented; draft):** A successful natural-clock inactive
+crop, trench, livestock or processing job now records one validated
+presentation receipt in the same member work ledger transaction. The
+receipt is retained through character switches, rejected if its paid
+hour does not match, and hidden until any paired layout patch is
+acknowledged. Skipped hours still settle real work, not live animation.
+Absent spouses and non-infant children use their own paid job's farm
+destination before ordinary shifts/play, while meals, events, egg care,
+nursery care and dedicated vat batches retain their existing priorities.
+The ordinary stand-slot/rotation solver and native hoe/dig tool targets
+are reused; livestock and processor chores use their existing standing
+work activity (including real moving animals, barn troughs and both
+building/furniture processors). No new rig, timer, frame callback,
+inventory read or write is performed by presentation. The existing
+half-second farmwork tick advances a short work action only after the
+observed NPC actually arrives and chooses the target. Completion releases
+the resident for their own schedule without charging, granting XP,
+mutating the tile, or paying output again. A route is invalidated by
+expiration, removed assignment/permissions, replaced field state,
+missing animal/station, or changed home membership. There is at most
+one presentation per resident worker, and the previous town field
+claim cannot compete with that hour's paid household duty. Dev Companion
+farmwork diagnostics expose paid tasks, target and presentation progress.
+The transaction still settles at the represented clock edge; visible
+work is a bounded representation of paid work, not a second economy
+or a requirement that the player watch the worker finish. Live visual
+verification (especially animals and processor gestures), cross-area
+newborn transport/back-stow and meal service remain follow-ups.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

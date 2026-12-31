@@ -139,9 +139,10 @@
       const meta = readSaveMeta(), world = currentWorld(meta); // One read supplies the schedule's own resident identity and cooking policy.
       list = window.FarmMembership.otherHouseholds(world, profile.characterId).map(household => {
         const character = meta?.characters?.find(entry => entry.id === household.characterId);
+        const member = world.members[household.characterId], permissions = window.FarmMembership.permissions(world, household.characterId);
         return { ...household, residentSpeciesId: character?.appearance?.speciesId || character?.species || null,
-          cookingState: world.members[household.characterId]?.cookingState || {},
-          storageAllowed: window.FarmMembership.permissions(world, household.characterId).storage };
+          cookingState: member?.cookingState || {}, storageAllowed: permissions.storage, permissions,
+          lastInactiveTask: world.pendingInactivePlotJob ? null : window.WorkBudget?.paidSavedTask?.(member?.npcFarmPlotState?.work) || null };
       });
     } catch {}
     const byNpc = new Map(); // Stable NPC lookup for schedule and family-protection callers.

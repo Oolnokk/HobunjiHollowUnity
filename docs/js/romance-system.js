@@ -721,6 +721,8 @@
       const bed = bedSpot(homeId);
       if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };
     }
+    const chore = window.NpcFarmPlots?.inactiveTargetFor?.(rec, resident.household);
+    if (chore) return chore; // Paid resident jobs precede ordinary town shifts, not meals, nursery care or sleep.
     if (ordinarySpouseWorkWindow(rec.id, hour)) return null;
     return spouseHomeRoutine(rec, homeId, scfg);
   }

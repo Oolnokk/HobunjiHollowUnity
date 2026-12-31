@@ -20,7 +20,7 @@ const initial = {worlds:[{id:'world',ownerCharacterId:'owner',farmhands:[
   visitor:{visiting:true,romanceState:{spouse:{npcId:'visitorSpouse'}}},
 },storage:{root:20,rareRoot:20,__pantry:{root:5},[pantryKey]:{rareRoot:4},'__pantry:home:pending':{root:5}}}],
 characters:[]};
-let raw = JSON.stringify(initial), fail=false, writes=0, day=200, hour=8;
+let raw = JSON.stringify(initial), fail=false, writes=0, reads=0, day=200, hour=8;
 const layoutKey = 'hobunji_farm_layout_v3:world'; // Independent persisted farm layout for crop transaction recovery.
 const extraStorage = new Map();
 let failLayout = false, failAck = false, festival = false; // Separate interruption points after the metadata or layout commit.
@@ -52,7 +52,7 @@ function session(id, withPlots = false, withProduction = false) {
   const element=()=>({querySelector:()=>null,querySelectorAll:()=>[],classList:{add(){},remove(){}},setAttribute(){},addEventListener(){}});
   const ctx=vm.createContext({window:W,console,Date,performance:{now:()=>0},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},
     document:{getElementById:id=>id==='farmPlotsPane'?null:element(),querySelector:()=>null,addEventListener(){}},CustomEvent:class{},
-    localStorage:{getItem:key=>key==='hobunjiSaveMeta'?raw:extraStorage.get(key)||null,setItem(key,value){
+    localStorage:{getItem:key=>key==='hobunjiSaveMeta'?(reads++,raw):extraStorage.get(key)||null,setItem(key,value){
       if(key==='hobunjiSaveMeta'){
         if(fail || (failAck && state().pendingInactivePlotJob && !JSON.parse(value).worlds[0].pendingInactivePlotJob))throw Error('quota');
         raw=value;writes++;
@@ -77,8 +77,8 @@ function session(id, withPlots = false, withProduction = false) {
   const barns = withProduction ? [] : [{id:'barn',kind:'barn',stage:'built',col:3,row:4}]; // Layout-backed barns are restored from the recovered save below.
   W.fixtureBarns = barns;
   W.FarmAnimals.init({calendar:{get day(){return day;}},inventory,ITEM_DEFS:defs,
-    LIVESTOCK_RESOURCE_DEFS:{cow:{itemKey:'milk',cooldownDays:3}},animalObjects:new Set(),
-    getFarmBuildings:()=>barns,...(withProduction?{getBarnTiers:()=>({small:{slots:1}}),LIVESTOCK_DIET:{cow:'prey'}}:{}),getCurrentArea:()=> 'town',
+    LIVESTOCK_RESOURCE_DEFS:{cow:{itemKey:'milk',cooldownDays:3}},animalObjects:(W.fixtureAnimals=new Set()),
+    getFarmBuildings:()=>barns,...(withProduction?{getBarnTiers:()=>({small:{slots:1}}),LIVESTOCK_DIET:{cow:'prey'}}:{}),getCurrentArea:()=> W.fixtureArea || 'town',
     hasFarmPermission:W.FarmAccess.hasFarmPermission});
   if (withPlots) {
     const makeTile=()=>({type:'grass',crop:'',water:0,depth:0,cropAge:0,cropReady:false}); // Real editor uses a sparse day-one baseline.
@@ -92,7 +92,7 @@ function session(id, withPlots = false, withProduction = false) {
       COLS:2,ROWS:1,TileType,CropType:{NONE:''},createDayOneTile:makeTile,processingFurnitureObjects,interiorFurnitureObjects:[],
       getHousePieces:()=>[],getFarmBuildings:()=>withProduction?barns:[],getWorldRoutes:()=>[],getWorldNpcPaths:()=>[],getWorldTransitions:()=>[],
       threeContainer:{addEventListener(){}},debugLog(){},markTileDirty(){},getCurrentArea:()=> 'town',worldObjects:new Map()});
-    W.NpcFarmPlots.init({getCurrentArea:()=> 'town',cropData:{root:{seedKey:'rootSeed',cropKey:'root'}},
+    W.NpcFarmPlots.init({getCurrentArea:()=> W.fixtureArea || 'town',findWalker:id=>W.fixtureWalkers?.get(id),cropData:{root:{seedKey:'rootSeed',cropKey:'root'}},
       farmTileInfo(c,r){const t=grid[r]?.[c];return t&&{tilled:t.type==='tilled',crop:t.crop,ready:t.cropReady,dug:t.type==='trench'&&t.depth>=.6,canTill:t.type==='grass'&&!t.crop,canDig:!t.crop};}});
     W.FarmPlotEditor.init({save:()=>W.FarmEditor.saveFarmLayout()});
     const recovered = W.FarmEditor.loadFarmLayout(); // Same recovered snapshot is used for every layout domain.
@@ -125,7 +125,7 @@ function session(id, withPlots = false, withProduction = false) {
         dewItemKey:W.ItemProcessing.dewItemKey,getProcessingOutputs:W.ItemProcessing.getProcessingOutputs,
         loadWorldLivestock:()=>state().livestock||[],saveWorldLivestock(){},hasFarmPermission:W.FarmAccess.hasFarmPermission});
     }
-  } else W.NpcFarmPlots.init({getCurrentArea:()=> 'town'});
+  } else W.NpcFarmPlots.init({getCurrentArea:()=> W.fixtureArea || 'town',findWalker:id=>W.fixtureWalkers?.get(id)});
   return W;
 }
 const visitor=session('visitor');
@@ -192,6 +192,9 @@ world.livestock=[
 ];
 raw=JSON.stringify({worlds:[world],characters:[]});
 const workEdge=(W,h,source='natural')=>{hour=h;W.NpcFarmPlots.onClockHour({day,hour:h,source});};
+const paidTask = (W,id='spouseHand') => W.FarmAccess.otherHouseholdNpc(id)?.household?.lastInactiveTask || null;
+const projected = (W,id='spouseHand') => W.NpcFarmPlots.inactiveTargetFor({id}, W.FarmAccess.otherHouseholdNpc(id)?.household);
+
 const owner=session('owner');
 workEdge(owner,9);
 assert.equal(state().storage.milk,undefined,'owner playing cannot lend the hand livestock permission');
@@ -213,6 +216,24 @@ assert.equal(ledger('hand').energy.spouseHand,48);
 assert.equal(world.members.hand.romanceState.family.spouseUsefulness.xp,16);
 assert.equal(ledger('hand').log[201].spouseHand['Collected milk'].count,1);
 assert.equal(guest.WorkBudget.remaining('spouseHand'),0);
+assert.equal(paidTask(guest).job,'livestockCollect');
+assert.equal(paidTask(guest).livestockId,'cow1');
+assert.equal(projected(guest).activity,'collecting livestock goods','a mere visitor sees the paid chore on the real farm schedule');
+assert.equal(guest.RomanceSystem._test.offlineSpouseTarget({id:'spouseHand'}).inactiveFarmwork,true);
+guest.fixtureArea='farm';
+assert.equal(projected(guest),null,'never act on a missing live animal in the observed farm');
+const cow={livestockId:'cow1',col:6,row:7};guest.fixtureAnimals.add(cow);
+let site=guest.FarmAnimals.inactiveWorkSite(paidTask(guest));
+assert.equal(site.c,6);assert.equal(site.r,7);
+const cowTarget=projected(guest);
+cow.col=9;
+assert.notEqual(projected(guest).c,cowTarget.c,'moving livestock changes the worker destination');
+const beforePresentation=raw, beforeReads=reads;
+for(let i=0;i<20;i++) assert.equal(projected(guest).activity,'collecting livestock goods');
+assert.equal(reads,beforeReads,'cached projection performs no metadata reads');
+assert.equal(raw,beforePresentation,'repeated schedule resolution does not pay, pet or collect again');
+assert.equal(guest.NpcFarmPlots.snapshot().familyChores.length,0,'no live active-worker claim for receipt visuals');
+guest.fixtureArea='town';
 const wrote=writes;
 workEdge(guest,9);
 assert.equal(writes,wrote,'same hour receipt prevents collecting another animal');
@@ -220,6 +241,7 @@ const resident=session('hand');
 assert.equal(resident.WorkBudget.remaining('spouseHand'),48);
 const receipt=resident.WorkBudget.serialize();
 assert.equal(receipt.lastInactiveLivestockHour,201*24+9,'active character serializer preserves offline receipt');
+assert.equal(receipt.lastInactiveTask.livestockId,'cow1','character switching preserves the validated presentation receipt');
 world=state();world.members.hand.npcFarmPlotState.work=JSON.parse(JSON.stringify(receipt));
 raw=JSON.stringify({worlds:[world],characters:[]});
 workEdge(session('owner'),9);
@@ -227,6 +249,7 @@ assert.equal(state().storage.milk,1,'switching characters cannot replay the same
 workEdge(guest,10,'sleep');
 assert.equal(state().storage.milk,2);
 assert.equal(ledger('hand').energy.spouseHand,46);
+assert.equal(paidTask(guest),null,'skipped jobs do not replay a natural-hour animation');
 workEdge(guest,11);
 assert.equal(state().livestock[0].lastPettedDay,201,'next assigned chore pets adult housed animal');
 assert.equal(ledger('hand').energy.spouseHand,45);
@@ -273,6 +296,9 @@ assert.equal(raw,beforeCrop,'metadata rejection does not pay or modify farm');
 assert.equal(tile().type,'grass');
 workEdge(cropSession,9);
 assert.equal(tile().type,'tilled');
+assert.equal(projected(cropSession).toolKey,'bronzehoe','paid till uses ordinary hoe animation');
+assert.equal(projected(cropSession).id.startsWith('inactive-farmwork:'),true);
+assert.equal(cropSession.RomanceSystem._test.offlineSpouseTarget({id:'spouseHand'}).inactiveFarmwork,true);
 assert.equal(ledger('hand').energy.spouseHand,47);
 assert(!state().pendingInactivePlotJob);
 workEdge(cropSession,9);
@@ -282,10 +308,12 @@ assert.equal(tile().crop,'root','paid seed is applied to memory even if primary 
 assert.equal(state().storage.rootSeed,2);
 assert.equal(ledger('hand').energy.spouseHand,45);
 assert(state().pendingInactivePlotJob);
+assert.equal(paidTask(cropSession),null,'no presentation while the paid layout patch is pending');
 assert.equal(JSON.parse(extraStorage.get(layoutKey)).tiles[0].crop,'');
 cropSession=session('owner',true); // Abrupt reload: original layout plus pending metadata.
 assert.equal(tile().crop,'root');
 assert(!state().pendingInactivePlotJob);
+assert.equal(projected(cropSession).activity,'sowing seeds','reload recovers both crop and same-hour destination');
 workEdge(cropSession,10);
 assert.equal(state().storage.rootSeed,2);
 tile().cropReady=true;tile().cropAge=10;tile().fertilized=true;
@@ -296,11 +324,13 @@ assert.equal(state().storage.root,rootCount+1);
 assert.equal(tile().crop,'');
 assert(!tile().fertilized);
 assert(state().pendingInactivePlotJob,'layout committed but metadata acknowledgement failed');
+assert.equal(projected(cropSession),null,'unacknowledged harvest cannot animate');
 tile().crop='root';tile().cropAge=1; // A later ordinary player change must not be erased by recovery.
 assert(cropSession.FarmEditor.saveFarmLayout());
 assert(!state().pendingInactivePlotJob);
 cropSession=session('owner',true);
 assert.equal(tile().cropAge,1);
+assert.equal(projected(cropSession),null,'player replacement crop cancels obsolete harvest presentation');
 assert.equal(state().storage.root,rootCount+1);
 assert.equal(ledger('hand').energy.spouseHand,43);
 assert.equal(session('hand',true).WorkBudget.serialize().lastInactivePlotHour,day*24+11);
@@ -309,6 +339,8 @@ workEdge(cropSession,12);
 assert.equal(cropSession.fixtureGrid[0][1].type,'grass','work pauses at meal boundary');
 workEdge(cropSession,13);
 assert.equal(cropSession.fixtureGrid[0][1].type,'trench');
+assert.equal(projected(cropSession).toolActivity,'dig','paid dig uses existing dig animation');
+assert.equal(projected(cropSession).toolKey,'pickshovel');
 assert.equal(ledger('hand').energy.spouseHand,39);
 console.log('Inactive crop plots: owner assignment, atomic stock/energy, layout recovery, replay, till/seed/harvest/dig and meal priority passed.');
 // A host's permissions must never be lent to an inactive worker.
@@ -402,6 +434,7 @@ assert(state().pendingInactivePlotJob?.processors?.length);
 chores=session('visitor',true,true);
 assert.equal(mill().queue[0].count,1);
 assert(!state().pendingInactivePlotJob);
+assert.equal(projected(chores).activity,'loading the processor','building job routes the paid worker to its front edge');
 workEdge(chores,11);
 assert.equal(state().storage.needlegrain,1);
 assert.equal(ledger('hand').energy.spouseHand,46);
@@ -416,6 +449,7 @@ assert(state().pendingInactivePlotJob);
 chores=session('owner',true,true);
 assert.equal(mill().ready.length,0);
 assert(!state().pendingInactivePlotJob);
+assert.equal(projected(chores).activity,'collecting processed goods','ready goods are represented at the same processor');
 workEdge(chores,9);
 assert.equal(state().storage.needlegrainFlour,3,'collection does not duplicate after reload');
 assert.equal(ledger('hand').energy.spouseHand,44);
@@ -450,6 +484,7 @@ assert.equal(mill().queue.length,1);
 assert.equal(state().storage.needlegrain,2);
 chores=session('owner',true,true);
 assert.equal(station(smallId).getJob().source,'family-chore');
+assert.equal(projected(chores).activity,'loading the processor','furniture processors also have a real worksite');
 assert.equal(station(smallId).rotYDeg,90);
 assert.equal(mill().queue.length,1);
 assert(!state().pendingInactivePlotJob);
@@ -591,3 +626,63 @@ assert.equal(station(childVatId).getJob().familyVatOwnerId,'hand');
 assert.equal(beforeChild().lastVatWorkDay,day);
 assert(!chores.fixtureGrid[0][0].dewPile);
 console.log('Dedicated inactive vat: reservation, isolated grants, atomic dew/start, recovery, zero-point XP/log, output collection and once-daily replay passed.');
+
+// A paid child worker uses the real child schedule, not the home/play fallback.
+world=state();day+=1;hour=9;
+world.farmhands[0].permissions={plant:true,storage:true};
+world.members.hand.romanceState.family.farmChores={};
+const grown=world.members.hand.romanceState.family.children.find(c=>c.id==='grown');
+Object.assign(grown,{vatId:null,carryBy:null,followPlayer:false});
+world.members.hand.npcFarmPlotState.work.energy.grown=50;
+raw=JSON.stringify({worlds:[world],characters:[]});
+extraStorage.set(layoutKey,JSON.stringify({version:3,tiles:[],water:[],farmPlots:[
+  {id:'child-field',kind:'till',crop:'root',tiles:[[0,0]],workers:['grown']}
+]}));
+const childSession=session('visitor',true);
+workEdge(childSession,9);
+const childHousehold=childSession.FarmAccess.otherHouseholdNpc('grown').household;
+assert.equal(projected(childSession,'grown').toolKey,'bronzehoe');
+childSession.NpcFarmPlots.registerMap('town',[{id:'old-town-field',kind:'till',tiles:[[4,5]],tillers:['grown'],startWorked:false}]);
+assert.equal(childSession.NpcFarmPlots.targetFor({id:'grown'}),null,'paid family duty also blocks former town field claims');
+assert.equal(childSession.RomanceFamily._test.offlineChildTarget(grown,childHousehold).inactiveFarmwork,true);
+assert.equal(projected(childSession,'baby'),null,'unassigned infant never inherits another member’s paid job');
+const paid=raw;childSession.NpcFarmPlots.tick();childSession.NpcFarmPlots.tick();
+assert.equal(raw,paid,'native farmwork tick cannot consume a visual receipt');
+assert.equal(childSession.NpcFarmPlots.snapshot().claims.length,0);
+assert.equal(childSession.NpcFarmPlots.snapshot().inactivePresentation.find(entry=>entry.characterId==='hand').task.worker,'grown');
+assert.equal(projected(childSession,'grown').activity,'tilling the soil');
+childSession.NpcFarmPlots.registerFarmPlots([{id:'child-field',kind:'till',crop:'root',tiles:[[0,0]],workers:[]}]);
+assert.equal(projected(childSession,'grown'),null,'reassignment removes the paid worker’s stale route');
+childSession.NpcFarmPlots.registerFarmPlots([{id:'child-field',kind:'till',crop:'root',tiles:[[0,0]],workers:['grown']}]);
+const taskTarget=projected(childSession,'grown');
+assert(taskTarget);
+const walker={area:'farm',root:{parent:{},position:{x:taskTarget.c+.5,z:taskTarget.r+.5}},currentScheduleTarget:{id:'meal'}};
+childSession.fixtureWalkers=new Map([['grown',walker]]);
+const progress=()=>childSession.NpcFarmPlots.snapshot().inactivePresentation.find(entry=>entry.characterId==='hand').presentation;
+childSession.fixtureArea='farm';
+for(let i=0;i<12;i++)childSession.NpcFarmPlots.tick();
+assert.equal(progress().seconds,0,'another chosen schedule cannot advance presentation');
+walker.currentScheduleTarget=taskTarget;
+childSession.fixtureArea='town';
+for(let i=0;i<12;i++)childSession.NpcFarmPlots.tick();
+assert.equal(progress().seconds,0,'off-area actors do not rehearse animations');
+childSession.fixtureArea='farm';
+walker.root.visible=false;
+childSession.NpcFarmPlots.tick();
+assert.equal(progress().seconds,0,'hidden rigs do not advance observed work');
+walker.root.visible=true;
+for(let i=0;i<7;i++)childSession.NpcFarmPlots.tick();
+assert.equal(progress().done,false,'native four-second till duration, not a full-hour tool loop');
+childSession.NpcFarmPlots.tick();
+assert.equal(progress().done,true);
+assert.equal(projected(childSession,'grown'),null,'worker returns to their ordinary schedule after one visible action');
+childSession.FarmAccess.invalidateOtherHouseholds();
+assert.equal(projected(childSession,'grown'),null,'cached roster refresh does not repeat a completed animation');
+assert.equal(raw,paid,'even observed completion changes no money, points, XP, tile or resource save');
+const corrupted={...ledger('hand'),lastInactiveTask:{...ledger('hand').lastInactiveTask,stamp:day*24+10}};
+assert.equal(childSession.WorkBudget.paidSavedTask(corrupted),null,'a visual task without matching paid-hour receipt is rejected');
+
+hour=10;
+assert.equal(projected(childSession,'grown'),null,'expired receipt cannot make a worker repeat a prior hour');
+assert.equal(session('hand',true).FarmAccess.otherHouseholdNpc('grown'),null,'active child follows only the ordinary current household path');
+console.log('Inactive job presentation: durable validated receipts, owner/visitor/child schedule, real sites, native tools, no replay or pay, and stale route cleanup passed.');

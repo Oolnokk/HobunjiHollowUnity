@@ -308,8 +308,11 @@
         const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null');
         if (!window.FarmEditor?.validateInactiveLayoutPatch?.(layout, world.pendingInactivePlotJob)) throw new Error('Inactive work has no recoverable layout baseline.'); // Discard the entire detached transaction.
       }
+      // Record the physical representation in the very same paid transaction.
+      for (const job of jobs) window.WorkBudget?.rememberSavedTask?.(world.members[job.characterId], job, info);
       return jobs;
     }));
+    if (result.ok && result.changes.length) window.FarmAccess?.invalidateOtherHouseholds?.();
     return { ok: result.ok, jobs: result.changes };
   }
 
@@ -349,6 +352,7 @@
         if (layout?.inactivePlotReceipt !== id) return false; // Never retire an unapplied patch.
         delete world.pendingInactivePlotJob;
         localStorage.setItem(META_KEY, JSON.stringify(meta));
+        window.FarmAccess?.invalidateOtherHouseholds?.(); // The projected work site is safe only after its layout receipt is acknowledged.
         return true;
       } catch { return false; }
     },

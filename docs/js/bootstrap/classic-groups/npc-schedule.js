@@ -10,7 +10,7 @@
     "js/social-groups.js?v=2",
     "js/den-pack-groups.js?v=1",
     "js/weekend-npc-cliques.js?v=20261226h18abb55",
-    "js/npc-farm-plots.js?v=20261231hcd4224b",
+    "js/npc-farm-plots.js?v=20261231hd1d2f59",
     "config/npcs/social-relations.js?v=20261225h22dd422",
     "js/npc-social-seating-bridge.js?v=20261225h441106d",
     "js/npc-pathfinding.js?v=20261230stage14merged",
