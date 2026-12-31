@@ -241,8 +241,9 @@
     const perch=column('rope-perch',perchSize.u0,perchSize.u1,perchSize.v0,perchSize.v1,floor+PERCH_TOP);
     const anchor={...space.at(ANCHOR_U),y:floor+ANCHOR_RISE};
     const geometry=root.RuinRopeGeometry;
-    const beam=rec.mesh('ruin-side-rope-beam',new THREE.BoxGeometry(space.axis==='x'?.4:space.width,.22,space.axis==='x'?space.width:.4),
-      stoneMaterial,anchor.x,floor+ANCHOR_RISE+.12,anchor.z);
+    const beam=rec.mesh('ruin-abyss-ceiling-beam-side-'+room.id, // The shared layered-rope beam name, by chain id.
+      new THREE.BoxGeometry(space.axis==='x'?.4:space.width,.22,space.axis==='x'?space.width:.4),
+      stoneMaterial,anchor.x,floor+ANCHOR_RISE+.1,anchor.z);
     beam.userData.interactionAimIgnore=true; // Overhead timber; a high lob aims past it.
     const entry={...space.at(2.2),y:floor},exit={...space.at((perchSize.u0+perchSize.u1)/2),y:floor+PERCH_TOP};
     const spec={id:'side-'+room.id,single:true,roomId:'side-'+room.id,bounds:{...pit},entry,exit,floorY:floor,anchors:[anchor],

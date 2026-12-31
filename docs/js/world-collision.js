@@ -52,6 +52,7 @@
       standable:def.role==='support'||def.standable===true,blocksProjectiles:def.blocksProjectiles!==false,owner:def.owner||null,
       impactDescriptor:def.impactDescriptor||null, // Producer-owned material and confirmed impact callback, not a movement query side effect.
       playerFooting:typeof def.playerFooting==='function'?def.playerFooting:null, // (x,z) -> surface height: solid to everyone but the player, who climbs it.
+      overhead:def.overhead===true, // Hangs above walking height (door lintels): a query that names no height ignores it.
       segmentVisit:0,keys:[]};
     index.records.set(record.id,record);
     if(physical)visitKeys(record.bounds,k=>{
@@ -89,6 +90,7 @@
         for(const record of bucket){
           stats.staticCandidates++;
           if(record.role!=='solid'||(channel==='projectile'&&!record.blocksProjectiles)||ignored?.has(record.id))continue;
+          if(record.overhead&&!Number.isFinite(worldY))continue;
           if(channel==='player'&&record.playerFooting&&!(Number.isFinite(playerFeetY)&&playerFeetY<record.playerFooting(x,z)-PLAYER_FOOTING_STEP))continue; // Climbable by the player, unless airborne below its surface.
           const b=record.bounds;
           if(x+half<=b.minX||x-half>=b.maxX||z+half<=b.minZ||z-half>=b.maxZ)continue;

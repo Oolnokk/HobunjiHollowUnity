@@ -378,7 +378,7 @@
             rec.occlusionMeshes.push(proxy);cameraWalls.push(proxy);
           }
           if(root.WorldCollision?.registerCollider)lintelColliders.push(root.WorldCollision.registerCollider({
-            area:'map_i_dev_random_ruin',id:'ruin-door-lintel:'+room.id,role:'solid',
+            area:'map_i_dev_random_ruin',id:'ruin-door-lintel:'+room.id,role:'solid',overhead:true,
             bounds:{minX:lx-(across?.5:1.5),maxX:lx+(across?.5:1.5),minY:room.y+2.4,maxY:room.y+WALL_HEIGHT,
               minZ:lz-(across?1.5:.5),maxZ:lz+(across?1.5:.5)}})); // Stops shots and thrown torches while the door is open.
           function stampDoor(blocked){

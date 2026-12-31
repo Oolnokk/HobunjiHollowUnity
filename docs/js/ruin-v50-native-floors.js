@@ -542,7 +542,7 @@
               new THREE.BoxGeometry(w,wallTop-gapBottom,d),material,x,(gapBottom+wallTop)/2,z);
             root.HobunjiSurfaceStretchUV?.mapMesh?.(lintel,{label:'ruin-door-lintel',maxPatchWorldSize:6});
             if(root.WorldCollision?.registerCollider)lintelColliders.push(root.WorldCollision.registerCollider({
-              area:'map_i_dev_random_ruin',id:'v50-native-lintel:'+item.floor+':'+i,role:'solid',
+              area:'map_i_dev_random_ruin',id:'v50-native-lintel:'+item.floor+':'+i,role:'solid',overhead:true,
               bounds:{minX:x-w/2,maxX:x+w/2,minY:gapBottom,maxY:wallTop,minZ:z-d/2,maxZ:z+d/2}})); // Stops shots while the gate is open.
           }
           challenge.gate={tiles,object,grid,surfaceY,height:gateHeight,
