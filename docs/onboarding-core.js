@@ -1646,6 +1646,12 @@
       isNewWorld = false;
     }
     const memberState = ensureWorldMember(world, char.id);
+    const calendar = world.calendar; // Settle all expired dates in the same saved play handoff, before any new session can court their NPCs.
+    if (Number.isFinite(calendar?.day) && Number.isFinite(calendar?.time01)) {
+      const now = calendar.day * 24 + 6 + calendar.time01 * 24; // CalendarSystem's 06:00-based absolute clock.
+      window.FarmMembership.stageInactiveDates(world, char.id, now);
+      window.FarmMembership.settleExpiredDate(memberState.romanceState, now);
+    }
     char.lastPlayed = Date.now();
     ensureCharacterStarterFlute(char); // Persist the flute before constructing the live player snapshot; no dependency on Gear UI opening.
     if (!saveSaveMeta(candidate)) {

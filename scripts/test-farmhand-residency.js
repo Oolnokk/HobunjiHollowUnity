@@ -17,13 +17,14 @@ setMeta({
     { id: 'other', label: 'Other farm', ownerCharacterId: 'guest', farmhands: [], members: {} }],
 });
 let failWrites = false; // Inject browser quota errors only during explicit join/play operations.
+const clock = { day: 7, hour: 12 }; // Shared represented time across local character switches.
 let reads = 0; // Prove command wheel eligibility avoids repeated world-meta parsing.
 const localStorage = { getItem: key => { if (key === saveKey) reads++; return backing.get(key) ?? null; }, setItem: (key, value) => { if (key === saveKey && failWrites) throw Error('QuotaExceededError'); backing.set(key, String(value)); } };
 
 function boot(characterId, worldId, join = false, deferPlay = false) {
   let ready;
   const alerts = []; // Browser-facing failure feedback captured without a console.
-  const W = { FarmWorldSettings: { normalize: () => ({}), randomName: () => 'Generated Farm', initializeWorld: world => world }, CalendarSystem: { getHour: () => 12, getRawDay: () => 7 },
+  const W = { FarmWorldSettings: { normalize: () => ({}), randomName: () => 'Generated Farm', initializeWorld: world => world }, CalendarSystem: { getHour: () => clock.hour, getRawDay: () => clock.day },
     NpcFavorBalance: { relationshipHeartsForNpc: () => 10 } };
   const context = vm.createContext({ window: W, localStorage, console, setTimeout() {}, setInterval: () => 1,
     document: { dispatchEvent: event => { ready = event.detail; } }, alert: message => alerts.push(message),
@@ -32,6 +33,7 @@ function boot(characterId, worldId, join = false, deferPlay = false) {
   const load = path => vm.runInContext(read(path), context, { filename: path });
   load('docs/js/farm-membership.js');
   load('docs/js/farm-access.js');
+  load('docs/js/world-meta-store.js');
   // Hook only private UI state; execute actual production listeners and save
   // selection without loading portraits, canvas, or the game's world.
   const source = read('docs/onboarding-core.js');
@@ -61,6 +63,8 @@ function boot(characterId, worldId, join = false, deferPlay = false) {
   if (deferPlay) return { W, alerts, profile: () => ready };
   W.__offlineTest.play();
   assert.ok(ready, 'real save-select emits a playable profile');
+  W.__hobunjiGameStarted = true;
+  W.__hobunjiPlayerProfile = ready;
   W.FarmAccess.init({ getWorldId: () => ready.worldId, getPlayerData: () => ready });
   W.HousePieces = { cabinForHome: id => JSON.parse(backing.get(W.FarmMembership.farmLayoutKey(worldId)) || '{}').housePieces?.find(piece => piece.homeId === id) || null };
   load('docs/js/romance-system.js');
@@ -170,13 +174,52 @@ setMeta(changed);
 assert.equal(hand.W.RomanceSystem.startDate('free'), false, 'actual start refreshes reservation after a cached preview');
 changed.worlds[0].members.owner.romanceState.engagement = null;
 setMeta(changed);
+clock.hour = 23;
 assert.equal(hand.W.RomanceSystem.startDate('free'), true);
 assert.equal(hand.W.RomanceSystem.activeDate().npcId, 'free');
 assert.equal(hand.W.RomanceSystem.engage('free'), false, 'pending cabin cannot host a marriage yet');
 assert.equal(hand.W.RomanceSystem.completeWedding('free'), false);
 assert.equal(boot('guest', 'farm').W.RomanceSystem.activeDate().npcId, 'free', 'date saved independently across offline reopens');
 assert.equal(boot('guest', 'other').ready.membershipRole, 'owner', 'residency is world-scoped');
-assert.equal(boot('guest', 'other').W.RomanceSystem.askEligibility('taken').ok, true, 'NPC commitment is world-scoped');
+assert.equal(boot('guest', 'other').W.FarmAccess.npcReservedByOther('taken'), false, 'NPC commitment is world-scoped');
+// Switch away mid-date: no simulated companion, but the NPC is reserved only
+// until the actual deadline. The raw day does not roll over at civil midnight.
+clock.hour = 1.5;
+const resumed = boot('guest', 'farm');
+assert.equal(resumed.W.RomanceSystem.dateHoursLeft(), 1.5);
+let datingOwner = boot('owner', 'farm');
+assert.equal(datingOwner.W.RomanceSystem.activeDate(), null);
+assert.equal(datingOwner.W.FarmAccess.npcReservedByOther('free'), true);
+assert.equal(datingOwner.W.RomanceSystem.startDate('free'), false);
+const beforeExpiryReads = reads;
+for (let i = 0; i < 100; i++) datingOwner.W.FarmAccess.expireInactiveDates();
+assert.equal(reads, beforeExpiryReads, 'inactive timer checks are cached and do not poll storage');
+clock.hour = 3;
+assert.equal(datingOwner.W.FarmAccess.npcReservedByOther('free'), false, 'release at the exact fractional clock deadline');
+const dateMeta = backing.get(saveKey);
+failWrites = true;
+datingOwner.W.FarmAccess.expireInactiveDates();
+assert.equal(backing.get(saveKey), dateMeta, 'failed detached expiry preserves the canonical save');
+failWrites = false;
+clock.hour = 3.2;
+datingOwner.W.FarmAccess.expireInactiveDates();
+const ended = getMeta().worlds[0].members.guest;
+assert.equal(ended.romanceState.date, null);
+assert.equal(ended.romanceState.dateCounts.free, 1);
+assert.equal(ended.npcRelationships.free.romance, JSON.parse(dateMeta).worlds[0].members.guest.npcRelationships.free.romance, 'no absent date rewards or penalties');
+datingOwner.W.FarmAccess.expireInactiveDates();
+assert.equal(getMeta().worlds[0].members.guest.romanceState.dateCounts.free, 1, 'settled once');
+assert.equal(boot('guest', 'farm').W.RomanceSystem.activeDate(), null);
+// A legacy pre-dawn date used the previous raw day plus a wrapped civil hour.
+const legacy = getMeta(), guestState = legacy.worlds[0].members.guest.romanceState;
+guestState.date = { npcId: 'free', startHour: 7 * 24 + 3, endHour: 7 * 24 + 7 };
+legacy.worlds[0].calendar = { day: 8, time01: 1 / 24 }; // 07:00 next raw day, exactly four elapsed hours.
+setMeta(legacy);
+clock.day = 8; clock.hour = 7;
+assert.equal(boot('guest', 'farm').W.RomanceSystem.activeDate(), null);
+assert.equal(getMeta().worlds[0].members.guest.romanceState.dateCounts.free, 2, 'play handoff durably settles a legacy date before gameplay');
+clock.day = 8; clock.hour = 12;
+
 
 const membership = owner.W.FarmMembership;
 assert.equal(membership.CABIN_SCALE.x, .5);
@@ -215,3 +258,25 @@ assert.equal(reads,beforeIndexReads,'inactive household scheduling indexes once,
 assert.equal(boot('third', 'farm').W.RomanceSystem.getSpouse().npcId, 'free');
 assert.equal(boot('third', 'other', true).W.FarmAccess.otherHouseholdNpc('free'), null, 'household index is world-scoped');
 console.log('Offline visitor → accepted farmhand → character switch, placed cabin marriage, relationship exclusivity and residence entitlements pass.');
+
+// Cabin ownership is independent of its physical home ID. Exercise the
+// staged watchhouse plumbing without enabling eviction before custody and
+// remarriage are ready. No layout object (including furniture) is rewritten.
+const cabinWorld = {ownerCharacterId:'owner', farmhands:[{characterId:'a',permissions:{}},{characterId:'b',permissions:{}}],members:{a:{},b:{}}};
+const aHome = membership.ensureResidence(cabinWorld,'a',()=>({}));
+const bHome = membership.ensureResidence(cabinWorld,'b',()=>({}));
+const preserveLayout = {housePieces:[{id:'cabin:'+aHome.id, homeId:aHome.id, stage:'built',cabinSlot:0},{id:'room-2',homeId:aHome.id}],interiorFurniture:[{id:'kept-bed',homeId:aHome.id},{id:'kept-chair',homeId:aHome.id}]};
+const beforeLayout = JSON.stringify(preserveLayout);
+assert.equal(membership.unassignResidence(cabinWorld,'a',null).ok,false,'unavailable layout cannot detach a possibly placed house');
+assert.equal(membership.unassignResidence(cabinWorld,'a',preserveLayout).vacantHomeId,aHome.id);
+assert.equal(cabinWorld.members.a.residence,undefined);
+assert.equal(cabinWorld.vacantCabins[0].id,aHome.id);
+assert.notEqual(membership.ensureResidence(cabinWorld,'a',()=>({})).id,aHome.id,'returning hand cannot silently reclaim vacant cabin');
+assert.equal(membership.assignVacantResidence(cabinWorld,'b',aHome.id,preserveLayout).ok,true);
+assert.equal(cabinWorld.members.b.residence.id,aHome.id);
+assert.notEqual(cabinWorld.members.a.residence.id,aHome.id);
+assert.equal(cabinWorld.vacantCabins.length,0);
+assert.equal(membership.assignVacantResidence(cabinWorld,'a',aHome.id,preserveLayout).ok,false);
+assert.equal(JSON.stringify(preserveLayout),beforeLayout,'cabin footprint, all rooms and furnishings remain untouched');
+assert.notEqual(bHome.id,cabinWorld.members.b.residence.id);
+console.log('Vacant cabin metadata foundation: secure unique home IDs, explicit reassignment, no changes to physical layout or furnishings.');

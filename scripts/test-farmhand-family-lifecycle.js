@@ -211,3 +211,24 @@ W=session('hand');
 assert.ok(W.social.graph.some(link=>link.type==='family'&&link.members.includes(handBaby.id)&&link.members.includes('sibling')));
 assert.equal(W.social.trees.get(handBaby.id)().label,'New Name');
 console.log('Inactive child visit dialogue, parent/sibling kinship, no unrelated/dangling kinship, cache stability and role switch: passed.');
+
+// A spouse's adopted children occupy the same six slots as biological
+// children. Use the real detached lifecycle, including a stale legacy plan.
+const capacity = world();
+const capacityRomance = capacity.members.hand.romanceState;
+const capacityFamily = capacityRomance.family;
+const capacityKid = capacityFamily.children[0];
+capacityFamily.children = Array.from({length:5}, (_,i)=>({...capacityKid,id:'capacity-'+i,origin:'adopted'}));
+capacityFamily.pendingBaby = null;
+capacityFamily.pendingAdoption = null;
+capacityFamily.pregnancy = null;
+W.RomanceFamily.stageInactiveFamilyLifecycle(capacity,'owner',day,chars,false);
+assert.equal(capacityFamily.pregnancy.spouseId,'handSpouse','five adopted children leaves one slot');
+capacityFamily.children.push({...capacityKid,id:'capacity-5',origin:'birth'});
+W.RomanceFamily.stageInactiveFamilyLifecycle(capacity,'owner',day,chars,true);
+assert.equal(capacityFamily.pregnancy,null,'six children cancels a stale unfulfilled plan');
+assert.equal(capacityFamily.children.length,6);
+W.RomanceFamily.stageInactiveFamilyLifecycle(capacity,'owner',day+300,chars,true);
+assert.equal(capacityFamily.pregnancy,null,'later mornings cannot schedule a seventh child');
+assert.equal(capacityFamily.children.length,6);
+console.log('Six-child cap counts adopted children and prevents legacy unfulfilled plans from producing a seventh child.');

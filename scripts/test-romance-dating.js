@@ -86,6 +86,7 @@ const run = file => vm.runInContext(read(file), context, { filename: file });
 run('docs/js/activity-events.js');
 run('docs/js/world-action-input-claims.js');
 run('docs/config/romance-config.js');
+run('docs/js/farm-membership.js');
 run('docs/config/romance-family-reproduction.js');
 run('docs/js/npc-scheduling.js');
 run('docs/js/npc-social-relationship-bridge-v2.js');
@@ -857,4 +858,13 @@ for (const legacyOwner of [null, tooth.rec.id]) {
 }
 delete W.DewVats;
 
+// Active family lifecycle also respects the spouse's six-child cap.
+const sixChildren = Array.from({ length: 6 }, (_, i) => ({ ...legacyFamily.children[0], id: 'cap-child-' + i, otherParentId: tooth.rec.id, origin: i < 3 ? 'adopted' : 'birth', vatId: null }));
+const capped = { ...legacyFamily, children: sixChildren, pendingBaby: null, pendingAdoption: null, pregnancy: { spouseId: tooth.rec.id, kind: 'adoption', announceRawDay: clock.rawDay - 28, dueRawDay: clock.rawDay, born: false }};
+W.RomanceFamily.restore(capped);
+W.RomanceFamily.tick();
+assert.equal(W.RomanceFamily.snapshot().pregnancy, null);
+assert.equal(W.RomanceFamily.snapshot().childCapacity.children, 6);
+assert.equal(W.RomanceFamily.snapshot().childCapacity.remaining, 0);
+assert.equal(W.RomanceFamily.snapshot().children.length, 6);
 console.log('romance dating/marriage/family tests passed');

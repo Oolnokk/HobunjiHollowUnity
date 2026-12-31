@@ -196,7 +196,7 @@
   // ── Dates ─────────────────────────────────────────────────────────────
   function activeDate() { return state.date; }
   function isOnDateWith(npcId) { return state.date?.npcId === npcId; }
-  function dateHoursLeft() { return state.date ? Math.max(0, state.date.endHour - hourStamp()) : 0; }
+  function dateHoursLeft() { return state.date ? Math.max(0, state.date.endHour - outingHourStamp()) : 0; }
 
   function askEligibility(npcId, fresh = false) {
     if (!canRomance()) return { ok: false, reason: 'visitor', line: 'You must become a farmhand before courting anyone.' };
@@ -233,8 +233,9 @@
   function startDate(npcId) {
     if (!canRomance() || reservedByOther(npcId, true)) return false; // Recheck after a dialogue choice or direct action.
     window.NpcFollowing?.clearRetreat?.(npcId); // New dates must not inherit a previous companion's hiding place.
-    const start = hourStamp();
+    const start = outingHourStamp();
     state.date = {
+      clock: 'absolute', // New date deadlines span civil midnight without resetting.
       npcId,
       mode: 'follow',
       startHour: start,
@@ -277,7 +278,7 @@
   function dismissDate() {
     const date = state.date;
     if (!date) return false;
-    const elapsed = hourStamp() - date.startHour;
+    const elapsed = outingHourStamp() - date.startHour;
     const early = elapsed < (date.endHour - date.startHour) / 2;
     if (early) applyLoss(date.npcId, 'date_dismissed_early');
     endDate(early ? 'dismissed-early' : 'dismissed');
@@ -357,7 +358,7 @@
   }
 
   function scoreLike(date, likeId, walker) {
-    const now = hourStamp();
+    const now = outingHourStamp();
     const cooldownHours = num(cfg().likeCooldownGameMinutes, 6) / 60;
     if (now - num(date.likeLastHour[likeId], -Infinity) < cooldownHours) return 0;
     const count = num(date.likeCounts[likeId], 0);
@@ -735,10 +736,11 @@
 
   function tick() {
     if (!deps) return;
+    window.FarmAccess?.expireInactiveDates?.(); // No inactive avatar or date behavior, just settlement of the saved timer.
     const date = state.date;
     if (date) {
       const walker = findWalker(date.npcId);
-      if (hourStamp() >= num(date.endHour, Infinity)) { endDate('expired'); return; }
+      if (outingHourStamp() >= num(date.endHour, Infinity)) { endDate('expired'); return; }
       if (walker && date.mode === 'follow') {
         const area = currentNpcArea();
         if (area && walker.area !== area && deps.canHostNpc?.(area)) {
@@ -896,6 +898,10 @@
     if (state.outing && (!state.spouse || state.outing.npcId !== state.spouse.npcId || !state.outing.target?.area || !Number.isFinite(Number(state.outing.endHour)))) state.outing = null;
     if (state.kissBuff && (!state.spouse || state.kissBuff.npcId !== state.spouse.npcId ||
       !Number.isFinite(Number(state.kissBuff.expiresAtHour)))) state.kissBuff = null;
+    if (state.date && window.FarmMembership) {
+      if (!window.FarmMembership.migrateDateClock(state.date)) state.date = null;
+      else window.FarmMembership.settleExpiredDate(state, outingHourStamp());
+    }
     if (state.date && (!canRomance() || reservedByOther(state.date.npcId, true) || !Number.isFinite(Number(state.date.endHour)))) state.date = null;
     if (state.date) {
       state.date.likeCounts = { ...(state.date.likeCounts || {}) };
@@ -923,6 +929,7 @@
     return {
       date: state.date ? { ...state.date, hoursLeft: Math.round(dateHoursLeft() * 100) / 100 } : null,
       dateCounts: { ...state.dateCounts },
+      inactiveDates: window.FarmAccess?.inactiveDateDiagnostics?.() || null, // Existing mobile romance diagnostic shows saved time holds and retries.
       lastDatedNpcId: getLastDatedNpcId(), // Mobile diagnostic: last romantic form of address follows this NPC after the date.
       engagement: state.engagement ? { ...state.engagement } : null,
       spouse: state.spouse ? { ...state.spouse } : null,

@@ -276,11 +276,23 @@
     checkedLegacyPlan = plan;
     if (correctFamilyPlanKind(plan, you, them)) H.persist();
   }
+  function hasChildSlot(family, spouseId) {
+    const limit = Math.floor(num(cfg().maxChildrenPerMarriage, 0));
+    return limit <= 0 || (family.children || []).filter(child => child.otherParentId === spouseId).length < limit;
+  }
+  function discardCappedPlan(family, spouseId) {
+    const plan = family.pregnancy; // Never discard a child who already arrived or an adoption already accepted.
+    if (family.pendingBaby || family.pendingAdoption || !plan || plan.born || plan.spouseId !== spouseId || hasChildSlot(family, spouseId)) return false;
+    family.pregnancy = null;
+    if (plan.kind === 'adoption' && family.adoptionMailOutbox?.length) {
+      const instance = adoptionMailInstance(plan);
+      family.adoptionMailOutbox = family.adoptionMailOutbox.filter(id => id !== instance);
+    }
+    return true;
+  }
   function familyPlanFor(family, spouse, you, them, day) {
-    if (!spouse?.npcId || !parentsReady(you, them)) return null;
+    if (!spouse?.npcId || !parentsReady(you, them) || !hasChildSlot(family, spouse.npcId)) return null;
     const existingChildren = (family.children || []).filter(child => child.otherParentId === spouse.npcId);
-    const childLimit = Math.floor(num(cfg().maxChildrenPerMarriage, 0));
-    if (childLimit > 0 && existingChildren.length >= childLimit) return null;
     const firstWeddingDay = num(spouse.marriedRawDay, day);
     const latestBirth = existingChildren.length ? Math.max(...existingChildren.map(child => num(child.bornRawDay, 0))) : null;
     const firstDue = firstWeddingDay + num(cfg().birthAfterDays, 112);
@@ -292,6 +304,7 @@
   function ensurePlan() {
     const spouse = R.getSpouse();
     if (!spouse) return null;
+    if (discardCappedPlan(fam, spouse.npcId)) H.persist();
     if (fam.pendingAdoption || fam.pendingBaby || (fam.pregnancy?.spouseId === spouse.npcId && (!fam.pregnancy.born || fam.pregnancy.awaitingChild))) {
       if (fam.pregnancy?.spouseId === spouse.npcId) migrateFamilyPlan(fam.pregnancy);
       return fam.pregnancy;
@@ -305,7 +318,7 @@
   }
   function spouseHoldingEgg() {
     const p = fam.pregnancy;
-    return !!p && p.announced && !p.born && (p.kind === 'spouse_egg' || p.kind === 'player_egg');
+    return !!p && p.announced && !p.born && hasChildSlot(fam, p.spouseId) && (p.kind === 'spouse_egg' || p.kind === 'player_egg');
   }
 
   // ── Colors ────────────────────────────────────────────────────────────
@@ -354,7 +367,7 @@
   function clearAnnounceTimers() { announceTimers.forEach(clearTimeout); announceTimers = []; }
   function maybeAnnounce() {
     const p = fam.pregnancy;
-    if (!p || p.born || H.rawDay() < p.announceRawDay) return;
+    if (!p || p.born || !hasChildSlot(fam, p.spouseId) || H.rawDay() < p.announceRawDay) return;
     if (checkedLegacyPlan !== p) migrateFamilyPlan(p); // Old plans must be corrected before new mail or egg announcements.
     if (checkedLegacyPlan !== p) return; // The spouse/player appearance is not available yet.
     if (p.kind === 'adoption') {
@@ -406,7 +419,7 @@
     if (Number(detail.actualHours) > 0) {
       resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
       const plan = fam.pregnancy; // Passage completion also covers Wait and non-farmhouse sleep crossing the announcement date.
-      if (plan && !plan.born && plan.kind === 'adoption' && plan.spouseId === R?.getSpouse?.()?.npcId) {
+      if (plan && !plan.born && hasChildSlot(fam, plan.spouseId) && plan.kind === 'adoption' && plan.spouseId === R?.getSpouse?.()?.npcId) {
         migrateFamilyPlan(plan);
         if (checkedLegacyPlan === plan) announceAdoption(plan, Number(detail.to?.day));
       }
@@ -416,7 +429,7 @@
     if (Number.isFinite(detail.id)) { if (detail.id <= lastDreamCompletionId) return; lastDreamCompletionId = detail.id; }
     const day = Number(detail.to?.day); // The day the sleeper woke on: the due date is judged against it, not against whenever this handler happens to run.
     const p = fam.pregnancy;
-    if (!p || p.born || !Number.isFinite(day) || day < p.dueRawDay) return;
+    if (!p || p.born || !hasChildSlot(fam, p.spouseId) || !Number.isFinite(day) || day < p.dueRawDay) return;
     migrateFamilyPlan(p); // A qualifying sleep may complete before the first post-load lifecycle tick.
     if (checkedLegacyPlan !== p) return; // Never deliver a child before both parent identities are available.
     if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
@@ -1357,7 +1370,7 @@
     return true;
   }
   function completeDream(p, choice) {
-    if (fam.pregnancy !== p || p.born || p.kind !== 'adoption') return false;
+    if (fam.pregnancy !== p || p.born || p.kind !== 'adoption' || !hasChildSlot(fam, p.spouseId)) return false;
     p.born = true; // Only commit when the player finishes character creation.
     p.awaitingChild = true;
     fam.pendingAdoption = { ...choice, spouseId: p.spouseId };
@@ -1367,7 +1380,7 @@
   }
   function openDreamDecision() {
     const p = fam.pregnancy;
-    if (!p || p.kind !== 'adoption' || p.born || fam.pendingAdoption) return false;
+    if (!p || p.kind !== 'adoption' || p.born || fam.pendingAdoption || !hasChildSlot(fam, p.spouseId)) return false;
     const delays = H.cfg().family?.dreamPostponeDays || { soon: 1, time: 14, month: 28 };
     const root = openOverlay(`
       <h2>🌙 A child in your dream</h2>
@@ -1600,6 +1613,7 @@
       const events = [];
       if (!Array.isArray(family.children)) family.children = [];
       if (spouse?.npcId) {
+        if (discardCappedPlan(family, spouse.npcId)) events.push('child-cap');
         const you = H.appearanceOf(characters?.find(character => character.id === characterId));
         const them = H.npcAppearance(spouse.npcId);
         if (parentsReady(you, them) && !family.pendingBaby && !family.pendingAdoption) {
@@ -1708,11 +1722,11 @@
     const day = H.rawDay();
     if (lastRawDay !== null && day !== lastRawDay) onNewDay();
     lastRawDay = day;
+    ensurePlan(); // Apply capacity before any pending announcement mail is dispatched.
     if (fam.adoptionMailOutbox.length && lastMailAttemptDay !== day) {
       lastMailAttemptDay = day;
       flushAdoptionMail();
     }
-    ensurePlan();
     maybeAnnounce();
     if (fam.pendingBaby && !pendingBabyPromptScheduled && !uiOverlay && !deps().isDialogueOpen?.()) promptPendingBaby();
     pruneVatWorkerPoses();
@@ -1797,7 +1811,11 @@
     for (const child of fam.children) registerChildDialogue(child);
   }
   function snapshot(options) {
+    const spouseId = R?.getSpouse?.()?.npcId;
+    const children = spouseId ? fam.children.filter(child => child.otherParentId === spouseId).length : 0; // Mobile readout includes adopted siblings.
+    const limit = Math.floor(num(cfg().maxChildrenPerMarriage, 0));
     return {
+      childCapacity: spouseId ? { children, limit, remaining: limit > 0 ? Math.max(0, limit - children - (fam.pendingAdoption || (fam.pendingBaby && !fam.children.some(child => child.id === fam.pendingBaby.childId)) ? 1 : 0)) : null } : null,
       pregnancy: fam.pregnancy ? { ...fam.pregnancy } : null,
       inactiveLifecycle: inactiveLifecycleDebug, // Existing mobile family diagnostics expose detached day results and pending layout recovery.
       pendingAdoption: !!fam.pendingAdoption,

@@ -160,19 +160,51 @@
   const otherHouseholds = () => otherHouseholdIndex().list;
   const otherHouseholdNpc = npcId => otherHouseholdIndex().byNpc.get(npcId) || null;
 
-  function npcReservedByOther(npcId, fresh = false) {
+  function commitmentIndex(fresh = false) {
     const data = playerData();
     const id = worldId();
-    if (!data?.characterId || !id) return false; // Unsaved preview.
+    if (!data?.characterId || !id) return null; // Unsaved preview.
     if (fresh || commitmentCache?.profile !== data || commitmentCache?.worldId !== id) {
       let reserved = null; // Null fails closed if a real save could not be read.
+      let dates = null; // Fractional-hour deadlines, separate from permanent spouse/engagement reservations.
       try {
         const world = currentWorld(readSaveMeta());
-        if (world) reserved = window.FarmMembership.reservedNpcIds(world, data.characterId);
+        if (world) {
+          reserved = window.FarmMembership.reservedNpcIds(world, data.characterId);
+          dates = window.FarmMembership.inactiveDateDeadlines(world, data.characterId);
+        }
       } catch {}
-      commitmentCache = { profile: data, worldId: id, reserved };
+      commitmentCache = { profile: data, worldId: id, reserved, dates, retryAfter: -Infinity };
     }
-    return commitmentCache.reserved === null || commitmentCache.reserved.has(npcId);
+    return commitmentCache;
+  }
+  function npcReservedByOther(npcId, fresh = false) {
+    const index = commitmentIndex(fresh);
+    if (!index) return false;
+    if (index.reserved === null || !index.dates || index.reserved.has(npcId)) return true;
+    const deadline = index.dates.deadlines.get(npcId);
+    if (!Number.isFinite(deadline)) return false;
+    const now = window.FarmMembership.absoluteHour();
+    return !Number.isFinite(now) || now < deadline;
+  }
+  function expireInactiveDates() {
+    // Use the existing romance lifecycle cadence, never a second timer or a
+    // repeated world-save parse. Only commit when a cached deadline is due.
+    if (window.__hobunjiGameStarted !== true || window.CalendarSystem?.getClockAuthority?.() === 'guest') return;
+    const index = commitmentIndex();
+    if (!index?.dates || index.dates.next === Infinity) return;
+    const now = window.FarmMembership.absoluteHour();
+    if (!Number.isFinite(now) || now < index.dates.next || now < index.retryAfter) return;
+    const result = window.WorldMetaStore?.expireInactiveDates?.(index.worldId, index.profile.characterId, now);
+    if (result?.ok) commitmentCache = null;
+    else index.retryAfter = now + 1 / 6; // Retry a failed quota write after ten game minutes.
+  }
+
+  function inactiveDateDiagnostics() {
+    const dates = commitmentCache?.dates; // Read the existing index only; the mobile panel never loads a save.
+    return dates ? { nextDeadline: Number.isFinite(dates.next) ? dates.next : null,
+      holds: [...dates.deadlines].map(([npcId, endHour]) => ({ npcId, endHour })),
+      retryAfter: Number.isFinite(commitmentCache.retryAfter) ? commitmentCache.retryAfter : null } : null;
   }
 
   function hasFarmPermission(action) {
@@ -208,7 +240,7 @@
       if (!world || playerData()?.characterId !== world.ownerCharacterId) return { ok: false, message: 'Only the owner can manage farmhands.' };
       if (!(meta.characters || []).some(character => character.id === characterId)) return { ok: false, message: 'Character not found.' };
       const result = action(world);
-      if (result.ok) { localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); householdCache = null; }
+      if (result.ok) { localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); householdCache = null; commitmentCache = null; }
       return result;
     } catch { return { ok: false, message: 'Could not save farmhand membership.' }; }
   }
@@ -221,7 +253,7 @@
       const world = currentWorld(readSaveMeta());
       if (world?.ownerCharacterId !== playerData()?.characterId || window.FarmMembership.roleOf(world, characterId) !== 'farmhand') return null;
       const residence = world.members?.[characterId]?.residence;
-      return residence?.kind === 'cabin' && residence.id === 'home:' + characterId ? residence : null;
+      return residence?.kind === 'cabin' && typeof residence.id === 'string' && residence.id.startsWith('home:') ? residence : null;
     } catch { return null; }
   }
 
@@ -253,7 +285,7 @@
     defaultWorldMemberState,
     isFarmOwner,
     hasFarmPermission,
-    membershipRole, canRomance, canStartMarriage, npcReservedByOther, householdHomeId, hasHousehold, canVisitHome, ownsHome, otherHouseholds, otherHouseholdNpc,
+    membershipRole, canRomance, canStartMarriage, npcReservedByOther, expireInactiveDates, inactiveDateDiagnostics, householdHomeId, hasHousehold, canVisitHome, ownsHome, otherHouseholds, otherHouseholdNpc,
     invalidateOtherHouseholds() { householdCache = null; commitmentCache = null; }, // Called once after a successful detached family update.
     setDebugFarmRole,
     addFarmhand,

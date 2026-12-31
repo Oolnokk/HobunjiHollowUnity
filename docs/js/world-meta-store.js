@@ -327,6 +327,10 @@
       }));
       return { ok: result.ok, served: result.changes, ...(onlyCharacterId !== undefined ? { receipt: result.ok ? receipt : null } : {}) };
     },
+    expireInactiveDates(worldId, activeId, now) {
+      return commitInactiveWorldUpdate(worldId, activeId, window.FarmMembership?.stageInactiveDates && (world =>
+        window.FarmMembership.stageInactiveDates(world, activeId, now)));
+    },
     runInactiveFamilyLifecycle(worldId, activeId, day, simulateNight) {
       return commitInactiveWorldUpdate(worldId, activeId, window.RomanceFamily?.stageInactiveFamilyLifecycle && ((world, meta) =>
         window.RomanceFamily.stageInactiveFamilyLifecycle(world, activeId, day, meta.characters || [], simulateNight)));

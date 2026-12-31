@@ -153,7 +153,7 @@
 
     // ── Family ───────────────────────────────────────────────────────────
     family: {
-      maxChildrenPerMarriage: 0, // Zero removes the former one-child cap; positive numbers optionally cap a marriage.
+      maxChildrenPerMarriage: 6, // Six children per NPC spouse, including adopted children.
       birthSpacingDays: 6 * DAYS_PER_MONTH, // Earliest spacing between births or adoptions; renewed after every child.
       dreamPostponeDays: { soon: 1, time: 14, month: DAYS_PER_MONTH }, // Earliest new dream by in-game day.
       childTown: {
