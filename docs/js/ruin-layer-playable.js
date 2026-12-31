@@ -51,35 +51,7 @@
     }
     return {minX,minZ,maxX,maxZ};
   }
-  const WING_FEATURE_RUN=4,WING_FEATURE_MAX=10,WING_FEATURES_PER_WING=4,KANTHIC_WING_FEATURE_LIMIT=12;
-  // Keep the original broad walls, then distribute extra landmarks over the actual wing rooms and passages.
-  function selectWingFeatures(pieces,wing,kanthic){
-    const length=p=>p.to-p.from;
-    const ordered=pieces.slice().sort((a,b)=>length(b)-length(a)); // Stable tie order follows the wall mesher.
-    const features=ordered.filter(p=>length(p)>=WING_FEATURE_RUN).slice(0,WING_FEATURES_PER_WING);
-    if(!kanthic)return features;
-    const selected=new Set(features),eligible=ordered.filter(p=>length(p)>=1);
-    const areas=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...wing.corridors.flatMap(h=>h.rects)];
-    const touches=(p,r)=>{
-      const across=p.line+(p.side||0)*.25; // Sample on the inward side, not an unrelated adjacent room.
-      const lo=p.along==='x'?r.x:r.z,hi=lo+(p.along==='x'?r.w:r.d);
-      const crossLo=p.along==='x'?r.z:r.x,crossHi=crossLo+(p.along==='x'?r.d:r.w);
-      return across>=crossLo&&across<crossHi&&Math.min(p.to,hi)-Math.max(p.from,lo)>=.5;
-    };
-    const add=p=>{if(p&&selected.size<KANTHIC_WING_FEATURE_LIMIT)selected.add(p);};
-    for(const area of areas){
-      if(selected.size>=KANTHIC_WING_FEATURE_LIMIT)break;
-      if(![...selected].some(p=>touches(p,area)))add(eligible.find(p=>touches(p,area)));
-    }
-    // Perpendicular marks communicate turns; do not spend all extra atlases on the longest walls.
-    for(const area of areas){
-      if(selected.size>=KANTHIC_WING_FEATURE_LIMIT)break;
-      const existing=[...selected].filter(p=>touches(p,area));
-      if(existing.length&&!existing.some(p=>p.along!==existing[0].along))
-        add(eligible.find(p=>p.along!==existing[0].along&&touches(p,area)));
-    }
-    return [...selected];
-  }
+  const WING_WALL_MAX=10; // Longest single engraved wall face; longer runs are cut so each keeps a sharp atlas.
   const lichRgbWashed=hex=>[1,3,5].map(n=>parseInt(String(hex).slice(n,n+2),16)).map(v=>Number.isFinite(v)?Math.round(v+(255-v)*.45):220);
   let liveOwner=null; // The mounted wing network, for the lighting compositor's per-room lights.
   function planWingPitClearances(plan,{nativeFloors=[],groundCeilingY=0}={}){
@@ -220,14 +192,12 @@
       return object;
     }
     // A wing's stone as real faces (js/ruin-wall-faces.js) instead of one-unit instanced boxes: the floor merges into
-    // big rectangles and each wall line into runs, all cut into stretch-to-fit patches of at most 6 units. The few
-    // longest runs of each wing are feature walls; Kanthic additionally distributes orientation landmarks.
-    // Each uses a flagged, connected planar mesh; the count and added atlas sizes are capped for mobile. Atlases
-    // are capped at 512 px, so a long corridor wall is cut into pieces of at most WING_FEATURE_MAX units first: one
+    // big rectangles and each wall line into runs, all cut into stretch-to-fit patches of at most 6 units. Every wall
+    // is engraved: each run is its own flagged planar mesh, cut to at most WING_WALL_MAX units first, because one
     // engraving over 86 units would get a few pixels per unit and read as mush.
     const WALL_HEIGHT=RoomSystem.WALL_HEIGHT,WALL_THICKNESS=.14,PATCH={h:6,v:6};
-    const kanthic=ruin.theme==='kanthic',wallPatternCoverage=[]; // Generation-only coverage for mobile diagnostics.
-    function masonry(wingName,y,floorCells,wallsX,wallsZ,wing){
+    const wallPatternCoverage=[]; // Generation-only coverage for mobile diagnostics.
+    function masonry(wingName,y,floorCells,wallsX,wallsZ){
       const Faces=root.RuinWallFaces;
       const add=(name,data,parent=activeRoot,surfaceMaterial=material)=>{
         if(!data.positions.length)return null;
@@ -255,22 +225,16 @@
         ...wallsZ.map(([x,cz,faces])=>({along:'z',line:x,from:cz-.5,to:cz+.5,side:faces})),
       ]);
       const pieces=runs.flatMap(run=>{
-        const count=Math.max(1,Math.ceil((run.to-run.from)/WING_FEATURE_MAX-1e-9)),out=[];
+        const count=Math.max(1,Math.ceil((run.to-run.from)/WING_WALL_MAX-1e-9)),out=[];
         for(let i=0;i<count;i++)out.push({along:run.along,line:run.line,side:run.side,from:run.from+(run.to-run.from)*i/count,to:run.from+(run.to-run.from)*(i+1)/count}); // side travels with each piece: a wall is only ever engraved on the face you can see
         return out;
       });
-      const features=selectWingFeatures(pieces,wing,kanthic);
-      wallPatternCoverage.push({wing:wingName,eligible:pieces.length,selected:features.length,short:features.filter(p=>p.to-p.from<WING_FEATURE_RUN).length,partitionFaces:0});
-      const featured=new Set(features);
+      wallPatternCoverage.push({wing:wingName,eligible:pieces.length,selected:pieces.length,partitionFaces:0});
       const wallOptions={y0:y,y1:y+WALL_HEIGHT,thickness:WALL_THICKNESS,patch:PATCH};
-      if(features.length){
+      if(pieces.length){
         const group=new THREE.Group();group.name='ruin-wing-feature-walls';group.userData.ruinFeatureWalls=true;activeRoot.add(group);
-        for(const [index,run] of features.entries()){
-          const wall=add('wing-feature-wall',Faces.buildEdgeWallQuads([run],wallOptions),group,wallMaterial);
-          if(kanthic&&wall&&(index>=WING_FEATURES_PER_WING||run.to-run.from<WING_FEATURE_RUN))wall.userData.ruinOrientationWall=true; // Extra landmarks use compact atlases, unlike the original feature walls.
-        }
+        for(const run of pieces)add('wing-feature-wall',Faces.buildEdgeWallQuads([run],wallOptions),group,wallMaterial);
       }
-      add(wingName+'-walls',Faces.buildEdgeWallQuads(pieces.filter(piece=>!featured.has(piece)),wallOptions),activeRoot,wallMaterial);
       if(Faces.buildEdgeCapQuads)add(wingName+'-wall-ends',Faces.buildEdgeCapQuads(runs,wallOptions),activeRoot,wallMaterial); // Closes the void slit at every doorway jamb.
       if(rec.occlusionMeshes&&runs.length){
         const boundary=Faces.buildEdgeWallQuads(runs,{...wallOptions,y0:y+WALL_HEIGHT,y1:y+plan.options.floorHeight});
@@ -353,7 +317,7 @@
           if(!tiles.has(key(x,z+1))&&!(portalMouth.has(key(x,z))&&side.dz===-1))wallsX.push([x+.5,z+1,-1]);
         }
         const wingName='floor'+floor.floor+'-'+wing.side;
-        if(root.RuinWallFaces)masonry(wingName,floor.y,supportedCells,wallsX,wallsZ,wing);
+        if(root.RuinWallFaces)masonry(wingName,floor.y,supportedCells,wallsX,wallsZ);
         else{ // Loaded without the face mesher: the original one-unit boxes.
           const slab=instance(wingName+'-floor',new THREE.BoxGeometry(1,.12,1),supportedCells,material,([x,z])=>({x:x+.5,y:floor.y-.06,z:z+.5}));
           if(slab)slab.userData.hobunjiGroundTopFacesOnly=true;
@@ -362,7 +326,7 @@
         }
         const supportedSet=new Set(supportedCells.map(([x,z])=>key(x,z))); // One floor-support authority for per-room audits, including intentional rope pits.
         const roomSources=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...(wing.sideRooms||[])]; // Shared enclosure and ceiling footprint.
-        const partitionRoot=kanthic&&root.RuinWallFaces?new THREE.Group():null; // Existing style owner engraves only these vertical faces.
+        const partitionRoot=root.RuinWallFaces?new THREE.Group():null; // Existing style owner engraves only these vertical faces.
         if(partitionRoot){partitionRoot.name='ruin-wing-partition-walls';partitionRoot.userData.ruinFeatureWalls=true;activeRoot.add(partitionRoot);}
         for(const source of roomSources){
           const room=descriptors.get(source.id);
@@ -757,6 +721,6 @@
 
     return owner;
   }
-  return Object.freeze({mount,planWingPitClearances,projectedExtent,collect,selectGrid,selectWingFeatures,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
+  return Object.freeze({mount,planWingPitClearances,projectedExtent,collect,selectGrid,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
 });
 

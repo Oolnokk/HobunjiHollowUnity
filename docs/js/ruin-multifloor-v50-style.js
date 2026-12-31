@@ -261,18 +261,23 @@
         node.userData.ruinCeilingPattern=true;featureGroups.push(node);
       }
     });
-    const wallIds=[];
-    for(const group of featureGroups){
+    const wallIds=new Set();
+    const decorateWalls=group=>{
       root.FurniturePatternSurfaces?.setRuinAwardTarget?.(group,ruin.localeRoot); // Broad wall groups are separate visual subtrees.
-      wallIds.push(...(root.FurniturePatternSurfaces?.decorateRuin?.(group,seed,special)||[]));
-    }
+      for(const id of root.FurniturePatternSurfaces?.decorateRuin?.(group,seed,special)||[])wallIds.add(id);
+    };
+    const playerPoint=()=>{const d=root.Combat?.deps,t=Number(d?.TILE)||64;return d?.player?{x:d.player.x/t,z:d.player.y/t}:null;};
+    // Walls are engraved room by room as the player moves (js/ruin-wall-engraving.js); ceilings are done up front.
+    const wallEngraving=root.RuinWallEngraving?.create?.({THREE,plan:ruin.shaftHubPlan,groups:featureGroups,decorate:decorateWalls,
+      getPosition:()=>{const p=playerPoint();return p&&{x:p.x,y:Number(getPlayerY?.()),z:p.z};}});
+    for(const group of featureGroups)if(!wallEngraving||group.userData.ruinCeilingPattern)decorateWalls(group);
+    wallEngraving?.tick();
     const original=ruin.localeRoot.userData||{};
     original.ruinPatternIds=[...new Set([...(original.ruinPatternIds||[]),...ids,...wallIds])];
     ruin.shaftConnection.patternedWallPanels=faces;
     ruin.shaftConnection.patternedPilasters=pillars;
     ruin.shaftConnection.patternIds=ids.length;
-    ruin.shaftConnection.patternedFeatureWalls=wallIds.length; // Engraving motifs placed on the shaft's and wings' broad merged stone walls.
-    const playerPoint=()=>{const d=root.Combat?.deps,t=Number(d?.TILE)||64;return d?.player?{x:d.player.x/t,z:d.player.y/t}:null;};
+    ruin.shaftConnection.patternedFeatureWalls=wallIds.size; // Engraving motifs on the walls of the player's starting room.
     const coffins=root.RuinWallCoffins?.mount?.({THREE,sites:coffinSites,seed,tier:ruin.tier||'hole',
       getPlayerY,getPlayerPosition:playerPoint,isActive:()=>root.GridTileAccessors?.getCurrentArea?.()==='map_i_dev_random_ruin'});
     ruin.shaftConnection.wallCoffins=coffins?.coffins?.length||0;
@@ -281,6 +286,7 @@
       const nowMs=performance.now(),coffinDt=Math.min(.1,(nowMs-lastCoffinMs)/1000);lastCoffinMs=nowMs;
       coffins?.update(coffinDt); // Lids open as you approach; one skeleton at a time.
       {const feet=Number(getPlayerY?.());if(coffins&&Number.isFinite(feet))for(const c of coffins.coffins){const show=c.site.floorY<=feet+.8;c.wall.visible=show&&c.state!=='closed';}}
+      wallEngraving?.tick();
       kanthicFire?.tick(); // Update optional brazier particles and light positions on the existing shaft update cadence.
       const y=Number(getPlayerY?.()); // Match the existing shaft wing rule: floors above the player's feet cannot cover the camera.
       if(!Number.isFinite(y))return;

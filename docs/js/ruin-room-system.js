@@ -147,7 +147,7 @@
     if(!faces.length)faces.push([]); // Retain the shell's original partition handle even for an empty opening.
     const walls=faces.map((face,index)=>{
       const mesh=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeWallQuads(face,wallOptions)),wallMaterial);
-      mesh.name=index===0?'ruin-room-entry-partition-'+room.id:'ruin-wing-partition-wall';
+      mesh.name=index===0?'ruin-room-entry-partition-wall-'+room.id:'ruin-wing-partition-wall';
       mesh.userData.ruinRoomId=room.id;
       if(partitionRoot)mesh.userData.ruinOrientationWall=true; // Explicit structural eligibility overrides the floor ID in the name.
       (partitionRoot||parent).add(mesh);

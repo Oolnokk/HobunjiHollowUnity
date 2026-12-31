@@ -163,6 +163,10 @@ Test: `scripts/test-ruin-shaft-visual-holes.js`.
 
 ## Entry loader and wall engravings
 
+Every shaft and wing wall (door lintels and entrance partitions included) is engraved, but only for the room, corridor
+or shaft the player is in (`js/ruin-wall-engraving.js`); leaving releases those atlases. It follows the one local
+player, so co-op needs it to take each client's own position.
+
 `DevRandomRuin.generate` raises the area loader (`LoadingScreenRuntime.show({reason:'npc-area-placement'})`) before it
 builds anything, so the world is paused (`worldPaused()` in game.js) and covered for the whole build. It also holds a
 `HobunjiLiveLoadingStatus` task ("ruin generation") until entry. `FurniturePatternSurfaces.decorateRuin` tracks each

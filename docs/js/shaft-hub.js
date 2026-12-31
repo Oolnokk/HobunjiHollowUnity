@@ -27,7 +27,6 @@
   'use strict';
   const { KIND, DIR } = G;
   const PATCH = 6; // Largest stretch-to-fit patch of shaft stone, in world units (the V50 stone mapping uses the same 6).
-  const FEATURE = { w:3, h:2, max:24 }; // A wall rectangle at least this big (cells) is a feature wall: its own mesh, so it can carry its own engraving. Only the `max` largest are engraved: each costs an engraving atlas, and GPU memory on phones is the limit.
 
   const SIDES = ['N', 'E', 'S', 'W'];
   const OPPOSITE_DIR = { N: DIR.S, S: DIR.N, E: DIR.W, W: DIR.E }; // a balcony on the N wall faces its climbable side S, into the shaft
@@ -333,22 +332,18 @@
     };
     const faces = Faces.voxelFaces({ cols:grid.cols, rows:grid.rows, levels:grid.levels, isSolid:(c, r, l) => grid.isSolid(c, r, l) });
     const sides = faces.filter(rect => rect.axis !== 'y');
-    const area = rect => (rect.a1 - rect.a0) * (rect.b1 - rect.b0);
-    const chosen = new Set(sides.filter(rect => rect.a1 - rect.a0 >= FEATURE.w && rect.b1 - rect.b0 >= FEATURE.h).sort((a, b) => area(b) - area(a)).slice(0, FEATURE.max));
-    const isFeature = rect => chosen.has(rect);
     // FurniturePatternSurfaces builds one engraving atlas per mesh, sized to the unwrapped extent of every face it
     // selects. That suits a connected wall, as in the older V50 rooms (one mesh per wall); hundreds of disjoint faces
-    // in one mesh shrink the atlas to nothing. So each broad wall is its own mesh in a group the decorator is pointed
-    // at, and the many narrow strips (the octagon's stepped diagonals, ledge fronts) stay plain stretched stone.
+    // in one mesh shrink the atlas to nothing. So every wall rectangle is its own mesh in a group the decorator is
+    // pointed at.
     const features = new THREE.Group();
     features.name = 'shaft-hub-feature-walls';
     features.userData.ruinFeatureWalls = true; // The style pass engraves every group carrying this flag (js/ruin-multifloor-v50-style.js).
     masonry.add(features);
-    for (const rect of sides.filter(isFeature)) {
+    for (const rect of sides) {
       const wall = part('shaft-hub-feature-wall', [rect], features, wallMaterial); // One shared name: one pattern type.
       wall.userData.cameraObstacle = true; // Engraved panels are part of the shaft's real wall.
     }
-    part('shaft-hub-walls', sides.filter(rect => !isFeature(rect)), masonry, wallMaterial);
     const ledges = part('shaft-hub-ledges', faces.filter(rect => rect.axis === 'y')); // Balcony tops, undersides and the roof.
     if (ledges) {
       ledges.userData.cameraObstacle = true;
