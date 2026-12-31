@@ -180,7 +180,7 @@
       ? collision.remainingPx / tilePx : panicReach(roll.spent) - 1; // Missing caller metadata retains the documented legacy test fallback.
     const descriptor = collision.descriptor || { kind: 'stone', label: 'Panicked roll blocked by terrain' }; // A real sweep can identify wood, stone or fire.
     window.KnockbackCollisionImpact?.resolveStrength?.(
-      entity, descriptor, strengthTiles, tilePx, collision.hooks || {}, { mode: 'fey-panicked-roll' }
+      entity, descriptor, strengthTiles, tilePx, collision.hooks || {}, { mode: 'fey-panicked-roll', contact: collision.contact || null }
     ); // Uses the same physical Health/Footing/affliction profiles and hooks as knocked-back movement.
     entity.dodgeT = 0; // A solid collision stops the rest of the uncontrolled roll, as ordinary blocked knockback does.
     if (entity._enemyDodge) entity._enemyDodge.remainingS = 0;
@@ -277,7 +277,9 @@
       // the collision resolver, so report it through that owner's callout
       // gate (same nearby/coalesce rules as a wall impact). If the shove then
       // slams the ally into something, that resolver callout coalesces.
-      window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(ally, Math.max(1, finite(deps?.TILE,64)));
+      window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(ally, Math.max(1, finite(deps?.TILE,64)), { x, y }, false,
+        { contact: { kind: 'body', dirX: dx, dirY: dy, radiusPx: radius, pointPx: { x: x - (dx / (Math.hypot(dx, dy) || 1)) * radius, y: y - (dy / (Math.hypot(dx, dy) || 1)) * radius } },
+          appliedTotal: roll.spent, strengthTiles: Math.max(0.1, roll.spent / 25), sfxCue: 'blunt' });
       lastEffect={id:'panicAllyCollision',ally:ally.name||ally.id||'companion',panicSpent:roll.spent};
     }
     return true;

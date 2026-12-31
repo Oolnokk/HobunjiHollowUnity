@@ -201,7 +201,7 @@
           popupShown = healthPopup != null || footingPopup != null;
         }
         if (healthLost > 0 || footingLost > 0) {
-          window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(c, deps?.TILE, null, popupShown);
+          window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(c, deps?.TILE, null, popupShown, { contact: { kind: 'ground', surfaceWorldY: Number.isFinite(Number(climb.surfaceEndY)) ? Number(climb.surfaceEndY) : undefined }, appliedTotal: healthLost + footingLost, strengthTiles: 0.5, sfxCue: 'blunt' });
         }
       }
       c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
