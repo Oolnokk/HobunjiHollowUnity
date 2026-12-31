@@ -723,7 +723,8 @@ for(const side of ['north','east','south','west']){
   assert(ruin.shaftConnection.supportRects<100,'hallway support surfaces merged');
   assert.deepEqual(ruin.occupancy.getPosition(),{x:5,z:7},'occupancy must reuse injected player adapter');
   const network=connected.layerRuntime;
-  assert.equal(rec.occlusionMeshes.length,connected.plan.totalWings,'each open-topped wing registers one upper camera boundary');
+  assert.equal(rec.occlusionMeshes.filter(wall=>!wall.userData.ruinDoorLintel).length,connected.plan.totalWings,'each open-topped wing registers one upper camera boundary');
+  assert(rec.occlusionMeshes.some(wall=>wall.userData.ruinDoorLintel),'stone above each room door also stops the camera boom');
   for(const wall of rec.occlusionMeshes){
     assert.equal(wall.parent,null,'camera-only geometry stays out of rendering and projectile queries');
     assert(wall.userData.ruinCameraStoryRoot,'each boundary follows its story visibility');

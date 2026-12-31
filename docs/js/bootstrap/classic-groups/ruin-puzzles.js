@@ -13,7 +13,7 @@
     "js/ruin-side-treasures.js?v=1",
     "js/ruin-layer-playable.js?v=20261231hfabdba1",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
-    "js/ruin-v50-native-floors.js?v=20261220sharedSlots2",
+    "js/ruin-v50-native-floors.js?v=20261231h02e160e",
     "js/ruin-shaft-connector.js?v=20261211hallBounds1",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",

@@ -151,6 +151,7 @@
     const gateMat=tintedStone('#4f3b32',0x4f3b32);
     const brazierMat=tintedStone('#665346',0x665346);
     const cameraWalls=[]; // Detached geometry is only visible to the camera boom's raycasts.
+    const lintelColliders=[]; // Disposers for the solid stone above room doors.
     const cameraWallMaterial=new THREE.MeshBasicMaterial();
     const materials=[material,wallMaterial,plateMat,gateMat,brazierMat,cameraWallMaterial]; // Disposed together with the geometry and owned interactive controls.
     const wingFlameVisuals=[]; // Owns the player's campfire particle emitters for every ignited wing brazier.
@@ -189,6 +190,7 @@
       if(owner.disposed)return;owner.disposed=true;
       for(const state of states)for(const challenge of state.challenges)challenge.dispose?.();
       for(const treasure of treasures)treasure.dispose();
+      for(const dispose of lintelColliders.splice(0))dispose();
       for(const secret of secrets)secret.dispose?.(); // Unregister floor-gated fire, music and ranged contacts before removing stone.
       for(const flame of wingFlameVisuals)flame.dispose?.(); // No stale authored GPU particles after a dungeon reroll.
       for(const control of [...ownedControls])removeControl(control);
@@ -391,6 +393,23 @@
           const door={...doorPlan,tiles:doorTiles,object,grid,locked:doorPlan.initiallyLocked,
             raised:0,blocked:null,opening:false,baseY:object.position.y};
           roomDoors.set(room.id,door);
+          // The doorway is cut to the full 3.6 ceiling but the door stands 2.4: close the gap with stone.
+          const across=doorPlan.axis==='x',lx=Math.floor(doorPlan.x)+.5,lz=Math.floor(doorPlan.z)+.5;
+          const lintel=mesh('ruin-room-door-lintel-'+room.id,
+            new THREE.BoxGeometry(across?1:3,WALL_HEIGHT-2.4,across?3:1),wallMaterial,lx,room.y+(2.4+WALL_HEIGHT)/2,lz);
+          root.HobunjiSurfaceStretchUV?.mapMesh?.(lintel,{label:'ruin-door-lintel',maxPatchWorldSize:6});
+          lintel.userData.devRuinFootprintIgnore=true;
+          if(rec.occlusionMeshes){ // Detached world-space copy, like the wall boundaries: keeps the follow camera in front of it.
+            const boom=new THREE.BoxGeometry(across?1:3,WALL_HEIGHT-2.4,across?3:1);
+            boom.translate?.(lx,room.y+(2.4+WALL_HEIGHT)/2,lz);
+            const proxy=new THREE.Mesh(boom,cameraWallMaterial);
+            proxy.userData.ruinCameraStoryRoot=activeRoot;proxy.userData.ruinDoorLintel=true;
+            rec.occlusionMeshes.push(proxy);cameraWalls.push(proxy);
+          }
+          if(root.WorldCollision?.registerCollider)lintelColliders.push(root.WorldCollision.registerCollider({
+            area:'map_i_dev_random_ruin',id:'ruin-door-lintel:'+room.id,role:'solid',
+            bounds:{minX:lx-(across?.5:1.5),maxX:lx+(across?.5:1.5),minY:room.y+2.4,maxY:room.y+WALL_HEIGHT,
+              minZ:lz-(across?1.5:.5),maxZ:lz+(across?1.5:.5)}})); // Stops shots and thrown torches while the door is open.
           function stampDoor(blocked){
             if(door.blocked===blocked)return;
             door.blocked=blocked;
