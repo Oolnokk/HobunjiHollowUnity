@@ -5,7 +5,7 @@ const assert = require('node:assert/strict'); // Checks every live wild-species 
 const fs = require('node:fs'); // Reads the production registries, spawners, and deployment code.
 const vm = require('node:vm'); // Runs the real modules without allocating game graphics.
 const InventoryStacks = require('./lib/inventory-stacks'); // Canonical genotype grouping and inventory capacity.
-const game = fs.readFileSync('docs/game.js', 'utf8'); // Supplies the actual zone and creature declarations.
+const game = fs.readFileSync('docs/game.js', 'utf8') + fs.readFileSync('docs/js/creature-zone-data.js', 'utf8'); // Supplies the actual zone and creature declarations.
 const callbacks = []; // Runs the same deferred species bootstraps used by the game.
 const storage = new Map(); // Survives VM recreation to exercise saved lineage restoration.
 const document = { currentScript: null, getElementById() {}, querySelectorAll: () => [], addEventListener() {}, documentElement: {} }; // DOM seams used by module initialization.

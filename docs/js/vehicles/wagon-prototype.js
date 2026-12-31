@@ -20,7 +20,9 @@
   let selfQuery = 0;     // Set while the wagon asks the world about ground: its own body is not an obstacle to it.
   let deck = null;       // js/vehicles/wagon-deck.js state while the local player is up and walking in the bed
   // Cargo spots in the bed, wagon-local; each holds one physical burden (js/shattercasks.js). Set by the chassis file.
-  const CARGO = [{ u: -0.66, w: -0.33 }, { u: -0.66, w: 0.33 }, { u: -0.22, w: -0.33 }, { u: -0.22, w: 0.33 }];
+  const CARGO = [{ u: -0.66, w: -0.33 }, { u: -0.66, w: 0.33 }, { u: -0.22, w: -0.33 }, { u: -0.22, w: 0.33 },
+    { u: 0.22, w: -0.33 }, { u: 0.22, w: 0.33 }, { u: -0.44, w: 0 }]; // Spots 5-7 unlock with Cargo Racks upgrades.
+  const cargoLimit = () => Math.min(CARGO.length, rig?.stats?.cargoSlots ?? 4);
   const deckBody = { x: 0, y: 0, z: 0 };
   const carry = { x: 0, z: 0, lastX: 0, lastZ: 0 }; // How fast the spot under a standing rider is moving, tiles per second.
   let draftKey = 'uumkaoii';
@@ -46,7 +48,21 @@
 
   const defs = () => window.VehicleDefs;
   const def = () => defs().wagon;
-  const draftFor = kind => defs().draftFor(kind, deps.creatureLabel(kind));
+  const draftFor = kind => ({ label: deps.creatureLabel(kind), speed: 1, accel: 1, stamina: 1, turn: 1 }); // Draft animal is cosmetic; upgrades own stats.
+  const upgradeStats = record => window.WagonUpgrades?.deriveStats(record) || null;
+  const wagonBroken = () => !!rig?.broken; // Cached in applyUpgradeStats; no per-frame deriveStats.
+  function applyUpgradeStats() {
+    if (!rig) return;
+    const stats = upgradeStats(rig.record); if (!stats) return;
+    rig.stats = stats;
+    rig.broken = window.WagonUpgrades.broken(rig.record);
+    rig.sim.def = { ...def(), accel: def().accel * stats.accel, brake: def().brake * stats.brake,
+      turnRateStill: def().turnRateStill * stats.turn, turnRateFast: def().turnRateFast * stats.turn,
+      offRoadSpeed: Math.min(1, stats.offRoad), maxStep: stats.maxStep, wheatMax: stats.wheatMax,
+      jump: { ...def().jump, speed: def().jump.speed * Math.sqrt(stats.jumpMul) } };
+    if (rig.broken) { rig.sim.speed = 0; rig.sim.cruising = false; presses = {}; }
+    for (const wheel of rig.parts?.wheels || []) wheel.visible = !rig.broken; // Shattered wheels.
+  }
   const riding = () => seat !== null && !!rig;            // At the reins.
   const seated = () => riding() || (passenger !== null && !!rig);
   const seatIndex = () => seat ?? passenger;
@@ -118,13 +134,14 @@
     if (deps.isDeepTile(type) && y < height(fromX, fromZ) - 0.05) return true;
     const stride = Math.hypot(x - fromX, z - fromZ);
     // Roads climb on stepped ramps built to the walking limit, so on one the wheels manage what a walker can.
-    const step = deps.isRoadTile(type) && deps.isRoadTile(tileType(fromX, fromZ)) ? Math.max(def().maxStep, ROAD_STEP) : def().maxStep;
+    const maxStep = rig?.stats?.maxStep ?? def().maxStep; // High Clearance raises the step limit.
+    const step = deps.isRoadTile(type) && deps.isRoadTile(tileType(fromX, fromZ)) ? Math.max(maxStep, ROAD_STEP) : maxStep;
     return Math.abs(y - height(fromX, fromZ)) > step + stride; // Cliffs stop it, ramps do not.
   }
   // Tile data for the squeeze: does this tile stop a wheel, coming from that neighbour? Trees and cliffs do.
   // Rocks are ridden over, so they are not walls; a step up or down the animal cannot take is.
   const wall = (col, row, fromCol, fromRow) => blocked(col + 0.5, row + 0.5, 0.02, fromCol + 0.5, fromRow + 0.5, undefined, true)
-    || Math.abs(groundY(col + 0.5, row + 0.5) - groundY(fromCol + 0.5, fromRow + 0.5)) > def().maxStep + 0.2;
+    || Math.abs(groundY(col + 0.5, row + 0.5) - groundY(fromCol + 0.5, fromRow + 0.5)) > (rig?.stats?.maxStep ?? def().maxStep) + 0.2;
   // Map-boundary tiles (js/map-boundary-guard.js) and anything off the grid: nowhere the wagon may ever be.
   const sealedTile = (x, z) => {
     const tile = deps.getActiveGrid()?.[Math.floor(z)]?.[Math.floor(x)];
@@ -193,7 +210,7 @@
       .map(p => ({ id: p.id, label: p.label || p.id, drives: !!p.drives, fwd: p.x, right: p.z, height: p.y,
         yaw: (Number(p.yaw) || 0) * Math.PI / 180 })); // Which way the sitter faces: 0 forward, 180 back, +90 left.
     if (seats.length) def().seats = seats;
-    if (of('cargo').length) CARGO.splice(0, CARGO.length, ...of('cargo').map(p => ({ u: p.x, w: p.z })));
+    if (of('cargo').length) CARGO.splice(0, of('cargo').length, ...of('cargo').map(p => ({ u: p.x, w: p.z }))); // Authored spots first; rack spots stay.
     const wheels = of('wheel'), hitch = of('hitch')[0], shaft = of('shaft')[0];
     if (wheels.length) {
       wheelPairs = wheels.map(wheel => ({ x: wheel.x, z: Math.abs(wheel.z) }));
@@ -610,7 +627,7 @@
       cargoRestoring: new Set(), cargoRetryAt: 0, cargoDirty: false, draftOverride: null, tempLivery: null, swapLead: null,
       cargoRegistryDirty: false, pendingUnhitch: false,
     };
-    mountAnchors();
+    mountAnchors(); applyUpgradeStats();
     load?.forEach((burden, i) => {
       if (!burden?.group || i >= rig.cargo.length) return;
       rig.anchors[i].add(burden.group);
@@ -689,7 +706,7 @@
       const pending = swapController?.state?.descriptor;
       if (pending && !pending.stableId) Object.assign(pending, { kind: owned.kind, name: owned.name || deps.creatureLabel(owned.kind), genotype: owned.genotype ? structuredClone(owned.genotype) : null });
       rig.livestock = owned;
-      if (rig.area === deps.getCurrentArea()) { rebuildModel(); pose(0); }
+      if (rig.area === deps.getCurrentArea()) { rebuildModel(); applyUpgradeStats(); pose(0); }
       else rig.stale = true;
       refreshHud();
       return;
@@ -707,7 +724,7 @@
       rig.animal = makeAnimal(rig.sim, owned);
     }
     rig.livestock = owned;
-    rebuildModel();
+    rebuildModel(); applyUpgradeStats();
     pose(0);
     if (clearedWall) savePark();
     refreshHud();
@@ -837,7 +854,7 @@
     rig.draftOverride = descriptor?.stableId ? descriptor : null;
     rig.swapLead = null;
     if (descriptor) rig.sim.draft = draftFor(descriptor.stableId ? descriptor.kind : rig.livestock?.kind);
-    rebuildModel();
+    rebuildModel(); applyUpgradeStats();
     scene.add(rig.fx.root);
     pose(0);
     if (!crossingArea) restoreCargo();
@@ -942,7 +959,7 @@
   // `combatAtStop` is updatePassengers' hoisted combat scan when it calls us;
   // other callers (reins-take) leave it undefined and we scan once here.
   function assignFollowers(combatAtStop) {
-    if (!rig || wallTravel || !driving() || rig.area !== deps.getCurrentArea() || crossing || rig.pendingUnhitch) return;
+    if (!rig || wallTravel || wagonBroken() || !driving() || rig.area !== deps.getCurrentArea() || crossing || rig.pendingUnhitch) return;
     refreshFollowerModes();
     if (Math.abs(rig.sim.roll) > 0.3) { assignRetryAt = performance.now() + 500; return; } // Passenger seats need a level wagon.
     // Mirror updatePassengers' alight gate: combat at a settled stop sends
@@ -1161,8 +1178,52 @@
     }
     return best;
   }
+  function repairStage() {
+    if (!rig?.record || !wagonBroken()) return { ok: false, message: 'The wagon is not broken.' };
+    const inv = deps.inventory;
+    const key = (Number(inv?.pineLog) || 0) > 0 ? 'pineLog' : (Number(inv?.shadewoodLog) || 0) > 0 ? 'shadewoodLog' : null;
+    if (!key) return { ok: false, message: 'Repair needs wood in your inventory.' };
+    const stage = window.WagonUpgrades.repairStage(rig.record);
+    if (!stage) return { ok: false, message: 'The wagon is not broken.' };
+    const saved = window.WagonGarage?.setHealth?.(rig.record.id, { health: stage.health, repairWood: stage.repairWood });
+    if (!saved?.ok) return { ok: false, message: 'The repair could not be saved.' }; // Wood spent only on permanent progress.
+    inv[key] -= 1; deps.clampInventoryStack?.(key);
+    Object.assign(rig.record, { health: stage.health, repairWood: stage.repairWood });
+    applyUpgradeStats(); refreshHud();
+    return { ok: true, message: stage.done ? 'The wagon is repaired.' : `Repair ${stage.wood}/10 wood.` };
+  }
+  // Blast damage only: every blast source emits WorldEvents 'blast' with damage.
+  function onBlast(event) {
+    if (!rig?.record || event?.scope !== rig.area || event.sourceId === 'smashed-crate') return; // Melee crate-smashing is not blast damage.
+    // Distance to the wagon body segment (hitch to bed rear), not just the hitch point;
+    // a blast far above/below the wagon does not reach it.
+    const h = rig.sim.wagonHeading, rearX = rig.sim.x - Math.cos(h) * 1.6, rearZ = rig.sim.z - Math.sin(h) * 1.6;
+    const segX = rearX - rig.sim.x, segZ = rearZ - rig.sim.z;
+    const t = Math.max(0, Math.min(1, ((event.x - rig.sim.x) * segX + (event.z - rig.sim.z) * segZ) / (segX * segX + segZ * segZ || 1)));
+    const dist = Math.hypot(event.x - (rig.sim.x + segX * t), event.z - (rig.sim.z + segZ * t));
+    if (Number.isFinite(event.y) && Math.abs(event.y - (rig.group?.position.y ?? event.y)) > 2.5) return;
+    const result = window.WagonUpgrades?.applyBlast(rig.record, Number(event.damage) || 0, dist, Number(event.radius) || 0);
+    if (!result) return;
+    window.WagonGarage?.setHealth?.(rig.record.id, { health: result.health, repairWood: result.repairWood });
+    Object.assign(rig.record, { health: result.health, repairWood: result.repairWood });
+    applyUpgradeStats();
+    deps.showToast(result.broke ? `${rig.record.name} breaks down — its wheels shatter! Hold interact with wood to repair (0/10).`
+      : `${rig.record.name} takes blast damage (${Math.ceil(result.health)}/${result.max}).`, !result.broke);
+  }
   // The world interactable for the seat being looked at, in the shape furniture seats use.
   function seatInteraction() {
+    if (rig?.record && wagonBroken() && rig.area === deps.getCurrentArea() && !seated()
+      && deps.player._freeJump?.phase !== 'air' && (window.Mounts?.rideState || 'none') === 'none') {
+      const dx = deps.player.x / deps.TILE - rig.sim.x, dz = deps.player.y / deps.TILE - rig.sim.z;
+      const aim = deps.aimPoint?.();
+      const aimDist = aim ? Math.hypot(aim.x - rig.sim.x, aim.z - rig.sim.z) : 0;
+      if (Math.hypot(dx, dz) <= 3.2 && aimDist <= 2.2) { // Aimed at the chassis; anywhere on it counts.
+      const wood = Math.min(10, Number(rig.record.repairWood) || 0);
+      return { id: 'wagon-repair', promptRoot: rig.parts?.wagon,
+        getButtons: () => [{ icon: '🪵', label: `Hold to Repair Wagon (${wood}/10 wood)`, action: 'obj_interact', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdSeconds: 1.2, holdTargetId: 'wagon-repair:' + rig.record.id, promptRoot: rig.parts?.wagon }],
+        onAction: () => repairStage() };
+      }
+    }
     if (!rig || wallTravel || rig.area !== deps.getCurrentArea() || seated()) return null; // No boarding mid-wall, reins included.
     if (deps.player._freeJump?.phase === 'air' || (window.Mounts?.rideState || 'none') !== 'none') return null;
     const index = aimedSeat();
@@ -1236,6 +1297,7 @@
     const from = cargoPoint();
     let best = -1, range = Infinity;
     CARGO.forEach((spot, i) => {
+      if (!filled && i >= cargoLimit()) return; // Rack spots need the upgrade; unloading always allowed.
       const d = Math.hypot(spot.u - from.u, spot.w - from.w);
       const available = filled ? !!rig.cargo[i] : !rig.cargo[i] && !rig.cargoData?.[i];
       if (available && d < range) { best = i; range = d; }
@@ -1518,8 +1580,8 @@
         rig.swapLead = null;
         rig.draftOverride = descriptor?.stableId ? descriptor : null;
         rig.sim.draft = draftFor(descriptor.kind);
-        rebuildModel(); pose(0);
-        if (resumeCruise && riding()) rig.sim.cruising = true;
+        rebuildModel(); applyUpgradeStats(); pose(0);
+        if (resumeCruise && !wagonBroken() && riding()) rig.sim.cruising = true;
         deps.showToast(`${descriptor.name} takes the shafts.`, true);
         refreshHud();
       },
@@ -1532,6 +1594,7 @@
     if (!riding() || rig.area !== deps.getCurrentArea()) return { ok: false, reason: 'Take the reins first.' };
     if (swapController?.busy()) return { ok: false, reason: 'Animals are already changing.' };
     if (wallTravel) return { ok: false, reason: 'Finish climbing before swapping animals.' };
+    if (wagonBroken()) return { ok: false, reason: 'Repair the wagon before swapping animals.' };
     if (crossing || rig.pendingUnhitch) return { ok: false, reason: 'Wait until the wagon settles.' };
     if (rig.sim.air) return { ok: false, reason: 'Wait until the wagon lands.' };
     if (Math.abs(rig.sim.roll) > 0.3 || rig.sim.squeeze > 0) return { ok: false, reason: 'Level the wagon first.' };
@@ -1795,7 +1858,7 @@
     if (phase === 'press') pressWheel(); else releaseWheel({ canceled: phase !== 'release' });
     return true;
   }
-  function press(action) { if (driving() && !wallTravel && !swapController?.busy()) presses[action] = true; return true; } // No queued jump/surge fires on wall exit.
+  function press(action) { if (driving() && !wallTravel && !wagonBroken() && !swapController?.busy()) presses[action] = true; return true; } // No queued jump/surge fires on wall exit.
 
   function syncClaims() {
     const want = aboard() && rig.area === deps.getCurrentArea() ? (riding() ? 'seat' : standing() ? 'bed' : false) : false;
@@ -1834,7 +1897,8 @@
   // then reverses.
   function driverInput(dt) {
     const sim = rig.sim;
-    const out = { steer: 0, tip: tipped, cruiseSpeed: (window.Mounts?.mountedTopSpeedPxS?.() || 0) / deps.TILE, ...presses };
+    if (wagonBroken()) { presses = {}; return { steer: 0, tip: false, brake: true, cruiseSpeed: 0.0001 }; }
+    const out = { steer: 0, tip: tipped, cruiseSpeed: rig.stats?.cruiseSpeed ?? def().cruiseSpeed, ...presses };
     presses = {};
     const keys = deps.getKeyboardVector();
     let ix = 0, iy = 0;
@@ -2056,7 +2120,7 @@
     const now = performance.now();
     if (now < (c._wagonBoardDecisionAt || 0)) return false;
     c._wagonBoardDecisionAt = now + combat().DECISION_S * 1000;
-    if (!combat().eligible(c) || boarders.length >= combat().MAX_BOARDERS) return false;
+    if (!combat().eligible(c) || boarders.length >= Math.max(1, combat().MAX_BOARDERS - (rig.stats?.boardingDefense || 0))) return false; // Boarding Spikes.
     const fromLocal = localOf(c.x / deps.TILE, c.y / deps.TILE);
     const spot = combat().freeSpot(window.WagonDeck.BED, bedBlockers(), fromLocal.w);
     if (!spot) return false;
@@ -2795,9 +2859,16 @@
     const swapping = !!swapController?.busy();
     const input = unhitching ? {} : swapping
       ? { brake: rig.sim.speed > 0.05, course: rig.sim.heading, hands: false } // Auto-brake while animals change; steering/jump/tip ignored.
-      : driving() ? driverInput(dt) : course === null ? {} : { course, hands: false };
+      : driving() ? driverInput(dt) : wagonBroken() ? { brake: true, cruiseSpeed: 0.0001 } : course === null ? { cruiseSpeed: rig.stats?.cruiseSpeed ?? def().cruiseSpeed } : { course, hands: false, cruiseSpeed: rig.stats?.cruiseSpeed ?? def().cruiseSpeed };
     const drifts = rig.sim.drifts;
+    const travelledBefore = rig.sim.travelled;
     window.WagonSim.step(rig.sim, input, env, dt);
+    // Cosmetic draft mount still earns mount XP at the riding rate (1 XP / 6 tiles).
+    if (rig.draftOverride?.stableId) { // A stable mount in the shafts earns mount XP; farm livestock has no stable entry.
+      rig._xpTiles = (rig._xpTiles || 0) + Math.max(0, rig.sim.travelled - travelledBefore);
+      const xp = Math.floor(rig._xpTiles / 6);
+      if (xp > 0) { rig._xpTiles -= xp * 6; window.StableAnimalXpEvents?.awardEntry?.(rig.draftOverride.stableId, xp, 'wagon draft travel', rig.draftOverride.name); }
+    }
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
     if (swapController?.busy() || swapController?.runOffCount) swapController.update(dt, { x: rig.sim.x, z: rig.sim.z, heading: rig.sim.heading });
@@ -2878,6 +2949,7 @@
 
   function init(injected) {
     deps = injected;
+    window.WorldEvents?.on('blast', onBlast);
     window.AreaFootprintBlockers?.register('farm-wagon', solid);
     loadChassis();
     document.getElementById('devWagonBtn')?.addEventListener('click', () => {

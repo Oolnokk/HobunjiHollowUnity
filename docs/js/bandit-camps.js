@@ -2143,7 +2143,7 @@
   // Rolls and grants a bandit chest's contents (camp tents and ruined fort vaults).
   // `upgradeOre` ({ ore_<metal>: count }) replaces the usual chance of lower-tier
   // ore: a ruined fort's vault pays like a ruin's final vault. `extra` ({ key: count }) comes on top.
-  function awardChest({zoneId, tier, award, rolls = 1, label = 'Bandit Chest', upgradeOre = null, extra = null}) {
+  function awardChest({zoneId, tier, award, rolls = 1, label = 'Bandit Chest', upgradeOre = null, extra = null, blueprintChance = 0}) {
     const parts = [];
     const manuals = window.TechniqueScrolls; // Existing Combo Manual authority shared by fort vaults and outdoor bandit chests.
     const excludedManualKeys = new Set((manuals?.allComboManeuverManuals?.() || [])
@@ -2175,6 +2175,10 @@
       }
       parts.push(...(window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || []));
       parts.push(...grantBanditLoot(gained));
+    }
+    if (blueprintChance > 0 && random() < blueprintChance) { // Wagon blueprint, prefer unowned of this tier.
+      const item = window.WagonGarage?.rollBlueprintItem?.(tier, random);
+      if (item) parts.push(...grantBanditLoot(item));
     }
     awardComboManual(); // Base chest chance is independent of its ordinary loot and the number of fort vault rolls.
     const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
@@ -2227,7 +2231,7 @@
             obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
             removeBanditCampProp(zoneId, obj.id);
             rememberRetirement(rec, true);
-            awardChest({zoneId, tier: rec.tier, award});
+            awardChest({zoneId, tier: rec.tier, award, blueprintChance: 0.33}); // Tent chests: 33% wagon blueprint of their tier.
           },
         });
         return {ok:false, deferMemberSave:true, message:started?'':'Lockpicking unavailable.'};

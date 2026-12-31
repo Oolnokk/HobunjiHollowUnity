@@ -314,7 +314,7 @@
     woodBurst(scene,x,y,z);
     window.Shattercasks?.applyBlast?.(mapId,x,z,{
       radius:1,damage:7,minimumDamage:1,knockbackPxS:65,
-      tag:'blunt',reason:'Smashed crate',afflictionBonuses:{bleedingHealth:.35},
+      tag:'blunt',sourceId:'smashed-crate',reason:'Smashed crate',afflictionBonuses:{bleedingHealth:.35},
       footingDamage:90,footingDamageMultiplier:0,
       killCreditAttacker:attacker, // The existing strike/impact owner, not the nearest player.
       excludeActor:source==='melee'?attacker:null, // Don't knock down the character smashing it by hand.

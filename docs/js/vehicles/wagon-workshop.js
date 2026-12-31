@@ -207,8 +207,22 @@
           { label: 'Liveries', value: `${window.WagonLiveries.count()} / ${window.WagonLiveries.MAX_SLOTS}`, to: 'liveries', help: 'Saved finish-and-paint presets from your own collection. The wagon’s manually edited look is its current livery.' },
           ...garage().PARTS.map(part => ({ label: part.label, to: `part:${part.id}`, view: part.id, help: 'Varnish or paint it, or add a painted pattern.' })),
           { label: 'Overpass Patterns', to: 'sides', view: 'right', help: 'Patterns painted on the four outer sides.' },
+          { label: 'Upgrades', value: `${window.WagonUpgrades?.appliedIds(record).length || 0} installed`, to: 'upgrades', view: 'wagon', help: 'Blueprint upgrades: cargo, handling, speed, jump, plating.' },
         ],
       };
+    }
+    if (kind === 'upgrades') {
+      const U = window.WagonUpgrades, known = garage().knownBlueprints(), applied = new Set(U.appliedIds(record));
+      return { title: 'Upgrades', view: 'wagon', rows: U.CATALOG.map(entry => {
+        const cost = U.costFor(entry.id, record);
+        const costText = Object.entries(cost).map(([k, v]) => `${v} ${k === 'gold' ? 'ganang' : k.replace(/^(bar|ore)_/, '')}`).join(', ');
+        return { label: `${entry.label} (Tier ${entry.tier + 1})`, installed: applied.has(entry.id),
+          value: applied.has(entry.id) ? 'Installed' : known.has(entry.id) ? costText : 'Blueprint not learned',
+          help: applied.has(entry.id) ? 'Already on this wagon.' : known.has(entry.id) ? `Install for ${costText}.` : 'Find its blueprint in bandit chests, then read it here.',
+          apply: () => applied.has(entry.id) ? { ok: false, message: 'Already installed.' }
+            : known.has(entry.id) ? garage().applyUpgrade(wagonId, entry.id)
+            : garage().learnBlueprint(entry.id) ? { ok: true, message: `${entry.label} blueprint learned.` } : { ok: false, message: 'You do not carry that blueprint.' } };
+      }) };
     }
     if (kind === 'wagons') {
       return {
@@ -226,7 +240,6 @@
           { label: 'No animal', installed: !current, animalId: '', help: 'Leave the shafts empty.', apply: () => garage().assign(wagonId, null) },
           ...garage().candidates().map(entry => ({
             label: entry.name, value: garage().draftOf(entry).label, installed: current === entry.id, animalId: entry.id,
-            stats: garage().draftOf(entry),
             help: taken.has(entry.id) ? `Currently pulling ${taken.get(entry.id)}; choosing it moves it here.` : 'Put this animal between the shafts.',
             apply: () => garage().assign(wagonId, entry.id),
           })),
@@ -406,19 +419,13 @@
     goal.yaw = cam.yaw + Math.atan2(Math.sin(view.yaw - cam.yaw), Math.cos(view.yaw - cam.yaw)); // The short way round.
   }
 
-  // Draft stats as bars, from the previewed animal or the harnessed one.
-  function renderStats(stats) {
+  // Draft animal is cosmetic for stats (upgrades own speed/handling); a stable
+  // mount in the shafts still earns mount XP. Show that instead of stat bars.
+  function renderStats() {
     const record = wagon();
     const harnessed = record && garage().animalFor(record);
-    const shownStats = stats || (harnessed ? garage().draftOf(harnessed) : null);
-    ui.stats.replaceChildren(el('div', 'ww-stats-title', shownStats ? shownStats.label : 'No draft animal'));
-    for (const [key, label] of [['speed', 'Top Speed'], ['accel', 'Acceleration'], ['stamina', 'Stamina'], ['turn', 'Handling']]) {
-      const bar = el('div', 'ww-bar');
-      const fill = el('i');
-      fill.style.width = `${shownStats ? Math.max(5, Math.min(100, (shownStats[key] - 0.5) * 115)) : 0}%`;
-      bar.append(fill);
-      ui.stats.append(el('span', '', label), bar);
-    }
+    ui.stats.replaceChildren(el('div', 'ww-stats-title', harnessed ? harnessed.name || 'Draft animal' : 'No draft animal'),
+      el('div', 'ww-stats-note', 'Draft animal is cosmetic — wagon upgrades set speed and handling. A stable mount between the shafts still earns mount XP.'));
   }
 
   function highlight(index) {
