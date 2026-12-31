@@ -38947,12 +38947,13 @@
           for (const entity of entities.values()) {
             const c = entity.creature, kind = c && (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey); // Shared alias matches normal animated texture playback.
             if (!c?.genotype || !window.CreatureGeneticsRender?.SPECIES?.[kind]) continue;
+            const genotype = renderGenotypeFor(c); // Scarred for veterans: preload the frames gameplay will actually bind.
             for (const frame of ['idle', ...(c.def.sprites.run || []).map((_, i) => 'run' + (i + 1))]) for (const blink of window.CreatureGeneticsRender.eyeStatesForKind(kind)) {
-              const key = `${kind}|${frame}|${window.CreatureGeneticsRender.genotypeSignature(kind, c.genotype)}|${window.CreatureGeneticsRender.eyeStateKey(blink)}`; // Same cache key as normal gameplay, no duplicate asset pipeline.
+              const key = `${kind}|${frame}|${window.CreatureGeneticsRender.genotypeSignature(kind, genotype)}|${window.CreatureGeneticsRender.eyeStateKey(blink)}`; // Same cache key as normal gameplay, no duplicate asset pipeline.
               const pin = {}; // A distinct temporary owner lets every preloaded frame stay resident.
               preloadPins.push(pin);
               _genotypeTextureResidency.retain(pin, key);
-              _getGenotypeTextures(kind, frame, c.genotype, blink);
+              _getGenotypeTextures(kind, frame, genotype, blink);
               jobs.push(Promise.resolve(_genotypeTexPending.get(key)).then(() => {
                 if (!_genotypeTexCache.front.has(key)) throw new Error('Introduction animal texture failed: ' + key);
               }));
