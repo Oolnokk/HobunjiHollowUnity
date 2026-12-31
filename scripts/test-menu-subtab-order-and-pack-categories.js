@@ -70,14 +70,10 @@ const masterySource = fs.readFileSync('docs/js/combat/combat-progression.js', 'u
 const techniqueSource = fs.readFileSync('docs/js/combat/technique-scrolls.js', 'utf8'); // Production technique scroll/manual registration under test.
 const archSource = fs.readFileSync('docs/js/item-arch-category-colors.js', 'utf8'); // Uses the item arch's own classifier, not a duplicate.
 const registeredItems = { ITEM_DEFS: itemDefs, inventoryItems: [], inventory: {} }; // Shared live-style item catalog exercises all three literature families.
-const retiredIdentity = between(masterySource, '  const RETIRED_MASTERY_ID =', '  const isRetiredMasteryEffect'); // Include the real identity used by retired literature registration.
-const masteryRegistration = retiredIdentity + between(masterySource, '  function itemKey(', '  function readMasteryItem(');
-const masteryAPI = vm.runInNewContext(masteryRegistration + '\n({ itemKey, registerItems })', {
-  itemDeps: {},
-  unlockKey: (type, rank, id) => `${type}:${rank}:${id}`, // Mimics only the canonical key serializer required by registerItems.
-  effectCatalog: new Map([['testLesson', { id: 'testLesson', label: 'Reach', desc: 'Increases reach.', types: ['sharp', 'blunt'] }]]),
-  window: { ObjectSpriteCatalog: { applyAll() {} } },
-});
+// Load the complete owner instead of slicing registration out of its closure.
+const masteryWindow = { Combat: {}, ObjectSpriteCatalog: { applyAll() {} } };
+vm.runInNewContext(masterySource, { window: masteryWindow, document: { addEventListener() {} } });
+const masteryAPI = masteryWindow.CombatProgression;
 masteryAPI.registerItems(registeredItems);
 const tacticRegistration = between(techniqueSource, '  function registerBattleTacticItems(deps){', '  function ownedBattleTacticItem(key){');
 const techniqueRegistration = tacticRegistration + between(techniqueSource, '  function registerItems(deps) {', '  function captureItemDeps(deps) {');
@@ -101,13 +97,32 @@ assert(matches('plans','battleTacticFlaskHolster'));
 assert(matches('plans','battleTacticVaultScroll'));
 const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick', 'combatManualComboWhirl', 'battleTacticBeastTrap', 'battleTacticFlaskHolster', 'battleTacticVaultScroll'); // Captures all generated ranks/types plus both secondary literature classes.
 const retiredKeys = literatureKeys.filter(key => key.startsWith('mastery') && !itemDefs[key].masteryUnlock); // Legacy literature stays in the Pack but does not teach a lesson.
-assert.equal(literatureKeys.length, 36, '23 active literature items, three tactic lessons and ten retired blunt tablets/scrolls');
-assert.equal(retiredKeys.length, 10, 'five retired ranks in both forms');
+const retiredEffects = [
+  ['blunt', 'debuff_durationS_1_id_knockdown'],
+  ['sharp', 'aff_shatteredStamina_0p4675'],
+  ['sharp', 'aff_shatteredStamina_0p385'],
+]; // Each retired identity keeps all five saved tablet/scroll pairs.
+const expectedRetired = retiredEffects.flatMap(([type, id]) =>
+  [1, 2, 3, 4, 5].flatMap(rank => ['Tablet', 'Scroll'].map(form => `mastery${form}:${type}:${rank}:${id}`)));
+assert.deepEqual(retiredKeys.slice().sort(), expectedRetired.slice().sort());
 for (const key of retiredKeys) {
-  assert.ok(key.endsWith(':debuff_durationS_1_id_knockdown'));
   assert.equal(itemDefs[key].masteryUnlock, undefined);
   assert.ok(itemDefs[key].sellPrice > 0, 'retired literature remains sellable');
 }
+const expectedActive = []; // Canonical shared lessons and separately stored legacy item aliases.
+for (const effect of masteryAPI.getEffectCatalog()) {
+  const shared = effect.types.length === 2;
+  for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
+    const types = shared ? ['shared', 'sharp', 'blunt'] : effect.types;
+    for (const type of types) {
+      const key = `mastery${form === 'tablet' ? 'Tablet' : 'Scroll'}:${type}:${rank}:${effect.id}`;
+      expectedActive.push(key);
+      assert.equal(itemDefs[key]?.masteryUnlock?.type, shared ? 'shared' : type, 'legacy books teach the same shared lesson');
+    }
+    if (shared) assert.equal(masteryAPI.itemKey('sharp', rank, effect.id, form), masteryAPI.itemKey('blunt', rank, effect.id, form));
+  }
+}
+assert.deepEqual(literatureKeys.filter(key => itemDefs[key].masteryUnlock).sort(), expectedActive.sort());
 for (const key of literatureKeys) {
   assert.equal(itemDefs[key].cat, key.startsWith('masteryTablet:') ? 'tablet' : 'scroll', `registered ${key} retains its actual scroll/tablet form`);
   assert(matches('plans', key), `Pack Plans & Scrolls includes ${key}`);
