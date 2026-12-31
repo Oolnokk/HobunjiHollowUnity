@@ -57,6 +57,8 @@ occupied.clear();
 assert.equal(W.provider({id:'sloomi',dead:true}),null);
 W.WaterSystem={isTownFloodEmergency:()=>true};assert.equal(W.provider({id:'sloomi'}),null);delete W.WaterSystem;
 W.RomanceSystem={getSpouse:()=>({npcId:'sloomi'})};assert.equal(W.provider({id:'sloomi'}),null);delete W.RomanceSystem;
+W.FarmAccess={otherHouseholdNpc:id=>id==='sloomi'?{household:{}}:id==='nashka_khibu'?{child:{}}:null};
+assert.equal(W.provider({id:'sloomi'}),null,'another resident\'s spouse stays with their household');assert.ok(W.provider({id:'nashka_khibu'}));delete W.FarmAccess;
 
 // Friends near each other follow the group's leader until the venue is reached.
 day=1;hour=13;

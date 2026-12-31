@@ -155,7 +155,12 @@
     const { trip, kind, continuing, outing, anchor, shift, D, homeId } = plan;
     const returning = trip && !continuing;
     const fetching = kind && !trip;
-    if (continuing && outing) return { ...outing, pose:'stand' }; // Keep the existing in-arms hold at the authored visit station.
+    if (continuing && outing) { // Keep the existing in-arms hold at the authored visit station, standing.
+      // An inn visit is authored on a stool, which nobody can stand on: without open floor
+      // beside it the parent has no route and waits at the door for the whole visit.
+      const floor = outing.furnitureId || outing.pose === 'sit' ? ctx.helpers.nearestWalkable?.(outing.area, outing.c, outing.r, 2) : null;
+      return { ...outing, ...(floor ? { c:floor.c, r:floor.r } : {}), pose:'stand' };
+    }
     if (continuing) return null; // Ordinary farmwork owns the route after pickup.
     if (!returning && !fetching && (!shift.stayHome || plan.reserved)) return null;
     const adjacent = (returning || fetching) && ctx.helpers.nearestWalkable?.('interior', anchor.c, anchor.r, 1);

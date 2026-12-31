@@ -58,3 +58,37 @@ console.log('off-area npc coarse tick passed');
   assert.equal(T.isLogicallyParked(a), false, 'observed entry restores live behavior');
 }
 console.log('Off-map schedule-only regression passed.');
+
+// Spouses are never batch-relocated, but each is put in the right place once when a session starts.
+{
+  T.setEnabled(false);
+  current = 'town'; special = null;
+  const home = { area: 'interior', c: 15, r: 105, overrideOwner: 'romance' };
+  let target = home, moves = [];
+  const spouse = area => ({ area, rec: { id: 'wife', agenda: [{}] } });
+  const start = () => { moves = []; T.init({ getCurrentArea: () => current, resolveLogicalTarget: () => target,
+    relocateLogical: (w, t) => { moves.push(w.rec.id); w.area = t.area; w.currentScheduleTarget = t; return true; } }); };
+  for (const who of ['active', 'resident']) {
+    window.RomanceSystem = { getSpouse: () => who === 'active' ? { npcId: 'wife' } : null };
+    window.FarmAccess = { otherHouseholdNpc: id => who === 'resident' && id === 'wife' ? { household: {} } : null };
+    start(); let w = spouse('friend_room');
+    T.reconcileBatch([w]);
+    assert.deepEqual([moves, w.area], [['wife'], 'interior'], who + ' spouse starts the session at home');
+    w.area = 'inn'; T.invalidateBatch(); T.reconcileBatch([w], { covered: true });
+    assert.equal(moves.length, 1, who + ' spouse walks everywhere after that');
+    start(); target = { ...home, area: 'farm', overrideOwner: 'farm-plots' }; w = spouse('friend_room'); T.reconcileBatch([w]);
+    assert.deepEqual([moves, w.area], [['wife'], 'farm'], who + ' spouse already at work starts the session there'); target = home;
+    start(); T.reconcileBatch([]); w = spouse('town'); T.reconcileBatch([w]);
+    assert.equal(moves.length, 0, 'a spouse the player can see is never jumped');
+    start(); target = { ...home, overrideOwner: 'festivals' }; T.reconcileBatch([spouse('friend_room')]);
+    assert.equal(moves.length, 0, 'events keep their own arrivals'); target = home;
+    window.ActorRegistry = { getPlayers: () => [{}], playerCount: () => 1, isLocalPlayer: () => false, areaOf: () => 'farm' };
+    start(); T.reconcileBatch([spouse('friend_room')]);
+    assert.equal(moves.length, 0, 'nothing jumps while another player is present');
+    delete window.ActorRegistry;
+  }
+  window.FarmAccess = { otherHouseholdNpc: () => ({ child: {}, household: {} }) }; window.RomanceSystem = { getSpouse: () => null };
+  start(); T.reconcileBatch([spouse('friend_room')]);
+  assert.equal(T.getDebug().lazyBatch.spousePlacements, 4, 'children keep their own placement');
+}
+console.log('Spouse session-start placement passed.');

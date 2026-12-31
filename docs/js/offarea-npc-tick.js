@@ -264,13 +264,38 @@
   let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
   let batchEmergency = null, batchRevision = null, batchReady = false;
   let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
-  const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
+  const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, spousePlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
   // Off-map NPCs are schedule records, not social actors. Relationships are
   // earned only through actual observed encounters; elapsed time never grants
   // an unseen conversation, friendship, rapport or participation reward.
   function resetBatch() {
+    homePlaced = new WeakSet();
     lightweight = new WeakMap(); // World reload discards stale nearby/distant commitments.
     dormant = new WeakSet(); batchObservation = null; batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
+  }
+  // Spouses keep native movement, so the batch below never relocates them. Walkers
+  // are built before the save's clock and marriages are restored, though, so
+  // without one placement a spouse starts every session wherever an unmarried
+  // villager would be at the default hour, and has to walk home across town.
+  let homePlaced = new WeakSet(); // Spouse walkers already considered; married mid-session, they simply walk.
+  const PLACED_OWNERS = new Set(['romance', 'farm-plots']); // Home life and ordinary fieldwork; events and escorts manage their own arrivals.
+  function placeSpouseOnce(w, covered) {
+    const id = w?.rec?.id;
+    if (!id || homePlaced.has(w)) return false;
+    const other = window.FarmAccess?.otherHouseholdNpc?.(id);
+    if (window.RomanceSystem?.getSpouse?.()?.npcId !== id && !(other && !other.child)) return false;
+    homePlaced.add(w);
+    if (remotePlayers().some(p => !window.ActorRegistry?.isLocalPlayer?.(p))) return false; // Never jump in front of anyone who is already playing.
+    if (w.pause === Infinity || deps.isDialogueOrCutsceneWalker?.(w) || window.CharacterActionLocks?.isLocked?.('npc:'+id,'movement')) return false;
+    const target = deps.resolveLogicalTarget?.(w.rec);
+    if (!target || (target.overrideOwner && !PLACED_OWNERS.has(target.overrideOwner)) || typeof target.area !== 'string'
+        || !Number.isFinite(target.c) || !Number.isFinite(target.r)) return false;
+    const area = deps.normalizeArea?.(target.area) || target.area;
+    // Hidden by a loader, by the session's first pass, or by nobody being in either scene; otherwise they walk.
+    if (!covered && batchArea !== null && (isSceneObserved(w.area) || isSceneObserved(area))) return false;
+    if (!deps.relocateLogical?.(w,target,target,{deferLoad:area !== 'farm' && area !== 'interior'})) return false; // The farm and its homes are always built.
+    batchStats.spousePlacements++;
+    return true;
   }
   function canParkRecord(rec) {
     return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
@@ -330,6 +355,7 @@
     batchStats.batches++;
     for (const w of walkers) {
       if (typeof w?.area !== 'string' || !w.area) continue;
+      try { if (placeSpouseOnce(w, covered)) continue; } catch (error) { deps.reportError?.(w,error); }
       const wasDormant = oldDormant.has(w);
       const unseen = !observed(w.area);
       const coveredEntry = covered && ((enteringMap && (unseen || wasDormant || batchArea !== null))

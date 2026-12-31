@@ -862,6 +862,15 @@ console.log('Inactive job presentation: durable validated receipts, owner/visito
   assert.equal(calls.at(-1).pose,'arms');
   assert.equal(schedule().area,'map_i_inn');
   assert.equal(schedule().pose,'stand');
+  // The visit is authored on a stool. Nobody can stand on it, so the carrying
+  // parent must be sent to open floor beside it or she never leaves the door.
+  const pathfinding=W.NpcPathfinding;
+  W.NpcPathfinding={...pathfinding,isNpcTileWalkable:(area,c,r)=>!(area==='map_i_inn'&&c===15&&r===8)};
+  const beside=schedule();
+  assert(beside.c!==15||beside.r!==8,'a carried outing never targets the occupied stool tile');
+  assert(Math.max(Math.abs(beside.c-15),Math.abs(beside.r-8))<=2);
+  assert.equal(beside.area,'map_i_inn');assert.equal(beside.pose,'stand');
+  W.NpcPathfinding=pathfinding;
   // Observe the town transit, then change areas to the authored inn.
   W.fixtureArea='town';parent.area='town';parent.root.position={x:2.5,z:3.5};
   update();W.FamilyBabyCare.tickInactive();
