@@ -43,4 +43,7 @@ assert.match(flow, /if \(window\.HobunjiOnboarding\?\.creatorSessionInfo\?\.\(\)
 assert.match(flow, /window\[FLOW_ID\] = Object\.freeze\(\{[\s\S]*status,/, 'linear flow must expose mobile-readable status diagnostics');
 assert.match(flow, /ob-linear-flow-error/, 'linear flow errors must be visible in-page for mobile testing without DevTools');
 
+assert.match(flow, /section === sections\.worldSection \|\| section === joinSection/, 'a farmer with no worlds must still see Join a Local World on the Farm Name step');
+assert.match(flow, /addEventListener\('click', clearSetupMarker\)/, 'joining a world must cancel the unfinished New Farm resume');
+
 console.log('linear onboarding source checks passed');

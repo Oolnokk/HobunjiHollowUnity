@@ -43,7 +43,7 @@ planner.init({ cabinInteriorRow: 102, interiorCols:108, interiorRows:136 });
 const catalog = {starter:{w:4,h:3},smallRoom:{w:3,h:3,deedItem:'smallDeed',label:'Small Room Deed'},largeWing:{w:5,h:7,deedItem:'largeDeed',label:'Large Wing Deed'}};
 const inventory = {smallDeed:5,largeDeed:2}; // Normal deed placement and rollback share one local member inventory.
 const shared = {
-  COLS, ROWS, TileType: { GRASS:'grass', PATH:'path', ROCK:'rock', TILLED:'tilled' }, CropType: { NONE:'' },
+  COLS, ROWS, TileType: { GRASS:'grass', WEEDS:'weeds', PATH:'path', ROCK:'rock', TILLED:'tilled' }, CropType: { NONE:'' },
   getGrid:()=>grid, getHousePieces:()=>pieces, setHousePieces:value=>{pieces=value;}, getFarmBuildings:()=>[],
   getPlayerData:()=>profile, hasFarmPermission:access.hasFarmPermission, getPieceCatalog:()=>catalog,
   getHousePieceCatalog:()=>catalog, inventory, clampInventoryStack(){},
@@ -135,12 +135,21 @@ assert.equal(saved.housePieces.find(p=>p.id===a.id).cabinSlot,0);
 assert.equal(saved.decor.find(o=>o.id==='bed:home:a').ownerPieceId,a.id);
 assert.equal(membership.canLeave(world,'a',saved),false);
 assert.equal(house.moveCabin(a.id,7,4).ok,false);
+// An untended farm is mostly weeds: they never block a cabin, are cut only
+// by a committed edit, and grow back when the save is rejected.
+grid[4][12].type=grid[5][13].type=grid[6][13].type='weeds';
+grid[5][12].water=0.47; // Rain wets every open tile for most of Stormtide.
+grid[4][13].type='rock';
+assert.equal(house.canPlaceCabinAt(12,4),false,'rocks still block a cabin');
+grid[4][13].type='grass';
 rejectSave=true;
 assert.equal(house.moveCabin(a.id,12,4).ok,false);
 assert.equal(a.col,4);
+assert.equal(grid[4][12].type,'weeds','a rejected move restores the weeds');
 rejectSave=false;
 assert.equal(house.moveCabin(a.id,12,4).ok,true);
 assert.equal(a.col,12);
+assert.deepEqual([grid[4][12].type,grid[5][13].type,grid[6][13].type],['grass','grass','weeds'],'only the built footprint is cut');
 assert.deepEqual(planner.roomRect(a),room,'cabin relocation never moves indoor coordinates');
 assert.equal(house.moveHouse(24,10).ok,true);
 assert.equal(a.col,12,'moving the main farmhouse does not move cabins');

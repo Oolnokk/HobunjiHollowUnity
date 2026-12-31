@@ -85,11 +85,30 @@
     return homeId ? { w: Math.ceil(def.w / 2), h: Math.ceil(def.h / 2), authoredW: def.w, authoredH: def.h }
       : { w: def.w, h: def.h };
   }
+  // Weeds cover most of an untended farm. Like barns and farmhouse rooms, a
+  // cabin may be built over them; every other obstruction still refuses it.
+  // Rain puddles don't count: channels and streams are their own tile types.
+  function cabinGround(tile) {
+    return !!tile && [deps.TileType.GRASS, deps.TileType.PATH, deps.TileType.WEEDS].includes(tile.type);
+  }
+  // Weeds under a committed cabin are cut as part of the same layout save.
+  // Returns the undo for a rejected edit.
+  function cutCabinWeeds(rects) {
+    const grid = deps.getGrid(), cut = [];
+    for (const { col, row, w, h } of rects) for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) {
+      const tile = grid[r]?.[c];
+      if (!tile || tile.type !== deps.TileType.WEEDS) continue;
+      cut.push({ tile, c, r });
+      tile.type = deps.TileType.GRASS;
+      deps.markTileDirty(c, r);
+    }
+    return () => cut.splice(0).forEach(({ tile, c, r }) => { tile.type = deps.TileType.WEEDS; deps.markTileDirty(c, r); });
+  }
   function cabinRoomGroundClear(col, row, w, h) {
     if (![col, row, w, h].every(Number.isInteger) || !_footprintClearOfHazardsAndBarns(col, row, w, h)) return false;
     const grid = deps.getGrid();
     for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) {
-      if (![deps.TileType.GRASS, deps.TileType.PATH].includes(grid[r]?.[c]?.type) || grid[r]?.[c]?.water > 0.2) return false;
+      if (!cabinGround(grid[r]?.[c])) return false;
     }
     return true;
   }
@@ -186,10 +205,11 @@
       if (built) _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
       else { _disposeMesh(entry._mesh); entry._mesh = _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h); }
     };
-    let error = '';
+    let error = '', restoreWeeds = null;
     try {
       _unregisterFootprint(entry);
       Object.assign(entry, next);
+      restoreWeeds = cutCabinWeeds([entry]);
       if (built && rotate) entry.features = rotateCabinFeatures(entry,old);
       if (built) deps.transformFurnitureWithHousePiece?.(entry.id, old, next, rotate);
       _registerFootprint(entry);
@@ -202,6 +222,7 @@
       }
     } catch (e) { error = 'Cabin edit failed: ' + (e?.message || e); }
     if (error) {
+      restoreWeeds?.();
       _unregisterFootprint(entry);
       Object.assign(entry, old);
       furnishing?.restore?.();
@@ -290,14 +311,13 @@
     if (![col, row].every(Number.isInteger)) return false;
     if (!_footprintClearOfHazardsAndBarns(col, row, CABIN_SIZE, CABIN_SIZE)) return false;
     // The south-facing tunnel/approach must remain usable; do not reserve
-    // an obstructed, flooded, or cropped entrance.
+    // an obstructed or cropped entrance.
     const grid = deps.getGrid();
     for (let r = row; r < row + CABIN_SIZE; r++) for (let c = col; c < col + CABIN_SIZE; c++) {
-      if (![deps.TileType.GRASS, deps.TileType.PATH].includes(grid[r]?.[c]?.type) || grid[r]?.[c]?.water > 0.2) return false;
+      if (!cabinGround(grid[r]?.[c])) return false;
     }
     const approach = grid[row + CABIN_SIZE]?.[col + 1];
-    return !!approach && (approach.type === deps.TileType.GRASS || approach.type === deps.TileType.PATH)
-      && !approach.crop && !(approach.water > 0.2)
+    return cabinGround(approach) && !approach.crop
       && _footprintClearOfHazardsAndBarns(col + 1, row + CABIN_SIZE, 1, 1);
   }
   function placeCabin(characterId, col, row) {
@@ -325,11 +345,13 @@
       return staged;
     }
     let committed = false; // Placement and starter furniture commit as one farm layout.
+    const restoreWeeds = cutCabinWeeds([entry]);
     try {
       spawnEntry(entry);
       if (entry.features[0]._doorObj && deps.seedCabinBed?.(entry) !== false) committed = deps.saveFarmLayout() !== false;
     } catch (error) { deps.debugLog?.('Cabin placement failed: ' + error.message, 'error'); }
     if (!committed) {
+      restoreWeeds();
       windows?.rollback?.();
       deps.removeCabinBed?.(entry);
       _unregisterFeatureDoors(entry);
@@ -371,9 +393,10 @@
       }
       rooms.forEach(_registerFootprint);
     }
-    let error = '';
+    let error = '', restoreWeeds = null;
     try {
       relocate(dc, dr);
+      restoreWeeds = cutCabinWeeds(rooms);
       const staged = exteriorFixturesStillExposed(fixtures) ? mounts?.stage?.() : {ok:false,message:'That position would cover an existing entrance or chimney.'}; // Stage wall records before geometry and save.
       if (staged?.ok === false) error = staged.message;
       else {
@@ -382,6 +405,7 @@
       }
     } catch (e) { error = 'Cabin move failed: ' + (e?.message || e); }
     if (error) {
+      restoreWeeds?.();
       unregister();
       mounts?.rollback?.();
       relocate(0, 0);
@@ -1223,10 +1247,12 @@
       deps.saveMemberWorldData();
       return { ok: true, message: `Placed a ${def.label} foundation. Interact with it to build.`, addition: entry };
     }
-    // Cabin ground is already clear; skip a redundant water recomputation.
+    // Cutting weeds never moves water; skip the farmhouse's recomputation.
+    const restoreWeeds = cutCabinWeeds([entry]);
     const layoutSaved = deps.saveFarmLayout() !== false;
     const memberSaved = layoutSaved && deps.saveMemberWorldData() !== false;
     if (!layoutSaved || !memberSaved) {
+      restoreWeeds();
       _unregisterFootprint(entry); _disposeMesh(entry._mesh);
       pieces.splice(pieces.indexOf(entry), 1);
       deps.inventory[def.deedItem]++;
