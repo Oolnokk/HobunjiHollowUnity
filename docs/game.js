@@ -924,7 +924,7 @@
               const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact');
               popupShown = healthPopup != null || footingPopup != null;
             }
-            if (healthLost > 0 || footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(target, TILE, null, popupShown); // IMPACT!!! from any source, nearby.
+            if (healthLost > 0 || footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(target, TILE, null, popupShown, { contact: { kind: 'ground' }, appliedTotal: healthLost + footingLost, strengthTiles: 0.5, sfxCue: 'blunt' }); // IMPACT!!! from any source, nearby; ground face + paired SFX.
             if (target === player) { _nestHoldT = 0; target._nestTakeActive = false; window.DenNestSystem?.interruptNestHold?.(); }
             if (target.lunging) {
           if (target === player && !Number.isFinite(target.lungeFlightWorldY)
@@ -1371,7 +1371,7 @@
           const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY, entity);
           const strength = Math.min(100, Math.max(0, window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0)) * .02; // 100 Windblown = two tiles of ordinary collision strength; independent of FPS.
           const impact = window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, strength, TILE,
-            knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false });
+            knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false, contact: { kind: 'wall', dirX, dirY, radiusPx: radius, pointPx: { x: entity.x + dirX * radius, y: entity.y + dirY * radius } } });
           if (impact?.lethal || entity._deathTransitionStarted || entity._downed) {
             if (entity._knockbackLedgeAir) clearKnockbackLedgeMotion(entity);
             return true;
@@ -4233,7 +4233,7 @@
         return api.resolveStrength(
           entity, descriptor, fall.dropTiers, TILE,
           knockbackImpactHooks(entity, descriptor, fall.dirX, fall.dirY),
-          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true },
+          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true, contact: { kind: 'ground', surfaceWorldY: fall.endSurfaceY } },
         );
       }
 
@@ -4294,7 +4294,7 @@
         const dirY = speed > 1e-6 ? velocityY / speed : 0;
         const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y }; // First rejected swept center retained specifically for collider classification.
         const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
-        if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY)); // Capture current shove before the resolver consumes it.
+        if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY), { contact: { kind: 'wall', dirX, dirY, radiusPx, pointPx: { x: entity.x + dirX * radiusPx, y: entity.y + dirY * radiusPx } } }); // Exact swept contact: face point even for point-blank shoves with zero net travel.
       }
 
       // Which placed decorative-furniture keys the player can interact with
@@ -35051,7 +35051,7 @@
         describeFeyDodgeCollision: (actor, swept, radiusPx, dirX, dirY) => {
           const contact = swept?.blockedAt || { x: actor?.x || 0, y: actor?.y || 0 }; // Physical swept rejection shared with knockback.
           const descriptor = knockbackCollisionDescriptorAt(contact.x, contact.y, radiusPx, dirX, dirY);
-          return { descriptor, hooks: knockbackImpactHooks(actor, descriptor, dirX, dirY) }; // Reuse material hazards and lethal impact hooks.
+          return { descriptor, hooks: knockbackImpactHooks(actor, descriptor, dirX, dirY), contact: { kind: 'wall', dirX, dirY, radiusPx, pointPx: { x: (actor?.x || 0) + dirX * radiusPx, y: (actor?.y || 0) + dirY * radiusPx } } }; // Reuse material hazards/hooks; exact face for refraction.
         },
         weaponAbility,
         combatConfig,
@@ -35428,7 +35428,7 @@
           const len = Math.hypot(dirX, dirY) || 1;
           return window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, deficitTiles, TILE,
             knockbackImpactHooks(entity, descriptor, dirX / len, dirY / len),
-            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false });
+            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false, contact: { kind: 'wall', dirX: dirX / len, dirY: dirY / len } });
         },
         showToast,
         closeMenu,
@@ -35942,15 +35942,15 @@
         if(reason==='despawn'||reason==='target-death'||reason==='interrupted'||!(c.health>0)||c.areaId!==currentArea)return;
         const deficit=Math.max(0,(s.distance-s.traveled)/TILE),api=window.KnockbackCollisionImpact;
         if(hit&&deficit>0){
-          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses};
+          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses,contact:{kind:'wall',dirX:s.dirX,dirY:s.dirY,radiusPx:s.stats.radius*TILE}};
           const descriptor=hit.descriptor;
           api?.resolveStrength?.(c,descriptor,deficit,TILE,knockbackImpactHooks(c,descriptor,s.dirX,s.dirY),meta);
-          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false});
+          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false,contact:{kind:'body',dirX:-s.dirX,dirY:-s.dirY}});
         }
         // A clear full-distance throw has no horizontal deficit; use only the real height loss at landing.
         if(c.health>0&&!hit&&reason==='landed'){
           const drop=Math.max(0,s.peakY-activeSurfaceYAtWorld(c.x/TILE,c.y/TILE)-s.stats.radius);
-          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses});
+          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses,contact:{kind:'ground'}});
         }
       }
 
@@ -36012,13 +36012,13 @@
           if(c._knockbackCollisionImpact){
             const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
             const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
-            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true}); // Same collision-facing direction as an ordinary sharp wall.
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true,contact:{kind:'wall',dirX:Math.cos(a),dirY:Math.sin(a)}}); // Same collision-facing direction as an ordinary sharp wall.
           }
           c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=c.proneThrowVX=c.proneThrowVY=0;impact?.cancel?.(c);
         },
         resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
           const angle=Math.atan2(c.y-fromY,c.x-fromX);
-          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true});
+          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true,contact:{kind:'wall',dirX:Math.cos(angle),dirY:Math.sin(angle)}});
         },
         onActivated:id=>interruptBandagingForAction('battle-tactic:'+id),
       });

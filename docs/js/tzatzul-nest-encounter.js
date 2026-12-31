@@ -324,7 +324,7 @@
     const to = segment.to || from;
     const intended = Math.hypot(to.x-from.x,to.y-from.y,(to.worldY-from.worldY)*tile());
     const traveled = Math.hypot(bird.x-from.x,bird.y-from.y,(bird.branchSurfaceY-from.worldY)*tile());
-    const movement = { airborne:true,lungeMaxDistancePx:intended,lungeTraveledPx:traveled };
+    const movement = { airborne:true,lungeMaxDistancePx:intended,lungeTraveledPx:traveled,contact:{kind:'wall',dirX:to.x-from.x,dirY:to.y-from.y,pointPx:{x:obstacle.x??bird.x,y:obstacle.y??bird.y},surfaceWorldY:bird.branchSurfaceY} };
     const sharp = obstacle.kind === 'sharp-spikes';
     const impact = window.KnockbackCollisionImpact?.resolveAerialLunge?.(bird,movement,{
       kind:'stone',bladedHazard:sharp,label:sharp?'Sharp nest stalagmites':'Tzatzul nest rock wall'

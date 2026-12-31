@@ -21,7 +21,7 @@ const w = {
   RangedWeapons: { init() {} },
 }; // Minimal real-module host; resource and movement callbacks retain their gameplay semantics.
 const queuedMicrotasks = []; // Deterministically flushes native streaming fallbacks instead of racing the Node event loop.
-const context = { window: w, console, Math, Date, Map, Set, THREE: {},
+const context = { window: w, console, Math, Date, Map, Set, performance, THREE: {},
   queueMicrotask: callback => queuedMicrotasks.push(callback) };
 function load(path) { vm.runInNewContext(read(path), context, { filename: path }); }
 load('docs/js/perch-support.js');
@@ -288,6 +288,7 @@ player.lunging = false; player.x = 0; damageMode = 'mitigated';
 combatDeps.beginCombatLunge(128, .4, 0, hitTest());
 player.lungeT = .3; w.Combat.update(.016);
 player.lungeT = .2; w.Combat.update(.016);
+assert.equal(healthHits, 4, 'mitigated collision invokes the damage hook');
 assert.equal(w.KnockbackCollisionImpact.debugSnapshot().appliedEffects.health, undefined, 'no imaginary Health loss');
 // At high stacking strength a fatal collision may synchronously restore Health at a checkpoint.
 player.lunging = false; player.x = 0; player.health = 4; damageMode = 'respawn';
