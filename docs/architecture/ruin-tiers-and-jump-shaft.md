@@ -34,13 +34,14 @@ loop reads as "trials, then goal". Each story prefers a different `room.variant`
 - **obelisk:** the V50 stacked obelisk; three independent rings, so it is the easy one.
 - **pump:** pump a single wing rope from the doorway bank up to a ledge above head height.
 - **tower:** light the torch at the doorway bowl, swing to the far narrow pillar with it on the belt, and throw it into
-  the unlit bowl on the balcony over the doorway. A stone pillar then rises from the pit carrying the chest. The bowl
-  only accepts a flame while the player stands up on the far side (`canReach`), standing in for the balcony's lip.
+  the unlit bowl on the balcony over the doorway. A stone pillar then rises from the pit carrying the chest. Nothing
+  checks where the thrower stands: the balcony's depth, lip and side walls block throws from below, and the bowl is a `plume:false`
+  `DungeonFire` target (the torch itself must enter it, since a flame plume would reach through the stone).
 
 `pump` and `tower` rooms carry `pitBank`: everything past the doorway strip is a death pit (`RuinJumpShaft.buildDeathPit`),
 so every layer that plans pit floors must include them. Their perches are `DynamicSurfaces` footing the voxel grid does
 not know about; `dev-random-ruin-interior-map.js` reads the `ruin-side-treasures` surface scope for them on upper
-stories. Standing on a perch slowly restarts the rope so nobody is stranded there. The idle rope hangs on the line to
+stories. The idle rope hangs on the line to
 the balcony, so its meshes set `userData.interactionAimIgnore`.
 
 **Hung chest:** at most two per ruin, against the ceiling of a wing's first room (the checkpoint brazier's room): a rope

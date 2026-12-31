@@ -241,8 +241,9 @@
     const perch=column('rope-perch',perchSize.u0,perchSize.u1,perchSize.v0,perchSize.v1,floor+PERCH_TOP);
     const anchor={...space.at(ANCHOR_U),y:floor+ANCHOR_RISE};
     const geometry=root.RuinRopeGeometry;
-    rec.mesh('ruin-side-rope-beam',new THREE.BoxGeometry(space.axis==='x'?.4:space.width,.22,space.axis==='x'?space.width:.4),
+    const beam=rec.mesh('ruin-side-rope-beam',new THREE.BoxGeometry(space.axis==='x'?.4:space.width,.22,space.axis==='x'?space.width:.4),
       stoneMaterial,anchor.x,floor+ANCHOR_RISE+.12,anchor.z);
+    beam.userData.interactionAimIgnore=true; // Overhead timber; a high lob aims past it.
     const entry={...space.at(2.2),y:floor},exit={...space.at((perchSize.u0+perchSize.u1)/2),y:floor+PERCH_TOP};
     const spec={id:'side-'+room.id,single:true,roomId:'side-'+room.id,bounds:{...pit},entry,exit,floorY:floor,anchors:[anchor],
       yaw:Math.atan2(space.forward[1],space.forward[0]),length:geometry?.ROPE_LENGTH||2.43,maxLength:geometry?.MAX_LENGTH||2.55,parent:rec.group};
@@ -260,21 +261,18 @@
       return chain;
     }
     rec.cleanup(()=>{if(chain)bus()?.removeExternalRopeChain?.(chain);});
-    function onPerch(){
-      const p=options.getPlayerPosition?.(),y=Number(options.getPlayerY?.());
-      const b=perch.box;
-      return !!p&&Math.abs(y-(floor+PERCH_TOP))<.3&&p.x>=b.minX&&p.x<=b.maxX&&p.z>=b.minZ&&p.z<=b.maxZ;
-    }
     let pitReady=false;
-    function tickRope(dt){
+    function tickRope(){
       if(!pitReady)pitReady=deathPit?.attachPlasm?.()!==false;
-      const rope=ensureRope()?.ropes?.[0];
-      // Someone stranded on the perch gets a way home: the free rope picks its swing back up.
-      if(!rope||rope.attached||!onPerch())return;
-      const energy=Math.cos(rope.angle)-rope.length*rope.omega*rope.omega/(2*8.2);
-      if(energy>Math.cos(1.2))rope.omega+=(rope.omega<0?-1.4:1.4)*dt;
+      ensureRope();
     }
     return {rec,space,floor,depth,stoneMaterial,perch,anchor,surface,tickRope,ensureRope,spec};
+  }
+
+  // Puzzle composers that finish after the wings can clear the whole fire registry
+  // (rebuilding over a previous ruin), so fire targets re-register when missing.
+  function fireTarget(target){
+    return ()=>{if(root.DungeonFire?.hasTarget?.(target.id)!==true)root.DungeonFire?.registerTarget?.(target);};
   }
 
   function createPumpRoom(options){
@@ -286,7 +284,7 @@
       rec.blocker('chest',chestAt.x,chestAt.z,.8,.8,floor+PERCH_TOP,floor+PERCH_TOP+.42);
     }
     rec.roomId=room.id;
-    rec.tick=dt=>set.tickRope(Math.max(0,Math.min(.05,Number(dt)||0)));
+    rec.tick=()=>set.tickRope();
     rec.snapshot=()=>({kind:'pump',roomId:room.id,perch:set.perch.box,linked:!!set.ensureRope(),opened:!!chest?.opened});
     return rec;
   }
@@ -304,29 +302,34 @@
     }
     rec.cleanup(()=>{for(const visual of flames)visual.dispose?.();});
     // Lit bowl beside the doorway: touching the torch to it lights it.
-    const source=space.at(1,2.6);
+    const source=space.at(1.7,2.6);
     rec.mesh('ruin-tower-source-bowl',new THREE.CylinderGeometry(.5,.35,.3,10),bowlMaterial,source.x,floor+.15,source.z);
     const contact=rec.mesh('ruin-tower-source-contact',new THREE.CylinderGeometry(.52,.44,.84,10),
       rec.material(new THREE.MeshBasicMaterial({visible:false})),source.x,floor+.42,source.z);
     contact.userData.fireHazard=true;
     flame(source.x,floor+.32,source.z);
     rec.blocker('source',source.x,source.z,.8,.8,floor,floor+.3);
-    // Unlit bowl on a little balcony over the doorway.
-    const ledge=space.box(0,.8,-1,1),lip=space.box(.72,.8,-1,1),bowl=space.at(.35);
+    // Unlit bowl on a side-walled balcony over the doorway. A throw from below climbs too
+    // steeply to clear the lip and still come down to the bowl. The room's first tile is
+    // solid wall (u<1), so the balcony starts at its face.
+    const ledge=space.box(1,2,-1,1),lip=space.box(1.9,2,-1,1),bowl=space.at(1.35);
+    const cheeks=[space.box(1,2,-1.12,-1),space.box(1,2,1,1.12)];
     const slab=(name,box,y0,y1)=>rec.mesh(name,new THREE.BoxGeometry(box.maxX-box.minX,y1-y0,box.maxZ-box.minZ),set.stoneMaterial,
       (box.minX+box.maxX)/2,(y0+y1)/2,(box.minZ+box.maxZ)/2);
     slab('ruin-tower-balcony',ledge,floor+2.45,floor+2.6);
-    slab('ruin-tower-balcony-lip',lip,floor+2.6,floor+2.72);
-    rec.mesh('ruin-tower-balcony-bowl',new THREE.CylinderGeometry(.24,.16,.18,10),bowlMaterial,bowl.x,floor+2.69,bowl.z);
+    slab('ruin-tower-balcony-lip',lip,floor+2.6,floor+2.74);
+    cheeks.forEach((box,index)=>slab('ruin-tower-balcony-wall-'+index,box,floor+2.45,floor+ANCHOR_RISE+.25));
+    rec.mesh('ruin-tower-balcony-pedestal',new THREE.CylinderGeometry(.09,.12,.1,8),bowlMaterial,bowl.x,floor+2.65,bowl.z);
+    rec.mesh('ruin-tower-balcony-bowl',new THREE.CylinderGeometry(.24,.16,.18,10),bowlMaterial,bowl.x,floor+2.79,bowl.z);
     const targetId='tower-brazier:'+room.id,WorldCollision=root.WorldCollision;
     const area=options.mapId||'map_i_dev_random_ruin';
     if(WorldCollision?.registerCollider){
-      const dispose=WorldCollision.registerCollider({area,id:'ruin-tower-balcony:'+room.id,role:'solid',
-        bounds:{...ledge,minY:floor+2.45,maxY:floor+2.6}});
-      rec.cleanup(dispose);
+      for(const [part,box,minY,maxY] of [['slab',ledge,2.45,2.6],['lip',lip,2.6,2.74],['wall-0',cheeks[0],2.45,3.6],['wall-1',cheeks[1],2.45,3.6]])
+        rec.cleanup(WorldCollision.registerCollider({area,id:'ruin-tower-balcony-'+part+':'+room.id,role:'solid',
+          bounds:{...box,minY:floor+minY,maxY:floor+maxY}}));
     }
-    const hit=rec.mesh('ruin-tower-brazier-hit',new THREE.BoxGeometry(.6,.45,.6),
-      rec.material(new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,colorWrite:false})),bowl.x,floor+2.88,bowl.z);
+    const hit=rec.mesh('ruin-tower-brazier-hit',new THREE.BoxGeometry(space.axis==='x'?.5:1.2,.65,space.axis==='x'?1.2:.5),
+      rec.material(new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,colorWrite:false})),bowl.x,floor+3.075,bowl.z);
     // The pillar waiting under the pit, between the doorway bank and the throwing perch.
     const rise=space.box(3,5.6,.6,2.8),rx=(rise.minX+rise.maxX)/2,rz=(rise.minZ+rise.maxZ)/2;
     const column=rec.mesh('ruin-tower-rising-pillar',new THREE.BoxGeometry(rise.maxX-rise.minX,1,rise.maxZ-rise.minZ),set.stoneMaterial,rx,floor-depth,rz);
@@ -347,7 +350,7 @@
       if(state.lit)return false;
       state.lit=true;hit.visible=false;
       root.DungeonFire?.unregisterTarget?.(targetId);
-      flame(bowl.x,floor+2.8,bowl.z);
+      flame(bowl.x,floor+2.9,bowl.z);
       if(quiet){state.height=depth;place();arrive();}
       else{
         root.RuinInteractionAudio?.mechanism?.(column,{size:3});
@@ -355,27 +358,16 @@
       }
       return true;
     }
-    // Only a throw from up on the far side can drop the torch into the bowl behind its lip.
-    function canReach(){
-      const p=options.getPlayerPosition?.(),y=Number(options.getPlayerY?.());
-      return !!p&&y>=floor+1.4&&space.along(p)>=5;
-    }
+    const keepTarget=fireTarget({id:targetId,object:hit,active:true,contactPadding:.12,plume:false,
+      isActive:()=>!rec.disposed&&!state.lit,onBurn:()=>light(false)});
     if(chest?.opened)light(true);
-    else{
-      root.DungeonFire?.registerTarget?.({id:targetId,object:hit,active:true,contactPadding:.05,
-        isActive:()=>!rec.disposed&&!state.lit,
-        onBurn:()=>{
-          if(canReach())return light(false);
-          options.showToast?.('The balcony’s lip shields the bowl from down here.',false);
-          return false;
-        }});
-      rec.cleanup(()=>root.DungeonFire?.unregisterTarget?.(targetId));
-    }
-    rec.roomId=room.id;rec.light=light;rec.canReach=canReach;
+    else{keepTarget();rec.cleanup(()=>root.DungeonFire?.unregisterTarget?.(targetId));}
+    rec.roomId=room.id;rec.light=light;
     rec.tick=dt=>{
       if(rec.disposed)return;
       const step=Math.max(0,Math.min(.05,Number(dt)||0));
-      set.tickRope(step);
+      set.tickRope();
+      if(!state.lit)keepTarget();
       for(const visual of flames)visual.update?.(step,true);
       if(!state.lit||state.height>=depth)return;
       state.height=Math.min(depth,state.height+step*depth/2.5);place();
@@ -422,6 +414,7 @@
     const state={freed:!!chest.opened,y:hungY,speed:0};
     const targetId='hung-chest:'+room.id;
     function place(){chest.group.position.y=state.y;}
+    const keepTarget=fireTarget({id:targetId,object:hit,active:true,isActive:()=>!rec.disposed&&!state.freed,onBurn:()=>free()});
     // Keeps the checkpoint brazier (placed afterwards) out of the landing spot.
     rec.group.userData.ruinPlacementReservations=[{minX:x-.55,maxX:x+.55,minY:floor,maxY:floor+.9,minZ:z-.55,maxZ:z+.55}];
     function free(){
@@ -447,8 +440,7 @@
         rec.mesh('ruin-hung-chest-crossbeam',new THREE.BoxGeometry(.09,.06,.95),wood,0,0,0,binding);
         binding.add(root.DungeonRopeArt.createNetFrustum(1,.8,1.2,1)); // The authored treasure net: straight walls all round the chest.
       }
-      root.DungeonFire?.registerTarget?.({id:targetId,object:hit,active:true,
-        isActive:()=>!rec.disposed&&!state.freed,onBurn:()=>free()});
+      keepTarget();
       rec.cleanup(()=>root.DungeonFire?.unregisterTarget?.(targetId));
     }
     rec.blocker('chest',x,z,.8,.8,floor,floor+.42,()=>state.freed&&state.y===floor);
@@ -457,6 +449,7 @@
     rec.control(chest.control);
     rec.roomId=room.id;rec.free=free;
     rec.tick=dt=>{
+      if(!state.freed)keepTarget();
       if(!state.freed||state.y===floor)return;
       const step=Math.max(0,Math.min(.05,Number(dt)||0));
       state.speed+=14*step;state.y=Math.max(floor,state.y-state.speed*step);place();
