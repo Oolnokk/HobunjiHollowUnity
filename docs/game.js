@@ -924,7 +924,7 @@
               const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact');
               popupShown = healthPopup != null || footingPopup != null;
             }
-            if (healthLost > 0 || footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(target, TILE, null, popupShown); // IMPACT!!! from any source, nearby.
+            if (healthLost > 0 || footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(target, TILE, null, popupShown, { contact: { kind: 'ground' }, appliedTotal: healthLost + footingLost, strengthTiles: 0.5, sfxCue: 'blunt' }); // IMPACT!!! from any source, nearby; ground face + paired SFX.
             if (target === player) { _nestHoldT = 0; target._nestTakeActive = false; window.DenNestSystem?.interruptNestHold?.(); }
             if (target.lunging) {
           if (target === player && !Number.isFinite(target.lungeFlightWorldY)
@@ -1371,7 +1371,7 @@
           const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY, entity);
           const strength = Math.min(100, Math.max(0, window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0)) * .02; // 100 Windblown = two tiles of ordinary collision strength; independent of FPS.
           const impact = window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, strength, TILE,
-            knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false });
+            knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false, contact: { kind: 'wall', dirX, dirY, radiusPx: radius, pointPx: { x: entity.x + dirX * radius, y: entity.y + dirY * radius } } });
           if (impact?.lethal || entity._deathTransitionStarted || entity._downed) {
             if (entity._knockbackLedgeAir) clearKnockbackLedgeMotion(entity);
             return true;
@@ -4233,7 +4233,7 @@
         return api.resolveStrength(
           entity, descriptor, fall.dropTiers, TILE,
           knockbackImpactHooks(entity, descriptor, fall.dirX, fall.dirY),
-          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true },
+          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true, contact: { kind: 'ground', surfaceWorldY: fall.endSurfaceY } },
         );
       }
 
@@ -4294,7 +4294,7 @@
         const dirY = speed > 1e-6 ? velocityY / speed : 0;
         const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y }; // First rejected swept center retained specifically for collider classification.
         const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
-        if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY)); // Capture current shove before the resolver consumes it.
+        if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY), { contact: { kind: 'wall', dirX, dirY, radiusPx, pointPx: { x: entity.x + dirX * radiusPx, y: entity.y + dirY * radiusPx } } }); // Exact swept contact: face point even for point-blank shoves with zero net travel.
       }
 
       // Which placed decorative-furniture keys the player can interact with
@@ -8159,7 +8159,7 @@
         const vocalHeadNodDeg = kickPoseHeld ? 0 : (window.AnimalVocalizations?.headNodOffsetDeg?.(c) || 0); // Suppress additive head motion while the authored kick silhouette is held.
         c.avatarRef?.setHeadAdditiveRotation?.(vocalHeadNodDeg);
         const meleeLeapY = c._banditLungeHopCurrent || 0; // Used by pitched enemy lunges to raise the actual rendered body/hitbox volume.
-        const tx = c.x / TILE, tz = c.y / TILE, ty = surfY + (c.groundLift ?? c.halfHeight) * scaleY + meleeLeapY;
+        const tx = c.x / TILE, tz = c.y / TILE, ty = surfY + (c.groundLift ?? c.halfHeight) * scaleY + meleeLeapY + (Number(c._warningHopY) || 0); // Territorial hop composes into the mesh target, never accumulates post-lerp.
         const headtakerAttached = c.maskboundTroop === 'headtaker' && c._attachment?.id === 'maskbound-headtaker' && c._attachment.stage === 'attached'; // Shared grapple owns its exact world-space position until dodge, death or completion.
         const headtakerDescending = c.maskboundTroop === 'headtaker' && window.MaskboundHeadtaker?.isDescending?.(c) === true; // During skyfall, combat owns Y; ordinary renderer still updates feet and other animations.
         const headtakerOwnsFacing = headtakerAttached || headtakerDescending; // Only this pose is excluded from the generic target-facing billboard deadzone.
@@ -8811,6 +8811,15 @@
         for (const c of currentHostilesFrame) {
           if(c._herdOffAreaActive)window.HerdOffAreaSimulation?.leave(c); // Resume native AI immediately on observation, not at the next population pass.
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
+          { const _gazeGroup = c.avatarRef?.group; // Viewer visibility for every enemy class, refreshed before any early-continue owner.
+            c._gazeVisible = _areaScopeDepth === 0 && (window.EnemyTargetGaze
+              ? window.EnemyTargetGaze.visible(c, window.OffscreenRigLod?.inView?.(c.x / TILE, (_gazeGroup?.position?.y || 0) + 1, c.y / TILE), Math.hypot(player.x - c.x, player.y - c.y) / TILE)
+              : true);
+            if (c._gazeActive && window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c, !!c.onPerch)
+                && !window.VoorgAssRearKick?.isHoldingKickPose?.(c)) { // Rest once when capture/climb/trap/sleep takes over; no frozen glance.
+              if (c.isBandit) window.BanditCombat?.restNeckLook?.(c, dt); else _restoreCompanionHead(c, dt);
+              c._gazeActive = false;
+            } }
           if(hookActive&&battleTactics.hookOwnsMovement(c)) {
             tickCreatureResources(c,dt,false); // Captured and airborne actors keep real afflictions but never run ground AI or mesh updates.
             continue;
@@ -9323,7 +9332,19 @@
                   return false;
                 }
                 c.facing = alignment.desiredFacing;
-                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, dist, rnd); // Charge only within its grounded range; species specials keep their original reach.
+                // Latched grip intent: roll once per attempt; closing to melee
+                // defers without cooldown/stamina/stage-end so grip is a real
+                // melee outcome instead of losing to pounce at aim reach.
+                const stage = c._stage;
+                let gripIntentReady = false;
+                if (def.attacks?.includes('hipGrip') && window.HipGrip?.slotFree?.(c, targetPlayer)) {
+                  if (!stage || stage._gripIntentTarget !== targetPlayer) { if (stage) { stage._gripIntent = rnd() < 1/3; stage._gripIntentTarget = targetPlayer; } }
+                  if (stage?._gripIntent) {
+                    if (!window.HipGrip.canStart(c, targetPlayer)) return false; // Keep closing.
+                    gripIntentReady = true; stage._gripIntent = false; stage._gripIntentTarget = null;
+                  }
+                } else if (stage) { stage._gripIntent = false; stage._gripIntentTarget = null; }
+                const creatureSpecialId = gripIntentReady ? 'hipGrip' : window.EnemyTierProgression.chooseWildAttack(c, dist, rnd, targetPlayer, { excludeHipGrip: true });
                 if (!creatureSpecialId) return false;
                 const specialCost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1); // The selected wild mastery governs the same base payment as a companion.
                 if (c.stamina < specialCost) { c.attackCooldownT = .1; return false; } // Never pay an unaffordable committed charge.
@@ -9602,7 +9623,8 @@
             // pitch rig) is driven separately by
             // combat-bandit.js's _updateBanditLookAtTarget.
             const combatTarget = c.state === 'patrol-chase' ? c.targetCreature
-              : c.state === 'chase' ? c.targetPlayer
+              : c.state === 'chase' ? (festivalOpponent || c.targetPlayer)
+              : c._territorialBehavior?.phase === 'warning' ? c.targetPlayer
               : null;
             // evasiveOrbit's own body-facing decision (see
             // updateCreatureBehaviorStage) already checked whether this
@@ -9611,9 +9633,9 @@
             // separately capped back down to the tighter ordinary-chase
             // default underneath it.
             const evasiveOrbitActive = c._stage?.mode === 'active' && c._stage.stages[c._stage.idx] === 'evasiveOrbit';
-            c._gazeVisible = window.EnemyTargetGaze ? window.EnemyTargetGaze.visible(c, window.OffscreenRigLod?.inView?.(c.x/TILE, (c.group?.position?.y||0)+1, c.y/TILE), Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)/TILE) : true;
-            if (combatTarget && !c.prone && c._gazeVisible && (!window.EnemyTargetGaze || window.EnemyTargetGaze.guardsClear(c))) _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined);
-            else _restoreCompanionHead(c, entityDt);
+            if (combatTarget && !c.prone && c._gazeVisible === true && (!window.EnemyTargetGaze || window.EnemyTargetGaze.guardsClear(c))
+                && window.RangedWeapons?.hasLineOfSight?.(c, combatTarget) !== false) { _updateCreatureHeadLookAtCombatTarget(c, combatTarget, entityDt, evasiveOrbitActive ? EVASIVE_ORBIT_HEAD_YAW_LIMIT_DEG : undefined); c._gazeActive = true; }
+            else { _restoreCompanionHead(c, entityDt); c._gazeActive = false; }
           }
           const attackBusyNow = enemyAttackBusy(c); // Compared with the prior frame to start the shared turn-recovery ramp for every enemy attack system.
           if (c._enemyAttackBusyLastFrame && !attackBusyNow) window.Combat?.noteAttackFinished?.(c);
@@ -9665,8 +9687,12 @@
             continue;
           }
           window.WildlifeFoodWeb?.applyPose?.(c, entityDt); // Burrow-first-phase reversal and staggered chewing applied before final creature mesh placement.
+          { const _wd = c._warningDisplayOut || (c._warningDisplayOut = {hopY:0,shakeDeg:0});
+            const _wdActive = !!c._warningDisplay && c._gazeVisible === true && window.EnemyTargetGaze?.stepWarningDisplay(c, _wd, performance.now()/1000, c.def?.modelHeight || c.modelHeight);
+            c._warningHopY = _wdActive ? _wd.hopY : 0; c._warningShakeDeg = _wdActive ? _wd.shakeDeg : 0;
+            if (!_wdActive && c._warningDisplay) window.EnemyTargetGaze?.cancelWarningDisplay?.(c); }
           updateCreatureMesh(c, entityDt, aimAngle);
-          if (c._warningDisplay && c.group) { const _wd = c._warningDisplayOut || (c._warningDisplayOut = {hopY:0,shakeDeg:0}); if (window.EnemyTargetGaze?.stepWarningDisplay(c, _wd, performance.now()/1000, c.def?.modelHeight || c.modelHeight)) { c.group.position.y += _wd.hopY; if (typeof c.avatarRef?.setHeadAdditiveRotation === 'function') c.avatarRef.setHeadAdditiveRotation(_wd.shakeDeg); else if (c.avatarRef?.updateHeadYaw) c.avatarRef.updateHeadYaw(_wd.shakeDeg, entityDt); } }
+          if (c._warningShakeDeg) c.avatarRef?.updateHeadYaw?.(c._warningShakeDeg, entityDt); // Yaw shake over gaze; zeroed on expiry/cancel above.
           // Runs AFTER updateCreatureMesh, not before -- during an active
           // swing, updateBanditToolMesh leans the avatar body's own rotation
           // into the same bodyYaw the weapon uses (see its own comment),
@@ -9679,8 +9705,10 @@
           if (c.isBandit) {
             // Combat-head tracking wins during engagement; outside combat, moving
             // humanoids get the same hidden forward carrot as town NPCs.
-            const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle) || (c.state !== 'chase' && window.BanditCombat?.updateSpeechLook?.(c, entityDt, performance.now()));
-            if (c.state !== 'chase' && !hasMovementGaze) window.BanditCombat?.restNeckLook?.(c, entityDt); // Clear only after there is neither combat nor movement gaze.
+            if (c._speechLook && performance.now() > c._speechLook.untilMs) c._speechLook = null; // Expire even during chase/movement.
+            const hasGaze = (c.state !== 'chase' && window.BanditCombat?.updateSpeechLook?.(c, entityDt, performance.now()))
+              || window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle); // Combat > speech > movement > rest.
+            if (c.state !== 'chase' && !hasGaze) window.BanditCombat?.restNeckLook?.(c, entityDt);
             window.BanditCombat.updateToolMesh(c);
             window.BanditCombat.updateTrailArc(c, entityDt);
           }
@@ -10023,12 +10051,14 @@
         const horizontalPx = Math.hypot(dx, dy);
         const horizontalWorld = Math.max(0.15, horizontalPx / TILE);
         // Negated — see _updateCreatureLookAtFace's identical fix above.
-        const pitchDeg = -Math.atan2(head.worldY - _creatureHeadWorldY(c), horizontalWorld) * 180 / Math.PI;
+        const _gs = _updateCreatureHeadLookAtWorldPoint._gazeScratch || (_updateCreatureHeadLookAtWorldPoint._gazeScratch = { yawDeg: 0, pitchDeg: 0 });
+        const _solved = window.EnemyTargetGaze?.solve(_gs, c.facing || 0, dx, dy, head.worldY - _creatureHeadWorldY(c), horizontalWorld, yawLimitDeg);
+        const pitchDeg = _solved ? _gs.pitchDeg : -Math.atan2(head.worldY - _creatureHeadWorldY(c), horizontalWorld) * 180 / Math.PI;
         _updateCompanionHeadRotation(c, pitchDeg, dt);
         _setLookAtDebug(c, head.x, head.y, head.worldY);
         if (horizontalPx > 1 && typeof c.avatarRef?.updateHeadYaw === 'function') {
           const rawBearing = Math.atan2(dy, dx);
-          const residualRad = angleDiff(rawBearing, c.facing || 0);
+          const residualRad = _solved ? _gs.yawDeg * Math.PI / 180 : angleDiff(rawBearing, c.facing || 0);
           // Negated — the head bone's local yaw is composed underneath the
           // group's own rotation.y, which is itself -aimAngle (see
           // rawTargetRotY above updateCreatureMesh's plane rotation). A
@@ -10637,7 +10667,7 @@
               } else target = c._companionCombatTarget || null; // A valid committed target needs no full-enemy rescan.
             } else {
               for (const h of hostileObjects) {
-                if (h.health > 0 && h.areaId === currentArea && !h._denHidden && h.def?.hostile !== false
+                if (h.health > 0 && h.areaId === currentArea && !h._denHidden && (h.def?.hostile !== false || h._territorialBehavior?.phase === 'fight')
                     && Math.hypot(h.x - master.x, h.y - master.y) <= ALERT_RANGE_PX) { target = h; break; }
               }
             }
@@ -10833,7 +10863,7 @@
                 const companionCanCommit = attackReady && (window.CompanionCombatResponse?.canAttackThroughTerrain?.(c, target) ?? true); // Don't begin attacks that would immediately exhaust a pet.
                 if (!companionCanCommit && (attackReady || c._travelPath?.length || dist > def.attackRangePx * 0.8)) moving = travelCreatureToward(c, target.x, target.y, def.chaseSpeed, dt); // Reuse the existing delayed ground detour solver rather than walking into a wall forever.
                 if (companionCanCommit) {
-                  const tacticalAttack = window.StableAnimalTrainingRefinements?.chooseAttack?.(c); // Selection happens once, before any action cost or committed lunge.
+                  const tacticalAttack = window.StableAnimalTrainingRefinements?.chooseAttack?.(c, target); // Selection happens once, before any action cost or committed lunge.
                   if (tacticalAttack?.waiting && dist > def.attackRangePx * 0.8) moving = travelCreatureToward(c, target.x, target.y, def.chaseSpeed, dt); // Waiting for tactical cooldown must not strand an animal at the outer burst radius.
                   if (!tacticalAttack?.waiting) {
                     c.attackCooldownT = def.attackCooldownS * (companionTempo?.cooldown || 1);
@@ -10845,7 +10875,7 @@
                     const ownedHoundGrip = c.creatureKey === 'dabinggi-hound' && (c.banditCompanion || c.npcCompanionOwnerId) && def.attacks?.includes('hipGrip') && window.HipGrip?.canStart?.(c, target) && rnd() < 1/3;
                     const attackId = tacticalAttack?.id || (ownedHoundGrip ? 'hipGrip' : kickSpecies
                       ? (window.VoorgAssRearKick.canUse(c) ? 'rearKick' : 'guardCharge')
-                      : (useRealAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : 'guardCharge')); // Legacy cadence remains the fallback for enemy pets or unavailable training.
+                      : (useRealAttack ? (def.attacks.filter(id => id !== 'hipGrip' || window.HipGrip?.canStart?.(c, target))[Math.floor(rnd() * Math.max(1, def.attacks.filter(id => id !== 'hipGrip' || window.HipGrip?.canStart?.(c, target)).length))] || 'guardCharge') : 'guardCharge'));
                     const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,attackId,{target},companionAttackCost * (window.AnimalAttackMastery?.stat(c,attackId,'staminaCostMul') ?? 1)); // Generic and extra costs share one funding decision.
                     const startedModular = window.Combat?.animalAttacks?.start(c, attackId, attackCtx) ||
                       (dist > def.attackRangePx && attackId !== 'guardCharge' && window.Combat?.animalAttacks?.start(c, 'guardCharge', { target })); // At lunge range a rejected special needs a real approach, not an out-of-range bite.
@@ -35054,7 +35084,7 @@
         describeFeyDodgeCollision: (actor, swept, radiusPx, dirX, dirY) => {
           const contact = swept?.blockedAt || { x: actor?.x || 0, y: actor?.y || 0 }; // Physical swept rejection shared with knockback.
           const descriptor = knockbackCollisionDescriptorAt(contact.x, contact.y, radiusPx, dirX, dirY);
-          return { descriptor, hooks: knockbackImpactHooks(actor, descriptor, dirX, dirY) }; // Reuse material hazards and lethal impact hooks.
+          return { descriptor, hooks: knockbackImpactHooks(actor, descriptor, dirX, dirY), contact: { kind: 'wall', dirX, dirY, radiusPx, pointPx: { x: (actor?.x || 0) + dirX * radiusPx, y: (actor?.y || 0) + dirY * radiusPx } } }; // Reuse material hazards/hooks; exact face for refraction.
         },
         weaponAbility,
         combatConfig,
@@ -35430,7 +35460,7 @@
           const len = Math.hypot(dirX, dirY) || 1;
           return window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, deficitTiles, TILE,
             knockbackImpactHooks(entity, descriptor, dirX / len, dirY / len),
-            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false });
+            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false, contact: { kind: 'wall', dirX: dirX / len, dirY: dirY / len } });
         },
         showToast,
         closeMenu,
@@ -35594,6 +35624,7 @@
           const pos = window.CreatureHeadCache.getHeadWorld(player, 'player', { x: player.x, y: player.y, mesh: playerMesh, avatarModelHeight: playerAvatarModelHeight });
           return { x: pos.x, y: pos.z, worldY: pos.worldY };
         },
+        getCombatTargetHeadWorld: target => _combatTargetHeadWorld(target), // Actual foe head for gaze pitch, not always local player.
         PLAYER_RADIUS,
         JUMP_BACK_DUR_S,
         JUMP_BACK_SPEED,
@@ -35944,15 +35975,15 @@
         if(reason==='despawn'||reason==='target-death'||reason==='interrupted'||!(c.health>0)||c.areaId!==currentArea)return;
         const deficit=Math.max(0,(s.distance-s.traveled)/TILE),api=window.KnockbackCollisionImpact;
         if(hit&&deficit>0){
-          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses};
+          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses,contact:{kind:'wall',dirX:s.dirX,dirY:s.dirY,radiusPx:s.stats.radius*TILE}};
           const descriptor=hit.descriptor;
           api?.resolveStrength?.(c,descriptor,deficit,TILE,knockbackImpactHooks(c,descriptor,s.dirX,s.dirY),meta);
-          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false});
+          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false,contact:{kind:'body',dirX:-s.dirX,dirY:-s.dirY}});
         }
         // A clear full-distance throw has no horizontal deficit; use only the real height loss at landing.
         if(c.health>0&&!hit&&reason==='landed'){
           const drop=Math.max(0,s.peakY-activeSurfaceYAtWorld(c.x/TILE,c.y/TILE)-s.stats.radius);
-          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses});
+          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses,contact:{kind:'ground'}});
         }
       }
 
@@ -36014,13 +36045,13 @@
           if(c._knockbackCollisionImpact){
             const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
             const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
-            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true}); // Same collision-facing direction as an ordinary sharp wall.
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true,contact:{kind:'wall',dirX:Math.cos(a),dirY:Math.sin(a)}}); // Same collision-facing direction as an ordinary sharp wall.
           }
           c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=c.proneThrowVX=c.proneThrowVY=0;impact?.cancel?.(c);
         },
         resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
           const angle=Math.atan2(c.y-fromY,c.x-fromX);
-          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true});
+          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true,contact:{kind:'wall',dirX:Math.cos(angle),dirY:Math.sin(angle)}});
         },
         onActivated:id=>interruptBandagingForAction('battle-tactic:'+id),
       });
