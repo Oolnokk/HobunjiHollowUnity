@@ -318,9 +318,14 @@
 
   window.WorldMetaStore = Object.freeze({
     stageInactiveLayoutPatch,
-    serveInactiveHouseholdMeals(worldId, activeId, meal, day) {
-      const result = commitInactiveWorldUpdate(worldId, activeId, window.FamilyMeals?.stageInactiveMeals && (world => window.FamilyMeals.stageInactiveMeals(world, activeId, meal, day)));
-      return { ok: result.ok, served: result.changes };
+    serveInactiveHouseholdMeals(worldId, activeId, meal, day, onlyCharacterId) {
+      let receipt = null; // Exposed only after a successful targeted transaction, including an already-paid replay.
+      const result = commitInactiveWorldUpdate(worldId, activeId, window.FamilyMeals?.stageInactiveMeals && (world => {
+        const changes = window.FamilyMeals.stageInactiveMeals(world, activeId, meal, day, onlyCharacterId);
+        if (onlyCharacterId !== undefined) receipt = window.FamilyMeals.inactiveMealReceipt(world, activeId, meal, day, onlyCharacterId);
+        return changes;
+      }));
+      return { ok: result.ok, served: result.changes, ...(onlyCharacterId !== undefined ? { receipt: result.ok ? receipt : null } : {}) };
     },
     runInactiveFamilyLifecycle(worldId, activeId, day, simulateNight) {
       return commitInactiveWorldUpdate(worldId, activeId, window.RomanceFamily?.stageInactiveFamilyLifecycle && ((world, meta) =>

@@ -34,7 +34,9 @@
   const MEAL_GRACE_HOURS = 0.5; // In-game time after the later of nominal close and final player delivery.
   let served = { stamp: '', fed: new Set(), dish: false }; // Mirror of the saved state, so idle ticks read no storage.
   let stockCache = { at: 0, value: false };
-  let inactiveTablePlan = null; // One read-only forecast per represented meal; no storage reads per NPC schedule decision.
+  let inactiveTablePlan = null; // One forecast per represented meal; no storage reads per NPC schedule decision.
+  let observedResident = null; // Only the currently observed resident household owns physical service.
+  let residentPotChoice = null; // Cached private hearth choice even outside meal hours.
   let bowlData = null; // Authored bowl, loaded once.
   const debug = { lastServe: null, blocked: '', seated: [], lastAsk: null };
   let askCheckAt = 0, leftoversCache = { at: 0, value: null };
@@ -346,19 +348,32 @@
     return seat.target;
   }
 
-  // Inactive meals still commit at the existing clock edge. This forecast
-  // only directs residents to their own table during the advertised hour.
+  // Forecast all resident meals, but animate only the household actually being visited.
+  function clearResidentService() {
+    const plan = observedResident;
+    if (!plan) return;
+    for (const bowl of plan.bowls.values()) bowl.parent?.remove(bowl);
+    window.NpcDrinkInteraction?.clearAmbientCarry?.(plan.carryOwner);
+    plan.bowls.clear(); plan.orders.clear(); plan.places.clear(); plan.bites.clear(); plan.jobId = '';
+    observedResident = null;
+    window.NpcScheduling?.invalidateTargetDecisions?.();
+  }
   function clearInactiveTablePlan() {
+    clearResidentService();
     if (!inactiveTablePlan) return;
     for (const entry of inactiveTablePlan.homes.values()) for (const id of entry.seats.keys()) window.FurnitureTableSystem?.setSeatTarget?.(id, null);
     inactiveTablePlan = null;
   }
+  function mealReceipt(data, stamp) {
+    return data.state.stamp === stamp && Number(data.state.dish?.score) > 0 && Number.isFinite(Number(data.state.dish.score))
+      && Array.isArray(data.state.fed) ? { stamp, fed: [...data.state.fed] } : null;
+  }
   function inactiveMealPlan(meal) {
     const roster = window.FarmAccess?.otherHouseholds?.() || [], stamp = stampFor(meal);
     if (inactiveTablePlan?.stamp === stamp && inactiveTablePlan.roster === roster) return inactiveTablePlan;
-    clearInactiveTablePlan();
-    const homes = new Map(); // Each family has its own promised table and seat set.
-    const store = deps.loadStore() || {};
+    if (inactiveTablePlan?.stamp !== stamp) clearInactiveTablePlan();
+    const previous = inactiveTablePlan?.homes || new Map(); // Preserve in-flight service across unrelated work/roster invalidations.
+    const homes = new Map(), store = roster.length ? (deps.loadStore() || {}) : {};
     for (const household of roster) {
       const { characterId, homeId, romance, cookingState, storageAllowed } = household;
       if (!romance.spouse?.npcId || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
@@ -366,23 +381,29 @@
       if (!eaters.length) continue;
       const data = readFromStore(store, homeId);
       if (!canServeData(data, meal, { saved: cookingState || {}, storageAllowed: storageAllowed === true })) continue;
-      homes.set(characterId, { homeId, tableId: data.state.tableId, diners: new Set(eaters.map(eater => eater.id)), seats: new Map() });
+      const diners = new Set(eaters.map(eater => eater.id)), spouseId = romance.spouse.npcId;
+      const old = previous.get(characterId);
+      if (old && old.homeId === homeId && old.spouseId === spouseId && old.tableId === data.state.tableId
+        && old.hearthId === data.state.hearthId && old.diners.size === diners.size && [...diners].every(id => old.diners.has(id))) {
+        old.receipt = mealReceipt(data, stamp);
+        homes.set(characterId, old);
+      } else homes.set(characterId, { characterId, homeId, spouseId, tableId: data.state.tableId, hearthId: data.state.hearthId,
+        diners, seats: new Map(), receipt: mealReceipt(data, stamp), orders: new Map(), bowls: new Map(), places: new Map(), bites: new Map(),
+        jobId: '', carryOwner: 'resident-meal:' + characterId, wait: 0, retryAt: 0 });
+    }
+    for (const [id, old] of previous) if (homes.get(id) !== old) {
+      if (observedResident === old) clearResidentService();
+      for (const diner of old.seats.keys()) window.FurnitureTableSystem?.setSeatTarget?.(diner, null);
     }
     return inactiveTablePlan = { stamp, roster, homes };
   }
-  function inactiveTargetFor(rec, household) {
-    const meal = deps && currentMeal();
-    if (!meal || !household?.romance?.spouse?.npcId || !rec?.id) return null;
-    const child = household.romance.family?.children?.find(entry => entry?.id === rec.id);
-    if (child && (child.carryBy || child.followPlayer || window.NpcFollowing?.isCompanion?.(rec.id))) return null;
-    const plan = inactiveMealPlan(meal).homes.get(household.characterId);
-    if (!plan?.diners.has(rec.id)) return null; // Basket infants are not work-point eaters.
+  function inactiveSeatFor(rec, plan, furniture) {
     let seat = plan.seats.get(rec.id);
-    const furniture = deps.furniture(plan.homeId); // Existing getter scopes the real layout to this home, including the owner's outdoor table.
     const chair = seat && furniture.find(item => item.id === seat.furnitureId); // A structural edit may move a previously promised chair.
     if (seat && (!chair?.tableId || chair.area !== seat.area || chair.col !== seat.c || chair.row !== seat.r || (chair.rotYDeg || 0) !== seat.rotY
       || !furniture.some(item => item.id === chair.tableId && TABLE_KEYS.has(item.key) && item.area === chair.area)
       || window.FurnitureTableSystem?.isSeatTaken?.(seat.area, seat, rec.id))) {
+      forgetResidentOrder(plan, rec.id);
       plan.seats.delete(rec.id); seat = null;
       window.FurnitureTableSystem?.setSeatTarget?.(rec.id, null);
     }
@@ -393,7 +414,153 @@
       plan.seats.set(rec.id, seat);
     }
     window.FurnitureTableSystem?.setSeatTarget?.(rec.id, seat);
-    return { ...seat, stationId: 'family_meal_' + rec.id, activity: 'eating with the family' };
+    return seat;
+  }
+  function inactiveTargetFor(rec, household) {
+    const meal = deps && currentMeal();
+    if (!meal || !household?.romance?.spouse?.npcId || !rec?.id) return null;
+    const child = household.romance.family?.children?.find(entry => entry?.id === rec.id);
+    if (child && (child.carryBy || child.followPlayer || window.NpcFollowing?.isCompanion?.(rec.id))) return null;
+    const plan = inactiveMealPlan(meal).homes.get(household.characterId);
+    if (!plan?.diners.has(rec.id)) return null; // Basket infants are not work-point eaters.
+    const seat = inactiveSeatFor(rec, plan, deps.furniture(plan.homeId));
+    if (plan === observedResident && rec.id === plan.spouseId) {
+      const target = residentServiceTarget(plan);
+      if (target) return target;
+    }
+    return seat && { ...seat, stationId: 'family_meal_' + rec.id,
+      activity: plan === observedResident && !plan.bowls.has(rec.id) ? 'waiting for the meal' : 'eating with the family' };
+  }
+
+  function forgetResidentOrder(plan, id) {
+    plan.bowls.get(id)?.parent?.remove(plan.bowls.get(id));
+    plan.bowls.delete(id); plan.orders.delete(id); plan.places.delete(id); plan.bites.delete(id);
+    if (plan.jobId === id) {
+      plan.jobId = '';
+      window.NpcDrinkInteraction?.clearAmbientCarry?.(plan.carryOwner);
+    }
+  }
+
+  // Same real furniture and serving stops as the active household; never render
+  // a bowl on an unloaded table or advance a trip interrupted by another agenda.
+  function residentHearth(plan, furniture = deps.furniture(plan.homeId)) {
+    // A legacy floor fixture is still real furniture. Do not spawn a second
+    // pot or move another member's fixture while their character is absent.
+    if (floorPot(furniture)) return null;
+    const choices = deps.hearths?.(plan.homeId) || [];
+    return choices.find(entry => entry.id === plan.hearthId) || choices[0];
+  }
+  function residentServiceTarget(plan, furniture = deps.furniture(plan.homeId), hearth = residentHearth(plan, furniture)) {
+    const job = chooseOrder(plan.orders, plan.jobId, id => id === plan.spouseId ? 1 : 0);
+    plan.jobId = job?.id || '';
+    return serviceTarget(job, () => potPoint(hearth?.mesh || null, furniture), (area,c,r) => area === 'interior'
+      && (!deps.homeAtInteriorCell || deps.homeAtInteriorCell(c,r) === plan.homeId),
+      'resident_meal_' + plan.characterId);
+  }
+  function residentPlace(plan, id, chair, table, seatIndex) {
+    if (plan.bowls.has(id) || plan.orders.has(id) || !chair?.mesh || !table?.mesh) return;
+    loadBowl();
+    plan.orders.set(id, { id, table, chair, tableMesh: table.mesh, chairMesh: chair.mesh,
+      spot: bowlSpot(table, chair, seatIndex), col: chair.col, row: chair.row, yaw: chair.rotYDeg || 0, seatIndex: seatIndex || 0,
+      leg: 'pot', stand: null, waited: 0 });
+    window.NpcScheduling?.invalidateTargetDecisions?.();
+  }
+  function tickInactiveMeals() {
+    const meal = currentMeal(), home = deps.observedHome?.();
+    const household = home !== undefined && window.CalendarSystem?.getClockAuthority?.() !== 'guest'
+      && (window.FarmAccess?.otherHouseholds?.() || []).find(entry => entry.homeId === home && entry.romance.spouse?.npcId);
+    if (!household || (home && !window.HousePieces?.cabinForHome?.(home))) {
+      clearResidentService(); residentPotChoice = null;
+      window.HearthMealPot?.syncResident?.(null);
+      return;
+    }
+    const plan = meal && inactiveMealPlan(meal).homes.get(household.characterId);
+    if (plan !== observedResident) {
+      clearResidentService();
+      if (plan) { observedResident = plan; plan.wait = 0; plan.retryAt = 0; }
+    }
+    const furniture = deps.furniture(home);
+    if (plan) residentPotChoice = { household, homeId: home, hearthId: plan.hearthId };
+    else if (residentPotChoice?.household !== household) {
+      residentPotChoice = { household, homeId: home, hearthId: readFromStore(deps.loadStore() || {}, home).state.hearthId };
+    }
+    const hearth = residentHearth(residentPotChoice, furniture);
+    window.HearthMealPot?.syncResident?.(hearth);
+    if (!plan) return;
+    const potMesh = hearth?.mesh || floorPot(furniture)?.mesh; // A replaced fixture retires only cached pot stops.
+    if (plan.potMesh !== potMesh) {
+      plan.potMesh = potMesh;
+      for (const job of plan.orders.values()) if (job.leg === 'pot') { job.stand = null; job.waited = 0; }
+      window.NpcScheduling?.invalidateTargetDecisions?.();
+    }
+    const tableList = tables(furniture).filter(table => table.area === 'interior');
+    const occupants = new Map(); // Actual seated residents, excluding visitors and the local player.
+    for (const table of tableList) for (const member of window.FurnitureTableSystem?.members?.(table.area, table.id) || []) {
+      if (plan.diners.has(member.id)) occupants.set(member.id, { ...member, table });
+    }
+    const stillPlaced = job => job && furniture.includes(job.table) && furniture.includes(job.chair)
+      && job.table.mesh === job.tableMesh && job.chair.mesh === job.chairMesh && job.chair.tableId === job.table.id
+      && job.chair.col === job.col && job.chair.row === job.row && (job.chair.rotYDeg || 0) === job.yaw;
+    for (const [id, job] of plan.orders) {
+      const member = occupants.get(id);
+      if (!stillPlaced(job) || (id !== plan.spouseId && (!member || member.chairId !== job.chair.id || (member.seatIndex || 0) !== job.seatIndex)))
+        forgetResidentOrder(plan,id);
+    }
+    for (const [id, bowl] of plan.bowls) {
+      if (!stillPlaced(plan.places.get(id)) || !bowl.parent) forgetResidentOrder(plan, id);
+    }
+    for (const [id, member] of occupants) {
+      if (id === plan.spouseId) continue;
+      residentPlace(plan, id, furniture.find(item => item.id === member.chairId), member.table, member.seatIndex);
+    }
+    // Wait briefly for children to reach their chairs, but do not starve the
+    // spouse's own service over a blocked chair or a child away from home.
+    if (++plan.wait >= 20 || [...plan.diners].every(id => id === plan.spouseId || occupants.has(id))) {
+      const seat = inactiveSeatFor({ id: plan.spouseId }, plan, furniture);
+      const chair = furniture.find(item => item.id === seat?.furnitureId);
+      residentPlace(plan, plan.spouseId, chair, tableList.find(table => table.id === chair?.tableId), seat?.seatIndex);
+    }
+    const target = residentServiceTarget(plan, furniture, hearth), job = plan.orders.get(plan.jobId);
+    const walker = deps.walker?.(plan.spouseId), at = walker?.root?.position;
+    const drinks = window.NpcDrinkInteraction;
+    const arrived = target && at && walker.root.parent && walker.area === target.area
+      && walker.currentScheduleTarget?.stationId === target.stationId
+      && Math.hypot(at.x-target.c-.5, at.z-target.r-.5) <= .4;
+    if (job?.leg === 'table' && target && walker?.currentScheduleTarget?.stationId === target?.stationId && walker.root?.parent && walker.area === target.area)
+      drinks?.setAmbientCarry?.({ ownerId: plan.carryOwner, root: walker.root, avatarGroup: walker.avatarGroup, itemKey: 'festival_bowl' });
+    else drinks?.clearAmbientCarry?.(plan.carryOwner);
+    if (job && !arrived) job.waited = 0;
+    if (job && arrived && ++job.waited >= 2) {
+      job.waited = 0;
+      if (job.leg === 'pot') {
+        if (!plan.receipt?.fed.includes(job.id) && Date.now() >= plan.retryAt) {
+          const profile = window.__hobunjiPlayerProfile;
+          const result = window.WorldMetaStore?.serveInactiveHouseholdMeals?.(profile?.worldId, profile?.characterId, meal, deps.calendar.day, plan.characterId);
+          debug.inactiveMeals = result || { ok: false, served: [] };
+          if (result?.ok) plan.receipt = result.receipt;
+          plan.retryAt = Date.now() + 2000; // Bound retry I/O after a failed save or empty pantry.
+        }
+        if (plan.receipt?.fed.includes(job.id)) {
+          job.leg = 'table';
+          window.NpcScheduling?.invalidateTargetDecisions?.();
+        }
+      } else {
+        setBowl(job.id, job.table, job.spot, plan.bowls);
+        if (plan.bowls.has(job.id)) {
+          plan.places.set(job.id, job); // Keep the actual chair/table identity for later furniture edits.
+          plan.orders.delete(job.id); plan.jobId = '';
+          drinks?.clearAmbientCarry?.(plan.carryOwner);
+          window.NpcScheduling?.invalidateTargetDecisions?.();
+        }
+      }
+    }
+    // The existing autonomous meal pose owns locks, hand grip and cleanup.
+    // Bites are presentation only and never grant another work point.
+    for (const [id, member] of occupants) if (plan.places.get(id)?.chair.id === member.chairId
+      && plan.places.get(id)?.seatIndex === (member.seatIndex || 0) && Date.now() >= (plan.bites.get(id) || 0)) {
+      const duration = drinks?.playAutonomous?.(member.actor || deps.walker?.(id), 'festival_bowl');
+      plan.bites.set(id, Date.now() + (duration ? duration + 3500 : 1000));
+    }
   }
 
   // ── Table service ──────────────────────────────────────────────────────
@@ -503,30 +670,33 @@
   // The player first, then the children, the spouse, and the baby last. A trip to the table is finished once started.
   function nextOrder() {
     const spouse = spouseId(), rank = id => (id === cradle?.id ? 3 : playerDiners.has(id) ? 0 : id === spouse ? 2 : 1);
-    let job = orders.get(jobId);
-    if (!job || job.leg === 'pot') job = [...orders.values()].sort((a, b) => rank(a.id) - rank(b.id))[0];
+    const job = chooseOrder(orders, jobId, rank);
     jobId = job?.id || '';
     return job || null;
   }
 
+  function chooseOrder(queue, currentId, rank) {
+    const current = queue.get(currentId);
+    return current?.leg === 'table' ? current : [...queue.values()].sort((a,b) => rank(a.id)-rank(b.id))[0];
+  }
+
   // The walkable tile closest to a point on furniture.
-  function standNear(area, point) {
+  function standNear(area, point, allowed = () => true) {
     const walkable = window.NpcPathfinding?.isNpcTileWalkable, c = Math.floor(point.x), r = Math.floor(point.z);
     let best = null, bestDistance = Infinity;
     for (let reach = 1; reach <= 3 && !best; reach++) {
       for (let dr = -reach; dr <= reach; dr++) for (let dc = -reach; dc <= reach; dc++) {
         const distance = Math.hypot(c + dc + 0.5 - point.x, r + dr + 0.5 - point.z);
-        if (distance < bestDistance && (!walkable || walkable(area, c + dc, r + dr))) { best = { c: c + dc, r: r + dr }; bestDistance = distance; }
+        if (distance < bestDistance && allowed(area,c+dc,r+dr) && (!walkable || walkable(area, c + dc, r + dr))) { best = { c: c + dc, r: r + dr }; bestDistance = distance; }
       }
     }
     return best;
   }
 
   // Just in front of the hearth the pot hangs over (its local +Z), or the floor pot in a house without one.
-  function potPoint() {
-    const hearth = window.HearthMealPot?.current?.()?.mesh;
+  function potPoint(hearth = window.HearthMealPot?.current?.()?.mesh, furniture = deps.furniture()) {
     if (!hearth) {
-      const pot = floorPot();
+      const pot = floorPot(furniture);
       return pot?.mesh ? { area: pot.area, x: pot.mesh.position.x, z: pot.mesh.position.z } : null;
     }
     const at = hearth.getWorldPosition(new window.THREE.Vector3());
@@ -535,17 +705,17 @@
   }
 
   // Where the spouse stands for the current leg of an order.
-  function serviceTarget(job) {
+  function serviceTarget(job, getPotPoint = potPoint, allowed, station = "family_meal_serve") {
     if (!job) return null;
     if (job.stand?.leg !== job.leg) {
-      const point = job.leg === 'pot' ? potPoint() : { area: job.table.area, ...job.spot };
-      const tile = point && standNear(point.area, point);
+      const point = job.leg === 'pot' ? getPotPoint() : { area: job.table.area, ...job.spot };
+      const tile = point && standNear(point.area, point, allowed);
       if (!tile) return null;
       job.stand = { leg: job.leg, area: point.area, c: tile.c, r: tile.r,
         rotY: Math.atan2(point.x - tile.c - 0.5, point.z - tile.r - 0.5) * 180 / Math.PI };
     }
     const { area, c, r, rotY } = job.stand;
-    return { area, c, r, rotY, stationId: `family_meal_serve_${job.leg}`, activity: 'serving the meal' };
+    return { area, c, r, rotY, stationId: `${station}_${job.leg}`, activity: 'serving the meal' };
   }
 
   // Advances the spouse's trip: pot (the dish is dished up), then the marked spot (the bowl appears).
@@ -596,7 +766,7 @@
 
   // Twice a second: admit diners only during the advertised hour, then finish already accepted orders.
   function tick() {
-    if (deps) syncPot();
+    if (deps) { syncPot(); tickInactiveMeals(); }
     if (deps && Date.now() - askCheckAt >= 3000) { askCheckAt = Date.now(); maybeAsk(); }
     const meal = deps && spouseId() && openMeal();
     if (!meal) { clearTable(); return; }
@@ -624,9 +794,9 @@
   function loadBowl() {
     if (!bowlData) window.AuthoredFurniture?.load?.('mealBowl').then(data => { bowlData = data; });
   }
-  function setBowl(eaterId, table, spot) {
+  function setBowl(eaterId, table, spot, targetBowls = bowls) {
     const api = window.AuthoredFurniture;
-    if (bowls.has(eaterId) || !table.mesh) return;
+    if (targetBowls.has(eaterId) || !table.mesh) return;
     if (!bowlData) { loadBowl(); return; }
     const scene = deps.sceneFor?.(table.area); // An unloaded room retries delivery without throwing or starting the grace timer.
     if (!scene) return;
@@ -638,7 +808,7 @@
     bowl.position.y = tabletopY(table.mesh, spot);
     bowl.scale.setScalar(0.75);
     scene.add(bowl);
-    bowls.set(eaterId, bowl);
+    targetBowls.set(eaterId, bowl);
   }
   // A short reach straight ahead of the chair (which faces its table), shifted sideways to a bench sitter's own place.
   const BOWL_REACH = 0.35;
@@ -673,11 +843,12 @@
 
   // Called only inside WorldMetaStore's single detached world transaction.
   // No active player, renderer, cooked inventory, toast, or WorkBudget globals are switched.
-  function stageInactiveMeals(world, activeId, meal, day) {
+  function stageInactiveMeals(world, activeId, meal, day, onlyCharacterId) {
     if (!deps || !Number.isSafeInteger(day) || !MEALS.includes(meal)) return [];
     const servedHouseholds = []; // One diagnostic result per changed household, no per-NPC writes.
     for (const household of window.FarmMembership.otherHouseholds(world, activeId)) {
       const { characterId, homeId, romance } = household;
+      if (onlyCharacterId !== undefined && onlyCharacterId !== characterId) continue;
       if (!romance.spouse?.npcId || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
       const member = world.members[characterId];
       const eaters = window.RomanceFamily?.savedMealEaters?.(romance, day) || [];
@@ -698,6 +869,13 @@
       servedHouseholds.push({ characterId, homeId, stamp, eaters: hungry.map(({ id }) => id), points });
     }
     return servedHouseholds;
+  }
+
+  function inactiveMealReceipt(world, activeId, meal, day, characterId) {
+    if (!Number.isSafeInteger(day) || !MEALS.includes(meal)) return null;
+    const household = window.FarmMembership.otherHouseholds(world, activeId).find(entry => entry.characterId === characterId);
+    if (!household?.romance.spouse?.npcId || (household.homeId && !window.HousePieces?.cabinForHome?.(household.homeId))) return null;
+    return mealReceipt(readFromStore(world.storage || {}, household.homeId), stampFor(meal, day));
   }
 
   function serveInactiveAtHour(info) {
@@ -744,7 +922,7 @@
   // Every married household gets one, hung over a hearth (js/hearth-meal-pot.js). Without any hearth it is set down
   // on a clear farmhouse tile instead, and moves onto the first hearth the house gets.
   const hearths = () => deps.hearths?.() || [];
-  const floorPot = () => deps.furniture().find(item => item.key === POT_FURNITURE);
+  const floorPot = (furniture = deps.furniture()) => furniture.find(item => item.key === POT_FURNITURE);
   let savedHearth = { at: 0, id: '' }; // The pot is re-checked twice a second; storage is read far less often.
 
   function savedHearthId() {
@@ -904,6 +1082,7 @@
 
   function init(injected) {
     clearInactiveTablePlan();
+    residentPotChoice = null;
     deps = injected || {};
     window.HearthMealPot?.init?.({
       hearths, savedId: savedHearthId, color: deps.potColor, markOutline: deps.markOutline,
@@ -914,9 +1093,11 @@
 
   window.FamilyMeals = {
     MEALS, init, onClockHour, onPlayerSeated, tick, babyTarget, tableCareFor, serve, targetFor, inactiveTargetFor, hasUneatenBowl, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
-    pantryFromStore, stageInactiveMeals,
+    pantryFromStore, stageInactiveMeals, inactiveMealReceipt,
     snapshot: () => ({ homeId: homeId(), ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
       admittedPlayers: [...playerDiners], graceUntil: late?.until ?? null, waitingForPlayers: !!late && late.until === null,
+      residentService: observedResident && { characterId: observedResident.characterId, homeId: observedResident.homeId,
+        receipt: observedResident.receipt, orders: [...observedResident.orders.values()].map(({id, leg, stand}) => ({id,leg,stand})), bowls: [...observedResident.bowls.keys()] },
       inactiveTables: [...(inactiveTablePlan?.homes || [])].map(([characterId, plan]) => ({ characterId, homeId: plan.homeId, seats: [...plan.seats].map(([id, target]) => ({ id, furnitureId: target.furnitureId, seatIndex: target.seatIndex })) })),
       orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };

@@ -6049,8 +6049,8 @@
 
       // Chimney hearths have no furniture record, so the meal pot knows them by their house piece and chimney.
       function derivedHearthId(hearth) { return 'chimney:' + hearth.pieceId + ':' + hearth.featureId; }
-      function mealPotHearths() {
-        const homeId = window.FarmAccess.householdHomeId();
+      function mealPotHearths(homeId = window.FarmAccess.householdHomeId()) {
+        // Both live and observed resident kitchens use the same hearth lookup.
         return [..._derivedHearthMeshes.filter(hearth => (housePieces.find(piece => piece.id === hearth.pieceId)?.homeId || null) === homeId)
           .map(hearth => ({ id: derivedHearthId(hearth), mesh: hearth.mesh })),
           ...householdFurniture(homeId).filter(obj => obj.area === 'interior' && obj.key === 'hearth').map(obj => ({ id: obj.id, mesh: obj.mesh }))];
@@ -36703,6 +36703,8 @@
         placeFixture: key => placeInteriorFixtureFurniture(key),
         removeFixture: id => removeInteriorFurnitureById(id),
         hearths: mealPotHearths,
+        observedHome: () => currentArea === 'interior' && sceneTransDir === 0 && !areaLoadingGeneration() && !farmEditMode && !window.FarmEditor?.isRestoringLayout?.() ? playerCabinHomeId() : undefined,
+        homeAtInteriorCell: homeIdAtInteriorCell,
         isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
         markOutline: _markOutline,
         potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,

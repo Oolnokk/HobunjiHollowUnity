@@ -868,8 +868,26 @@ Membership, changed home, growth, or world restore release the grip and
 logical trip. The active household's physical burden ownership stays
 independent; ordinary safe nursery restore remains the reload fallback.
 Dev Companion family care reports the pose, map and logical farm trip.
-Physical meal service, arbitrary village outings and full live visual
-and offline save-switch playtesting remain pending.
+Arbitrary village outings and full live visual and offline save-switch
+playtesting remain pending.
+
+**Stage 22 (implemented; draft):** The observed resident household can
+serve breakfast, lunch and dinner in its own settled farmhouse/cabin
+interior. Its existing floor pot or shared authored hearth pot is visible;
+the spouse follows separate pot/table stops, delivers individual bowls
+to actual seated children and their own reserved place, and diners use
+the existing autonomous eating animation. The first successful pot stop
+settles that household only, via the same detached world transaction
+used by offscreen meals. The saved dish/fed receipt gates presentation;
+failed writes cannot fabricate food or points, and revisiting a paid
+meal cannot charge again. Other homes and blocked paths retain the
+clock-edge settlement. Leaving, changes of furniture, or the end of the
+meal clear resident bowls and service props, independently of the local
+player's active family. Only the observed household creates visual props;
+no per-frame loop or offscreen simulation rig is added. Dev Companion
+meal snapshots report resident orders, paid receipt and delivered bowls.
+Owner outdoor tables continue using the logical fallback; real-device
+visual and cross-character save-switch playtesting remain outstanding.
 
 Keep this PR in draft until the remaining behavior is tested.
 

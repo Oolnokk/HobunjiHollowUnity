@@ -89,10 +89,11 @@ function session(id, withPlots = false, withProduction = false, withCare = false
   W.WorkBudget.init({calendar:{get day(){return day;}},inventory});
   W.WorkBudget.restore(member.npcFarmPlotState?.work);
   const currentHome=W.FarmAccess.householdHomeId();
-  W.FamilyMeals.init({calendar:{get day(){return day;}},inventory,
+  W.fixtureMealDeps = {calendar:{get day(){return day;}},inventory,
     loadStore:()=>W.WorldMetaStore.loadStorage('world'),saveStore:next=>W.WorldMetaStore.saveStorage('world',next),
     homeId:()=>currentHome,hasHousehold:W.FarmAccess.hasHousehold,itemDefs:()=>defs,
-    furniture:()=>[{id:'pot',key:'mealPot'}],playerId:()=>id,onFarm:()=>false});
+    furniture:()=>[{id:'pot',key:'mealPot'}],playerId:()=>id,onFarm:()=>false};
+  W.FamilyMeals.init(W.fixtureMealDeps);
   const barns = withProduction ? [] : [{id:'barn',kind:'barn',stage:'built',col:3,row:4}]; // Layout-backed barns are restored from the recovered save below.
   W.fixtureBarns = barns;
   W.FarmAnimals.init({calendar:{get day(){return day;}},inventory,ITEM_DEFS:defs,
@@ -199,6 +200,69 @@ assert.equal(state().storage[mealKey].dish.source,'request');
 assert.equal(ledger('hand').energy.grown,9);
 assert.equal(state().storage[mealKey].request,undefined);
 console.log('Inactive household meals: real cooking, private recipes/pantries, caps, retry, permissions, replay, local character switching and atomic credit passed.');
+
+// Visit an inactive cabin during breakfast. Actual scoped transaction, actual
+// furniture schedule membership, two physical stops and save/re-entry replay.
+{
+  const baseline={raw,day,hour,writes,reads};
+  raw=JSON.stringify(initial);day=200;hour=7.25;
+  const W=session('visitor'), meals=W.FamilyMeals;
+  let observed=home, present=[];
+  const drawn=[], carried=new Set(), bites=[];
+  const vector=(x,y,z)=>({x,y,z,copy(v){Object.assign(this,v);}});
+  const table={id:'residentTable',key:'tableLong',area:'interior',col:12,row:12,mesh:{position:vector(12.5,0,12.5)}};
+  const chair=(id,col)=>({id,key:'chair',area:'interior',tableId:table.id,col,row:13,mesh:{position:vector(col+.5,0,13.5),rotation:{y:Math.PI}}});
+  const chairs=[chair('kidChair',12),chair('grownChair',13),chair('spouseChair',14)];
+  const pot={id:'residentPot',key:'mealPot',area:'interior',mesh:{position:vector(18.5,0,12.5)}};
+  const furniture=[table,...chairs,pot], walkers=new Map(['spouseHand','toddler','grown'].map(id=>[id,{rec:{id},area:'interior',root:{parent:{},position:vector(0,0,0)},avatarGroup:{}}]));
+  W.THREE={Box3:class{setFromObject(){return{max:{y:1}};}}};
+  W.AuthoredFurniture={load:()=>({then:fn=>fn({})}),peek:()=>null,buildGroup:()=>({position:vector(0,0,0),scale:{setScalar(){}}})};
+  W.FurnitureTableSystem={members:(_area,id)=>id===table.id?present:[],isSeatTaken:()=>false,setSeatTarget(){}};
+  W.NpcPathfinding={isNpcTileWalkable:()=>true};
+  W.NpcDrinkInteraction={setAmbientCarry:({ownerId})=>carried.add(ownerId),clearAmbientCarry:id=>carried.delete(id),
+    playAutonomous:(walker,key)=>{bites.push([walker.rec.id,key]);return 1000;}};
+  meals.init({...W.fixtureMealDeps,observedHome:()=>observed,homeAtInteriorCell:(c,r)=>c>=10&&r>=10?home:null,
+    furniture:h=>h===home?furniture:[],furnitureSize:()=>({fw:3,fd:1}),seatFurniture:k=>k==='chair',walker:id=>walkers.get(id),
+    sceneFor:()=>({add:bowl=>{drawn.push(bowl);bowl.parent={remove:b=>{drawn.splice(drawn.indexOf(b),1);b.parent=null;}};}})});
+  const household=W.FarmAccess.otherHouseholdNpc('spouseHand').household;
+  const target=id=>meals.inactiveTargetFor({id},household);
+  function seatChild(id){const seat=target(id);present.push({id,chairId:seat.furnitureId,seatIndex:seat.seatIndex,actor:walkers.get(id)});}
+  seatChild('toddler');seatChild('grown');
+  meals.tick();
+  const spouse=walkers.get('spouseHand');
+  function stop(leg,selected=true){
+    const t=target('spouseHand');
+    assert.equal(t.stationId,'resident_meal_hand_'+leg);
+    spouse.currentScheduleTarget=selected?t:{stationId:'nursery'};
+    spouse.root.position=vector(t.c+.5,0,t.r+.5);
+    meals.tick();meals.tick();
+  }
+  const untouched=raw;
+  stop('pot',false);assert.equal(raw,untouched,'other agenda cannot settle a meal merely by passing the pot');
+  fail=true;stop('pot');assert.equal(raw,untouched,'failed visible service has no debit or receipt');
+  assert.equal(drawn.length,0);assert.equal(meals.snapshot().debug.residentService.receipt,null);
+  fail=false;
+  // Leaving and re-entering resets only the presentation retry timer.
+  observed=undefined;meals.tick();observed=home;meals.tick();
+  stop('pot');assert.equal(state().storage[pantryKey].rareRoot,3);
+  assert.equal(state().storage.__pantry.root,5,'only the observed cabin commits early');
+  assert.equal(drawn.length,0,'payment at the pot is not delivery');
+  assert.equal(writes,baseline.writes+1);
+  stop('table');assert.equal(drawn.length,1);assert.equal(carried.size,0);
+  assert.deepEqual(bites[0],['toddler','festival_bowl']);
+  stop('pot');stop('table');stop('pot');stop('table');
+  assert.equal(drawn.length,3);assert.equal(writes,baseline.writes+1,'all bowls share the one dish receipt');
+  assert.equal(ledger('hand').energy.grown,3);
+  assert.equal(meals.snapshot().debug.bowls.length,0,'resident bowls never become local player bowls');
+  observed=undefined;meals.tick();assert.equal(drawn.length,0,'leaving removes only resident visuals');
+  observed=home;meals.tick();stop('pot');stop('table');
+  assert.equal(writes,baseline.writes+1,'reentering a paid meal is presentation only');
+  edge(W,8);assert.equal(drawn.length,0,'meal boundary cleans up visuals');
+  assert.equal(state().storage[pantryKey].rareRoot,3);assert.equal(state().storage.__pantry.root,4,'owner gets normal offscreen settlement');
+  assert.equal(writes,baseline.writes+2);
+  ({raw,day,hour,writes,reads}=baseline);
+  console.log('Observed inactive meal: scoped atomic payment, interrupted/failed trip, delivery, eating, re-entry and hour fallback passed.');
+}
 
 // Real livestock job discovery, resource collection, quality and budget in one transaction.
 world=state();day=201;

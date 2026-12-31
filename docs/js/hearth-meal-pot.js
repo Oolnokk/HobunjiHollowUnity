@@ -14,7 +14,8 @@
   ];
 
   let deps = null; // { hearths(), savedId(), saveId(id), markOutline(mesh), color }
-  let pot = null, building = false;
+  let pot = null, residentPot = null; // At most one active and one visited household's pot.
+  let authored = null, building = false, activeRequested = false, residentHearth = null; // Async loads attach only to the latest requested hearth.
 
   const list = () => deps?.hearths?.() || [];
   // The chosen hearth while it exists; otherwise the first one, without overwriting the saved choice (furniture
@@ -26,32 +27,46 @@
     return hearths.find(hearth => hearth.id === saved) || hearths[0];
   }
 
-  function build() {
-    if (building) return;
+  function buildPot(data) {
+    const block = data.parts.find(part => part.kind === 'box'); // Reuses the authored leg's material for the iron hanger.
+    const hanger = HANGER.map(bar => ({ ...block, id: bar.id, name: bar.id,
+      transform: { x: 0, y: bar.y, z: 0, rx: 0, ry: 0, rz: 0, sx: bar.sx, sy: bar.sy, sz: bar.sz } }));
+    const group = window.AuthoredFurniture.buildGroup({ ...data, parts: [...data.parts, ...hanger] }, deps.color);
+    group.name = 'hearth_meal_pot';
+    const body = group.children.find(child => /meal pot/i.test(child.name || ''));
+    if (body) deps.markOutline?.(body);
+    return group;
+  }
+  function load() {
+    if (building || !window.AuthoredFurniture?.load) return;
     building = true;
-    const api = window.AuthoredFurniture;
-    api?.load?.('mealPot').then(data => {
+    window.AuthoredFurniture.load('mealPot').then(data => {
       if (!data) return;
-      const block = data.parts.find(part => part.kind === 'box'); // Reuses the authored leg's material for the iron hanger.
-      const hanger = HANGER.map(bar => ({ ...block, id: bar.id, name: bar.id,
-        transform: { x: 0, y: bar.y, z: 0, rx: 0, ry: 0, rz: 0, sx: bar.sx, sy: bar.sy, sz: bar.sz } }));
-      pot = api.buildGroup({ ...data, parts: [...data.parts, ...hanger] }, deps.color);
-      pot.name = 'hearth_meal_pot';
-      // Only the rounded pot body takes a generated outline; legs and hanger are hard-edged.
-      const body = pot.children.find(child => /meal pot/i.test(child.name || ''));
-      if (body) deps.markOutline?.(body);
-      sync();
+      authored = data;
+      sync(activeRequested);
+      syncResident(residentHearth);
     }).catch(error => window.__farmLog?.('[meal pot] ' + error.message, 'warn')).finally(() => { building = false; });
   }
-
+  function place(group, hearth) {
+    if (!hearth?.mesh) { group?.parent?.remove(group); return group; }
+    if (!group) {
+      if (!authored) { load(); return null; }
+      group = buildPot(authored);
+    }
+    if (group.parent !== hearth.mesh) {
+      group.position.set(0, HANG.y, HANG.z);
+      group.rotation.set(0, 0, 0);
+      hearth.mesh.add(group);
+    }
+    return group;
+  }
   function sync(active = true) {
-    const hearth = active ? current() : null;
-    if (!hearth?.mesh) { pot?.parent?.remove(pot); return; }
-    if (!pot) { build(); return; }
-    if (pot.parent === hearth.mesh) return;
-    pot.position.set(0, HANG.y, HANG.z);
-    pot.rotation.set(0, 0, 0);
-    hearth.mesh.add(pot);
+    activeRequested = active;
+    pot = place(pot, active ? current() : null);
+  }
+  function syncResident(hearth) {
+    residentHearth = hearth;
+    residentPot = place(residentPot, hearth);
   }
 
   // Adds the pot's buttons to a hearth's ordinary Cook interaction.
@@ -78,7 +93,7 @@
     };
   }
 
-  function init(injected) { deps = injected; }
+  function init(injected) { syncResident(null); deps = injected; }
 
-  window.HearthMealPot = { init, sync, interactable, current, mesh: () => pot };
+  window.HearthMealPot = { init, sync, syncResident, interactable, current, mesh: () => pot };
 })();
