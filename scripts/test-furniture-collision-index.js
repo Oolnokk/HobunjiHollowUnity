@@ -160,3 +160,27 @@ for(const target of [runtime(true),runtime(false)]){
   assert(!target.api.hasPrecisePlacement('cells',id),'scene teardown clears dedicated collision');
 }
 console.log('Player-only static jail collision: indexed and immediate paths, precise gap, teardown and no NPC index.');
+
+/* Walkable festival decks/arches/rugs have precise authored geometry even
+   though solid() is false: hasPreciseRoot must report it so PlayerJump drops
+   their aggregate cover circle, while the tile-bypass gate stays solid-only. */
+for(const target of [runtime(true),runtime(false)]){
+  const record={id:'deck',key:'festivalStage',col:0,row:0,walkableElevation:true,nonColliding:true};
+  const root={parent:{},position:{x:0,z:0,y:0},scale:{x:1,y:1,z:1},userData:{}};
+  target.api.registerPlacement('town',record,root,{fw:2,fd:2,walkable:true});
+  const identity=(x,y,z)=>[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1];
+  const slab={parent:root,visible:true,userData:{authoredPart:{kind:'box',walkableElevation:true}},
+    geometry:{boundingBox:{min:{x:-1.8,y:0,z:-1.2},max:{x:1.8,y:.27,z:1.2}}},
+    matrix:{elements:identity(0,0,0)},matrixWorld:{elements:identity(0,0,0)}};
+  root.userData.meshById=new Map([['slab',slab]]);
+  target.api.refreshPlayerGeometry(root);
+  assert(target.api.hasPreciseRoot(root,0,0,.17),'walkable deck precise geometry supersedes its aggregate cover');
+  assert(!target.api.hasPrecisePlacement('town','deck'),'tile bypass still requires a solid owner');
+  assert(!target.api.playerCanUseTile('town',{npcFurnitureCollider:true,playerFurnitureTileOwners:['deck']}),
+    'walkable deck cannot authorize an interior tile bypass');
+  assert(!target.api.blocksPlayerBox('town',0,0,.17,0),'walkable deck remains non-blocking for ground movement');
+  assert(!target.api.blocksBox('town',0,0,.17),'walkable deck remains non-blocking for NPCs');
+  root.userData.meshById=new Map(); // Authored upgrade not ready: no precise geometry yet.
+  target.api.refreshPlayerGeometry(root);
+  assert(!target.api.hasPreciseRoot(root,0,0,.17),'no precise geometry, no aggregate suppression');
+}

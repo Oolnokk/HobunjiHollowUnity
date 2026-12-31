@@ -21,7 +21,7 @@
     const ids = Array.isArray(cfg.npcIds) ? cfg.npcIds : defaultIds;
     const stationLabels = Array.isArray(cfg.stationLabels) ? cfg.stationLabels : defaultStationLabels;
     const npcId = walker?.rec?.id || '';
-    if (!ids.includes(npcId) || window.FestivalSystem?.shopsClosedFor?.(walker?.rec)) return false;
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker) || !ids.includes(npcId) || window.FestivalSystem?.shopsClosedFor?.(walker?.rec)) return false;
     const target = walker?.currentScheduleTarget || null;
     const stationLabel = normalizeStationLabel(target?.label);
     const isAtStation = walker?.state === 'idle' && target && Number.isFinite(target.c) && Number.isFinite(target.r)
@@ -45,7 +45,7 @@
   function isSmithyNpcInBronzeworks(walker) {
     const cfg = smithyButtonConfig();
     const ids = Array.isArray(cfg.npcIds) ? cfg.npcIds : ['kzubug', 'sloomi'];
-    return deps?.getCurrentArea?.() === (cfg.areaId || 'map_i_smithy') && ids.includes(walker?.rec?.id || '')
+    return !window.NpcInteractionPolicy?.isSleeping?.(walker) && deps?.getCurrentArea?.() === (cfg.areaId || 'map_i_smithy') && ids.includes(walker?.rec?.id || '')
       && !window.FestivalSystem?.shopsClosedFor?.(walker?.rec);
   }
   function smithyButton() { return shopButton(window.TownMine?.hasImprovement?.('foundry') ? { ...smithyButtonConfig(), label: 'Foundry' } : smithyButtonConfig(), '🔨', 'Smithy', smithyAction()); }

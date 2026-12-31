@@ -47,6 +47,12 @@ const rapport = windowStub.NpcRapport;
 const walker = { rec: { id: 'test_npc', name: 'Test NPC' }, root: { position: { x: 0, z: 0 } }, currentScheduleTarget: null };
 
 assert.strictEqual(alcoholStub.getNpcSwigOfferAction, originalGetNpcSwigOfferAction, 'Rapport must not replace or hide the legacy offer action');
+vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/npc-interaction-policy.js'), 'utf8'), { window: windowStub });
+walker._animalSleepRequested = true;
+assert.equal(alcoholStub.offerNpcSwig(walker), false, 'stale offer to sleeper does not reach rapport roll or drinking');
+assert.equal(bottleRemaining, 4);
+assert.equal(refusals.length, 0);
+walker._animalSleepRequested = false;
 assert.equal(alcoholStub.offerNpcSwig(walker), true, 'first accepted offer delegates to established alcohol consumption');
 assert.equal(bottleRemaining, 3, 'first accepted offer consumes exactly one serving');
 assert(rapport.drinkCooldownRemaining('test_npc') > 29.9, 'accepted sip starts the configured 30-minute acceptance cooldown');

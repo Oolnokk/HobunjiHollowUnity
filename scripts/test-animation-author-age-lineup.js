@@ -72,12 +72,16 @@ const exposed = editorSource.replace('  install();\n})();', `
     setAgeMode, applyAgeModifiers, ageValues, loadAgeModifiers, get ageMode() { return ageMode; },
     configure(next,chosen) { entries=next; selected=chosen; loadAgeModifiers(); syncAgeControls(); },
     choose(entry) { selected=entry; syncAgeControls(); },
-    editIndividualAge, bakeConvergence, previewOverall, bakeOverall, previewAgeValues,
+    editIndividualAge, editSpeciesGenderAgeMultiplier, speciesGenderAgeMultipliers,
+    bakeConvergence, previewOverall, bakeOverall, previewAgeValues, syncAgeControls,
     individualAgeValues, get overall() {return overallFactorFor();},
+    get ageSpeciesGenderMultipliers() { return clone(ageSpeciesGenderMultipliers); },
+    get ageProfiles() { return clone(ageProfiles); },
   };
 })();`);
 assert.notEqual(exposed, editorSource, 'the production editor exposes its private test seam');
 window.__ageEntry = entry;
+window.__ageFields = fields;
 vm.runInContext(exposed, context);
 const api = window.__ageTest;
 api.init();
@@ -110,8 +114,10 @@ assert.equal(applied.at(-1).values.head, 1.1 * .72, 'child head is the standard 
 api.setAgeMode('adult');
 assert.equal(applied.at(-1).values.x, 1.2, 'returning to adult restores canonical authored width');
 assert.equal(visuals.get('right_foot').scale.z, 4, 'returning to adult restores original foot geometry size');
-assert(editorSource.includes('maaFullScaleAgeRange${name}'), 'rendered stage UI retains the dynamic age-control IDs');
-assert(editorSource.includes("['Width','width',1,2000],['Height','height',1,2000]"), 'independent Width and Height sliders exist for every age stage');
+assert(editorSource.includes('maaFullScaleAgeRange${name}'), 'rendered stage UI retains the dynamic species+gender age-control IDs');
+assert(editorSource.includes('maaFullScaleAgeGlobalRange${name}'), 'global age-stage multipliers render their own controls for every stage');
+assert(editorSource.includes('maaFullScaleAgeEffective${name}'), 'species+gender rows show the effective global x ratio readout');
+assert(editorSource.includes('multipliers on top of global'), 'global and species+gender multipliers are clearly separated in the tab');
 // Old v1 body-only autosaves must hydrate both new axes, not erase established presets.
 stored.set('hobunjiFullCharacterScale.ageModes.v1', JSON.stringify({ schema: 'hobunji.character-age-rig-modifiers.v1', modifiers: { baby: { body: .37, head: .55, hand: 1.6, foot: 1.1 } } }));
 api.loadAgeModifiers();
@@ -134,9 +140,9 @@ window.HobunjiCharacterRigScaleDefaults={uploadedScaleRestoreValues:{[entry.key]
 window.HobunjiCharacterDimensions={dimensionsFor(species){return {body:{width:species==='mashtzarr'?2:1},height:species==='mashtzarr'?1.6:1,factors:{modelHeight:1}};}};
 api.configure([entry,other],entry);
 api.setAgeMode('baby');
-assert.equal(api.individualAgeValues(other).head,.65,'the editor uses the shared 65% baby head preset');
+assert.equal(api.individualAgeValues(other).head,.5802200000000001*.9,'baby head derives from the exported toddler head');
 api.setAgeMode('toddler');
-assert.equal(api.individualAgeValues(other).head,.65,'the editor uses the shared 65% toddler head preset');
+assert.equal(api.individualAgeValues(other).head,.5802200000000001,'the editor uses the exported toddler head preset');
 api.setAgeMode('baby');
 const otherBefore=api.individualAgeValues(other).width;
 api.editIndividualAge('width','123.4');
@@ -145,7 +151,7 @@ assert.equal(api.individualAgeValues(other).width,otherBefore,'another species/g
 api.choose(other);
 api.editIndividualAge('head','52');
 assert.equal(api.individualAgeValues(other).head,.52);
-assert.equal(api.individualAgeValues(entry).head,.65);
+assert.equal(api.individualAgeValues(entry).head,.866*.9,'editing one identity leaves the derived baby head of another intact');
 api.applyAgeModifiers('widthConvergence','45');
 api.applyAgeModifiers('heightConvergence','30');
 const beforeBake=[entry,other].map(e=>api.previewAgeValues(e));
@@ -174,13 +180,41 @@ api.choose(entry);
 api.setAgeMode('toddler');
 const toddlerWidth=window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].width;
 assert.equal(api.individualAgeValues(entry).width,toddlerWidth,'baby bake leaves toddler proportions alone');
-assert.equal(api.individualAgeValues(entry).height,window.HobunjiCharacterAgeRigConfig.repositoryProfiles().baby[entry.key].height+.2);
+assert.equal(api.individualAgeValues(entry).height,window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].height,'baby bakes leave the exported toddler height alone');
+assert.ok(Math.abs(window.HobunjiCharacterAgeRigConfig.repositoryProfiles().baby[entry.key].height/window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].height-.8)<1e-12,'repository baby height is 80% of toddler height');
 const otherToddler = api.individualAgeValues(other);
 api.previewOverall('125');api.bakeOverall();
 assert.deepEqual(api.individualAgeValues(other), otherToddler, 'toddler bake preserves other identities');
 assert.equal(api.individualAgeValues(entry).width,toddlerWidth*1.25);
 api.setAgeMode('child');
 assert.equal(api.individualAgeValues(entry).width,.5,'toddler bake leaves child proportions alone');
+// Mao'ao (the selected entry) is the child standard: unchanged child values
+// and a species+gender multiplier of exactly 1 on every axis; every other
+// identity's child row sits at mao'ao's gender-matched fraction between its
+// toddler and adult rigs, and global x ratio recomposes the bake.
+{
+  const repository = window.HobunjiCharacterAgeRigConfig.repositoryProfiles();
+  assert.deepEqual({width:api.individualAgeValues(entry).width,height:api.individualAgeValues(entry).height,
+    head:api.individualAgeValues(entry).head,hand:api.individualAgeValues(entry).hand,foot:api.individualAgeValues(entry).foot},
+    {width:.5,height:.5,head:.72,hand:1,foot:1},'mao-ao child values are unchanged in the editor');
+  for (const axis of ['width','height','head','hand','foot'])
+    assert.equal(api.speciesGenderAgeMultipliers(entry)[axis],1,'mao-ao child '+axis+' species+gender multiplier is exactly 1');
+  const otherChild = api.individualAgeValues(other);
+  assert.deepEqual({width:otherChild.width,height:otherChild.height,head:otherChild.head,hand:otherChild.hand,foot:otherChild.foot},
+    {width:.473369258932557,height:.4769844357372115,head:.4824,hand:.9,foot:.9},
+    'other child row is the toddler-to-adult interpolation at the mao-ao female fraction');
+  for (const axis of ['width','height','head','hand','foot']) {
+    assert.equal(otherChild[axis], repository.child[other.key][axis],
+      'other child '+axis+' matches the baked repository profile');
+    assert.ok(Math.abs(api.ageValues()[axis] * api.speciesGenderAgeMultipliers(other)[axis] - otherChild[axis]) < 1e-12,
+      'other child '+axis+' global x species+gender multiplier equals the baked profile');
+  }
+  const savedChild = JSON.parse(stored.get('hobunjiFullCharacterScale.ageModes.v1'));
+  assert.equal(Object.keys(savedChild.profiles.child).length,26,'child preset persists in the age autosave');
+  assert.equal(Object.keys(savedChild.speciesGenderMultipliers.child).length,26,'child species+gender multipliers persist in the age autosave');
+  assert.ok(Math.abs(savedChild.speciesGenderMultipliers.child[other.key].height
+    - api.speciesGenderAgeMultipliers(other).height) < 1e-12,'persisted child ratio matches the editor ratio');
+}
 api.previewOverall('115');
 assert.equal(api.overall, 1.15);
 api.setAgeMode('adult');
@@ -204,4 +238,44 @@ api.setAgeMode('baby');
 api.loadAgeModifiers();
 assert.equal(api.ageValues().widthConvergence,0,'pending convergence resets on reload');
 assert.ok(Math.abs(api.previewAgeValues(entry).width*liveAdult.get(entry.key).x-savedBaby*1.2)<1e-10,'baked age profile reloads without drift');
+// Global multipliers and species+gender multipliers compose: effective = global x ratio.
+api.choose(entry);
+api.setAgeMode('baby');
+api.syncAgeControls();
+for (const name of ['Width','Height','Head','Hands','Feet']) {
+  assert.notEqual(window.__ageFields.get('maaFullScaleAgeGlobalRange' + name)?.value, undefined, 'global ' + name + ' control renders');
+  assert.notEqual(window.__ageFields.get('maaFullScaleAgeRange' + name)?.value, undefined, 'species+gender ' + name + ' control renders');
+  assert.match(window.__ageFields.get('maaFullScaleAgeEffective' + name)?.textContent || '', /effective$/, 'effective ' + name + ' readout renders');
+}
+assert.equal(window.__ageFields.get('maaFullScaleAgeIdentityTitle').textContent, 'Mao-Ao female', 'species+gender section names the selected identity');
+const globalBefore = { ...api.ageValues() };
+const entryBefore = api.individualAgeValues(entry);
+const otherBeforeGlobal = api.individualAgeValues(other);
+api.applyAgeModifiers('width', String(globalBefore.width * 100 * 1.25)); // +25% global width.
+assert.ok(Math.abs(api.individualAgeValues(entry).width - entryBefore.width * 1.25) < 1e-10, 'global edit moves the selected identity effective width');
+assert.ok(Math.abs(api.individualAgeValues(other).width - otherBeforeGlobal.width * 1.25) < 1e-10, 'global edit moves every identity effective width');
+assert.ok(Math.abs(api.speciesGenderAgeMultipliers(entry).width - entryBefore.width / globalBefore.width) < 1e-10, 'global edit preserves the species+gender ratio');
+const otherBeforeRatio = api.individualAgeValues(other);
+api.editSpeciesGenderAgeMultiplier('width', '150');
+assert.ok(Math.abs(api.individualAgeValues(entry).width - api.ageValues().width * 1.5) < 1e-10, 'species+gender multiplier composes on top of global');
+assert.deepEqual(api.individualAgeValues(other), otherBeforeRatio, 'species+gender edit does not leak to other identities');
+const savedAge = JSON.parse(stored.get('hobunjiFullCharacterScale.ageModes.v1'));
+assert.ok(Math.abs(savedAge.speciesGenderMultipliers.baby[entry.key].width - 1.5) < 1e-10, 'ratio layer persists in the age autosave');
+assert.ok(Math.abs(savedAge.profiles.baby[entry.key].width - api.ageValues().width * 1.5) < 1e-10, 'baked profile stays global x ratio for export/gameplay');
+// Every stage exposes global controls, not just baby.
+for (const stage of ['toddler', 'child']) {
+  api.setAgeMode(stage);
+  api.syncAgeControls();
+  assert.equal(window.__ageFields.get('maaFullScaleAgeGlobalNumWidth').value, String(Math.round(api.ageValues().width * 1000) / 10), stage + ' global width control shows the stage global');
+  assert.equal(window.__ageFields.get('maaFullScaleAgeTitle').textContent, stage, stage + ' global section is titled for the stage');
+}
+// Old saves (absolute profiles, no ratio field) load with identical effective values.
+api.setAgeMode('baby');
+const effectiveBeforeOldSave = api.individualAgeValues(entry);
+const oldSave = JSON.parse(stored.get('hobunjiFullCharacterScale.ageModes.v1'));
+delete oldSave.speciesGenderMultipliers;
+stored.set('hobunjiFullCharacterScale.ageModes.v1', JSON.stringify(oldSave));
+api.loadAgeModifiers();
+assert.deepEqual(api.individualAgeValues(entry), effectiveBeforeOldSave, 'old save without ratios loads with identical effective values');
+assert.ok(Math.abs(api.speciesGenderAgeMultipliers(entry).width - 1.5) < 1e-10, 'ratios are derived from baked profiles on old-save load');
 console.log('Animation Author age-wide lineup, dropdown selection, runtime sharing, and autosave checks passed.');

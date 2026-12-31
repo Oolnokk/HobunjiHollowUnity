@@ -15,6 +15,20 @@
       return [Math.round(Math.cos(radians) * radius), Math.round(Math.sin(radians) * radius)];
     })).flat());
   let lastDecision = null; // Exposed in snapshot() for mobile troubleshooting.
+  let followersVersion = 0; // Bumped on every follow-session change so seat assignment is event-driven, not a per-frame scan.
+  const noteFollowersChanged = () => { followersVersion++; };
+  // Unified follower list for wagon seating: date partner first, then generic
+  // companions in the order they were told to follow. Allocation is fine here:
+  // callers run it on reins-take / version change, never per frame.
+  function followers() {
+    const list = [];
+    const date = window.RomanceSystem?.activeDate?.();
+    if (date?.npcId) list.push({ id: date.npcId, mode: date.mode, kind: 'date' });
+    for (const [id, session] of companions) {
+      if (id !== date?.npcId) list.push({ id, mode: session.mode, kind: 'companion' });
+    }
+    return list;
+  }
 
   // The basket-phase baby stays at home; toddlers and older children use normal companion commands.
   const isBasketBaby = rec => rec?.isChild === true && window.RomanceFamily?.isBasketBaby?.(rec.id) === true;
@@ -108,10 +122,18 @@
 
   function target(rec, session, distance = 1.7) {
     if (!deps || !session || !rec?.id) return null;
-    if (isBasketBaby(rec)) { companions.delete(rec.id); clearRetreat(rec.id); return null; } // Drop old follower sessions before they move a newborn.
+    if (isBasketBaby(rec)) { if (companions.delete(rec.id)) noteFollowersChanged(); clearRetreat(rec.id); return null; } // Drop old follower sessions before they move a newborn.
     if (session.mode === 'wait' && session.waitSpot) {
       clearRetreat(rec.id);
       return { ...session.waitSpot, activity: 'waiting for you' };
+    }
+    // A follower claimed by a wagon seat rides: the wagon owns their root
+    // (WagonPrototype.updatePassengerWalker), so the schedule target just
+    // reports the seated ride and never drags them off a moving cart. Combat
+    // cover resumes once the wagon lets them alight at a stop.
+    if (session.mode === 'follow') {
+      const wagonSeat = window.WagonPrototype?.passengerSeatFor?.(rec.id);
+      if (wagonSeat) { clearRetreat(rec.id); return wagonSeat; }
     }
     const walker = deps.findWalker?.(rec.id); // Active physical NPC, if its portrait has spawned.
     const player = deps.getPlayerTilePosition?.(); // Player feet in 1x1 tile coordinates.
@@ -176,12 +198,14 @@
     clearRetreat(id);
     if (mode === 'dismiss') {
       companions.delete(id);
+      noteFollowersChanged();
       walker.catchup = 1;
       window.FurnitureTableSystem?.setSeatTarget?.(id, null);
       return true;
     }
     const p = walker.root.position;
     companions.set(id, { mode, waitSpot: mode === 'wait' ? { area: walker.area, c: p.x - .5, r: p.z - .5 } : null });
+    noteFollowersChanged();
     if (mode === 'wait') walker.catchup = 1;
     window.FurnitureTableSystem?.setSeatTarget?.(id, null);
     return true;
@@ -200,6 +224,7 @@
 
   function clear() {
     for (const id of companions.keys()) window.FurnitureTableSystem?.setSeatTarget?.(id, null);
+    if (companions.size) noteFollowersChanged();
     companions.clear();
     clearRetreat();
   }
@@ -214,9 +239,10 @@
   }
 
   window.NpcFollowing = {
-    init, clear, clearRetreat, target, setMode, commandOptionsFor,
+    init, clear, clearRetreat, target, setMode, commandOptionsFor, followers, noteFollowersChanged,
+    get followersVersion() { return followersVersion; },
     isCompanion: id => companions.has(id), // Farmwork availability reads the real session owner.
-    releaseForCarry: id => { companions.delete(id); clearRetreat(id); window.FurnitureTableSystem?.setSeatTarget?.(id, null); }, // Silent handoff to the physical carry owner.
+    releaseForCarry: id => { if (companions.delete(id)) noteFollowersChanged(); clearRetreat(id); window.FurnitureTableSystem?.setSeatTarget?.(id, null); }, // Silent handoff to the physical carry owner.
     snapshot: () => ({
       latestChange: 'Shared combat cover, map transitions, running and exclusive seating for dates and friendly followers.',
       companions: [...companions].map(([id, session]) => ({ id, mode: session.mode })),

@@ -156,7 +156,7 @@
        Storage and IndexedDB before any actual game or save writer is loaded. -->
   <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
-  <script src="js/all-settings-reset.js?v=20261226hd8e13ab"></script>
+  <script src="js/all-settings-reset.js?v=20261230hcc4a7c0"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
        WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
@@ -252,7 +252,7 @@
        game.js; the stateful runCutscenePreview runner itself stays in
        game.js and calls into these. Must load before game.js. -->
   <script src="js/cutscene-furniture-runtime.js?v=20261212cutsceneDoorAudit2"></script>
-<script src="js/cutscene-preview-helpers.js?v=20261214CardClearanceAudit3"></script>
+<script src="js/cutscene-preview-helpers.js?v=20261230hebed702"></script>
   <!-- Loot-pool/shop-stock config loading and item-quality rolling,
        extracted out of game.js. Must load before game.js, which calls
        window.LootRolling.init(...) and .loadLootShopConfig() during its
@@ -342,7 +342,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261228h6fc7475"></script>
-  <script src="config/scratchbones-config.js?v=20261229h9a2aa02"></script>
+  <script src="config/scratchbones-config.js?v=20261231h5cbf1be"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -386,15 +386,15 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261230h82be0d8"></script>
+  <script src="js/held-action-animations.js?v=20261230hfcaabf7"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
-  <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
+  <script src="js/npc-interaction-policy.js?v=20261230h8e8197c"></script>
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
-  <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
+  <script src="js/rig-transform-layers.js?v=20261230hab452af"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
   <script src="js/character-action-locks.js?v=20261229h19c3c88"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
-  <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
+  <script src="js/npc-character-state.js?v=20261230hdf6a3c6"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261228h3b27af4"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -468,10 +468,10 @@
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
-  <script src="js/furniture-table-system.js?v=20261229h7309c8c"></script>
+  <script src="js/furniture-table-system.js?v=20261231h622418c"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261227h6794d7f"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261231hbb73f7b"></script>
   <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
   <script src="js/statue-rig-snapshot.js?v=20261215sharedCarving1"></script>
   <script src="js/statue-carving.js?v=20261225h38fc0f3"></script>
@@ -542,7 +542,7 @@
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
   <script src="js/remote-player-state.js?v=20261225h3a30876"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
-  <script src="js/remote-player-avatar.js?v=20261227h753ac95"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
+  <script src="js/remote-player-avatar.js?v=20261230hdfa30d5"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
@@ -569,7 +569,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
-  <script src="js/nearby-volume-collision.js?v=20261227he3bdfe1"></script>
+  <script src="js/nearby-volume-collision.js?v=20261230h6147c16"></script>
   <!-- Finite projectile cover heights for rock/tree/cavern tiles (extracted from game.js; init(deps) from game.js). -->
   <script src="js/projectile-tile-cover.js?v=20261015a"></script>
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
@@ -673,8 +673,8 @@
        window.FarmAnimals.init(...) during its own setup. -->
   <script src="js/farm-production.js?v=20261231h0538ac5"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261229hd57a169"></script>
-  <script src="js/world-meta-store.js?v=20261231h647d14d"></script>
+  <script src="js/farm-layout-editor.js?v=20261231hd57a169"></script>
+  <script src="js/world-meta-store.js?v=20261231h8f32f14"></script>
   <script src="js/farm-animals.js?v=20261231ha626681"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -729,7 +729,7 @@
   <script src="js/fey-armament-quest.js?v=20261225hc2473b5"></script> <!-- Garanki/Jubmir Fey-knot investigation; member-scoped story quest. -->
   <!-- Smithy / General Store / Carpenter shop-counter buttons (window.NpcShopButtons),
        initialized by game.js. -->
-  <script src="js/npc-shop-buttons.js?v=20261022h0605f09"></script>
+  <script src="js/npc-shop-buttons.js?v=20261230h5a42602"></script>
   <!-- Slagothim trade caravans: town-value-gated road traders (window.SlagothimTraders).
        game.js calls window.SlagothimTraders.init(...); the name generator supplies
        Slagothim culture names for caravan members. -->
@@ -737,7 +737,7 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261210trinketPackAudit3"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261230h33caab0"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261229h797cf9a"></script>
+  <script src="js/slagothim-traders.js?v=20261230h3b87d62"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
@@ -842,7 +842,7 @@
   <script src="js/skeeri-ruins.js?v=20261223haebf41b"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261213tzatzulAppearance2"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
-  <script src="js/tzatzul-flight-runtime.js?v=20261213tzatzulAppearance2"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
+  <script src="js/tzatzul-flight-runtime.js?v=20261230h0adc715"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
   <script src="js/tzatzul-nest-encounter.js?v=20261130tzatzulEggAtomic2"></script> <!-- Authoritative indoor mother and hatchling combat in the existing wildlife tick. -->
   <!-- Funji & Son's General Store (window.GeneralStore) — self-contained
        aside from deps injected via init(), and reads window.DyeSystem/
@@ -927,7 +927,7 @@
        calls window.TownZoneBuildings.init(...) during its own setup (and
        reads window.TownZoneBuildings.loadHousePieceFaceTexture as one of
        window.FarmBuildings' own init deps, at that same call-time point). -->
-  <script src="js/town-zone-buildings.js?v=20261225h75066cc"></script>
+  <script src="js/town-zone-buildings.js?v=20261230hc7540e8"></script>
   <!-- Same-origin live Map Editor transport + runtime bridge. Loaded before
        game.js so its private scene state can be injected during setup. -->
   <script src="js/map-live-preview.js?v=20261029maskSlots2&window=20260926rebase1"></script>
@@ -951,21 +951,23 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
-  <script src="js/vehicles/vehicle-defs.js?v=20261229h5b97e2c"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=20261230h1ea2bab"></script>
   <script src="js/path-follow.js?v=0"></script> <!-- Mounts and wagons keep to paths when the reins are let go. -->
   <script src="js/vehicles/wagon-sim.js?v=20261229hf6277f1"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
   <script src="js/vehicles/wagon-audio.js?v=20261229hfd55a1d"></script>
-  <script src="js/wall-tumble.js?v=0"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
+  <script src="js/wall-tumble.js?v=20261230h40a6187"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
+  <script src="js/vehicles/wagon-combat.js?v=1"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261229h17d6513"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=20261229hb3c4e53"></script>
-  <script src="js/vehicles/wagon-ui.js?v=20261229hd964525"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=20261230h6d73b76"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=20261230h0b8a286"></script>
+  <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
   <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
+  <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
   <script src="js/ranged-held-view-deadzone.js?v=20261215pitchSafe2"></script> <!-- Reduces end-on crossbow viewing without changing its aim elevation (window.RangedHeldViewDeadzone); before game.js. -->
   <script src="js/dev-inspect-tools.js?v=20261224h0343dae"></script> <!-- Developer-only fly camera, enemy freeze and random dungeon jump (window.DevInspectTools); before game.js. -->
@@ -1083,7 +1085,7 @@
        parser-time dependencies after BorderTerrain: loading them indirectly
        from house-pieces.js ran the cliff adapter before BorderTerrain existed,
        so the adapter returned without ever wrapping the farm border build. -->
-  <script src="js/farm-path-bricks.js?v=20261205h42f5d05"></script>
+  <script src="js/farm-path-bricks.js?v=20261230h5a6fd68"></script>
   <script src="js/farm-border-cliff-edge.js?v=20261130farmRebase1"></script>
   <!-- Procedural den-cavern floor generation (window.CavernGenerator) —
        pure data generation, no scene-graph/window.* system reads at load
@@ -1154,10 +1156,10 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261228h54af8ac"></script>
-  <script src="js/crate-piles.js?v=20261224h77f9ebd"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261224h986dc5d"></script>
-  <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
+  <script src="js/shattercasks.js?v=20261230h0a74e17"></script>
+  <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
+  <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
+  <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/rope-core.js?v=20261222hf810594"></script>
@@ -2526,6 +2528,40 @@
               <span id="settingShoulderSurfOffsetVValue" class="settings-slider-value">0.05</span>
             </div>
           </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Reins Zoom</div>
+              <div class="settings-desc">Camera distance while driving a wagon from the reins — separate from the regular Zoom above</div>
+            </div>
+            <select id="settingReinsZoom" style="font-size:12px;padding:5px 8px;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);border-radius:6px;color:var(--text);align-self:center">
+              <option value="0.75">75%</option>
+              <option value="1" selected>100%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="1.75">175%</option>
+              <option value="2">200%</option>
+            </select>
+          </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Reins Cam Offset — Horizontal</div>
+              <div class="settings-desc">Shifts the driving camera's framing left/right relative to the head, only while at the reins</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="range" id="settingReinsOffsetH" min="-1" max="1" step="0.05" value="0.70" style="align-self:center">
+              <span id="settingReinsOffsetHValue" class="settings-slider-value">0.70</span>
+            </div>
+          </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Reins Cam Offset — Vertical</div>
+              <div class="settings-desc">Raises/lowers the driving camera's framing relative to the head, only while at the reins</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="range" id="settingReinsOffsetV" min="-1" max="1" step="0.05" value="0.35" style="align-self:center">
+              <span id="settingReinsOffsetVValue" class="settings-slider-value">0.35</span>
+            </div>
+          </label>
           </div>
           <div data-ctrl-subtab id="settingsSection7" aria-label="Input">
           <label class="settings-row">
@@ -3403,13 +3439,13 @@
   <!-- Dating / marriage / children + the hold-Action-1 NPC command wheel.
        romance-family.js must load before romance-system.js (whose init()
        wires the family module in); game.js calls both init()s. -->
-  <script src="config/romance-config.js?v=20261127infantHead65"></script>
-  <script src="js/character-age-rig-config.js?v=20261127infantHead65"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
+  <script src="config/romance-config.js?v=20261231h536388a"></script>
+  <script src="js/character-age-rig-config.js?v=20261231ha7e3702"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
   <script src="config/family-baby-carry-pose.js?v=20261123babyMidpoint7"></script>
   <script src="js/family-baby-limbs.js?v=20261202rigAnimal1"></script> <!-- Kicking hands/feet cloned from the hidden baby walker onto the carried proxy. -->
-  <script src="js/family-baby-burdens.js?v=20261231h5d6135d"></script>
+  <script src="js/family-baby-burdens.js?v=20261231h0a97451"></script>
   <script src="js/family-baby-ambient-voice.js?v=20261231h6bf5a02"></script> <!-- Voice adapter; physical baby carry code unchanged. -->
-  <script src="js/family-baby-follow.js?v=20261202rigNpcLean1"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
+  <script src="js/family-baby-follow.js?v=20261230h7f47d58"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
   <script src="js/family-baby-care.js?v=20261231h4f36fed"></script>
   <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
   <script src="js/family-agenda.js?v=20261231h25dc124"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
@@ -3417,12 +3453,12 @@
   <script src="js/romance-family.js?v=20261231h8620938"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
-  <script src="js/npc-following.js?v=20261228h80d25b7"></script>
+  <script src="js/npc-following.js?v=20261231h2f7dec9"></script>
   <!-- Shared spouse kiss motion/height solver. Loads before RomanceSystem.init but after the player render/leg APIs. -->
-  <script src="js/spouse-kiss-motion.js?v=20261223h74ca1ba"></script>
+  <script src="js/spouse-kiss-motion.js?v=20261230h48833ab"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="spouse-social"></script> <!-- Independently versioned, useful spouse dialogue and in-law relations. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="romance-runtime"></script>
-  <script src="js/npc-command-wheel.js?v=20261224h2f94d97"></script>
+  <script src="js/npc-command-wheel.js?v=20261230h8c996a1"></script>
   <script src="js/npc-seat-request.js?v=20261021a"></script>
   <!-- Tool mastery XP/level/award helpers extracted out of game.js; must
        load before game.js, which calls window.ToolMastery.init(...). -->
@@ -3438,11 +3474,11 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h904d31b"></script>
+  <script src="game.js?v=20261231h1113c6f"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
-  <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
+  <script src="js/banubu-snore.js?v=20261230h229ee9f"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
   <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>

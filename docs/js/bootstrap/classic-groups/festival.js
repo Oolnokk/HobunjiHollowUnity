@@ -3,8 +3,8 @@
   // festival: preserved parser-time script order. Maintain member versions here, not in index.html.
   const scriptUrls = [
     "js/festival-ancestor-figures.js?v=20261224h6984829",
-    "js/festival-props.js?v=20261224h461f79f",
-    "js/festival-wheel-dance-runtime.js?v=20261204h9ca1faf",
+    "js/festival-props.js?v=20261230heec449a",
+    "js/festival-wheel-dance-runtime.js?v=20261230hdd91f3f",
     "js/npc-festival-dance.js?v=20261130ambientHachutukara2",
     "js/npc-shared-meals.js?v=20261130ambientHachutukara2",
     "js/festival-potluck-contest.js?v=20261212contestIntegrityAudit2",
@@ -15,8 +15,8 @@
     "js/festival-blossom-hunt.js?v=20261208tileFrontier1",
     "js/festival-blossom-start-cue.js?v=20261119swatchDecal3",
     "js/festival-blossom-ceremony.js?v=20261227hc57d19c",
-    "js/festival-duels.js?v=20261207habd0bba",
-    "js/festival-system.js?v=20261213maskRoots1",
+    "js/festival-duels.js?v=20261230h1f6926c",
+    "js/festival-system.js?v=20261230ha15eed9",
     "js/festival-dialogue.js?v=20261208clock60Audit2",
     "js/festival-ui.js?v=20261226h9a9643c"
 ]; // Independently versioned modules loaded before game.js.

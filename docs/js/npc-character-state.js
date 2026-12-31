@@ -98,7 +98,16 @@
     if (walker.currentScheduleTarget === undefined) {
       walker.currentScheduleTarget = options.resolveScheduleTarget?.(walker.rec) || null; // Standalone walkers without a game-loop decision keep their schedule fallback.
     } // Live walkers already resolved/normalized their sleep or seat pose before movement locks; do not overwrite it.
-    const groundY = options.surfaceY?.(walker.area, Math.floor(root.position.x), Math.floor(root.position.z));
+    // Tracked footing is only a step-up ceiling in the area (and near the
+    // XZ) it was sampled in; after a transfer it would import the old
+    // area's height into this one.
+    const tracked = walker._npcFootingArea === walker.area && Number.isFinite(walker._npcFootingY)
+      && Math.hypot(root.position.x - walker._npcFootingX, root.position.z - walker._npcFootingZ) <= 1;
+    const ceiling = tracked ? walker._npcFootingY
+      : walker._npcFootingArea && walker._npcFootingArea !== walker.area ? undefined // Proven stale area: placement resolve, never the old height.
+      : root.position.y; // Never tracked (or teleported in-area): the placed root is the ceiling, as before.
+    const groundY = options.surfaceY?.(walker.area, root.position.x, root.position.z, ceiling); // Actual XZ: a locked NPC beside a deck must not float to its tile centre's height.
+    if (Number.isFinite(groundY)) { walker._npcFootingY = groundY; walker._npcFootingX = root.position.x; walker._npcFootingZ = root.position.z; walker._npcFootingArea = walker.area; }
     if (!Number.isFinite(groundY)) return;
     if (!poseLocked && !seat) root.position.y += (groundY - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Exclusive paired choreography owns the actual hop/bow elevation, not the ordinary NPC ground follower.
     if (walker.groundShadow) {

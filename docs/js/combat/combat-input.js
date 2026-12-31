@@ -190,7 +190,7 @@
   }
 
   function blockedByActionLock(ignoreEcho = false) {
-    return !!(window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools') || window.PlayerDowned?.isDowned?.() || window.Mounts?.rideState === 'climbLeap'
+    return !!(window.WagonPrototype?.seated || window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools') || window.PlayerDowned?.isDowned?.() || window.Mounts?.rideState === 'climbLeap'
       || (!ignoreEcho && echoReplaying()) || window.BattleTactics?.ownsAttackWindup?.()); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
   }
 
@@ -372,6 +372,7 @@
     if (window.GameplayInputRouter?.isAttackBlocked?.()) return; // No attack state and no bandage cancellation on a context-owned press.
     window.BandageSystem?.cancel?.('attack');
     const s = slots[slotIndex];
+    if (window.WagonPrototype?.seated) window.WagonPrototype.noteSeatedMelee?.(); // Prompt to stand; never auto-stand.
     if (!s || s.down || blockedByActionLock() || window.Combat.deps?.player?.prone) return;
     if (queuedAttacks.size) dropStaleQueuedAttacks();
     if (queuedAttacks.has(slotIndex) && s.alignmentRequest === queuedAttacks.get(slotIndex)) {

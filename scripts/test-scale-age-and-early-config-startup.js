@@ -54,7 +54,7 @@ const ageSource = [
   "  const AGE_SAVE_KEY = 'hobunjiFullCharacterScale.ageModes.v1';",
   "  const AGE_AXES = ['width','height','head','hand','foot','widthConvergence','heightConvergence'];",
   "  const AGE_MODES = ['adult','baby','toddler','child'];",
-  "  let ageMode = 'adult', ageModifiers = {}, selected = null, ageProfiles = {}, stageBasisCache = null; const overallDrafts = new Map();",
+  "  let ageMode = 'adult', ageModifiers = {}, selected = null, ageProfiles = {}, ageSpeciesGenderMultipliers = {}, stageBasisCache = null; const overallDrafts = new Map(); const AGE_PROFILE_AXES = ['width','height','head','hand','foot'];",
   section('repositoryAgeModifiers','host'),
   section('syncAgeControls','syncAgeLimbs'),
   '  window.__testAge = { loadAgeModifiers, syncAgeControls, repositoryAgeModifiers, ageValues, setMode: value => { ageMode = value; } };',
@@ -86,13 +86,14 @@ age.loadAgeModifiers();
 assert.deepEqual(JSON.parse(JSON.stringify(age.ageValues())), { width: 1, height: 1, head: 1, hand: 1, foot: 1, widthConvergence: 0, heightConvergence: 0 },
   'adult stage must be unity even when shared game config exports only growth stages');
 age.syncAgeControls(); // This used to throw TypeError reading undefined.body before the lineup rendered.
-assert.equal(document.getElementById('maaFullScaleAgeRangeHeight').value, '100', 'adult global body slider initializes');
+assert.equal(document.getElementById('maaFullScaleAgeGlobalRangeHeight').value, '100', 'adult global body slider initializes');
 age.setMode('baby');
 age.syncAgeControls();
-assert.equal(document.getElementById('maaFullScaleAgeRangeHeight').value, '30', 'baby inherits game defaults');
+assert.equal(document.getElementById('maaFullScaleAgeGlobalRangeHeight').value, '30', 'baby global multiplier inherits game defaults');
+assert.equal(document.getElementById('maaFullScaleAgeRangeHeight').value, '100', 'species+gender multiplier defaults to 100% of global');
 age.setMode('child');
 age.syncAgeControls();
-assert.equal(document.getElementById('maaFullScaleAgeRangeHead').value, '80', 'child inherits game defaults');
+assert.equal(document.getElementById('maaFullScaleAgeGlobalRangeHead').value, '80', 'child global multiplier inherits game defaults');
 storage.set('hobunjiFullCharacterScale.ageModes.v1', JSON.stringify({
   schema: 'hobunji.character-age-rig-modifiers.v1',
   modifiers: { baby: { body: -5, head: 'not-a-number' }, toddler: { body: 0.45 } },

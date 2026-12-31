@@ -12,8 +12,8 @@ world, not a character (`parkedWagon` in `WorldMetaStore`: wagon, animal, area, 
 called, when it comes to rest and every few seconds on a long drive; it is rebuilt when someone enters that area.
 Utilities → Travel to Wagon takes anyone there from anywhere. Calling it and sending it home need the world owner or a
 farmhand with the `wagon` permission (Farm → Farmhands → Call wagon); sitting and taking the reins are open to
-everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Cargo is not saved
-across a reload. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
+everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Each owned wagon also saves its own cargo slots in its garage record across reloads,
+recalls, and sending it home. The developer wagon remains unsaved. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
 
 **Unstuck.** Whoever holds the reins has it on the Action 3 wheel: the rig hops to nearby clear ground, turned toward
 the longest open run.
@@ -22,7 +22,17 @@ the longest open run.
 bed). There is no boarding button. Only the reins seat (`drives`) hands over the driving camera and controls; the others
 run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat. The reins remain accessible
 while tipped through a gap, including direct passenger-to-driver transfers; standing in the bed and boarding
-ordinary passenger seats still require the wagon to level.
+ordinary passenger seats still require the wagon to level. Holding Action 3 in any seat, reins included,
+offers a direct swap to every other seat (`swapSeat` in `wagon-prototype.js`): passenger destinations need a
+level wagon, the reins stay reachable while tipped, cruising survives a driver swapping to the back, and a
+refused moving-seat start rolls back to the original seat. The reins seat has its own camera profile
+(Settings → Camera → Reins Zoom/Offsets, defaults 100% / 0.70 / 0.35 in regular camera terms, persisted by
+`js/camera-profiles.js`); it applies only while driving and replaces the old hidden pull-back/lift. Taking the reins seats following NPCs
+(date partner first, then companions in follow order) into free passenger seats; extras follow on foot.
+Occupancy is session state in `wagon-prototype.js` (`occupants`, index-aligned with seats): prompts, boarding
+and seat swaps all refuse an occupied seat, the wagon pins a seated follower's root/pose in walker update,
+and exits (player leaves the reins, dismissal/wait/date end, combat at a stop) queue until the wagon settles
+— never an ejection at speed. Seated followers travel through road crossings with the wagon.
 
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
@@ -62,9 +72,14 @@ in world space. No gravity or lunge up there. A jump ungrounds you: the game's o
 height with the wagon's momentum, and coming down over the bed stands you in it again, anywhere else puts you on the
 ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button hops you off.
 A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
-loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
-Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck
-and cargo state owned by the host.
+loads one when aboard or beside the wagon, pick-up takes it back. Owned cargo stays with its individual wagon when it is sent home or swapped, until retrieved
+or destroyed. The garage stores only slot IDs, burden kind, display name, local seating height and any remaining fuse;
+Shattercasks rebuilds live models through the existing burden factories when called, and retires the original procedural
+source to prevent duplicates. Cargo and source retirement commit in the same metadata write; a failed write leaves
+loading or retrieval uncommitted, and a failed destruction save retries before stowing the wagon. Source retirement
+lasts until the next Tothal cycle. Actor- and puzzle-owned burdens (babies, key statues) retain their own lifecycle instead
+of being stored as cargo. The developer wagon still sets its load on the ground when removed. All of this is local-player
+only: co-op will need deck and cargo state owned by the host.
 
 **Riding (prototype; replaces the gait and stamina controls described below).** Autorun, braked by default: one
 push forward keeps it going until a back input or hopping off settles it. It turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
@@ -302,9 +317,36 @@ also stops the loop through the same audio scheduler. The wagon debug snapshot i
 **Leaving by road.** A moving wagon with the local player aboard that reaches the travel spot at the end of a road
 takes itself, its animal, load and riders to the other map and keeps driving (`js/vehicles/wagon-road-crossing.js`
 for the geometry, `seekRoadEnd`/`finishCrossing` in `wagon-prototype.js`). It uses the same travel spots and gates
-as walking. An unattended wagon never leaves. Co-op riders are not handled yet.
+as walking. An unattended wagon never leaves. Seated follower NPCs travel with it; co-op riders are not handled yet. The farm exit corridor is
+paved visually but deliberately not PATH tiles, so the wagon road predicate also asks
+`FarmPathBricks.pavedAt` (via the `isPavedRoadAt` dep) — driving north out of the farm crosses like any
+other road end.
 
-**Looking over the side.** Walking up to a standing wagon climbs its side like a barricade's back ramp and pulls the
-camera in. Walking and dodging never cross the side; a knockback or melee lunge heading into it tumbles the player
-over (`js/wall-tumble.js`, also used by barricades), from outside into the bed or from the bed out, and an
-intentional jump clears it.
+**Looking over the side.** From inside the bed, walking to a side board climbs it like a
+barricade's back ramp — the body rises until the hips are just over the boards — and pulls the camera in.
+Speed does not gate it: getting up from a seat and walking to the board while the cart rolls still peeks
+(only a tipped, braced cart suppresses the climb). The
+outside of the boards is plain solid wagon: no climb or peek from the ground. Walking and dodging never cross the
+side, and an intentional jump clears it.
+
+**Wagon combat** (`js/vehicles/wagon-combat.js` rules, rig state in `wagon-prototype.js`). Chasing bandits and
+ground wildlife with a bite/pounce attempt to jump into the bed (decision tick, at most two boarders, only onto a
+spot clear of cargo/seats/bodies and only when the cart is slow enough to catch; flyers, swimmers, swarms,
+oversized and scripted-post enemies never board). Aboard, their ordinary AI melees whoever is on the wagon —
+seated and reins occupants included — with movement clamped bed-relative by `pinBoarders`; ranged/flask/dodge
+actions are suppressed in the bed. The player must stand unseated in the bed to melee back: seated weapon input
+is refused with a "Stand to fight back" prompt, never an auto-stand. A grounded lunge is contained by the boards;
+it leaves only from a max-height peek or when its arc is already above the board top at the side. Knockback
+treats every board as collision (slide, stop, existing wood collision profile on the lost travel) for player and
+enemies, bed or seated. A prone knockdown aboard — any seat or the bed — instead launches the body over the side
+with added vertical movement (player through `js/wall-tumble.js`, enemies through the ledge-fall owner), keeping
+wagon momentum and normal prone recovery outside. Boarders hop off when nobody is aboard and the cart settles,
+come to rest beside it on death/unload, and are left behind by road crossings and zone changes.
+
+**Camera collision in the bed.** While the local player stands unseated in the bed, the chassis sides and
+bottom (bed group plus the hull underside, cached on the model at build time) join the shoulder/aim camera
+boom's obstacle list (`WagonPrototype.addCameraObstacles`, the `BattleBarricades` pattern), so aiming a
+ranged weapon cannot sink the boom through the far board or under the bed. Seated/reins framing is
+unchanged, the follow camera stays outside the boards (its minimum-distance-plus-lift solve would zoom
+overhead; the peek frames that view instead), and the boards stay out of the enemy-sight/auto-target
+lists, whose centre-to-centre rays the front board would otherwise eat.

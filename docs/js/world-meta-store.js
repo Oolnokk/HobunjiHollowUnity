@@ -501,6 +501,32 @@
       try { const list = readWorldField(worldId, 'wagons'); return Array.isArray(list) ? list : []; } catch { return []; }
     },
     saveWagons: (worldId, list) => writeField(worldId, 'wagons', list),
+    // The cargo and the procedural source's retirement are one metadata
+    // transaction. A failed write must leave both sides of the transfer intact.
+    saveWagonCargo(worldId, wagonId, cargo, source = null) {
+      if (!worldId) return false;
+      try {
+        const { meta, world } = readWorld(worldId);
+        const wagon = world?.wagons?.find(entry => entry.id === wagonId);
+        if (!wagon) return false;
+        wagon.cargo = cargo;
+        if (source) {
+          const ledger = world.wagonCargoOrigins?.cycle === source.cycle && Array.isArray(world.wagonCargoOrigins.sources)
+            ? world.wagonCargoOrigins : {cycle:source.cycle,sources:[]};
+          if (!ledger.sources.some(entry => entry.mapId === source.mapId && entry.id === source.id && entry.kind === source.kind))
+            ledger.sources.push({mapId:source.mapId,id:source.id,kind:source.kind});
+          world.wagonCargoOrigins = ledger;
+        }
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
+    loadWagonCargoOrigins(worldId, cycle) {
+      try {
+        const ledger = readWorldField(worldId, 'wagonCargoOrigins');
+        return ledger?.cycle === cycle && Array.isArray(ledger.sources) ? ledger.sources : [];
+      } catch { return []; }
+    },
     loadParkedWagon(worldId) { // Where the farm's one wagon stands in the world, or null (js/vehicles/wagon-prototype.js).
       try { return readWorldField(worldId, 'parkedWagon') || null; } catch { return null; }
     },

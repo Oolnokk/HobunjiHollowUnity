@@ -464,6 +464,7 @@
   function esc(s) { return String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
 
   function getNpcGiftOfferAction(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return null; // Talk can wake a sleeper; gifts cannot.
     const npcId = walker?.rec?.id;
     if (!npcId || window.NpcInteractionPolicy?.isPassiveGreatFey?.(walker.rec) || !withinPorakanekiGiftReach(walker)) return null; // Great Fey never advertise the ordinary gift action; Porakaneki require two-tile proximity.
     const held = deps.getHeldGiftItem();
@@ -644,6 +645,7 @@
   }
 
   function offerGift(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return false; // Revalidate stale gift buttons before consuming anything.
     const npcId = relationshipId(walker);
     const held = deps?.getHeldGiftItem?.();
     if (TRIBAL_TROPHIES[held?.key]) return TRIBAL_TROPHIES[held.key].tribe === tribeOf(walker)

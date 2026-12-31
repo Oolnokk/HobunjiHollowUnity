@@ -9,7 +9,7 @@
   const SCHEMA = 'hobunji.character-age-rig-modifiers.v1'; // Validates the editor's export and the applied browser override.
   const APPLIED_KEY = 'hobunji.character-age-rig-active.v1'; // Only an explicit Apply action writes this game-facing preference.
   const AXES = ['width', 'height', 'head', 'hand', 'foot', 'widthConvergence', 'heightConvergence']; // Independent body axes plus head and GLB limb sizes for every growth stage.
-  const YOUNG_HEAD = .65; // Shared default and one-time migration target for babies and toddlers.
+  const YOUNG_HEAD = .65; // Missing-config fallback head only; installed baby/toddler globals live in romance-config phaseScales.
   const MODES = ['baby', 'toddler', 'child']; // Adult reference never receives a size override.
   const family = window.HobunjiRomanceConfig?.family;
   const png = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar;
@@ -63,37 +63,101 @@
   const repositoryBasis = sanitizeBasis(png.ageConvergenceBasis); // Freeze the deployed reference before local override restoration.
 
   const PROFILE_AXES = ['width','height','head','hand','foot']; // Individual stage controls, distinct from temporary convergence and overall scale.
-  const importedBaby = {
-    "kenkari::male": {"width":0.561,"height":0.303,"head":0.626,"hand":1.66,"foot":1.62},
-    "kenkari::female": {"width":0.613,"height":0.27699999999999997,"head":0.9359999999999999,"hand":1.66,"foot":1.62},
-    "tletingan::male": {"width":0.613,"height":0.355,"head":0.846,"hand":1.66,"foot":1.62},
-    "tletingan::female": {"width":0.613,"height":0.27699999999999997,"head":0.846,"hand":1.66,"foot":1.62},
-    "nuhongan::male": {"width":0.691,"height":0.303,"head":0.885,"hand":1.66,"foot":1.62},
-    "nuhongan::female": {"width":0.7809999999999999,"height":0.2,"head":0.9359999999999999,"hand":1.66,"foot":1.62},
-    "longoran::male": {"width":0.5870000000000001,"height":0.14800000000000002,"head":0.755,"hand":1.66,"foot":1.62},
-    "longoran::female": {"width":0.5870000000000001,"height":0.14800000000000002,"head":0.768,"hand":1.66,"foot":1.62},
-    "engh-sho::male": {"width":0.7012768800050903,"height":0.2775602587932603,"head":0.97,"hand":1.66,"foot":1.62},
-    "engh-sho::female": {"width":0.7236330221529035,"height":0.30470860905813646,"head":0.97,"hand":1.66,"foot":1.62},
-    "mao-ao::male": {"width":0.8204021391894106,"height":0.2521045076794498,"head":0.97,"hand":1.66,"foot":1.62},
-    "mao-ao::female": {"width":0.7931984954922331,"height":0.28493927228373717,"head":0.97,"hand":1.66,"foot":1.62},
-    "mashtzarr::male": {"width":0.27699999999999997,"height":0.122,"head":0.5,"hand":2,"foot":1.699},
-    "mashtzarr::female": {"width":0.355,"height":0.161,"head":0.5489999999999999,"hand":2,"foot":2},
-    "mammakhbuur::male": {"width":0.30875868988571564,"height":0.083,"head":0.5,"hand":2,"foot":2},
-    "mammakhbuur::female": {"width":0.36271536503322704,"height":0.096,"head":0.574,"hand":2,"foot":2},
-    "harlyao::male": {"width":0.5113477250037115,"height":0.2218560282272236,"head":0.97,"hand":1.66,"foot":1.62},
-    "boney-shinjimi-skeleton::male": {"width":0.754749242105478,"height":0.2580480180203811,"head":0.97,"hand":1.66,"foot":1.62},
-    "harlyao-skeleton::male": {"width":0.5717797288677866,"height":0.21055245015383095,"head":0.97,"hand":1.66,"foot":1.62},
-    "harlyao-skeleton::female": {"width":0.6662246427059282,"height":0.23736267192154487,"head":0.97,"hand":1.66,"foot":1.62},
-    "mao-ao-skeleton::male": {"width":0.9240318830870201,"height":0.2574119709990172,"head":0.97,"hand":1.66,"foot":1.62},
-    "maskbound-guardian::male": {"width":0.754749242105478,"height":0.2580480180203811,"head":0.97,"hand":1.66,"foot":1.62},
-    "nohuknuk::male": {"width":0.4378697893131019,"height":0.35272258887024277,"head":0.97,"hand":1.66,"foot":1.62},
-    "omgurku::male": {"width":0.4644610720649097,"height":0.22159813155567568,"head":0.97,"hand":1.66,"foot":1.62},
-    "porakaneki::male": {"width":0.5132970237137927,"height":0.4466340538315023,"head":0.97,"hand":1.66,"foot":1.62},
-    "harlyao::female": {"width":0.6184486373165619,"height":0.2880658436213992,"head":0.97,"hand":1.66,"foot":1.62},
-  }; // Exact 26 baby profiles from hobunji_character_age_rig_modifiers(1).json; no new convergence or size correction.
-  const PRESET_VERSION = 3; // V3 changes only baby/toddler head size; V1 still receives the original V2 body/limb migration.
-  const importedToddler = Object.fromEntries(Object.entries(importedBaby).map(([key,row]) => [key, { ...row, height: row.height + .20 }])); // Add 20 percentage points to height only; independent editable toddler rows.
-  const repositoryProfiles = resetYoungHeads(sanitizeProfiles(png.ageProfiles || { baby: importedBaby, toddler: importedToddler, child: {} })); // Preserve authored body/limb values while replacing young head proportions.
+  const importedToddler = {
+    "kenkari::male": {"width":0.73868, "height":0.4368663953925691, "head":0.866, "hand":1.66, "foot":1.62},
+    "kenkari::female": {"width":0.73101, "height":0.4239834375271927, "head":0.866, "hand":1.66, "foot":1.62},
+    "tletingan::male": {"width":0.613, "height":0.4411809834108675, "head":0.866, "hand":1.66, "foot":1.62},
+    "tletingan::female": {"width":0.613, "height":0.396395002178966, "head":0.866, "hand":1.66, "foot":1.62},
+    "nuhongan::male": {"width":0.691, "height":0.4559909219357035, "head":0.866, "hand":1.66, "foot":1.62},
+    "nuhongan::female": {"width":0.7809999999999999, "height":0.39144672847924067, "head":0.866, "hand":1.66, "foot":1.62},
+    "longoran::male": {"width":0.37229, "height":0.23189062674367825, "head":0.591478, "hand":1.66, "foot":1.62},
+    "longoran::female": {"width":0.32685999999999993, "height":0.22207350610571633, "head":0.63651, "hand":1.66, "foot":1.62},
+    "engh-sho::male": {"width":0.7012768800050903, "height":0.35011784037257465, "head":0.866, "hand":1.66, "foot":1.62},
+    "engh-sho::female": {"width":0.7236330221529035, "height":0.37416713850033795, "head":0.866, "hand":1.66, "foot":1.62},
+    "mao-ao::male": {"width":0.8204021391894106, "height":0.3274572507326164, "head":0.866, "hand":1.66, "foot":1.62},
+    "mao-ao::female": {"width":0.7931984954922331, "height":0.356665434319025, "head":0.866, "hand":1.66, "foot":1.62},
+    "mashtzarr::male": {"width":0.4489899999999999, "height":0.2893557852335038, "head":0.6027359999999999, "hand":1.56372, "foot":1.699},
+    "mashtzarr::female": {"width":0.51743, "height":0.3301311642750551, "head":0.5802200000000001, "hand":1.494, "foot":1.4580000000000002},
+    "mammakhbuur::male": {"width":0.4489899999999999, "height":0.2927283605343038, "head":0.5247959999999999, "hand":1.5853, "foot":1.5665400000000003},
+    "mammakhbuur::female": {"width":0.49441999999999997, "height":0.3466740215642207, "head":0.568962, "hand":1.49898, "foot":2},
+    "harlyao::male": {"width":0.5113477250037115, "height":0.300350000690238, "head":0.866, "hand":1.66, "foot":1.62},
+    "harlyao::female": {"width":0.6184486373165619, "height":0.35990022361964163, "head":0.866, "hand":1.66, "foot":1.62},
+    "boney-shinjimi-skeleton::male": {"width":0.754749242105478, "height":0.33275912362038185, "head":0.866, "hand":1.66, "foot":1.62},
+    "harlyao-skeleton::male": {"width":0.5717797288677866, "height":0.2901575239074576, "head":0.866, "hand":1.66, "foot":1.62},
+    "harlyao-skeleton::female": {"width":0.6662246427059282, "height":0.31427408154960706, "head":0.866, "hand":1.66, "foot":1.62},
+    "mao-ao-skeleton::male": {"width":0.9240318830870201, "height":0.33219208182531723, "head":0.866, "hand":1.66, "foot":1.62},
+    "maskbound-guardian::male": {"width":0.754749242105478, "height":0.33275912362038185, "head":0.866, "hand":1.66, "foot":1.62},
+    "nohuknuk::male": {"width":0.4378697893131019, "height":0.416474277692723, "head":0.866, "hand":1.66, "foot":1.62},
+    "omgurku::male": {"width":0.4644610720649097, "height":0.30011787652494304, "head":0.866, "hand":1.66, "foot":1.62},
+    "porakaneki::male": {"width":0.5132970237137927, "height":0.4986652809583489, "head":0.866, "hand":1.66, "foot":1.62},
+  }; // Exact 26 toddler profiles from hobunji_character_age_rig_modifiers__1.json; its per-row convergence fields are stage-level zeros, so they are not baked into individual rows.
+  const PRESET_VERSION = 5; // V4 installs the exported toddler preset and derives babies from it; V5 interpolates child profiles between toddler and adult (below). Older baby/toddler/child authoring is replaced by the preset once.
+  const importedBaby = Object.fromEntries(Object.entries(importedToddler).map(([key, row]) => [key, {
+    width: row.width * .9, height: row.height * .8, head: row.head * .9, hand: row.hand * .9, foot: row.foot * .9,
+  }])); // Babies are the toddler preset scaled down overall (90%) and a little shorter still (80% height); against the equally derived baby globals in romance-config, baby species+gender ratios match the toddler ratios.
+  // Child interpolation, from mao'ao as the standard: the export carries no
+  // child profiles (profiles/speciesGenderMultipliers/
+  // pngPlaneAvatar.ageProfiles child are all empty), so mao'ao's child
+  // values are the shared child globals (width/height/head .5/.5/.72, hand/
+  // foot 1/1) and stay exactly those values. Every stage value decomposes as
+  // global stage multiplier x species+gender multiplier, and the adult
+  // stage's global is 1, so an adult rig field (x/y/head/handScale/
+  // footScale from HobunjiCharacterRigScaleDefaults.
+  // uploadedScaleRestoreValues, the adult rig data owner) IS that identity's
+  // adult species+gender multiplier. The interpolation therefore runs in
+  // species+gender-multiplier space, per gender and axis:
+  //   t = (maoChildRatio - maoToddlerRatio) / (maoAdult - maoToddlerRatio)
+  // with maoToddlerRatio = exported mao'ao toddler / toddler global
+  // (.59/.36/.866/1.66/1.62) and maoChildRatio = 1 (mao'ao child is exactly
+  // the child globals). That gives t male width .6806760744675145, height
+  // .5038922875929466; female width .7663573391770776, height
+  // -.18256153249538473; head/hand/foot t = 0 for both genders, because
+  // mao'ao's toddler ratio there is already 1, so every species keeps its
+  // toddler head/hand/foot ratio at child stage. Each species+gender child
+  // ratio = toddlerRatio + t x (adult - toddlerRatio), gender-matched, and
+  // the baked child profile below is childGlobal x childRatio, so the
+  // editor's speciesGenderMultipliers (baked / global) recompose it exactly
+  // and mao'ao reproduces its unchanged child globals by construction.
+  // Degenerate case: if an adult field ever equals the toddler ratio, the
+  // denominator is 0 and t is undefined; the sensible reading is t = 0
+  // (keep the toddler ratio, since the adult rig gives no direction to move
+  // in), which is also what the head/hand/foot axes do today. No current
+  // mao'ao axis is degenerate. The table is a baked snapshot of that
+  // derivation (like the toddler preset); test-character-age-rig-config
+  // recomputes every row from the toddler preset, the stage globals, and
+  // the adult rig owner, so an adult/toddler/global change fails there
+  // instead of silently drifting. Toddler rows are never modified.
+  const importedChild = {
+    "kenkari::male": {"width":0.5402348146170932, "height":0.5529639049710883, "head":0.72, "hand":1, "foot":1},
+    "kenkari::female": {"width":0.5662381649271931, "height":0.5945464491879466, "head":0.72, "hand":1, "foot":1},
+    "tletingan::male": {"width":0.421139601104482, "height":0.44130132675443856, "head":0.72, "hand":1, "foot":1},
+    "tletingan::female": {"width":0.40875938446636295, "height":0.6126192821806932, "head":0.72, "hand":1, "foot":1},
+    "nuhongan::male": {"width":0.41672210101664, "height":0.437774879587594, "head":0.72, "hand":1, "foot":1},
+    "nuhongan::female": {"width":0.41328536307624875, "height":0.6083349272597852, "head":0.72, "hand":1, "foot":1},
+    "longoran::male": {"width":0.4461898062977627, "height":0.7770496194714208, "head":0.4917599999999999, "hand":1, "foot":1},
+    "longoran::female": {"width":0.4978258672838749, "height":0.11098333886891398, "head":0.5292, "hand":1, "foot":1},
+    "engh-sho::male": {"width":0.4280116143758328, "height":0.423905622113743, "head":0.72, "hand":1, "foot":1},
+    "engh-sho::female": {"width":0.42874907897493353, "height":0.5447197481460326, "head":0.72, "hand":1, "foot":1},
+    "mao-ao::male": {"width":0.5, "height":0.5, "head":0.72, "hand":1, "foot":1},
+    "mao-ao::female": {"width":0.5, "height":0.5, "head":0.72, "hand":1, "foot":1},
+    "mashtzarr::male": {"width":0.44482388903718006, "height":0.3993469275034, "head":0.5011199999999999, "hand":0.9420000000000001, "foot":1.0487654320987654},
+    "mashtzarr::female": {"width":0.473369258932557, "height":0.4769844357372115, "head":0.4824, "hand":0.9, "foot":0.9},
+    "mammakhbuur::male": {"width":0.477156002574387, "height":0.42167528551167394, "head":0.4363199999999999, "hand":0.955, "foot":0.9670000000000001},
+    "mammakhbuur::female": {"width":0.5059049222626806, "height":0.49762862021123494, "head":0.4730399999999999, "hand":0.903, "foot":1.2345679012345678},
+    "harlyao::male": {"width":0.46510211138872143, "height":0.4624261005928057, "head":0.72, "hand":1, "foot":1},
+    "harlyao::female": {"width":0.4880066755374253, "height":0.5023919840809584, "head":0.72, "hand":1, "foot":1},
+    "boney-shinjimi-skeleton::male": {"width":0.5445833684047653, "height":0.4812299876879782, "head":0.72, "hand":1, "foot":1},
+    "harlyao-skeleton::male": {"width":0.48145582723759495, "height":0.45540309178660127, "head":0.72, "hand":1, "foot":1},
+    "harlyao-skeleton::female": {"width":0.4974664323362913, "height":0.42745348340291367, "head":0.72, "hand":1, "foot":1},
+    "mao-ao-skeleton::male": {"width":0.5280436073078905, "height":0.5032624808639355, "head":0.72, "hand":1, "foot":1},
+    "maskbound-guardian::male": {"width":0.5445833684047653, "height":0.4812299876879782, "head":0.72, "hand":1, "foot":1},
+    "nohuknuk::male": {"width":0.45883151180625054, "height":0.5389129509944132, "head":0.72, "hand":1, "foot":1},
+    "omgurku::male": {"width":0.4660274718005315, "height":0.45873891209543444, "head":0.72, "hand":1, "foot":1},
+    "porakaneki::male": {"width":0.47924313941717217, "height":0.5955457157312887, "head":0.72, "hand":1, "foot":1},
+  };
+  for (const gender of ['male', 'female'])
+    importedChild[`mao-ao::${gender}`] = Object.fromEntries(PROFILE_AXES.map(axis => [axis, defaults.child[axis]])); // Mao'ao child is set exactly from the shared child globals, with no floating-point drift from the interpolation.
+  const repositoryProfiles = sanitizeProfiles(png.ageProfiles || { baby: importedBaby, toddler: importedToddler, child: importedChild }); // Baked profiles are authoritative; an installed pngPlaneAvatar.ageProfiles table still wins over this checked-in preset.
   function rigReference(adult, allowBodyOnly = false) {
     if (!adult || !['x','y'].every(axis => Number.isFinite(adult[axis]) && adult[axis] > 0)) return null;
     if (Number.isFinite(adult.head) && adult.head > 0) return { x: adult.x, y: adult.y, head: adult.head };
@@ -201,33 +265,28 @@
     return values;
   }
 
-  function resetYoungHeads(profiles) {
-    for (const mode of ['baby', 'toddler']) for (const row of Object.values(profiles[mode] || {})) {
-      row.head = YOUNG_HEAD;
-      if (row.adultReference) delete row.adultReference.head; // Preserve frozen body dimensions, but reset head relative to the live adult.
-    }
-    return profiles;
-  }
-
   function upgradePresetProfiles(profiles, version) {
     const saved = sanitizeProfiles(profiles || {});
     if (Number(version) >= PRESET_VERSION) return saved;
-    if (!(Number(version) >= 2)) return { ...saved, baby: clone(repositoryProfiles.baby), toddler: clone(repositoryProfiles.toddler) }; // Preserve the original V1 -> V2 migration.
-    return resetYoungHeads(saved); // V2 -> V3 leaves body, limbs, and the older child stage intact.
+    const upgraded = { ...saved, child: clone(repositoryProfiles.child) }; // V5: every pre-V5 child stage (empty/shared or authored) adopts the mao'ao-standard child preset derived from the exported toddlers.
+    if (!(Number(version) >= 4)) { // V4: pre-V4 baby/toddler stages adopt the exported toddler preset and its derived babies; V4 saves keep their baby/toddler authoring.
+      upgraded.baby = clone(repositoryProfiles.baby);
+      upgraded.toddler = clone(repositoryProfiles.toddler);
+    }
+    return upgraded;
   }
 
   function upgradePresetModifiers(modifiers, version) {
     const saved = sanitize(modifiers);
-    if (Number(version) >= PRESET_VERSION) return saved;
-    if (!(Number(version) >= 2)) return { ...saved, baby: clone(defaults.baby), toddler: clone(defaults.toddler) };
-    return { ...saved, baby: { ...saved.baby, head: YOUNG_HEAD }, toddler: { ...saved.toddler, head: YOUNG_HEAD } };
+    if (Number(version) >= 4) return saved; // Child globals are mao'ao's unchanged child values and survive every preset; V5 changes only baked child profiles.
+    return { ...saved, baby: clone(defaults.baby), toddler: clone(defaults.toddler) }; // Same V4 replacement for the baby/toddler global stage multipliers.
   }
 
   function readApplied() {
     try {
       const data = JSON.parse(localStorage.getItem(APPLIED_KEY) || 'null');
       return data?.schema === SCHEMA && data.modifiers && typeof data.modifiers === 'object'
-        ? { modifiers: upgradePresetModifiers(data.modifiers, data.presetVersion), basis: sanitizeBasis(data.convergenceBasis || repositoryBasis), profiles: upgradePresetProfiles(data.profiles, data.presetVersion), needsPresetUpgrade: !(Number(data.presetVersion) >= PRESET_VERSION) } : null;
+        ? { modifiers: upgradePresetModifiers(data.modifiers, data.presetVersion), basis: Number(data.presetVersion) >= PRESET_VERSION ? sanitizeBasis(data.convergenceBasis || repositoryBasis) : clone(repositoryBasis) /* Pre-V5 saves adopt the installed convergence reference instead of wiping it. */, profiles: upgradePresetProfiles(data.profiles, data.presetVersion), needsPresetUpgrade: !(Number(data.presetVersion) >= PRESET_VERSION) } : null;
     } catch (error) {
       console.warn('[age-rig] invalid applied authoring data, using repository proportions', error);
       return null;

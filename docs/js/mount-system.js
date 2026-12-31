@@ -668,6 +668,30 @@
     mountDismountTargetY = mountRideEntity.y + Math.sin(sideAngle) * deps.TILE * 0.6;
   }
 
+  // Involuntary dismount (tzatzul grab, death): release the rider in place — whoever took them owns
+  // their position, so no dismount lerp — and send the mount rushing out like a dismissal. Camera
+  // framing derives from ride state (FOV kick, target), so clearing it restores the regular camera.
+  function forceDismount() {
+    if (mountRideState === 'none') return false;
+    const m = mountRideEntity;
+    window.GroundObstacleAvoidance?.reset('mounted');
+    window.WorldActionInputClaims?.clearClaims?.('mount-riding');
+    mountActionsClaimed = false;
+    window.Combat?.input?.abortAllPresses?.();
+    if (m) clearMountHop(m, true);
+    mountCurrentSpeedPxS = 0; mountRushFovDeg = 0;
+    if (m && m.health > 0) {
+      mountRideState = 'rushingOut';
+      mountRushOutAngle = m.facing + Math.PI;
+      mountRushOutT = 0;
+    } else {
+      if (m) { deps.despawnCreature(m); deps.companionObjects.delete(m); }
+      mountRideState = 'none'; mountRideEntity = null;
+    }
+    refreshMountWheatHud();
+    return true;
+  }
+
   // A broken-Footing rider or mount cannot remain attached to a moving
   // carrier. Release in place instead of lerping a ragdoll through a wall.
   function releaseProneMountedPair(m) {
@@ -685,6 +709,8 @@
   }
 
   function updateMountRide(dt) {
+    // Safety net: a grabbed or dead rider is not mounted, whatever the ride state still says.
+    if (mountRideState === 'mounted' && (deps.player.tzatzulCapturedBy || deps.player.health <= 0)) forceDismount();
     ensureMountWheatHud();
     syncMountedActionClaims();
     refreshMountWheatHud();
@@ -1713,7 +1739,7 @@
 
   window.Mounts = {
     init,
-    toggleMount,
+    toggleMount, forceDismount,
     updateMountRide,
     updateMountedMovement,
     pinMountedRiderMesh,

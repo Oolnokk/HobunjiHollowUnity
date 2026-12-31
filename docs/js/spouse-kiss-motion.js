@@ -353,10 +353,10 @@
     return Number.isFinite(height) && height > .001 ? height : null;
   }
 
-  function syncMouthContact(first, second, seconds, scratch = null) {
+  function syncMouthContact(first, second, seconds, scratch = null, firstOnly = false) {
     const data = scratch || {}; // Reuse original joint positions and live mouth frames across animation ticks and timeline scrubs.
     if (data.firstJoint?.position && data.firstRest) data.firstJoint.position.copy(data.firstRest);
-    if (data.secondJoint?.position && data.secondRest) data.secondJoint.position.copy(data.secondRest);
+    if (!firstOnly && data.secondJoint?.position && data.secondRest) data.secondJoint.position.copy(data.secondRest);
     const THREE = data.THREE || window.THREE;
     const pose = window.SharedAttackPose; // Same skinned-pixel landmarks used to align B'shuakauitl to the mouth.
     const firstJoint = first?.userData?.neckRig?.neckJoint;
@@ -407,7 +407,7 @@
       distance: baselineGap, baselineGap, blend, targetGap, gapTolerance,
     };
     const firstLimit = firstHeight * .32; // Anatomical reach budget; actor root, feet, and posterior remain unmoved.
-    const secondLimit = secondHeight * .32; // Larger partner can contribute a proportionally larger head reach.
+    const secondLimit = firstOnly ? 0 : secondHeight * .32; // Larger partner can contribute a proportionally larger head reach.
     const desiredGap = baselineGap - signedTravel * blend; // Preserve the original eased approach/recovery trajectory.
     let firstTravel = 0, secondTravel = 0; // Actual world joint travel, bounded independently for each participant.
     let distance = baselineGap;
@@ -630,28 +630,28 @@
         old.playerHands?.useIdlePose?.(); // A displaced player's newer grip must not be replaced with the spouse's old idle pose.
         old.playerLegs?.setStanceDrop?.(0, true);
       }
-      if (npcRestored) {
+      if (!old.bedside && npcRestored) {
         if (old.npcSink && window.ActorBodySink?.apply) window.ActorBodySink.apply(old.npcSink, 0, 0, true);
-      } else {
+      } else if (!old.bedside) {
         window.ActorRigCompositor?.clear?.(old.npcRigRoot, old.npcSink?.ownerId); // Release only this action's sink, without changing a successor's knee target.
       }
       // Knee limits are per leg handle, independent of root transform ownership.
       releaseKneeLimit(old.playerLegs, old.originalPlayerKneeLimit);
-      releaseKneeLimit(old.npcLegs, old.originalNpcKneeLimit);
+      if (!old.bedside) releaseKneeLimit(old.npcLegs, old.originalNpcKneeLimit);
       if (!scoped) {
-        if (old.npcTiltPivot?.rotation && Number.isFinite(old.originalNpcTiltX)) old.npcTiltPivot.rotation.x = old.originalNpcTiltX;
-        if (old.walker?.root?.parent === old.npcParent) {
+        if (!old.bedside && old.npcTiltPivot?.rotation && Number.isFinite(old.originalNpcTiltX)) old.npcTiltPivot.rotation.x = old.originalNpcTiltX;
+        if (!old.bedside && old.walker?.root?.parent === old.npcParent) {
           old.walker.root.position.y = old.originalNpcPosition.y;
           old.walker.root.rotation.y = old.originalNpcYaw;
           old.walker.root.position.x = old.originalNpcPosition.x;
           old.walker.root.position.z = old.originalNpcPosition.z;
         }
-        if (old.npcNeck && old.originalNpcNeck) old.npcNeck.quaternion.copy(old.originalNpcNeck);
+        if (!old.bedside && old.npcNeck && old.originalNpcNeck) old.npcNeck.quaternion.copy(old.originalNpcNeck);
         if (old.playerNeck && old.originalPlayerNeck) old.playerNeck.quaternion.copy(old.originalPlayerNeck);
         if (old.playerNeck?.position && old.originalPlayerNeckPosition) old.playerNeck.position.copy(old.originalPlayerNeckPosition);
-        if (old.npcNeck?.position && old.originalNpcNeckPosition) old.npcNeck.position.copy(old.originalNpcNeckPosition);
+        if (!old.bedside && old.npcNeck?.position && old.originalNpcNeckPosition) old.npcNeck.position.copy(old.originalNpcNeckPosition);
       }
-      const shortLegs = old.height.taller === 'first' ? old.npcLegs : old.playerLegs; // Only the hopping partner ever receives the kiss's foot targets.
+      const shortLegs = old.bedside ? null : old.height.taller === 'first' ? old.npcLegs : old.playerLegs; // Only the hopping partner ever receives the kiss's foot targets.
       const shortRootRestored = old.height.taller === 'first' ? npcRestored : playerRestored; // Grounded IK is safe only after restoring the actor's root.
       releasedFootTargets = shortLegs?.releaseExternalFootTargets?.(old.footScratch.targets, shortRootRestored) === true;
       if (releasedFootTargets && shortRootRestored) shortLegs.pants?.update?.();
@@ -660,7 +660,7 @@
       old.lock?.release?.();
       window.WorldActionInputClaims?.clearClaims?.(SOURCE);
     }
-    lastResult = { reason, npcId: old.walker?.rec?.id || null, touched: old.touched, height: old.height, elapsedS: old.elapsed,
+    lastResult = { reason, bedside: old.bedside, npcId: old.walker?.rec?.id || null, touched: old.touched, height: old.height, elapsedS: old.elapsed,
       renderPoseCount: old.renderPoseCount, poseRelease, releasedFootTargets }; // Mobile evidence includes render checkpoints, skipped restores and detached feet.
     return true;
   }
@@ -687,8 +687,13 @@
     player.updateWorldMatrix(true, false);
     walker.root.updateWorldMatrix(true, false);
     const playerPoint = scenePoint(player); // Actual player world position, not a tile rounded to the NPC grid.
+    const bedside = !!walker._bedLieActive; // Preserve the existing mattress pose throughout the kiss.
+    const npcParticipant = window.NpcCharacterState?.participantId?.(walker.rec.id) || 'npc:' + walker.rec.id; // Shared participant ID, including the bed pose hold.
+    if (bedside && (window.NpcInteractionPolicy?.unavailableReason?.(walker) || window.CharacterActionLocks?.isLocked?.(npcParticipant, 'pose'))) { lastError = 'spouse-busy'; return false; }
     const npcPoint = scenePoint(walker.root);
-    const dist = Math.hypot(playerPoint.x - npcPoint.x, playerPoint.z - npcPoint.z);
+    const targetPoint = bedside && walker.avatarGroup?.userData?.neckRig?.neckJoint
+      ? scenePoint(walker.avatarGroup.userData.neckRig.neckJoint) : npcPoint; // Bedside reach is measured at the head rather than the bed's navigation tile.
+    const dist = Math.hypot(playerPoint.x - targetPoint.x, playerPoint.z - targetPoint.z);
     if (dist > MAX_DISTANCE || Math.abs(playerPoint.y - npcPoint.y) > .5) {
       lastError = 'spouse-too-far-or-on-different-floor'; return false;
     }
@@ -711,7 +716,11 @@
     const isPlayerTaller = firstHeight >= secondHeight;
     const tallAnatomy = isPlayerTaller ? playerAnatomy : npcAnatomy;
     const shortAnatomy = isPlayerTaller ? npcAnatomy : playerAnatomy; // Small partner's real hip height and leg length decide whether a supported jump is feasible.
-    const height = solveHeights(firstHeight, secondHeight, {
+    const height = bedside ? {
+      pose: 'bedside-lean', taller: 'first', shorterPosteriorGrip: false, shorterJumpWorld: 0, contactPossible: true,
+      tallerSinkWorld: Math.min(playerAnatomy.legLengthWorld * KNEEL_LEG_FRACTION, Math.max(0, playerPoint.y + (mouthHeightWorld(playerModel, playerPoint) || firstHeight * MOUTH_HEIGHT_FRACTION) - targetPoint.y)),
+      tallerBowDeg: 55, tallerBowForwardWorld: 0, jumpFootForwardWorld: 0, shorterLegLengthWorld: 0,
+    } : solveHeights(firstHeight, secondHeight, {
       firstMouthHeightWorld: mouthHeightWorld(playerModel, playerPoint) || undefined, // Use the actual player mouth height, not a generic sprite ratio.
       secondMouthHeightWorld: mouthHeightWorld(walker.avatarGroup, npcPoint) || undefined, // Spouse species-specific lip height.
       tallerLegLengthWorld: tallAnatomy.legLengthWorld,
@@ -724,8 +733,8 @@
     const jumpGap = height.jumpFootForwardWorld + height.shorterLegLengthWorld * .18; // Supported posterior hops need the smaller pelvis close enough to reach both foot targets.
     const contactGap = Math.min(dist, height.shorterPosteriorGrip
       ? Math.min(normalGap, Math.max(.006, jumpGap)) : normalGap); // Only a mounted posterior contact approaches closer than the normal collision-safe kiss.
-    const approach = Math.max(0, dist - contactGap); // Move only the spouse, so player collider and camera stay stable.
-    const boundedBowRetreat = Math.min(height.tallerBowForwardWorld, Math.max(.04, shortAnatomy.legLengthWorld * .25)); // Preserve close enough shoulders for a real two-arm hold while bowing.
+    const approach = bedside ? 0 : Math.max(0, dist - contactGap); // Move only the spouse, so player collider and camera stay stable.
+    const boundedBowRetreat = bedside ? 0 : Math.min(height.tallerBowForwardWorld, Math.max(.04, shortAnatomy.legLengthWorld * .25)); // Preserve close enough shoulders for a real two-arm hold while bowing.
     const approachX = dist > .0001 ? (playerPoint.x - npcPoint.x) * approach / dist : 0;
     const approachZ = dist > .0001 ? (playerPoint.z - npcPoint.z) * approach / dist : 0;
     // A bow swings the mouth forward. The taller body needs room to retreat
@@ -748,7 +757,7 @@
       }
     }
 
-    const npcSink = { ownerId: SOURCE + '-npc-sink', legs: npcLegs, lower: [{ obj: npcRigRoot, factor: () => npcRigRoot.scale?.y || 1 }] }; // Action-scoped sink cannot overwrite watchman/combat sink owners.
+    const npcSink = bedside ? null : { ownerId: SOURCE + '-npc-sink', legs: npcLegs, lower: [{ obj: npcRigRoot, factor: () => npcRigRoot.scale?.y || 1 }] }; // Action-scoped sink cannot overwrite watchman/combat sink owners.
     const npcTiltPivot = walker._npcRunLeanPivot || (walker.avatarGroup?.parent?.name === 'npc_run_lean_visual'
       ? walker.avatarGroup.parent : walker.avatarGroup); // The existing portrait lean pivot keeps the legs out of the torso bow.
     if (height.taller === 'second' && height.tallerBowDeg > 1 && !npcTiltPivot?.rotation) {
@@ -758,7 +767,7 @@
       owner: SOURCE, reason: 'Kissing spouse', timeoutMs: 20000, // The world lock outlives low-FPS playback; normal cleanup releases it in 2.4 simulation seconds.
       participants: [
         { id: 'player', channels: ['movement', 'tools', 'pose', 'facing', 'head'] }, // Festival dance pose ownership suppresses idle/combat overrides of the paired body pose.
-        { id: window.NpcCharacterState?.participantId?.(walker.rec.id) || 'npc:' + walker.rec.id,
+        { id: npcParticipant,
           channels: ['movement', 'tools', 'actions', 'pose', 'facing', 'head'] },
       ],
     });
@@ -766,9 +775,9 @@
     if (poseSession) {
       const targets = [
         [player, ['position', 'quaternion']], [playerModel, ['position', 'quaternion']],
-        [walker.root, ['position', 'quaternion']], [playerNeck, ['position', 'quaternion']],
-        [npcNeck, ['position', 'quaternion']], [npcTiltPivot, ['quaternion']],
+        [playerNeck, ['position', 'quaternion']],
       ]; // Captures only transform nodes directly written by this animation, never the world movement or impact solver.
+      if (!bedside) targets.push([walker.root, ['position', 'quaternion']], [npcNeck, ['position', 'quaternion']], [npcTiltPivot, ['quaternion']]);
       if (playerHands.group && !isWithinRig(playerHands.group, playerModel)) {
         targets.push([playerHands.group, ['position', 'quaternion']]); // External player GLB hands follow their own authored pose.
       }
@@ -779,17 +788,21 @@
         return false;
       }
     }
-    const renderReauthoredNodes = poseSession ? new Set([player, playerModel, playerNeck, npcNeck]) : null; // Only these claimed nodes receive kiss-owned writes in the last-render hook.
+    const renderReauthoredNodes = poseSession ? new Set(bedside ? [player, playerModel, playerNeck] : [player, playerModel, playerNeck, npcNeck]) : null; // Only these claimed nodes receive kiss-owned writes in the last-render hook.
     if (renderReauthoredNodes && playerHands.group && !isWithinRig(playerHands.group, playerModel)) {
       renderReauthoredNodes.add(playerHands.group); // The separate GLB hand parent also follows the player torso at render time.
     }
     rememberRest(playerNeck);
-    rememberRest(npcNeck);
+    if (!bedside) rememberRest(npcNeck);
+    else touchedRest.delete(npcNeck); // An earlier standing kiss's baseline must not overwrite the sleeping head.
     if (playerModel !== player) rememberRest(playerModel, true);
     const originalPlayerKneeLimit = playerLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
-    const originalNpcKneeLimit = npcLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
+    const originalNpcKneeLimit = bedside ? null : npcLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
     active = {
-      walker, player, playerModel, playerLegs, npcLegs, npcRigRoot, npcSink, composer, poseSession, renderReauthoredNodes,
+      bedside, walker, player, playerModel, playerLegs, npcLegs, npcRigRoot, npcSink, composer, poseSession, renderReauthoredNodes,
+      bedsideRoot: bedside ? walker.root : null, // A rebuilt sleeping actor cannot inherit an in-progress kiss.
+      bedsideNpcPoint: bedside ? npcPoint : null, bedsidePlayerPoint: bedside ? playerPoint : null, // Fixed reach origin for the sleeping-head validation.
+      bedsideReachScratch: bedside ? new window.THREE.Vector3() : null, // No per-tick reach-validation allocations.
       playerParent: player.parent, // A rebuild or scene switch invalidates this exact paired character.
       originalPlayerPosition: { x: player.position.x, y: player.position.y, z: player.position.z }, // Festival-style root staging restores this on exit.
       originalPlayerYaw: player.rotation.y, // Turn the live player to face the partner during the action.
@@ -806,7 +819,7 @@
       lastLipContact: null, // Verified only after the final composed bodies and neck pivots reach the same frame.
       lastPlayerPose: null, // The last authored torso/leg pose is replayed at the final render boundary after all normal tool updates.
       renderPoseCount: 0, // Mobile diagnostics confirm the actual renderer saw an authoritative player pose.
-      requireLipContact: !!window.SharedAttackPose?.headFrame, // Real rigs are required at start, even when isolated tests omit the pixel helper.
+      requireLipContact: !bedside && !!window.SharedAttackPose?.headFrame, // Real rigs are required at start, even when isolated tests omit the pixel helper.
       lastHandContact: null, // Mobile diagnostics expose reach and timing without requiring DevTools.
       playerNeck, npcNeck,
       originalPlayerNeck: playerNeck?.quaternion?.clone?.() || null,
@@ -822,10 +835,10 @@
       // the head's horizontal reach so the two mouths remain in the same contact spot.
       bowRetreatWorld: boundedBowRetreat, // Do not withdraw the recipient's whole torso beyond the initiating arms' reach.
       yawAxis: new window.THREE.Vector3(0, 1, 0), // Cached world-up axis for a full-root, camera-independent festival-style facing.
-      headingPlayer: Math.atan2(npcPoint.x - playerPoint.x, npcPoint.z - playerPoint.z),
+      headingPlayer: Math.atan2(targetPoint.x - playerPoint.x, targetPoint.z - playerPoint.z),
       headingNpc: Math.atan2(playerPoint.x - npcPoint.x, playerPoint.z - npcPoint.z),
     };
-    if (playerHands?.setPoseProvider && npcHands?.shoulderPositionLocal) {
+    if (!bedside && playerHands?.setPoseProvider && npcHands?.shoulderPositionLocal) {
       const session = active; // The live pose provider runs after the body compositor has placed the shoulders.
       playerHands.setPoseProvider(SOURCE, () => {
         if (active !== session) return;
@@ -841,6 +854,7 @@
       const session = active; // A scoped festival-style render owner; never writes into a replaced character's rig.
       session.releasePlayerRenderPose = composer.addPostHeadAimHook(() => {
         if (active !== session || !session.lastPlayerPose) return;
+        if (session.bedside && !bedsideTargetStillValid(session)) { clearMotion('partner-or-rig-changed'); return; }
         // Late facing corrections are expected, but a changed world position means movement took over.
         if (session.poseSession && (!session.poseSession.ownsProperty(session.player, 'position')
             || !session.poseSession.canStamp(session.renderReauthoredNodes))) {
@@ -855,10 +869,10 @@
         }
         poseLivePlayer(session, pose.drop, pose.bow, pose.lift, pose.retreat); // As-rendered root and torso, not a temporary tool-composer channel.
         aimPairedHead(session.playerNeck, session.npcNeck, pose.blend, session.playerGazeScratch);
-        aimPairedHead(session.npcNeck, session.playerNeck, pose.blend, session.npcGazeScratch);
+        if (!session.bedside) aimPairedHead(session.npcNeck, session.playerNeck, pose.blend, session.npcGazeScratch);
         session.lastLipContact = syncMouthContact(session.playerModel, session.walker.avatarGroup,
-          session.elapsed, session.mouthScratch); // Keep the small visible gap even if camera/input changed after pre-render.
-        session.lastHandContact = applyInitiatorShoulderHands(session.playerHands, session.npcHands,
+          session.elapsed, session.mouthScratch, session.bedside); // Bedside alignment may move the initiator's neck, never the sleeper's.
+        if (!session.bedside) session.lastHandContact = applyInitiatorShoulderHands(session.playerHands, session.npcHands,
           session.elapsed, session.height.taller === 'second', session.shoulderScratch);
         session.playerLegs?.pants?.update?.();
         // The render hook is a second intentional pose writer: mutual gaze and skinned-mouth
@@ -878,6 +892,21 @@
     return true;
   }
 
+  function bedsideTargetStillValid(session) {
+    const walker = session.walker;
+    if (!walker._bedLieActive || walker.root !== session.bedsideRoot ||
+        walker.avatarGroup?.userData?.neckRig?.neckJoint !== session.npcNeck ||
+        (walker.currentScheduleTarget != null && walker.currentScheduleTarget.pose !== 'lie') ||
+        window.NpcInteractionPolicy?.unavailableReason?.(walker)) return false;
+    const point = session.bedsideReachScratch; // Reuse one vector only during the active bedside interaction.
+    walker.root.getWorldPosition(point);
+    const initial = session.bedsideNpcPoint; // Original world root detects relocation even under a moving parent.
+    if (Math.hypot(point.x - initial.x, point.y - initial.y, point.z - initial.z) > .05 ||
+        Math.abs(point.y - session.bedsidePlayerPoint.y) > .5) return false;
+    session.npcNeck.getWorldPosition(point);
+    return Math.hypot(point.x - session.bedsidePlayerPoint.x, point.z - session.bedsidePlayerPoint.z) <= MAX_DISTANCE;
+  }
+
   function update(context = {}) {
     const session = active;
     if (!session) return;
@@ -888,6 +917,7 @@
         session.composer?.getPlayerMesh?.() !== session.player ||
         session.composer?.getPlayerLegHandle?.() !== session.playerLegs ||
         session.walker.legs !== session.npcLegs ||
+        (session.bedside && !bedsideTargetStillValid(session)) ||
         (window.__hobunjiPlayerProfile?.characterId || null) !== session.characterId ||
         (Number.isFinite(Number(window.Combat?.deps?.player?.health)) && Number(window.Combat.deps.player.health) <= 0) ||
         window.RomanceSystem?.getSpouse?.()?.npcId !== session.walker.rec.id) {
@@ -925,29 +955,31 @@
       retreat: playerRetreat, blend: pose.blend }; // Immutable frame target for render-time pose reassertion over camera/tool writes.
     session.playerLegs.setStanceYawDeg?.(0); // Match the festival's paired leg orientation regardless of held weapon idle body yaw.
     session.playerLegs.pants?.update?.(); // Real knees and pants inherit the matching torso pose.
-    const npcDrop = window.ActorBodySink.apply(session.npcSink, npcPct, 0, true);
-    if (session.npcTiltPivot?.rotation && Number.isFinite(session.originalNpcTiltX)) {
-      session.npcTiltPivot.rotation.x = session.originalNpcTiltX +
-        (playerIsTaller ? .025 * pose.blend : session.height.tallerBowDeg * Math.PI / 180 * kneeBlend);
+    const npcDrop = session.bedside ? 0 : window.ActorBodySink.apply(session.npcSink, npcPct, 0, true);
+    if (!session.bedside) {
+      if (session.npcTiltPivot?.rotation && Number.isFinite(session.originalNpcTiltX)) {
+        session.npcTiltPivot.rotation.x = session.originalNpcTiltX +
+          (playerIsTaller ? .025 * pose.blend : session.height.tallerBowDeg * Math.PI / 180 * kneeBlend);
+      }
+      const npcForward = playerIsTaller || session.height.shorterPosteriorGrip ? 0 : session.bowRetreatWorld; // Do not move a straddled posterior out from under the shorter spouse's feet.
+      session.walker.root.position.y = session.originalNpcPosition.y + (playerIsTaller ? shorterJump : 0); // NPC jumps only if they are the shorter partner.
+      session.walker.root.position.x = session.originalNpcPosition.x + session.approachX * pose.blend - Math.sin(session.headingNpc) * npcForward * kneeBlend;
+      session.walker.root.position.z = session.originalNpcPosition.z + session.approachZ * pose.blend - Math.cos(session.headingNpc) * npcForward * kneeBlend;
     }
-    const npcForward = playerIsTaller || session.height.shorterPosteriorGrip ? 0 : session.bowRetreatWorld; // Do not move a straddled posterior out from under the shorter spouse's feet.
-    session.walker.root.position.y = session.originalNpcPosition.y + (playerIsTaller ? shorterJump : 0); // NPC jumps only if they are the shorter partner.
-    session.walker.root.position.x = session.originalNpcPosition.x + session.approachX * pose.blend - Math.sin(session.headingNpc) * npcForward * kneeBlend;
-    session.walker.root.position.z = session.originalNpcPosition.z + session.approachZ * pose.blend - Math.cos(session.headingNpc) * npcForward * kneeBlend;
     // No compositor retreat channel: the player pose lock intentionally excludes render-only contributions.
     const actualKneeWorld = playerIsTaller ? playerDrop * session.playerAnatomy.worldScale
       : npcDrop * session.npcAnatomy.worldScale;
     const expectedKneeWorld = kneeWorld;
-    if (pose.blend > .8 && Math.abs(actualKneeWorld - expectedKneeWorld) > Math.max(.03, expectedKneeWorld * .09)) {
+    if (!session.bedside && pose.blend > .8 && Math.abs(actualKneeWorld - expectedKneeWorld) > Math.max(.03, expectedKneeWorld * .09)) {
       lastError = 'actual-knee-limit-prevents-mouth-contact';
       session.poseSession?.stamp(); // Capture this partial authored frame so cancellation can restore the affected body.
       clearMotion('knee-limit-mismatch');
       return;
     }
-    session.walker.root.rotation.y = session.originalNpcYaw + 
+    if (!session.bedside) session.walker.root.rotation.y = session.originalNpcYaw +
       Math.atan2(Math.sin(session.headingNpc - session.originalNpcYaw), Math.cos(session.headingNpc - session.originalNpcYaw)) * pose.blend;
     aimPairedHead(session.playerNeck, session.npcNeck, pose.blend, session.playerGazeScratch);
-    aimPairedHead(session.npcNeck, session.playerNeck, pose.blend, session.npcGazeScratch); // Mutual gaze follows each real torso; neither neck samples the camera.
+    if (!session.bedside) aimPairedHead(session.npcNeck, session.playerNeck, pose.blend, session.npcGazeScratch); // Mutual gaze follows each real torso; neither neck samples the camera.
     if (session.height.shorterPosteriorGrip) {
       const shortLegs = playerIsTaller ? session.npcLegs : session.playerLegs; // Feet that must straddle the taller posterior rather than step on the ground.
       const tallLegs = playerIsTaller ? session.playerLegs : session.npcLegs;
@@ -962,7 +994,9 @@
     }
     session.playerHands?.applyOwnedPose?.(); // Immediately drive the real GLB sockets, as festival dance drives both hand pairs.
     session.lastLipContact = syncMouthContact(session.playerModel, session.walker.avatarGroup,
-      session.elapsed, session.mouthScratch); // Contact callback must not depend on a later hand-frame render hook.
+      session.elapsed, session.mouthScratch, session.bedside); // Contact callback must not depend on a later hand-frame render hook.
+    // A bedside kiss is a deliberate, close-range lean toward a fixed sleeping head;
+    // standing lip overlap is not an appropriate gameplay gate for the mattress pose.
     if (!session.touched && pose.touch &&
         (!session.requireLipContact || session.lastLipContact?.contact)) {
       session.touched = true;
@@ -995,7 +1029,7 @@
 
   function diagnostics() {
     return { version: 3, active: !!active, lastError, lastResult,
-      session: active ? { npcId: active.walker?.rec?.id, elapsedS: active.elapsed, touched: active.touched,
+      session: active ? { bedside: active.bedside, npcId: active.walker?.rec?.id, elapsedS: active.elapsed, touched: active.touched,
         height: { ...active.height }, jumpBlend: sampleJumpBlend(active.elapsed),
         feetAnchored: !!(active.playerLegs?.hasExternalFootTargets?.() || active.npcLegs?.hasExternalFootTargets?.()),
         hands: active.lastHandContact || null, lips: active.lastLipContact || null,
@@ -1016,7 +1050,7 @@
     sampleKneelBlend, sampleInitiatorHandReach,
     resolveShoulderGripWorld, shoulderGripWorld, applyInitiatorShoulderHands,
     FACE_GAP_FRACTION, mouthHeightWorld, syncMouthContact, aimPairedHead, actorHeight, anatomyWorld, init, start, stop: clearMotion, restoreRest,
-    isPartner: walker => !!active && active.walker === walker,
+    isPartner: walker => !!active && !active.bedside && active.walker === walker, // Only standing choreography needs NPC knee refresh.
     diagnostics,
   });
 })();

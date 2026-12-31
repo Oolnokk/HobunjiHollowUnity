@@ -89,7 +89,7 @@ async function main() {
       }
       document.getElementById('maaFullScaleAgeApply').click();
       const applied = config?.snapshot?.();
-      if (!applied?.applied || !near(applied.profiles.baby[selectedKey].height, .67) || !near(applied.profiles.baby[selectedKey].hand, 1.44) || !near(window.HobunjiRomanceConfig.family.phaseScales.basket.height, baseline.height)) {
+      if (!applied?.applied || !near(applied.profiles.baby[selectedKey].height, baseline.height * .67) || !near(applied.profiles.baby[selectedKey].hand, baseline.hand * 1.44) || !near(window.HobunjiRomanceConfig.family.phaseScales.basket.height, baseline.height)) {
         throw Error('Apply did not update the actual game family phase config');
       }
       document.getElementById('maaFullScaleAgeUnapply').click();
@@ -124,11 +124,12 @@ async function main() {
           throw Error(mode + ' bake did not preserve the selected preview and its neighbor');
         }
       }
-      const result = { selectedKey, previewCount: api.previewCount, expected, appliedInGame: applied.profiles.baby[selectedKey].height,
+      const result = { selectedKey, previewCount: api.previewCount, expected, appliedInGame: applied.profiles.baby[selectedKey].height, expectedAppliedInGame: baseline.height * .67, // Species+gender slider is percent of global now.
         perf: { before, after, beforeHand, afterHand }, debug: api.debugSnapshot() };
       return result;
     });
-    assert.equal(browserReport.appliedInGame, .67);
+    assert.ok(Math.abs(browserReport.appliedInGame - browserReport.expectedAppliedInGame) < 1e-5,
+      'applied baby height is global baseline x species+gender multiplier');
     const toolbarBounds = await page.locator('#maaTopbar').boundingBox();
     const panelBounds = await page.locator('#maaFullScalePanel').boundingBox();
     assert(toolbarBounds && panelBounds && panelBounds.y >= toolbarBounds.y + toolbarBounds.height,

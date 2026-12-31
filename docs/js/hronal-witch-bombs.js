@@ -375,11 +375,16 @@
       if(--explodeDepth===0){legacyScanScene=null;legacyScanEntries=null;}
     }
   }
+  function dropBurdenOnGround(record) {
+    if(record.group?.position){record.group.position.y+=LANDING_CENTER_HEIGHT;window.Shattercasks.refreshBurdenBounds?.(record);}
+    const position=record.group?.getWorldPosition?.(new THREE.Vector3())||record.group?.position;
+    playGroundHit(record,position);
+  }
   function createGroupFactory() {
-    for (const variant of Object.values(VARIANTS)) window.Shattercasks.registerBurdenFactory(variant.kind,async()=>{
+    for (const variant of Object.values(VARIANTS)) window.Shattercasks.registerBurdenFactory(variant.kind,async options=>{
       const data=await window.AuthoredFurniture?.load?.(variant.furnitureKey);
       if (!data || !window.AuthoredFurniture?.buildGroup) throw new Error(variant.displayName+' authored sphere failed to load.');
-      return {group:window.AuthoredFurniture.buildGroup(data),data,displayName:variant.displayName,onImpact:impact,fallGroundY:groundY};
+      return {group:window.AuthoredFurniture.buildGroup(data),data,displayName:variant.displayName,onImpact:impact,fallGroundY:groundY,onDrop:options.onDrop||dropBurdenOnGround};
     });
   }
   async function spawn(options={}) {
@@ -392,16 +397,12 @@
       furnitureKey:variant.furnitureKey,hanging:options.hanging===true,
       fuseSeconds:clamp(options.fuseSeconds??DEFAULT_FUSE_SECONDS,1,120),
       fallGroundY:groundY,onImpact:impact,
+      onDrop:record=>{try{options.onDrop?.(record);}finally{dropBurdenOnGround(record);}},
     });
     if (!bomb) return null;
     bomb.fuseSeconds=clamp(options.fuseSeconds??DEFAULT_FUSE_SECONDS,1,120);
     bomb.spawnedAtMs=now(); // Fuse starts when the physical sphere is first registered in the world.
     bomb.impactRadius=.22;
-    const previousDrop=bomb.onDrop; // The player's Action 2 places a Burden directly on the floor rather than sending it through the falling-impact callback.
-    bomb.onDrop=record=>{try{previousDrop?.(record);}finally{
-      if(record.group?.position){record.group.position.y+=LANDING_CENTER_HEIGHT;window.Shattercasks.refreshBurdenBounds?.(record);} // Drop places a base origin on the floor; the sphere's origin is its centre.
-      const position=record.group?.getWorldPosition?.(new THREE.Vector3())||record.group?.position;playGroundHit(record,position);
-    }};
     return bomb; // createHangingBurden already installed the exact onLost callback; wrapping it again would release a tube twice.
   }
   function registerDispenser(mapId,id,root,puzzle={}) {

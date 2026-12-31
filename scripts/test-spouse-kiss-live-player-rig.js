@@ -263,6 +263,49 @@ assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims, 0, 'expl
 npcNeck.quaternion.identity(); // Restore the fixture's authored standing neck before the reverse-height scenario.
 npcModel.position.y = 0; // Undo the test-only late mouth-anchor offset before swapping species heights.
 
+
+// Live Three bedside test: the mattress frame belongs to the sleeper.
+{
+  walker._bedLieActive = true;
+  walker.currentScheduleTarget = {pose:'lie'};
+  npcRigRoot.rotation.x = -Math.PI / 2;
+  npcRigRoot.position.set(0,.35,.40);
+  scene.updateMatrixWorld(true);
+  const savedRoot = walkerRoot.position.clone();
+  const savedBed = npcRigRoot.quaternion.clone();
+  const savedNeck = npcNeck.position.clone();
+  const savedNeckRot = npcNeck.quaternion.clone();
+  let contacts = 0;
+  assert(kiss.start(walker,()=>contacts++), JSON.stringify(kiss.diagnostics()));
+  for(let i=0;i<36;i++){
+    update({deltaMs:70});
+    if(lastRenderHook) lastRenderHook([],{},camera);
+    assert(walkerRoot.position.distanceTo(savedRoot)<1e-8);
+    assert(npcRigRoot.quaternion.angleTo(savedBed)<1e-7);
+    assert(npcNeck.position.distanceTo(savedNeck)<1e-8);
+    assert(npcNeck.quaternion.angleTo(savedNeckRot)<1e-7);
+  }
+  assert.equal(contacts,1,JSON.stringify(kiss.diagnostics()));
+  assert.equal(kiss.diagnostics().lastResult.reason,'completed');
+  assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims,0);
+  assert(!poseLockActive);
+  // Move the bed/sleeper before contact. Neither the buff nor the old pose should survive.
+  assert(kiss.start(walker,()=>contacts++), JSON.stringify(kiss.diagnostics()));
+  update({deltaMs:70});
+  walkerRoot.position.x += 2;
+  update({deltaMs:70});
+  assert.equal(contacts,1);
+  assert.equal(kiss.diagnostics().lastResult.reason,'partner-or-rig-changed');
+  assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims,0);
+  assert(!poseLockActive);
+  assert(Math.abs(walkerRoot.position.x - savedRoot.x - 2)<1e-8, 'cancel does not restore the relocated sleeper');
+  walkerRoot.position.copy(savedRoot);
+  walker._bedLieActive=false;
+  walker.currentScheduleTarget=null;
+  npcRigRoot.rotation.x=0;
+  npcRigRoot.position.set(0,0,0);
+  console.log('LIVE Three bedside pose, render, contact and cleanup PASS');
+}
 // Reverse the stature assignment on the very same live objects: now the player reaches
 // for a taller spouse first, before the recipient kneels. This is the historically broken
 // Pahu-as-player / Leaf-as-partner path, not the tall-player branch checked above.

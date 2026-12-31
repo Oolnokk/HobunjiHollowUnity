@@ -74,6 +74,7 @@ function actor(height,x){
  let contact=.02,revision=0; // Simulates a late fallback-to-GLB sole/stance readiness change.
  const pants={depthBiasBase:.25,maskUniforms:{uPantsDepthBias:{value:.25}},setDepthBiasLimit(owner,limit){this.maskUniforms.uPantsDepthBias.value=limit??this.depthBiasBase;},update(){}}; // Verifies action ownership/restoration; the garment module's own limit API is tested separately.
  const legs={pants,group:legGroup,anatomyRevision:()=>revision,replaceFeet(){contact=0;revision++;},get contact(){return contact;},motionAnatomy:()=>['left','right'].map(side=>({side,hip:new Vector3((side==='left'?-1:1)*height*.055,height*.32,0),ankle:new Vector3(0,contact,0),length:height*.32-contact,bend:{x:0,z:0}})),
+ stanceYawDeg:0,stanceDrop:0,setStanceYawDeg(deg){this.stanceYawDeg=deg;},setStanceDrop(units){this.stanceDrop=units;},getStanceDrop(){return this.stanceDrop;}, // Weapon/instrument stance state the paired dance must neutralize, as the kiss does.
  applyWorldFootTargets(targets){this.targets={left:targets.left.clone(),right:targets.right.clone()};},update(){}};
  return {root,model,legs,hands,height};
 }
@@ -268,3 +269,73 @@ assert.equal(api.diagnostics().lastStartFailure.scale.x,0,'invalid-scale diagnos
  assert(input.dispatch('interactA','release'),'stop consumes its matching release after clearing claims');
  assert.equal(input.snapshot().pressed.length,0);assert.equal(input.snapshot().claims.length,0);
 }
+
+// Regression (Gorkunash): an ordinary facing writer that assigns only root.rotation.y between dance
+// frames preserves the authored tilt in the Euler X/Z terms. That partial write must neither cancel
+// the dance nor strand the partner tilted after a cancel, and a held weapon's stance must not leak in.
+function eulerXYZ(q){ // The XYZ Euler a real Three.js node.rotation would hold for this quaternion.
+ const m13=2*(q.x*q.z+q.w*q.y),m23=2*(q.y*q.z-q.w*q.x),m33=1-2*(q.x*q.x+q.y*q.y),m12=2*(q.x*q.y-q.w*q.z),m11=1-2*(q.y*q.y+q.z*q.z);
+ return {x:Math.atan2(-m23,m33),y:Math.asin(Math.max(-1,Math.min(1,m13))),z:Math.atan2(-m12,m11)};
+}
+function partialYawWrite(node,newYaw){const e=eulerXYZ(node.quaternion);node.rotation.set(e.x,newYaw,e.z);} // Exactly `node.rotation.y = newYaw` on a real rig.
+function advanceToTilt(){for(let i=0;i<15;i++)api.update(1/60,false,'town');} // Quarter second: the rock tilt peaks.
+{
+ const a=actor(1,0),b=actor(1,.6),walker={rec:{id:'sloomi'},area:'town',root:b.root,avatarGroup:b.model,legs:b.legs};
+ a.legs.stanceYawDeg=25;a.legs.stanceDrop=.08;b.legs.stanceYawDeg=-15;b.legs.stanceDrop=.04; // Combat/instrument stance held into the invitation.
+ api.init({getPlayerModel:()=>a.model,getPlayerLegs:()=>a.legs,surfaceY:()=>0});
+ assert(api.start(walker,a.root));
+ assert.equal(a.legs.stanceYawDeg,0,'dance start zeroes the player stance yaw without sheathing');
+ assert.equal(a.legs.getStanceDrop(),0,'dance start zeroes the player stance drop');
+ assert.equal(b.legs.stanceYawDeg,0,'dance start zeroes the partner stance yaw');
+ assert.equal(b.legs.getStanceDrop(),0,'dance start zeroes the partner stance drop');
+ advanceToTilt();assert(api.activeFor('sloomi'));
+ partialYawWrite(b.root,2.2); // Spouse facing maintenance lands between dance frames, tilt preserved.
+ api.update(1/60,false,'town');
+ assert(api.activeFor('sloomi'),'a partial rotation.y write preserving dance tilt does not cancel the dance');
+ assert(api.diagnostics().partialYawResets>=1,'mobile diagnostics count accepted partial-yaw resets');
+ assert(api.stop('player-canceled'));
+ assert(Math.abs(b.root.quaternion.w-1)<1e-8&&Math.abs(b.root.quaternion.x)<1e-8,'partner returns upright after a partial-yaw write');
+ assert.equal(a.legs.getStanceDrop(),0,'cancel does not resurrect the combat stance drop');
+ assert.equal(a.legs.stanceYawDeg,0,'cancel does not resurrect the combat stance yaw');
+}
+{
+ const a=actor(1,0),b=actor(1,.6),walker={rec:{id:'sloomi'},area:'town',root:b.root,avatarGroup:b.model,legs:b.legs};
+ const initialB=b.root.position.clone();
+ api.init({getPlayerModel:()=>a.model,getPlayerLegs:()=>a.legs,surfaceY:()=>0});
+ assert(api.start(walker,a.root));advanceToTilt();
+ partialYawWrite(b.root,-1.9); // The cancelling write lands after the last stamped frame, before stop.
+ assert(api.stop('player-canceled'));
+ assert(Math.abs(b.root.quaternion.w-1)<1e-8&&Math.abs(b.root.quaternion.x)<1e-8&&Math.abs(b.root.quaternion.z)<1e-8,
+   'release restores the clean partner quaternion instead of adopting the tilted partial write as baseline');
+ assert(b.root.position.distanceTo(initialB)<1e-8,'partner position still restores after a partial-yaw write');
+ assert.equal(api.diagnostics().lastPoseRelease.skipped,0,'no claimed transform is skipped after a partial-yaw write');
+ assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims,0,'all claims release after partial-yaw cleanup');
+}
+{
+ const a=actor(1,0),b=actor(1,.6),walker={rec:{id:'sloomi'},area:'town',root:b.root,avatarGroup:b.model,legs:b.legs};
+ const initialB=b.root.position.clone();
+ api.init({getPlayerModel:()=>a.model,getPlayerLegs:()=>a.legs,surfaceY:()=>0});
+ assert(api.start(walker,a.root));advanceToTilt();
+ b.root.rotation.set(0,1.1,0); // A genuine full facing replacement (clean pure yaw, no leaked tilt).
+ api.update(1/60,false,'town');
+ assert(!api.isActive(),'a full external rotation replacement still ends the dance');
+ assert.equal(api.diagnostics().lastStopReason,'pose-owner-taken-over');
+ const conflict=api.diagnostics().lastPoseConflict; // Pixel Probe evidence identifies the cancelling transform in one repro.
+ assert(conflict&&conflict.actor==='partner'&&conflict.node==='root'&&conflict.property==='quaternion','conflict diagnostics name the displaced actor/node/property');
+ assert(Math.abs(conflict.currentEulerDeg.y-1.1*180/Math.PI)<1e-6,'conflict diagnostics report the replacing Euler yaw');
+ assert(Math.abs(b.root.quaternion.y-Math.sin(.55))<1e-8&&Math.abs(b.root.quaternion.w-Math.cos(.55))<1e-8,
+   'a legitimate full facing replacement survives dance cleanup (only leaked tilt is reclaimed)');
+ assert(b.root.position.distanceTo(initialB)<1e-8,'unaffected partner position still restores after a full replacement');
+}
+{
+ const a=actor(1,0),b=actor(1,.6),walker={rec:{id:'sloomi'},area:'town',root:b.root,avatarGroup:b.model,legs:b.legs};
+ api.init({getPlayerModel:()=>a.model,getPlayerLegs:()=>a.legs,surfaceY:()=>0});
+ assert(api.start(walker,a.root));advanceToTilt();
+ // applyFacingDeadzone writes root and legs as a pair: root partial-yaw preserving tilt, legs pure-yaw compensation.
+ partialYawWrite(b.root,2.2);b.legs.group.rotation.set(0,-0.9,0);
+ api.update(1/60,false,'town');
+ assert(api.activeFor('sloomi'),'root+legs facing pair write does not cancel the dance');
+ assert(api.stop('player-canceled'));
+ assert(Math.abs(b.root.quaternion.w-1)<1e-8,'partner upright after facing pair write');
+}
+console.log('Paired dance partial-yaw, stance neutralization and pose-conflict diagnostics passed.');

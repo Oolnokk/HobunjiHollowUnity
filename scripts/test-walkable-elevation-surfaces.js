@@ -18,7 +18,7 @@ new Function(interiorSyncSource);
 assert.match(runtimeSource, /FURNITURE_METADATA_KEY = 'walkableElevation'/, 'runtime uses stable instance metadata');
 assert.match(runtimeSource, /new THREE\.Box3\(\)\.setFromObject\(object\)/, 'furniture collider is derived from complete rendered geometry');
 assert.match(runtimeSource, /registerPiecePorches/, 'porches register authored support surfaces');
-assert.match(gameSource, /function npcSurfaceY\(area, c, r\)[\s\S]{0,1400}HobunjiWalkableElevation\?\.worldSurfaceTopAt\?\.\(x, z, base, area\)/, 'NPC walkers use the same absolute physical support as the player');
+assert.match(gameSource, /function npcSurfaceYAt\(area, x, z, currentY\)[\s\S]{0,600}HobunjiWalkableElevation\?\.npcSurfaceYAt\?\.\(x, z, base, area, currentY\)/, 'NPC walkers use the same absolute physical support as the player');
 assert.match(runtimeSource, /walkElevDebug=1/, 'mobile runtime diagnostics are available without devtools');
 
 assert.match(interiorEditorSource, /WALKABLE_ELEVATION_KEY = 'walkableElevation'/, 'Interior Author persists the same metadata');
