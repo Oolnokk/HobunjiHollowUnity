@@ -1242,6 +1242,56 @@
     return { ok: true, message: `Placed a ${def.label} foundation. Interact with it to build.`, addition: entry };
   }
 
+  function demolishVacantCabin(homeId) {
+    const access = window.FarmAccess;
+    if (!access?.canDemolishVacantCabin?.(homeId) || !deps.hasFarmPermission('alterFarm'))
+      return {ok:false,message:'Only the owner may demolish an unassigned cabin. Finish pending farm jobs first.'};
+    const starter = cabinForHome(homeId), rooms = homeRooms(homeId);
+    if (!starter || starter.stage !== 'built') return {ok:false,message:'The cabin is not available.'};
+    if (deps.canChangeCabinGeometry?.() === false || deps.canEmptyCabin?.(homeId) !== true)
+      return {ok:false,message:'Step outside and wait for everyone to leave the cabin.'};
+    if (cabinHasWindow(homeId) || deps.hasMountedCabinDecor?.(homeId))
+      return {ok:false,message:'Remove all cabin windows and wall decorations first.'};
+    const checked = window.FarmEditor?.prepareVacantCabinRemoval?.(homeId,rooms);
+    if (!checked?.ok) return checked || {ok:false,message:'Cabin contents could not be verified.'};
+    const original = deps.getHousePieces().slice(), planner = window.FarmhouseRoomPlanner;
+    const partitions = planner.serialize(), fixtures = _fixtureInventory.slice(); // Rollback state; never recover furniture by deleting it.
+    const features = original.map(piece => ({piece,features:(piece.features || []).map(f=>({...f}))}));
+    try {
+      for (const room of rooms) {
+        _unregisterFeatureDoors(room);
+        _unregisterFootprint(room);
+        _disposeMesh(room._mesh); room._mesh = null;
+        planner.onPieceRemoved(room.id);
+        for (const f of room.features || []) if (f.type === 'chimney') _recoverFixture(f, room.id);
+      }
+      // Transfer already recovered architectural fixtures too. The starter
+      // door is part of the free structure; built rooms/deeds are not refunded.
+      _fixtureInventory = _fixtureInventory.map(f => f.homeId === homeId ? {...f,homeId:null} : f);
+      deps.setHousePieces(original.filter(piece => piece.homeId !== homeId));
+      _rebuildAllStructureMeshes({skipFurnitureRecovery:true});
+      if (deps.saveFarmLayout({removeVacantCabin:checked.plan}) === false) throw new Error('Could not save cabin demolition.');
+    } catch (error) {
+      deps.getHousePieces().filter(piece=>piece.stage==='built').forEach(_unregisterFeatureDoors);
+      deps.setHousePieces(original);
+      for (const {piece,features:old} of features) piece.features = old;
+      _fixtureInventory = fixtures;
+      planner.restore(partitions);
+      for (const room of rooms) {
+        _registerFootprint(room);
+        if (room.stage !== 'built' && !room._mesh) room._mesh = _buildFoundationMesh(room.col,room.row,room.w,room.h);
+      }
+      _rebuildAllStructureMeshes({skipFurnitureRecovery:true});
+      deps.debugLog?.('Cabin demolition rejected: '+error.message,'error');
+      return {ok:false,message:error.message+' Original cabin restored.'};
+    }
+    // Layout receipt is authoritative, even if a quota error prevents metadata
+    // cleanup. Reconciliation on Play or the next owner action is idempotent.
+    const finalized = access.finalizeCabinDemolitions();
+    return {ok:true,message:finalized ? 'Vacant cabin demolished. Architectural fixtures recovered.'
+      : 'Cabin demolished. Save records still need cleanup; Play or another owner action will retry.'};
+  }
+
   function demolish(id) {
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
@@ -1783,7 +1833,7 @@
 
   window.HousePieces = {
     roofPlan,
-    CABIN_SIZE, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin, npcHouseTransitions,
+    CABIN_SIZE, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin, demolishVacantCabin, npcHouseTransitions,
     init,
     canPlaceAt,
     clearFootprint,

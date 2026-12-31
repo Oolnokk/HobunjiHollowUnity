@@ -34,6 +34,7 @@
     // character. Keep the legacy ID unless it is now vacant or reassigned.
     const used = new Set(Object.values(world.members || {}).map(entry => entry?.residence?.id));
     for (const cabin of world.vacantCabins || []) used.add(cabin.id);
+    for (const retiredId of world.retiredCabinIds || []) used.add(retiredId); // Never reuse a demolished nursery or home identity.
     const base = 'home:' + id;
     let homeId = base; // Stable residence namespace for layout and furnishings.
     for (let serial = 2; used.has(homeId); serial++) homeId = base + ':' + serial;
@@ -63,14 +64,29 @@
     delete member.residence;
     return { ok: true, vacantHomeId: placed ? home.id : null };
   }
+  function vacantResidence(world, homeId) {
+    if (!homeId || Object.values(world?.members || {}).some(member => member?.residence?.id === homeId)) return null;
+    return (world?.vacantCabins || []).find(cabin => cabin.id === homeId && cabin.kind === 'cabin') || null;
+  }
+  // The layout commits the physical demolition first, with a durable receipt.
+  // Retire metadata only when that receipt and the absence of every room agree.
+  // Safe to apply on Play or retry after a failed metadata write.
+  function reconcileCabinDemolitions(world, layout) {
+    if (!world || layout?.version !== 3 || !Array.isArray(layout.housePieces) || !Array.isArray(layout.demolishedCabins)) return false;
+    const retired = (world.vacantCabins || []).filter(cabin => layout.demolishedCabins.includes(cabin.id)
+      && vacantResidence(world,cabin.id) && !layout.housePieces.some(piece => piece.homeId === cabin.id)).map(cabin => cabin.id);
+    if (!retired.length) return false;
+    world.retiredCabinIds = [...new Set([...(world.retiredCabinIds || []), ...retired])];
+    world.vacantCabins = world.vacantCabins.filter(cabin => !retired.includes(cabin.id));
+    return true;
+  }
   function assignVacantResidence(world, id, homeId, layout) {
     if (roleOf(world, id) !== 'farmhand') return { ok: false, message: 'Only accepted farmhands can receive a cabin.' };
     const member = world.members?.[id];
-    const vacant = (world.vacantCabins || []).find(cabin => cabin.id === homeId);
+    const vacant = vacantResidence(world,homeId);
     if (!member || !vacant || vacant.kind !== 'cabin') return { ok: false, message: 'Vacant cabin not found.' };
-    if (!layout || !Array.isArray(layout.housePieces) || !layout.housePieces.some(piece => piece.homeId === homeId && piece.id === 'cabin:' + homeId && piece.stage === 'built')) return { ok: false, message: 'Cabin layout unavailable.' };
+    if (!layout || layout.demolishedCabins?.includes(homeId) || !Array.isArray(layout.housePieces) || !layout.housePieces.some(piece => piece.homeId === homeId && piece.id === 'cabin:' + homeId && piece.stage === 'built')) return { ok: false, message: 'Cabin layout unavailable.' };
     if (member.residence?.placement === 'placed' || hasPlacedCabin(world, id, layout)) return { ok: false, message: 'This farmhand already has a placed cabin.' };
-    if (Object.values(world.members).some(entry => entry?.residence?.id === homeId)) return { ok: false, message: 'Cabin is already assigned.' };
     member.residence = { ...vacant, placement: 'placed' }; // The original home ID retains every furnished room.
     world.vacantCabins = world.vacantCabins.filter(cabin => cabin.id !== homeId);
     return { ok: true };
@@ -383,7 +399,7 @@
   }
 
   window.FarmMembership = Object.freeze({ MAX_FARMHANDS, CABIN_SCALE, roleOf, grantFor, permissions,
-    ensureResidence, unassignResidence, assignVacantResidence, joinVisitor, acceptFarmhand, farmLayoutKey, hasPlacedCabin, canLeave, revokeFarmhand, reservedNpcIds, otherHouseholds,
+    ensureResidence, unassignResidence, assignVacantResidence, vacantResidence, reconcileCabinDemolitions, joinVisitor, acceptFarmhand, farmLayoutKey, hasPlacedCabin, canLeave, revokeFarmhand, reservedNpcIds, otherHouseholds,
     absoluteHour, dateDeadline, migrateDateClock, settleExpiredDate, inactiveDateDeadlines, stageInactiveDates,
     departureEligible, departFarmhand, returnMissing, displacedHouseholds, rehouseDisplaced, stageRemarriage });
 })();

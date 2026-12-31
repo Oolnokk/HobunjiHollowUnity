@@ -470,6 +470,46 @@
     }
   }
 
+  function cabinRemovalContents(plan, previousLayout) {
+    const ids = new Set(plan.pieceIds); // Match persisted and unresolved records, not only currently rendered furniture.
+    const inside = (record, rect) => Number.isFinite(record.col) && Number.isFinite(record.row)
+      && record.col >= rect.col && record.col < rect.col+rect.w && record.row >= rect.row && record.row < rect.row+rect.h;
+    const mountedHere = placement => ids.has(placement?.houseWindowLink?.binding?.pieceId) || ids.has(placement?.cabinWallMount?.pieceId)
+      || (Array.isArray(placement?.wallPoint) && inside({col:placement.wallPoint[0],row:placement.wallPoint[2]},plan.slotBounds)); // Includes orphaned indoor mounts whose mesh/record failed to restore.
+    const belongs = record => ids.has(record.ownerPieceId) || mountedHere(record.wallPlacement)
+      || (record.area === 'interior' && inside(record,plan.slotBounds))
+      || (record.area === 'farm' && plan.exterior.some(rect => inside(record,rect)));
+    return [...(previousLayout?.decor || []), ...readLinkedWindowBackup(), ...deps.interiorFurnitureObjects].some(belongs)
+      || Object.values(window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}).some(mountedHere);
+  }
+
+  function validateCabinRemoval(plan, previousLayout) {
+    if (!plan?.homeId || !window.FarmAccess?.canDemolishVacantCabin?.(plan.homeId)) throw new Error('Only the owner may demolish an unassigned cabin.');
+    const savedRooms = previousLayout?.housePieces?.filter(piece => piece.homeId === plan.homeId) || [];
+    const matchesPlan = piece => {
+      const live = plan.exterior.find(rect => rect.id === piece.id);
+      return !!live && ['col','row','w','h','stage','cabinSlot'].every(key => live[key] === piece[key]);
+    };
+    if (previousLayout?.version !== 3 || previousLayout.demolishedCabins?.includes(plan.homeId)
+      || !savedRooms.some(piece => piece.id === 'cabin:'+plan.homeId && piece.stage === 'built')
+      || savedRooms.length !== plan.pieceIds.length || !savedRooms.every(matchesPlan))
+      throw new Error('The saved cabin does not match the restored cabin. Save and try again.');
+    if (cabinRemovalContents(plan,previousLayout)) throw new Error('Empty the cabin of furniture, windows and wall decorations first, then save.');
+  }
+
+  const preparedCabinRemovals = new WeakSet(); // Only an actual preflight can bypass the established-residence capture barrier.
+  function prepareVacantCabinRemoval(homeId, rooms) {
+    try {
+      const slotBounds = window.FarmhouseRoomPlanner?.cabinSlotBounds?.(rooms.find(room=>room.id==='cabin:'+homeId)?.cabinSlot);
+      if (!slotBounds) throw new Error('Cabin interior could not be verified.');
+      const plan = {homeId,pieceIds:rooms.map(room=>room.id),slotBounds,
+        exterior:rooms.map(({id,col,row,w,h,stage,cabinSlot})=>({id,col,row,w,h,stage,cabinSlot}))}; // Passed only to the explicit whole-cabin save.
+      validateCabinRemoval(plan,parseStoredJson(farmLayoutKey()));
+      preparedCabinRemovals.add(plan);
+      return {ok:true,plan};
+    } catch (error) { return {ok:false,message:error.message}; }
+  }
+
   function captureFarmLayout(previousLayout = parseStoredJson(farmLayoutKey()), options = null) {
     const key = farmLayoutKey(); // The restore barrier is world-specific; switching worlds cannot inherit another world's failure.
     if (_restoringLayoutObjects) throw new Error('Farm layout capture blocked: world objects are still being restored.');
@@ -538,11 +578,22 @@
     // on the same version-3 shape rather than bumping the version, so
     // older saves without these fields still load fine.
     const housePieces = deps.getHousePieces();
-    // The starter cabin is permanent. Losing a persisted residence
-    // during a partial restore must never be mistaken for intentional removal.
+    // Losing a persisted residence during a partial restore must never be
+    // mistaken for intentional removal. Only the explicit vacant-cabin operation
+    // can remove a starter, and its receipt commits in the same layout write.
+    const removal = options?.removeVacantCabin;
+    if (removal) {
+      if (!preparedCabinRemovals.delete(removal)) throw new Error('Cabin demolition was not prepared.');
+      validateCabinRemoval(removal,previousLayout);
+      if (housePieces.some(piece => piece.homeId === removal.homeId)) throw new Error('Cabin demolition is incomplete.');
+    }
+    const demolished = new Set(previousLayout?.demolishedCabins || []);
+    if (removal) demolished.add(removal.homeId);
+    if (demolished.size) layout.demolishedCabins = [...demolished];
     const removeId = options?.removeCabinRoomId; // Explicit empty-room removal, scoped to the current household.
     const rollbackId = options?.rollbackCabinFoundationId; // Narrow compensation for a newly persisted deed whose member inventory write failed.
     if (previousLayout?.housePieces?.some(piece => piece.homeId && !housePieces.some(live => live.id === piece.id && live.homeId === piece.homeId)
+      && !(removal?.homeId === piece.homeId && removal.pieceIds.includes(piece.id))
       && !(piece.pieceKey !== 'starter' && window.FarmAccess?.ownsHome?.(piece.homeId)
         && ((piece.id === rollbackId && piece.stage === 'foundation') || (piece.id === removeId && window.FarmAccess?.hasFarmPermission?.('alterFarm')))))) {
       throw new Error('Farm layout capture blocked: an established cabin was not restored.');
@@ -1155,6 +1206,7 @@
       pendingFamilyHarvests: pendingHarvestState?.key === key ? pendingHarvestState.deliveries.length - pendingHarvestState.credited.size : (layout?.pendingFamilyHarvests?.length || 0), // Mobile-visible durable deliveries awaiting retry.
       source: 'selected-world-browser-mirror',
       worldId, key, storedLayoutVersion: saved?.version ?? null,
+      demolishedCabins: layout?.demolishedCabins || [], // Durable removal receipts are visible in Save Diagnostics.
       expected, live, missing, misplaced,
       restoreProtection: {
         startupSaveBlocked: window.__hobunjiGameStarted !== true && !!layout,
@@ -1167,7 +1219,7 @@
   window.FarmEditor = {
     init,
     toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess, unassignedReadyHarvestCount,
-    farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid,
+    farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid, prepareVacantCabinRemoval,
     commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, planInactiveDewRemoval, applyFamilyPlotChanges, flushInactivePlotJob, validateInactiveLayoutPatch,
     inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
     cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,

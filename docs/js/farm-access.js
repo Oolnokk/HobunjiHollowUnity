@@ -120,7 +120,12 @@
   }
   function ownsHome(homeId) {
     if (homeId === null) return membershipRole() === 'owner';
-    return !!homeId && homeId === ownCabinHomeId() && canVisitHome(homeId);
+    return !!homeId && (homeId === ownCabinHomeId() || ownsVacantCabin(homeId)) && canVisitHome(homeId);
+  }
+  // Reclaim furnishings only from genuinely unassigned cabins, never from a
+  // resident's private home. Cached for the existing furniture eligibility calls.
+  function ownsVacantCabin(homeId) {
+    return !!homeId && membershipRole() === 'owner' && otherHouseholdIndex().vacant.has(homeId);
   }
   function hasHousehold() { return ownsHome(householdHomeId()); }
   function canStartMarriage() {
@@ -129,12 +134,12 @@
     return canRomance() && hasHousehold();
   }
 
-  const emptyHouseholds = { list: [], displaced: [], childRoster: [], byNpc: new Map(), displacedByNpc: new Map(), watchhouse: [], newcomersIntroduced:false }; // Pre-onboarding has no resident roster.
+  const emptyHouseholds = { list: [], displaced: [], childRoster: [], byNpc: new Map(), displacedByNpc: new Map(), watchhouse: [], vacant: new Set(), newcomersIntroduced:false }; // Pre-onboarding has no resident roster.
   function otherHouseholdIndex() {
     const profile = playerData(), id = worldId();
     if (!profile?.characterId || !id) return emptyHouseholds;
     if (householdCache?.profile === profile && householdCache.worldId === id) return householdCache;
-    let list = [], displaced = [], watchhouse = [], newcomersIntroduced = false; // Cached independently of the working farm roster.
+    let list = [], displaced = [], watchhouse = [], vacant = new Set(), newcomersIntroduced = false; // Cached independently of the working farm roster.
     try {
       const meta = readSaveMeta(), world = currentWorld(meta); // One read supplies the schedule's own resident identity and cooking policy.
       list = window.FarmMembership.otherHouseholds(world, profile.characterId).map(household => {
@@ -146,7 +151,10 @@
       });
       displaced = window.FarmMembership.displacedHouseholds(world);
       newcomersIntroduced = world?.newcomersIntroduced === true || Object.values(world?.members || {}).some(member => !!member?.doorstepVisitState?.done?.newcomers_introduced);
-      if (world?.ownerCharacterId === profile.characterId) watchhouse = watchhouseCandidates(world,meta);
+      if (world?.ownerCharacterId === profile.characterId) {
+        watchhouse = watchhouseCandidates(world,meta);
+        vacant = new Set((world.vacantCabins || []).filter(cabin => window.FarmMembership.vacantResidence(world,cabin.id)).map(cabin => cabin.id));
+      }
     } catch {}
     const byNpc = new Map(); // Stable NPC lookup for schedule and family-protection callers.
     for (const household of list) {
@@ -162,7 +170,7 @@
       displacedByNpc.set(household.romance.spouse.npcId,{household,child:null});
       for (const child of household.romance.family?.children || []) if (child?.id) displacedByNpc.set(child.id,{household,child});
     }
-    householdCache = { profile, worldId: id, list, byNpc, displaced, displacedByNpc, childRoster:[...list,...displaced], watchhouse, newcomersIntroduced };
+    householdCache = { profile, worldId: id, list, byNpc, displaced, displacedByNpc, childRoster:[...list,...displaced], watchhouse, vacant, newcomersIntroduced };
     return householdCache;
   }
   const otherHouseholds = () => otherHouseholdIndex().list;
@@ -255,6 +263,10 @@
       const world = currentWorld(meta);
       if (!world || playerData()?.characterId !== world.ownerCharacterId) return { ok: false, message: 'Only the owner can manage farmhands.' };
       if (!(meta.characters || []).some(character => character.id === characterId)) return { ok: false, message: 'Character not found.' };
+      if (world.vacantCabins?.length) {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+        window.FarmMembership.reconcileCabinDemolitions(world,layout);
+      }
       const result = action(world,meta);
       if (result.ok) { localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); invalidateOtherHouseholds(true); }
       return result;
@@ -342,6 +354,24 @@
     if (!watchhouseOfficial(walker) || !otherHouseholdIndex().watchhouse.length) return [];
     return [{id:'farmhand_watchhouse',icon:'📋',label:'Farmhand records',run:() => openWatchhouse(walker)}];
   }
+  function canDemolishVacantCabin(homeId) {
+    if (!isFarmOwner() || membershipRole() !== 'owner' || window.CalendarSystem?.getClockAuthority?.() === 'guest') return false;
+    try {
+      const world = currentWorld(readSaveMeta()); // Fresh owner/assignment and escrow check, never the UI cache.
+      return world?.ownerCharacterId === playerData()?.characterId && !world.pendingInactivePlotJob
+        && !!window.FarmMembership.vacantResidence(world,homeId);
+    } catch { return false; }
+  }
+  function finalizeCabinDemolitions() {
+    try {
+      const meta = readSaveMeta(), world = currentWorld(meta);
+      if (!isFarmOwner() || membershipRole() !== 'owner' || window.CalendarSystem?.getClockAuthority?.() === 'guest' || world?.ownerCharacterId !== playerData()?.characterId) return false;
+      const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+      if (window.FarmMembership.reconcileCabinDemolitions(world,layout)) localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta));
+      invalidateOtherHouseholds(true);
+      return true;
+    } catch { invalidateOtherHouseholds(); return false; } // Layout receipt remains durable for Play or the next management action.
+  }
   function assignVacantCabin(characterId,homeId) {
     return mutateMembership(characterId,world => {
       const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
@@ -380,7 +410,7 @@
     hasFarmPermission,
     membershipRole, canRomance, canStartMarriage, npcReservedByOther, expireInactiveDates, inactiveDateDiagnostics, householdHomeId, hasHousehold, canVisitHome, ownsHome, otherHouseholds, otherHouseholdNpc,
     invalidateOtherHouseholds, displacedHouseholds, displacedHouseholdNpc, childRoster, projectedChildNpc, reunionTreeFor,
-    watchhouseOptions, declareDeparture, assignVacantCabin, worldNewcomersIntroduced: () => otherHouseholdIndex().newcomersIntroduced,
+    watchhouseOptions, declareDeparture, assignVacantCabin, ownsVacantCabin, canDemolishVacantCabin, finalizeCabinDemolitions, worldNewcomersIntroduced: () => otherHouseholdIndex().newcomersIntroduced,
     setDebugFarmRole,
     addFarmhand,
     removeFarmhand, cabinEntitlement, ownCabinHomeId,

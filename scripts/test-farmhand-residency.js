@@ -402,3 +402,32 @@ assert.equal(savedWorld().members.guest.displacedHousehold,undefined);
 assert.equal(savedWorld().vacantCabins.length,0);
 assert.equal(backing.get(membership.farmLayoutKey('farm')),placedLayout);
 console.log('Watchhouse authority, eviction versus missing, failed writes, return and redeclaration, atomic remarriage/adoption and explicit cabin reassignment passed.');
+
+// Abrupt interruption after layout demolition but before metadata cleanup:
+// successful Play reconciles the receipt with return, never erases the family.
+resetDepartureFixture();
+reportOwner=boot('owner','farm');
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(spear,'guest','missing').ok,true);
+backing.set(membership.farmLayoutKey('farm'),JSON.stringify({version:3,housePieces:[],demolishedCabins:['home:guest']}));
+const beforeCleanup=backing.get(saveKey);
+const pendingCleanup=boot('guest','farm',false,true);
+failWrites=true;
+pendingCleanup.W.__offlineTest.play();
+assert.equal(pendingCleanup.profile(),undefined);
+assert.equal(backing.get(saveKey),beforeCleanup,'failed Play cannot retire the cabin or return the player');
+failWrites=false;
+const afterDemolition=boot('guest','farm');
+assert.equal(afterDemolition.ready.membershipRole,'visitor');
+assert.equal(savedWorld().vacantCabins.length,0);
+assert.deepEqual(savedWorld().retiredCabinIds,['home:guest']);
+assert.equal(savedWorld().members.guest.displacedHousehold.family.children[0].id,'kid-old');
+reportOwner=boot('owner','farm');
+assert.equal(reportOwner.W.FarmAccess.addFarmhand('guest',{}).ok,true);
+assert.equal(savedWorld().members.guest.residence.id,'home:guest:2');
+assert.equal(boot('guest','farm').ready.displacedMarriage,true,'destroyed home cannot rehouse a family');
+backing.set(membership.farmLayoutKey('farm'),JSON.stringify({version:3,housePieces:[{id:'cabin:home:guest:2',homeId:'home:guest:2',stage:'built'}],demolishedCabins:['home:guest']}));
+const newHome=boot('guest','farm');
+assert.equal(newHome.ready.displacedMarriage,false);
+assert.equal(newHome.W.RomanceSystem.serialize().family.children[0].id,'kid-old');
+assert.notEqual(newHome.W.RomanceSystem.serialize().family.children[0].basketId,'original-basket');
+console.log('Demolition receipt reconciles on actual Play; failed handoff, family continuity and new home identity passed.');

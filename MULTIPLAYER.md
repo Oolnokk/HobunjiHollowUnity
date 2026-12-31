@@ -928,16 +928,55 @@ rendered-world testing remains unverified: this checkout lacks art
 assets and the installed Playwright package has no runnable Chromium.
 Do not treat the module-level reload fixtures as a live game playtest.
 
+**Stages 25–26 (implemented; draft):** A logged-out player is beyond the
+playable map, not a simulated NPC. Dates end at the saved four-hour
+deadline even while the player is absent. An NPC spouse has at most six
+child slots, including children adopted by a new spouse (legacy existing
+children are not deleted). The world owner may evict or report a farmhand
+missing through Spearhead before the twins arrive, or Namu'i in the
+watchhouse afterward. Both transitions revoke the grant, preserve the
+physical cabin as vacant, and detach the spouse and children to town
+schedules. An evicted spouse remains married and unavailable; a missing
+spouse may court and remarry. Successful Play ends a missing report
+without restoring the grant; an unremarried spouse becomes reserved
+again. The NPC spouse and children acknowledge the return; remarriage
+and adoption transfer custody in the same metadata transaction as the
+wedding. Original child and biological-parent identities survive. NPC
+pregnancies progress in town, while player pregnancies and pending
+adoptions pause. A new grant and built home are required to rehouse a
+displaced family. Pending player-origin plans after remarriage remain
+preserved but paused; their eventual resumption is not defined.
+
+**Stage 27 (implemented; draft):** Under Farmhands, the owner may explicitly
+reassign an intact vacant cabin or confirm whole-cabin demolition. The
+owner can retrieve furnishings from a vacant home using the existing
+furniture tools, but cannot edit another resident's assigned home. Whole
+demolition requires all furniture and wall mounts (including unresolved
+saved records and linked-window backups) to have been cleared and saved,
+and the relevant interior to be empty of players and NPCs. All cabin
+rooms, foundations, partitions, doors and footprints are removed together;
+architectural fixtures are recovered into the owner's fixture inventory.
+Structural deeds are not refunded. The existing layout capture barrier
+allows this only with the one-use preflight plan; a rejected layout write
+restores the original cluster. The committed layout records
+`demolishedCabins` receipts; metadata moves the matching unassigned IDs
+to `retiredCabinIds` and never reuses them. Play and owner membership
+actions reconcile receipts after an interrupted metadata write. The
+physical slot can immediately be reused without reusing its old home
+identity. Save Diagnostics exposes receipts; a former household and
+its reunion status are independent of physical demolition. No new frame
+callback, furniture renderer, or off-area rig is introduced.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
 - Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
-- Simulate all households (not just the selected character's RomanceSystem /
-  RomanceFamily singleton), using member-scoped family states, a single NPC
-  ownership/commitment authority and the existing world clock. Do not poll
-  storage or instantiate render rigs for off-area families. Preserve family
-  schedules and work while their player is offline. Farm agricultural
-  infrastructure and storage remain shared.
+- Validate displaced child/parent home routing and actual reunion/watchhouse
+  dialogue, vacant cabin clearing and demolition in a rendered game. Several
+  NPC home locations still lack complete authored stations. Broader physical
+  family outings and inter-map escort, newborn leisure and remaining inactive
+  work parity need verification. Preserve the existing member-scoped
+  authority, world clock and shared agricultural infrastructure/storage.
 - Playtest the full sequence in two actual local characters, including dates,
   proposals, cabins/expansions, meals, children, jobs, save/reload, and
   switching back to the owner. Later networking should use these same

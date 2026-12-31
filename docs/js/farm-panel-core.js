@@ -2269,6 +2269,40 @@
           });
           row.append(target,assign);
         }
+        if (cabin) {
+          const demolish = document.createElement('button');
+          demolish.className = 'settings-small-btn';
+          demolish.textContent = 'Demolish empty cabin';
+          demolish.addEventListener('click', () => {
+            demolish.hidden = true;
+            const note = document.createElement('div');
+            note.className = 'farm-note';
+            note.textContent = 'Remove all furnishings and wall decorations first. This removes every room and foundation; deeds are not refunded.';
+            const confirm = document.createElement('button');
+            confirm.className = 'settings-small-btn';
+            confirm.textContent = 'Confirm demolition';
+            confirm.onclick = () => {
+              const result = window.HousePieces.demolishVacantCabin(vacant.id);
+              deps.showToast?.(result.message,result.ok);
+              if (result.ok) { renderFarmhandsSection(); renderFarmBuildings(); }
+            };
+            const cancel = document.createElement('button');
+            cancel.className = 'settings-small-btn';
+            cancel.textContent = 'Cancel';
+            cancel.onclick = () => renderFarmhandsSection();
+            row.append(note,confirm,cancel);
+          });
+          row.appendChild(demolish);
+        } else {
+          const retry = document.createElement('button');
+          retry.className = 'settings-small-btn';
+          retry.textContent = 'Check saved removal';
+          retry.onclick = () => {
+            window.FarmAccess.finalizeCabinDemolitions();
+            renderFarmhandsSection();
+          };
+          row.appendChild(retry);
+        }
         list.appendChild(row);
       }
       for (const [id,member] of Object.entries(world.members || {})) {

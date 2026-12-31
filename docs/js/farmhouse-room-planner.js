@@ -69,6 +69,10 @@
     const piece = typeof pieceOrId === 'object' ? pieceOrId : null;
     return piece ? { col: piece.col * 2, row: piece.row * 2, w: piece.w * 2, h: piece.h * 2 } : null;
   }
+  function cabinSlotBounds(slot) {
+    return Number.isInteger(slot) && slot >= 0 && slot < (window.FarmMembership?.MAX_FARMHANDS || 3)
+      ? {col:7+slot*CABIN_SLOT_WIDTH,row:deps.cabinInteriorRow-1,w:CABIN_ROOM_WIDTH+2,h:CABIN_ROOM_HEIGHT+2} : null; // Includes all potential room, passage and doorway cells in the slot.
+  }
   function seamRecords(pieces) {
     const built = pieces.filter(p => p.stage === 'built');
     const result = [];
@@ -384,7 +388,7 @@
       wallTiles: latest?.blocked.size || 0, roomRects: [...roomOrigins.entries()].map(([id, rect]) => ({ id, ...rect })) };
   }
   window.FarmhouseRoomPlanner = { init, apply, seamRecords, points, armWall, armDoor, cancel, canTarget, confirm, removeWall,
-    transformWithPiece, onPieceRemoved, serialize, restore, debug, layoutBuiltRooms, roomRect, cabinLayoutFits, cabinRoomsConnected,
+    transformWithPiece, onPieceRemoved, serialize, restore, debug, layoutBuiltRooms, roomRect, cabinLayoutFits, cabinSlotBounds, cabinRoomsConnected,
     cabinHomeAtCell: (col, row) => latest?.corridorHomes.get(key(col,row)) || null,
     isArmed: () => !!mode, stage: () => firstCorner ? 'second corner' : mode?.type || '',
     segments: () => (latest?.segments || []).filter(segment => canEditHome(segment.homeId)) };

@@ -189,7 +189,7 @@
         const moving = ui.mode?.type === 'moveStructure' && ui.mode.id === piece.id;
         button(moving ? 'Cancel Move' : 'Move (tap)', () => ui.arm(moving ? null : { type: 'moveStructure', id: piece.id }), !canAlter() || (['cabin','house'].includes(piece.kind) && !window.FarmAccess?.isFarmOwner?.()));
         if (piece.kind === 'production' || piece.kind === 'barn') button('Rotate 90°', () => report(rotate(piece)), !canAlter());
-        if ((piece.kind === 'house' && window.FarmAccess?.ownsHome?.(null)) || (piece.kind === 'cabin' && window.FarmAccess?.ownsHome?.(piece.homeId))) button('Edit Rooms', () => window.FarmPanel.openLayoutEditor());
+        if ((piece.kind === 'house' && window.FarmAccess?.ownsHome?.(null)) || (piece.kind === 'cabin' && window.FarmAccess?.householdHomeId?.() === piece.homeId && window.FarmAccess?.ownsHome?.(piece.homeId))) button('Edit Rooms', () => window.FarmPanel.openLayoutEditor());
         if (piece.kind === 'barn' && !piece.foundation) button('Edit Barn', () => window.BarnIncubator?.openBarnEditor?.(piece.anchorId));
         if (piece.kind === 'house' || piece.kind === 'barn') {
           const note = document.createElement('div');

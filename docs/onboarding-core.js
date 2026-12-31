@@ -1645,6 +1645,12 @@
       world.lastPlayed = Date.now();
       isNewWorld = false;
     }
+    if (world.vacantCabins?.length) {
+      try {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+        window.FarmMembership.reconcileCabinDemolitions(world,layout);
+      } catch (_) {} // Physical removal receipts can safely be retried; never infer demolition from a missing layout.
+    }
     const memberState = ensureWorldMember(world, char.id);
     const calendar = world.calendar; // Settle all expired dates in the same saved play handoff, before any new session can court their NPCs.
     if (Number.isFinite(calendar?.day) && Number.isFinite(calendar?.time01)) {

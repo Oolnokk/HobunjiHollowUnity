@@ -37527,7 +37527,7 @@
         cabinInteriorRow: CABIN_INTERIOR_ROW,
         interiorCols: INTERIOR_COLS, interiorRows: INTERIOR_ROWS, // Fallback gap corridors cannot exceed the live indoor grid.
         canEdit: () => currentArea === 'interior' && hasFarmPermission('placeFurniture'),
-        canEditHome: homeId => currentArea === 'interior' && playerCabinHomeId() === homeId && hasFarmPermission('placeFurniture'),
+        canEditHome: homeId => currentArea === 'interior' && playerCabinHomeId() === homeId && window.FarmAccess.ownsHome(homeId) && hasFarmPermission('placeFurniture'),
         canHostDoor: (c, r) => !interiorFurnitureObjects.some(o =>
           o.area === 'interior' && decorativeFurnitureClaimsInteriorCell(o, c, r)), // Attached chairs guard their actual positions.
         canBlockCell: (c, r) => {
@@ -38667,6 +38667,15 @@
         startSceneTransition,
         enterInterior,
         canEnterCabin: window.FarmAccess.canVisitHome,
+        canEmptyCabin: homeId => {
+          const starter = window.HousePieces.cabinForHome(homeId);
+          const bounds = window.FarmhouseRoomPlanner.cabinSlotBounds(starter?.cabinSlot);
+          if (!bounds) return false;
+          const inside = (x,z) => Number.isFinite(x) && Number.isFinite(z) && x >= bounds.col && x < bounds.col+bounds.w && z >= bounds.row && z < bounds.row+bounds.h;
+          const registry = window.ActorRegistry; // Check actual players, NPCs and passages before any room is removed.
+          return !registry.getPlayers().some(actor => registry.areaOf(actor) === 'interior' && inside(actor.x/TILE,actor.y/TILE))
+            && !npcWalkers.some(walker => walker.area === 'interior' && inside(walker.root?.position?.x,walker.root?.position?.z));
+        },
         canChangeCabinGeometry: () => currentArea !== 'interior', // Step outside before cabin rooms are built or the whole structure is moved.
         seedCabinBed, removeCabinBed,
         onPieceGeometryChanged: options => rebuildInteriorGeometry(options),
