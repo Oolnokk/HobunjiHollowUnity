@@ -42,7 +42,9 @@
   // Subscribe to settled Stamina payments: fn(entity, payment, transaction).
   // payment.conditionIds retains the condition ids the payment consumed or
   // crossed (enhanced reserves, panic, spend-through bands, Leadbound,
-  // Demented) so visuals can still name them after the balances are gone.
+  // Demented) so visuals can still name them after the balances are gone;
+  // payment.conditionAmounts retains the same as {id, amount} pairs so
+  // two-tone presentation keeps the exact paid proportion.
   function subscribeStaminaPayment(fn) {
     if (typeof fn !== "function") return () => false;
     staminaPaymentSubscribers.add(fn);
@@ -1649,18 +1651,27 @@
     const panicSpent = dodge ? removeAffliction(entity, "panickedStamina", getAffliction(entity, "panickedStamina")) : 0;
     let panicConsumed = panicSpent; // Non-dodge overdraw can consume panic too; retained for condition visuals.
     let leadboundRemoved = 0; // Exertion shakes Leadbound off below; retained likewise.
-    let spentThroughIds = []; // Zero-based bands this payment crossed, filled by resolveSpentAfflictions.
+    let spentThrough = []; // Zero-based bands this payment crossed ({id, amount}), filled by resolveSpentAfflictions.
     const finish = result => {
       // Retain every condition this payment consumed or crossed, by id,
       // before subscribers/renderers look: the balances themselves may
       // already be zero (a fully spent Hyped reserve, a crossed band).
-      const conditionIds = [];
-      for (const line of result.consumed || []) if (line.rawConsumed > 0 && !conditionIds.includes(line.id)) conditionIds.push(line.id);
-      if (panicConsumed > 0) conditionIds.push("panickedStamina");
-      if (leadboundRemoved > 0) conditionIds.push("leadboundStamina");
-      if (dementedBefore > 0 && (result.spent > 0 || result.enhancedPaid > 0 || result.excess > 0)) conditionIds.push("dementedStamina");
-      for (const id of spentThroughIds) if (!conditionIds.includes(id)) conditionIds.push(id);
-      const payment = { ...result, panicSpent, dementedBefore, conditionIds }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
+      const conditionAmounts = [];
+      const retainCondition = (id, amount) => {
+        if (!id || !(amount > 0)) return;
+        const existing = conditionAmounts.find(line => line.id === id);
+        if (existing) existing.amount = Math.max(existing.amount, amount);
+        else conditionAmounts.push({ id, amount });
+      };
+      for (const line of result.consumed || []) retainCondition(line.id, line.rawConsumed);
+      retainCondition("panickedStamina", panicConsumed);
+      retainCondition("leadboundStamina", leadboundRemoved);
+      if (dementedBefore > 0 && (result.spent > 0 || result.enhancedPaid > 0 || result.excess > 0)) {
+        retainCondition("dementedStamina", dementedBefore);
+      }
+      for (const line of spentThrough) retainCondition(line.id, line.amount);
+      const conditionIds = conditionAmounts.map(line => line.id);
+      const payment = { ...result, panicSpent, dementedBefore, conditionIds, conditionAmounts }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
       if ((payment.spent>0||payment.enhancedPaid>0||payment.excess>0)&&getAffliction(entity,'woundedHealth')>0) window.StatusVfx?.trigger?.(entity,'woundedHealth');
       window.FeyIllusions?.onStaminaSpent?.(entity, payment, { ...transaction, actionKind, reason, dodge });
       if (staminaPaymentSubscribers.size) {
@@ -1696,7 +1707,7 @@
     }
     if (normalSpent > 0) leadboundRemoved = removeAffliction(entity, "leadboundStamina", normalSpent); // Exertion shakes Leadbound off, one stack per ordinary point spent.
     entity.stamina = after;
-    if (normalSpent > 0) spentThroughIds = resolveSpentAfflictions(entity, after, before);
+    if (normalSpent > 0) spentThrough = resolveSpentAfflictions(entity, after, before);
     if (excess > 0) enterExhausted(entity, excess, reason);
     enforceCaps(entity);
     return finish({ spent: normalSpent, excess, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier });
@@ -1757,14 +1768,14 @@
     if (footingLost > 0) window.StatusVfx?.trigger?.(entity,'frostbittenStamina');
     const punishedAmount = Math.max(0, woundedLoss) + Math.max(0, infectedLoss) + Math.max(0, bleedingAdded) + Math.max(0, footingLost); // One cry per expenditure even when several afflicted bands overlap.
     if (punishedAmount > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, punishedAmount, 'staminaSpend');
-    // Crossed band ids, retained on the payment for condition visuals:
-    // after this call the bands are smaller or gone, so presence alone
-    // cannot reconstruct which ones the action spent through.
+    // Crossed bands with exact overlap amounts, retained on the payment
+    // for condition visuals: after this call the bands are smaller or
+    // gone, so presence alone cannot reconstruct the paid proportion.
     const crossed = [];
-    if (woundedOverlap > 0) crossed.push("woundedStamina");
-    if (infectedOverlap > 0) crossed.push("infectedStamina");
-    if (shatteredOverlap > 0) crossed.push("shatteredStamina");
-    if (frostbittenOverlap > 0) crossed.push("frostbittenStamina");
+    if (woundedOverlap > 0) crossed.push({ id: "woundedStamina", amount: woundedOverlap });
+    if (infectedOverlap > 0) crossed.push({ id: "infectedStamina", amount: infectedOverlap });
+    if (shatteredOverlap > 0) crossed.push({ id: "shatteredStamina", amount: shatteredOverlap });
+    if (frostbittenOverlap > 0) crossed.push({ id: "frostbittenStamina", amount: frostbittenOverlap });
     return crossed;
   }
 

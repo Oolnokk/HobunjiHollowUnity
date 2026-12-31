@@ -61,8 +61,8 @@ assert(recovery(target), 'a non-falling climbing actor still uses ordinary Footi
 delete target._cliffClimb;
 
 const debug={knockedOff:0,lastEvent:null};
-const knockOff=extract(cliff,'function knockOff(',
-  'function update(c, dt, target)', ['window','debug'], [{__farmLog:()=>{}},debug], 'knockOff');
+const knockOff=extract(cliff,'function beginFall(',
+  'function wallExcluded(c, route)', ['window','debug'], [{__farmLog:()=>{}},debug], 'knockOff');
 const descending={id:'descent',creatureKey:'nelk',x:150,y:160,
   _cliffClimb:{phase:'climb',descending:true,t:0.3,originX:100,originY:100,originSurfaceY:5,
   startX:100,startY:100,endX:250,endY:250,surfaceY:3.7,surfaceEndY:1}};

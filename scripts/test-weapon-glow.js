@@ -216,7 +216,10 @@ const layerColors = source => glowLayers(source)
     assert.strictEqual(layer.material.uniforms.map.value, texture, 'alpha texture is borrowed');
     assert.strictEqual(layer.material.transparent, true);
     assert.strictEqual(layer.material.depthWrite, false, 'colour-only: held replays skip it in depth passes');
-    assert.strictEqual(layer.material.depthTest, false);
+    assert.strictEqual(layer.material.depthTest, true, 'condition glow depth-tests (no shine through walls)');
+    assert.strictEqual(layer.userData.noOutline, true, 'PNG silhouette never gets a generated outline');
+    assert.strictEqual(layer.userData.counterShieldSilhouetteGlow, true,
+      'counter collector exclusion flag: glow can never be re-glowed');
     assert.strictEqual(layer.material.blending, context.THREE.AdditiveBlending);
     assert.strictEqual(layerColor(layer), 0xff7733);
     assert.strictEqual(layer.userData.weaponGlowConditionId, 'burning');
@@ -400,10 +403,11 @@ const layerColors = source => glowLayers(source)
   });
   const snap = WeaponGlow.snapshot();
   assert.strictEqual(snap.glowMeshes, WeaponGlow.MAX_GLOW_MESHES_PER_HOLDER, 'glow meshes capped per holder');
-  assert.strictEqual(snap.holderSummaries[0].sources, 8, 'whole sources truncated at the cap');
-  assert.strictEqual(snap.holderSummaries[0].truncated, true);
-  assert.strictEqual(glowLayers(parts[7]).length, 5);
-  assert.strictEqual(glowLayers(parts[8]).length, 0, 'sources past the cap get no partial stack');
+  // Flail-style many-part weapon: layers per part shed adaptively so every
+  // part glows within the same mesh cap instead of truncating the head.
+  assert.strictEqual(snap.holderSummaries[0].sources, 20, 'all 20 parts glow at 2 layers each');
+  assert.strictEqual(snap.holderSummaries[0].truncated, false);
+  assert.strictEqual(glowLayers(parts[19]).length, 2, 'last (head) part is not truncated away');
   WeaponGlow.clearHolder(holder);
   console.log('weapon-glow cap ok');
 }
@@ -474,6 +478,79 @@ const layerColors = source => glowLayers(source)
   assert.strictEqual(overOpacity[4], 0, 'tier 3 stays dark at overlay level 2');
   WeaponGlow.clearHolder(holder);
   console.log('weapon-glow counter profile ok');
+}
+
+
+// --- audit regressions: min layer, normalization, counter suppression, ---
+// --- tool-plane inclusion, global cap -----------------------------------
+{
+  const { allocateUnderLayers, normalizeLanes } = WeaponGlow._test;
+  const skewed = normalizeLanes([
+    { conditionId: 'a', color: 0xff0000, weight: 20 },
+    { conditionId: 'b', color: 0x0000ff, weight: 1 },
+    { conditionId: 'a', color: 0xff0000, weight: 0 }, // duplicate merges, no extra lane
+  ]);
+  assert.strictEqual(skewed.length, 2, 'duplicate lanes merge');
+  assert.ok(Math.abs(skewed[0].weight + skewed[1].weight - 1) < 1e-9, 'weights normalize to proportions');
+  assert.deepStrictEqual(Array.from(allocateUnderLayers(skewed, 4)), [0, 0, 0, 1],
+    '20:1 two-tone keeps a minimum secondary layer');
+  console.log('weapon-glow min-layer/normalization ok');
+}
+{
+  // Counter/charge silhouette suppresses condition glow and resumes after;
+  // our meshes are never counter sources (exclusion flag, checked above).
+  const holder = {};
+  const { mesh } = weaponMesh();
+  WeaponGlow.request(holder, {
+    sources: [mesh], lanes: [{ conditionId: 'a', color: 0xff0000, weight: 1 }], pulse: false,
+  });
+  assert.strictEqual(glowLayers(mesh).length, 5);
+  const counter = weaponMesh({ name: 'counter-shield-weapon-silhouette-glow' }).mesh;
+  counter.userData.counterShieldSilhouetteGlow = true; // No weaponGlowSilhouette: the real counter owner.
+  mesh.add(counter);
+  WeaponGlow.update(1);
+  assert.strictEqual(glowLayers(mesh).length, 0, 'counter silhouette suppresses condition glow');
+  assert.strictEqual(WeaponGlow.snapshot().holderSummaries[0].suppressedByCounter, true);
+  mesh.remove(counter);
+  WeaponGlow.update(2);
+  assert.strictEqual(glowLayers(mesh).length, 5, 'condition glow resumes when counter clears');
+  WeaponGlow.clearHolder(holder);
+  console.log('weapon-glow counter suppression/resume ok');
+}
+{
+  // Holder children: only tool-plane visuals are sources; hands beside the
+  // weapon never glow.
+  const holder = new FakeObject3D();
+  const visual = new FakeObject3D();
+  const plane = weaponMesh({ name: 'plane' }).mesh;
+  visual.userData.toolPlane = plane;
+  visual.add(plane);
+  const hand = weaponMesh({ name: 'hand' }).mesh;
+  holder.add(visual); holder.add(hand);
+  WeaponGlow.request(holder, {
+    getSources: () => holder.children,
+    lanes: [{ conditionId: 'a', color: 0xff0000, weight: 1 }], pulse: false,
+  });
+  assert.strictEqual(glowLayers(plane).length, 5, 'tool-plane weapon glows');
+  assert.strictEqual(glowLayers(hand).length, 0, 'hand beside the weapon does not glow');
+  WeaponGlow.clearHolder(holder);
+  console.log('weapon-glow tool-plane inclusion ok');
+}
+{
+  // Global cap across holders.
+  WeaponGlow.clearAll();
+  const holders = [];
+  for (let h = 0; h < 6; h++) {
+    const holder = {}; holders.push(holder);
+    const parts = Array.from({ length: 8 }, () => weaponMesh().mesh);
+    WeaponGlow.request(holder, {
+      sources: parts, lanes: [{ conditionId: 'a', color: 0xff0000, weight: 1 }], pulse: false,
+    });
+  }
+  assert.ok(WeaponGlow.snapshot().glowMeshes <= WeaponGlow.MAX_GLOW_MESHES_TOTAL,
+    'global glow mesh cap holds across holders');
+  WeaponGlow.clearAll();
+  console.log('weapon-glow global cap ok');
 }
 
 WeaponGlow.clearAll();

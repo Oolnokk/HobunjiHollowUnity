@@ -63,7 +63,10 @@
   });
   const canonicalId = id => ID_ALIASES[String(id || '')] || String(id || '');
 
-  // [id, lane, category, source, trigger, actionClasses, fallbackColorCss]
+  // [id, lane, category, source, trigger, actionClasses, polarity, fallbackColorCss]
+  // polarity is explicit authored data: buffs rise/long, debuffs sink/short.
+  // It is NOT inferred from source/category (affliction debuffs such as
+  // Panicked/Leadbound/Burning are debuffs despite not being timed).
   // trigger: 'payment' = only when a payment actually consumed/retained it
   // (spend-through bands, Hyped/Echoed); 'active' = while present on the
   // actor; 'both' = either. Snapshot() reads active state, so a 'payment'
@@ -71,37 +74,37 @@
   // retained held payment — never merely for being present.
   const DEFINITIONS = [
     // Weapon lane: offensive reserves and stack buffs.
-    ['hypedStamina', 'weapon', 'offensive', 'affliction', 'both', ['combo', 'attack', 'npcMelee', 'creatureSpecial'], '#fa69b6'],
-    ['echoedStamina', 'weapon', 'offensive', 'affliction', 'both', ['quick', 'held', 'attack', 'npcMelee', 'creatureSpecial'], '#c98cff'],
-    ['furiousStamina', 'weapon', 'offensive', 'affliction', 'both', ['held', 'creatureSpecial'], '#ec2de8'],
-    ['unshackledStamina', 'weapon', 'offensive', 'affliction', 'both', ['combo'], '#a9dff7'],
-    ['tempered', 'weapon', 'offensive', 'affliction', 'active', ATTACK_CLASSES, '#e59f48'],
+    ['hypedStamina', 'weapon', 'offensive', 'affliction', 'both', ['combo', 'attack', 'npcMelee', 'creatureSpecial'], 'buff', '#fa69b6'],
+    ['echoedStamina', 'weapon', 'offensive', 'affliction', 'both', ['quick', 'held', 'attack', 'npcMelee', 'creatureSpecial'], 'buff', '#c98cff'],
+    ['furiousStamina', 'weapon', 'offensive', 'affliction', 'both', ['held', 'creatureSpecial'], 'buff', '#ec2de8'],
+    ['unshackledStamina', 'weapon', 'offensive', 'affliction', 'both', ['combo'], 'buff', '#a9dff7'],
+    ['tempered', 'weapon', 'offensive', 'affliction', 'active', ATTACK_CLASSES, 'buff', '#e59f48'],
     // Weapon lane: timed offensive debuffs (palette in config.js).
-    ['sluggish', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, '#a3d653'],
-    ['enfeebled', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, '#ef476f'],
-    ['startled', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, '#ffe74c'],
-    ['taxed', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, '#e76f51'],
+    ['sluggish', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, 'debuff', '#a3d653'],
+    ['enfeebled', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, 'debuff', '#ef476f'],
+    ['startled', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, 'debuff', '#ffe74c'],
+    ['taxed', 'weapon', 'offensive', 'timed', 'active', ATTACK_CLASSES, 'debuff', '#e76f51'],
     // Trail lane: movement reserves/debuffs.
-    ['currentStamina', 'trail', 'movement', 'affliction', 'both', ['dodge'], '#48e4ef'],
-    ['panickedStamina', 'trail', 'movement', 'affliction', 'both', ['dodge'], '#ff557b'],
-    ['weightlessStamina', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, '#b5f6db'],
-    ['leadboundStamina', 'trail', 'movement', 'affliction', 'both', TRAIL_CLASSES, '#a29179'],
-    ['windblownStamina', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, '#237fbd'],
-    ['dementedStamina', 'trail', 'movement', 'affliction', 'both', TRAIL_CLASSES, '#d977ff'],
-    ['burningHealth', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, '#ff6a00'],
-    ['kindlingHealth', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, '#ffb347'],
+    ['currentStamina', 'trail', 'movement', 'affliction', 'both', ['dodge'], 'buff', '#48e4ef'],
+    ['panickedStamina', 'trail', 'movement', 'affliction', 'both', ['dodge'], 'debuff', '#ff557b'],
+    ['weightlessStamina', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, 'buff', '#b5f6db'],
+    ['leadboundStamina', 'trail', 'movement', 'affliction', 'both', TRAIL_CLASSES, 'debuff', '#a29179'],
+    ['windblownStamina', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, 'buff', '#237fbd'],
+    ['dementedStamina', 'trail', 'movement', 'affliction', 'both', TRAIL_CLASSES, 'debuff', '#d977ff'],
+    ['burningHealth', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, 'debuff', '#ff6a00'],
+    ['kindlingHealth', 'trail', 'movement', 'affliction', 'active', TRAIL_CLASSES, 'debuff', '#ffb347'],
     // Trail lane: spend-through Stamina bands — streak only for the action
     // whose payment actually crossed the band.
-    ['woundedStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, '#ff9b2f'],
-    ['infectedStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, '#7ea12f'],
-    ['shatteredStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, '#a66cff'],
-    ['frostbittenStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, '#89ecff'],
+    ['woundedStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, 'debuff', '#ff9b2f'],
+    ['infectedStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, 'debuff', '#7ea12f'],
+    ['shatteredStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, 'debuff', '#a66cff'],
+    ['frostbittenStamina', 'trail', 'movement', 'affliction', 'payment', TRAIL_CLASSES, 'debuff', '#89ecff'],
     // Trail lane: timed movement debuffs (palette in config.js).
-    ['heavy', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, '#b08968'],
-    ['disoriented', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, '#64dfdf'],
-    ['tarred', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, '#7f5539'],
-    ['trembling', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, '#ffd166'],
-    ['falseBearing', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, '#80ed99'],
+    ['heavy', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, 'debuff', '#b08968'],
+    ['disoriented', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, 'debuff', '#64dfdf'],
+    ['tarred', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, 'debuff', '#7f5539'],
+    ['trembling', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, 'debuff', '#ffd166'],
+    ['falseBearing', 'trail', 'movement', 'timed', 'active', TRAIL_CLASSES, 'debuff', '#80ed99'],
   ];
 
   // Known conditions deliberately given no lane. describe() is null for
@@ -140,12 +143,12 @@
   }
 
   const registry = new Map();
-  for (const [id, lane, category, source, trigger, actionClasses, fallbackCss] of DEFINITIONS) {
+  for (const [id, lane, category, source, trigger, actionClasses, polarity, fallbackCss] of DEFINITIONS) {
     const color = deriveColor(id, source, fallbackCss);
     const name = window.ResourceSystem?.AFFLICTIONS?.[id]?.name
       || window.ResourceSystem?.TIMED_DEBUFFS?.[id]?.name || id;
     registry.set(id, Object.freeze({
-      id, name, lane, category, source, trigger,
+      id, name, lane, category, source, trigger, polarity,
       actionClasses: Object.freeze([...actionClasses]),
       color, colorCss: toCss(color),
     }));
@@ -172,6 +175,7 @@
       lane: bodyTrail ? 'trail' : entry.lane,
       surface: bodyTrail ? 'body' : entry.lane === 'weapon' ? 'weapon' : 'body',
       category: entry.category, source: entry.source, trigger: entry.trigger,
+      polarity: entry.polarity, kind: entry.polarity,
       color: entry.color, colorCss: entry.colorCss,
       amount: Number.isFinite(amount) ? amount : null,
     };
@@ -190,9 +194,20 @@
       const raw = Number(line?.rawConsumed) || 0;
       if (id && raw > 0) amounts.set(id, Math.max(amounts.get(id) || 0, raw));
     }
+    // Retained {id, amount} pairs (resource-system payment.conditionAmounts,
+    // Fey credit.conditionAmounts) carry the exact two-tone proportion after
+    // the balances themselves are spent; bare ids remain amount-less.
+    for (const line of payment.conditionAmounts || []) {
+      const id = canonicalId(line?.id);
+      const amount = Number(line?.amount);
+      if (id && amount > 0) amounts.set(id, Math.max(amounts.get(id) || 0, amount));
+    }
     for (const rawId of payment.conditionIds || []) {
-      const id = canonicalId(rawId);
-      if (id && !amounts.has(id)) amounts.set(id, null);
+      const id = canonicalId(rawId?.id ?? rawId);
+      const amount = Number(rawId?.amount);
+      if (!id) continue;
+      if (amount > 0) amounts.set(id, Math.max(amounts.get(id) || 0, amount));
+      else if (!amounts.has(id)) amounts.set(id, null);
     }
     if (Number(payment.panicSpent) > 0) {
       amounts.set('panickedStamina', Math.max(amounts.get('panickedStamina') || 0, Number(payment.panicSpent)));
@@ -210,7 +225,12 @@
   // a Fey Hyped credit) so the echo/second swing can snapshot the exact
   // lanes after the reserve itself is spent. Returns the credit.
   function retainConditionIds(credit, payment, actionClass) {
-    const retained = new Set((credit?.conditionIds || []).map(canonicalId));
+    const retained = new Set((credit?.conditionIds || []).map(raw => canonicalId(raw?.id ?? raw)));
+    const retainedAmounts = new Map();
+    for (const line of credit?.conditionAmounts || []) {
+      const id = canonicalId(line?.id);
+      if (id && Number(line?.amount) > 0) retainedAmounts.set(id, Number(line.amount));
+    }
     // Without an action class, retain every payment-trigger id the payment
     // carries; snapshot() re-filters by the echo's own class.
     const lanes = actionClass
@@ -218,10 +238,20 @@
       : lanesForPayment(payment, 'attack').concat(
           lanesForPayment(payment, 'dodge'), lanesForPayment(payment, 'held'),
           lanesForPayment(payment, 'combo'), lanesForPayment(payment, 'quick'));
-    for (const lane of lanes) retained.add(lane.conditionId);
+    for (const lane of lanes) {
+      retained.add(lane.conditionId);
+      // Amounts accumulate across top-up payments (held charge reuse), so
+      // the echo's two-tone split matches everything actually paid.
+      if (Number.isFinite(lane.amount) && lane.amount > 0) {
+        retainedAmounts.set(lane.conditionId,
+          (retainedAmounts.get(lane.conditionId) || 0) + lane.amount);
+      }
+    }
     const conditionIds = [...retained];
+    const conditionAmounts = [...retainedAmounts].map(([id, amount]) => ({ id, amount }));
     if (credit && typeof credit === 'object') {
       credit.conditionIds = conditionIds;
+      credit.conditionAmounts = conditionAmounts;
       return credit;
     }
     return conditionIds;
@@ -262,7 +292,9 @@
     for (const lane of extra || []) {
       const existing = byId.get(lane.conditionId);
       if (!existing) { byId.set(lane.conditionId, lane); lanes.push(lane); }
-      else if (Number.isFinite(lane.amount) && (!Number.isFinite(existing.amount) || lane.amount > existing.amount)) {
+      else if (Number.isFinite(lane.amount) && lane.amount > 0) {
+        // The extra lane is a payment/retained amount: exact funding wins
+        // over the active-balance amount snapshot() read first.
         existing.amount = lane.amount;
       }
     }
@@ -286,6 +318,30 @@
     const lanes = cls ? lanesForPayment(payment, cls, { animal: transaction.animal === true }) : [];
     if (actor && lanes.length) {
       retainedByActor.set(actor, { lanes, actionClass: cls, expiresAtMs: nowMs(transaction) + RETAIN_MS });
+    } else if (actor && cls) {
+      // An unfunded payment of a compatible class clears the retained glow:
+      // a later swing must not inherit a stale reserve's lanes.
+      const retained = retainedByActor.get(actor);
+      if (retained && (retained.actionClass === cls || cls === 'attack' || retained.actionClass === 'attack')) {
+        retainedByActor.delete(actor);
+      }
+    }
+    // Hook-gap closure: combo/quick/attack/dodge payments present here, at
+    // the one settled-payment authority, instead of depending on every
+    // ability module remembering a beginAction hook. Explicit hooks that
+    // also fire (enemy dodge, held flurry, animal specials, Fey echo) are
+    // merged by the per-actor streak aggregation + per-holder glow
+    // arbitration, so this never double-emits. Held payments are covered
+    // by their swing hooks + retained lanes, and movement has the watcher.
+    if (actor && cls && cls !== 'held' && cls !== 'movement' && visualsEnabled()) {
+      const animal = transaction.animal === true || actor.isAnimal === true
+        || (cls === 'creatureSpecial');
+      const lease = snapshot(actor, cls, {
+        payment, animal, nowMs: transaction.nowMs,
+        durationMs: cls === 'dodge' ? 650 : 800,
+      });
+      if (lease.lanes.length) present(lease, { animal });
+      else endLease(lease);
     }
     for (const fn of paymentSubscribers) {
       try { fn(actor, payment, transaction, lanes); }
@@ -347,14 +403,18 @@
     const animal = opts.animal === true || actor?.isAnimal === true;
     const lanes = opts.active === false ? [] : activeLanes(actor, cls, opts);
     if (opts.payment) mergeLanes(lanes, lanesForPayment(opts.payment, cls, { animal }));
-    if (opts.conditionIds?.length) {
-      mergeLanes(lanes, lanesForPayment({ conditionIds: opts.conditionIds }, cls, { animal }));
+    if (opts.conditionIds?.length || opts.conditionAmounts?.length) {
+      mergeLanes(lanes, lanesForPayment(
+        { conditionIds: opts.conditionIds, conditionAmounts: opts.conditionAmounts }, cls, { animal }));
       // Retained ids may name active-trigger conditions (e.g. Tempered on
       // an echo); honor them for this class even if since expired.
-      for (const rawId of opts.conditionIds) {
-        const entry = describe(rawId);
+      const retainedAmounts = new Map((opts.conditionAmounts || [])
+        .map(line => [canonicalId(line?.id), Number(line?.amount) || null]));
+      for (const rawId of opts.conditionIds || []) {
+        const entry = describe(rawId?.id ?? rawId);
         if (entry && qualifies(entry, cls) && !lanes.some(lane => lane.conditionId === entry.id)) {
-          lanes.push(makeLane(entry, null, animal));
+          lanes.push(makeLane(entry,
+            Number(rawId?.amount) || retainedAmounts.get(entry.id) || null, animal));
         }
       }
     }
@@ -392,6 +452,10 @@
   function refreshLease(lease, durationMs, opts = {}) {
     if (!lease || lease.active === false) return false;
     const atMs = nowMs(opts);
+    if (lease.expiresAtMs <= atMs) { // Stale lease: expiry already released it.
+      lease.active = false; leases.delete(lease.id); releasePresentation(lease);
+      return false;
+    }
     lease.expiresAtMs = atMs + Math.max(0, Number(durationMs) || DEFAULT_LEASE_MS);
     lease.active = lease.expiresAtMs > atMs;
     if (lease.active) leases.set(lease.id, lease); else leases.delete(lease.id);
@@ -414,8 +478,9 @@
     const lanes = activeLanes(actor, 'held', opts)
       .filter(lane => lane.lane === 'weapon' || animal);
     if (opts.payment) mergeLanes(lanes, lanesForPayment(opts.payment, 'held', { animal }));
-    if (opts.conditionIds?.length) {
-      mergeLanes(lanes, lanesForPayment({ conditionIds: opts.conditionIds }, 'held', { animal }));
+    if (opts.conditionIds?.length || opts.conditionAmounts?.length) {
+      mergeLanes(lanes, lanesForPayment(
+        { conditionIds: opts.conditionIds, conditionAmounts: opts.conditionAmounts }, 'held', { animal }));
     }
     if (opts.includeRetained !== false) mergeLanes(lanes, retainedLanes(actor, 'held', opts));
     return lanes.filter(lane => lane.lane === 'weapon' || (animal && lane.surface === 'body'
@@ -428,12 +493,39 @@
   // identically. Weapon lanes glow the held weapon (animals: body trail,
   // already converted to trail lanes by snapshot); trail lanes register
   // movement streaks. Ending/expiring the lease releases both.
-  const presentations = new Map(); // lease id -> {streakToken, glowHandle, actor}
+  const presentations = new Map(); // lease id -> presentation record
+  const actorStreakTokens = new Map(); // actor -> shared renderer token
   let presentationTickRegistered = false;
+  let positionVector = null; // THREE.Vector3 scratch for grouped actors
+
+  // Settings Off gates the whole condition presentation (streaks, weapon
+  // glow and movement leases), not just the streak renderer.
+  function visualsEnabled() {
+    const mode = window.MovementStreakRenderer?.getModeSetting?.();
+    if (mode) return mode !== 'off';
+    try { return window.localStorage?.getItem('hobunji-condition-streaks') !== 'off'; }
+    catch (_) { return true; }
+  }
+  function handleVisualsOff() {
+    for (const actor of [...movementActors]) {
+      const lease = movementLeases.get(actor);
+      movementActors.delete(actor);
+      movementLeases.delete(actor);
+      if (lease) endLease(lease);
+    }
+    for (const pres of [...presentations.values()]) releasePresentation(pres.lease);
+    return true;
+  }
 
   function actorScene(actor) {
-    return window.Combat?.deps?.getActiveScene?.() || actor?.avatarRef?.group?.parent
-      || actor?._banditToolHolder?.parent || actor?.mesh?.parent || null;
+    const active = window.Combat?.deps?.getActiveScene?.();
+    if (active) return active;
+    // Walk to the scene root: registering the batch under an intermediate
+    // actor group would make streaks move with the actor.
+    let node = actor?.avatarRef?.group || actor?._banditToolHolder || actor?.mesh || null;
+    if (!node) return null;
+    while (node.parent) node = node.parent;
+    return node.add ? node : null;
   }
   function actorHolder(actor) {
     const deps = window.Combat?.deps;
@@ -442,23 +534,92 @@
   }
   function actorPosition(actor, out) {
     const group = actor?.avatarRef?.group || actor?.mesh || actor?.group;
-    if (group?.getWorldPosition) { group.getWorldPosition(out); out.y += 0.55; return out; }
+    if (group?.getWorldPosition) {
+      // getWorldPosition requires a real Vector3 (setFromMatrixPosition);
+      // the renderer's scratch now provides it, but never hand a bare
+      // {x,y,z} to it — that throw silently killed grouped-actor streaks.
+      let target = out;
+      if (typeof out.setFromMatrixPosition !== 'function') {
+        if (window.THREE?.Vector3) positionVector ||= new window.THREE.Vector3();
+        target = positionVector || out;
+      }
+      try { group.getWorldPosition(target); }
+      catch (_) { out.x = out.y = out.z = NaN; return out; }
+      out.x = target.x; out.y = target.y; out.z = target.z;
+      if (!Number.isFinite(out.x) || !Number.isFinite(out.z)) {
+        out.x = out.y = out.z = NaN; // Non-finite (cliff NaN): emit nothing.
+        return out;
+      }
+      out.y = (Number.isFinite(out.y) ? out.y : 0) + 0.55;
+      return out;
+    }
+    if (!Number.isFinite(Number(actor?.x)) || !Number.isFinite(Number(actor?.y))) {
+      out.x = out.y = out.z = NaN;
+      return out;
+    }
     const tile = Number(window.Combat?.deps?.TILE) || 64;
-    out.x = (Number(actor?.x) || 0) / tile;
-    out.z = (Number(actor?.y) || 0) / tile;
-    out.y = Number(actor?.worldY ?? actor?.elevationY) || 0.55;
+    out.x = Number(actor.x) / tile;
+    out.z = Number(actor.y) / tile;
+    out.y = Number.isFinite(Number(actor?.worldY ?? actor?.elevationY))
+      ? Number(actor?.worldY ?? actor?.elevationY) : 0.55;
     return out;
   }
   function laneKind(lane) {
-    const entry = registry.get(lane.conditionId);
-    return entry && (entry.category === 'debuff' || entry.source === 'timed') ? 'debuff' : 'buff';
+    return lane.polarity || registry.get(lane.conditionId)?.polarity || 'buff';
+  }
+  // Intensity normalization: total paid/active amount maps to a bounded
+  // presentation intensity, so 1 point is visible and 50 points is not
+  // fifty times as opaque. Lane weights keep their exact proportions.
+  function intensityFor(lanes) {
+    let total = 0;
+    for (const lane of lanes) total += Math.max(0, Number(lane.weight) || 0);
+    return Math.min(1, 0.55 + 0.45 * (1 - Math.exp(-total / 12)));
+  }
+  const MODE_RANK = { move: 1, lunge: 2, roll: 3 };
+  // One streak registration per actor, merged across every live lease
+  // (movement watcher + dodge + attack + echo). Overlapping leases used to
+  // overwrite/unregister each other's emitter, wiping emission; now the
+  // merged lanes/mode update in place and only the last release unregisters.
+  function syncActorStreak(actor) {
+    const merged = new Map();
+    let mode = 'move', scene = null, getPosition = null, isPlayer = false;
+    for (const pres of presentations.values()) {
+      if (pres.actor !== actor || !pres.trailLanes.length) continue;
+      for (const lane of pres.trailLanes) {
+        const existing = merged.get(lane.conditionId);
+        if (!existing || lane.weight > existing.weight) merged.set(lane.conditionId, lane);
+      }
+      if (MODE_RANK[pres.mode] >= MODE_RANK[mode]) {
+        mode = pres.mode; scene = pres.scene || scene;
+        getPosition = pres.getPosition || getPosition;
+      }
+      isPlayer = isPlayer || pres.isPlayer;
+      scene = scene || pres.scene;
+      getPosition = getPosition || pres.getPosition;
+    }
+    const token = actorStreakTokens.get(actor);
+    if (!merged.size || !scene || !window.MovementStreakRenderer?.register) {
+      if (token) {
+        window.MovementStreakRenderer?.unregister?.(token);
+        actorStreakTokens.delete(actor);
+      }
+      return null;
+    }
+    const lanes = [...merged.values()];
+    const next = window.MovementStreakRenderer.register(actor, {
+      scene, lanes, mode, isPlayer,
+      intensity: intensityFor(lanes),
+      getPosition: getPosition || (out => actorPosition(actor, out)),
+    });
+    if (next) actorStreakTokens.set(actor, next);
+    return next;
   }
   function releasePresentation(lease) {
     const pres = lease && presentations.get(lease.id);
     if (!pres) return false;
     presentations.delete(lease.id);
-    if (pres.streakToken) window.MovementStreakRenderer?.unregister?.(pres.streakToken);
     if (pres.glowHandle) window.WeaponGlow?.release?.(pres.glowHandle);
+    syncActorStreak(pres.actor); // Other live leases keep emitting.
     return true;
   }
   function ensurePresentationTick() {
@@ -467,6 +628,7 @@
     if (!scheduler?.register) return;
     presentationTickRegistered = true;
     scheduler.register('condition-visuals-presentation', () => {
+      if (!visualsEnabled()) { handleVisualsOff(); return; }
       window.WeaponGlow?.update?.(performance.now() / 1000);
       pruneLeases(nowMs());
     }, {
@@ -476,38 +638,61 @@
     });
   }
   // opts: { mode:'roll'|'lunge'|'move', holder, scene, getPosition, isPlayer, priority }
+  // Re-presenting the same lease refreshes it in place: the streak emitter
+  // (distance accumulator, lane phase) and glow request survive, so the
+  // 4 Hz movement watcher no longer wipes emission four times a second.
   function present(lease, opts = {}) {
     if (!lease?.actor || !lease.lanes?.length) return null;
-    releasePresentation(lease);
+    if (!visualsEnabled() || lease.active === false || lease.expiresAtMs <= nowMs(opts)) {
+      releasePresentation(lease);
+      return null;
+    }
     const actor = lease.actor;
     const trailLanes = [], weaponLanes = [];
     for (const lane of lease.lanes) {
-      const out = { conditionId: lane.conditionId, color: lane.color, kind: laneKind(lane),
+      const out = { conditionId: lane.conditionId, color: lane.color,
+        kind: laneKind(lane), polarity: laneKind(lane),
         weight: Math.max(0.05, Number(lane.amount) || 1) };
       if (lane.lane === 'weapon' && lane.surface !== 'body') weaponLanes.push(out);
       else trailLanes.push(out);
     }
-    const pres = { actor, streakToken: null, glowHandle: null };
-    if (trailLanes.length && window.MovementStreakRenderer?.register) {
-      const scene = opts.scene || actorScene(actor);
-      if (scene) pres.streakToken = window.MovementStreakRenderer.register(actor, {
-        scene, lanes: trailLanes,
-        mode: opts.mode || (lease.actionClass === 'dodge' ? 'roll'
-          : lease.actionClass === 'movement' ? 'move' : 'lunge'),
-        isPlayer: opts.isPlayer ?? (actor === window.Combat?.deps?.player),
-        getPosition: opts.getPosition || (out => actorPosition(actor, out)),
-      });
+    let pres = presentations.get(lease.id);
+    if (!pres) {
+      pres = { lease, actor, trailLanes: [], weaponLanes: [], glowHandle: null, streakToken: null };
+      presentations.set(lease.id, pres);
     }
+    pres.lease = lease;
+    pres.trailLanes = trailLanes;
+    pres.weaponLanes = weaponLanes;
+    pres.mode = opts.mode || (lease.actionClass === 'dodge' ? 'roll'
+      : lease.actionClass === 'movement' ? 'move' : 'lunge');
+    pres.scene = opts.scene || actorScene(actor) || pres.scene; // Refresh: actor may have changed scene.
+    pres.getPosition = opts.getPosition || pres.getPosition || null;
+    pres.isPlayer = opts.isPlayer ?? (actor === window.Combat?.deps?.player);
     if (weaponLanes.length && window.WeaponGlow?.request) {
       const holder = opts.holder || actorHolder(actor);
-      if (holder) pres.glowHandle = window.WeaponGlow.request(holder, {
-        getSources: () => holder.children || [],
-        lanes: weaponLanes, priority: opts.priority ?? 60, // Above charge glow (50), below Counter Shield (100).
-        token: `condition-glow:${lease.id}`,
-      });
+      if (holder) {
+        pres.holder = holder;
+        pres.glowHandle = window.WeaponGlow.request(holder, {
+          getSources: () => holder.children || [],
+          lanes: weaponLanes,
+          intensity: intensityFor(weaponLanes),
+          // Arbitration among WeaponGlow requests only; a live Counter
+          // Shield / charge silhouette on the same weapon suppresses this
+          // glow in WeaponGlow itself (see weapon-glow.js).
+          priority: opts.priority ?? 60,
+          token: `condition-glow:${lease.id}`,
+        });
+      }
+    } else if (pres.glowHandle) {
+      window.WeaponGlow?.release?.(pres.glowHandle);
+      pres.glowHandle = null;
     }
-    if (!pres.streakToken && !pres.glowHandle) return null;
-    presentations.set(lease.id, pres);
+    pres.streakToken = syncActorStreak(actor);
+    if (!pres.streakToken && !pres.glowHandle) {
+      presentations.delete(lease.id);
+      return null;
+    }
     ensurePresentationTick();
     return pres;
   }
@@ -521,36 +706,67 @@
 
   // Regular-movement / lunge streaks: bounded 4 Hz watcher (not per
   // frame). Actors with active trail conditions who are actually moving
-  // hold a refreshed movement lease; stopping ends it. Dodge/attack
-  // leases are separate and take their own presentation.
+  // hold one movement lease refreshed in place; stopping, dying, leaving
+  // the roster or Settings Off ends it. Dodge/attack leases are separate
+  // and merge into the same per-actor streak registration.
   const movementLeases = new WeakMap();
+  const movementActors = new Set(); // Tracked so departed actors are ended.
   let movementWatcherRegistered = false;
+  function endMovementLease(actor) {
+    const existing = movementLeases.get(actor);
+    movementActors.delete(actor);
+    movementLeases.delete(actor);
+    if (existing) endLease(existing);
+  }
   function watchMovement() {
-    if (window.MovementStreakRenderer?.getModeSetting?.() === 'off') return;
+    if (!visualsEnabled()) { handleVisualsOff(); return; }
     const deps = window.Combat?.deps;
     if (!deps?.player) return;
-    const actors = [deps.player, ...(deps.hostileObjects || [])];
+    const actors = new Set([deps.player,
+      ...(deps.hostileObjects || []), ...(deps.companionObjects || []),
+      ...(deps.animalObjects || [])]);
+    for (const actor of [...movementActors]) {
+      if (!actors.has(actor)) endMovementLease(actor); // Left the roster/scene.
+    }
     for (const actor of actors) {
-      if (!actor || !(Number(actor.health ?? 1) > 0) || actor.dodging) continue;
-      const speed = Math.hypot(Number(actor.vx) || 0, Number(actor.vy) || 0);
-      const lunging = !!(actor.lunging || actor._banditLunging);
+      if (!actor) continue;
       const existing = movementLeases.get(actor);
+      if (!(Number(actor.health ?? 1) > 0)) { endMovementLease(actor); continue; }
+      if (actor.dodging) {
+        // The dodge lease owns the roll presentation; keep the movement
+        // lease alive underneath instead of expiring/recreating it.
+        if (existing && !refreshLease(existing, 700)) endMovementLease(actor);
+        continue;
+      }
+      const vx = Number(actor.vx), vy = Number(actor.vy);
+      const speed = Number.isFinite(vx) && Number.isFinite(vy) ? Math.hypot(vx, vy) : 0;
+      const lunging = !!(actor.lunging || actor._banditLunging);
       if (!lunging && speed < 20) { // ~0.3 tiles/s: standing/idle emits nothing.
-        if (existing) { endLease(existing); movementLeases.delete(actor); }
+        endMovementLease(actor);
         continue;
       }
       const animal = !actor.isBandit && !actor.isTribeHunter && actor !== deps.player
         && !actor.isNpcWalker && !actor.isPlayer;
-      const lease = snapshot(actor, lunging ? 'lunge' : 'movement', { animal, durationMs: 700 });
-      const trail = lease.lanes.filter(lane => lane.lane === 'trail' || lane.surface === 'body');
+      const fresh = snapshot(actor, lunging ? 'lunge' : 'movement', { animal, durationMs: 700 });
+      const trail = fresh.lanes.filter(lane => lane.lane === 'trail' || lane.surface === 'body');
       if (!trail.length) {
-        endLease(lease);
-        if (existing) { endLease(existing); movementLeases.delete(actor); }
+        endLease(fresh);
+        endMovementLease(actor);
         continue;
       }
-      lease.lanes = trail;
-      if (existing) endLease(existing);
+      fresh.lanes = trail;
+      let lease = fresh;
+      if (existing && existing.active !== false && refreshLease(existing, 700)) {
+        // Refresh in place: same lease, same presentation, same emitter —
+        // emission state (distance accumulator) is never reset by the watcher.
+        existing.lanes = trail;
+        existing.actionClass = fresh.actionClass;
+        existing.animal = animal;
+        endLease(fresh);
+        lease = existing;
+      }
       movementLeases.set(actor, lease);
+      movementActors.add(actor);
       present(lease, { mode: lunging ? 'lunge' : 'move' });
     }
   }
@@ -578,6 +794,7 @@
     normalizeActionClass, lanesForPayment, retainConditionIds,
     snapshot, endLease, isLeaseActive, refreshLease, activeLeases,
     subscribePayment, onPayment, heldLanes, present, beginAction, releasePresentation,
+    visualsEnabled, handleVisualsOff, _watchMovement: watchMovement,
     ATTACK_CLASSES, TRAIL_CLASSES, MOVE_CLASSES,
     debugSnapshot: () => ({ registered: registry.size, activeLeases: leases.size, presentations: presentations.size, paymentSubscribers: paymentSubscribers.size, resourceSubscribed }),
   });

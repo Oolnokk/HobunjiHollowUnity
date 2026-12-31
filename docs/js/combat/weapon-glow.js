@@ -9,10 +9,15 @@
 // condition (buff/debuff) glow, Counter Shield and offensive charge glow can
 // share one owner instead of stacking competing silhouette copies.
 //
-// Arbitration is per holder: the highest-priority live request wins and is
-// the only one drawn; when it is released the next request resumes. Callers
-// therefore never need to know about each other — they request, and release
-// when their effect ends.
+// Arbitration is per holder among WeaponGlow requests: the
+// highest-priority live request wins and is the only one drawn; when it is
+// released the next request resumes. Counter Shield / offensive charge
+// glow still lives in combat-counter-shield.js (NOT extracted here): our
+// meshes carry its counterShieldSilhouetteGlow exclusion flag so its
+// source collector can never glow a glow, and a live counter/charge
+// silhouette on the same weapon suppresses the condition glow below until
+// it clears. That is the genuine cross-owner arbitration; priority numbers
+// only order requests inside this module.
 //
 //   const handle = WeaponGlow.request(holder, {
 //     sources: [weaponMesh, ...],        // or getSources: () => [weaponMesh]
@@ -63,6 +68,7 @@
     ],
   };
   const MAX_GLOW_MESHES_PER_HOLDER = 40; // 8 weapon parts x 5 condition layers.
+  const MAX_GLOW_MESHES_TOTAL = 120; // Across holders: crowds cannot stack unbounded glow draws.
   const MAX_POOLED_MESHES = 80; // Detached pool bound; overflow disposes only our own material.
   const DEFAULT_COLOR = 0xffffff;
 
@@ -157,7 +163,18 @@
     scratchStack.length = 0;
     if (!roots) return out;
     const list = Array.isArray(roots) ? roots : [roots];
-    for (let i = list.length - 1; i >= 0; i--) if (list[i]) scratchStack.push(list[i]);
+    // Holder children include hands/enchantment roots beside the weapon
+    // visual. When any root is a tool-plane visual (userData.toolPlane),
+    // only those roots are weapon sources — the same inclusion rule
+    // Counter Shield's toolPlaneSources applies — so hands never glow and
+    // flail assembly parts under the plane are all that is collected.
+    let hasToolPlaneRoot = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i]?.userData?.toolPlane) { hasToolPlaneRoot = true; break; }
+    }
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i] && (!hasToolPlaneRoot || list[i].userData?.toolPlane)) scratchStack.push(list[i]);
+    }
     while (scratchStack.length) {
       const node = scratchStack.pop();
       if (!node || node.visible === false || isExcludedNode(node)) continue;
@@ -203,21 +220,31 @@
   }
 
   // Dominant-first copy; caller mutation of the lanes array cannot leak in.
+  // Duplicate condition ids merge, and weights normalize to proportions
+  // summing to 1: raw stack/reserve magnitudes must not change allocation
+  // or opacity beyond their relative share (intensity is separate).
   function normalizeLanes(lanes) {
     const out = [];
     if (Array.isArray(lanes)) {
       for (let i = 0; i < lanes.length; i++) {
         const lane = lanes[i];
-        const weight = Number(lane?.weight ?? 1);
-        if (!lane || !(weight > 0)) continue;
+        const weight = Number(lane?.weight ?? lane?.amount ?? 1);
+        if (!lane || !(weight > 0) || !Number.isFinite(weight)) continue;
+        const conditionId = lane.conditionId ?? lane.id ?? null;
+        const existing = conditionId != null
+          ? out.find(entry => entry.conditionId === conditionId) : null;
+        if (existing) { existing.weight += weight; continue; }
         out.push({
-          conditionId: lane.conditionId ?? null,
+          conditionId,
           color: normalizeColor(lane.color),
           weight,
           order: i,
         });
       }
     }
+    let total = 0;
+    for (const lane of out) total += lane.weight;
+    if (total > 0) for (const lane of out) lane.weight /= total;
     out.sort((a, b) => (b.weight - a.weight) || (a.order - b.order));
     return out;
   }
@@ -233,14 +260,23 @@
     if (lanes.length === 1) return allocation;
     let total = 0;
     for (const lane of lanes) total += lane.weight;
-    const counts = lanes.map(lane => Math.floor((lane.weight / total) * underCount));
+    // Minimum layer: every lane that fits gets at least one under-layer, so
+    // a 20:1 two-tone split still shows the secondary colour instead of
+    // rounding it away. Remaining layers follow largest-remainder weight.
+    const counts = lanes.map((lane, i) => (i < underCount ? 1 : 0));
     let assigned = counts.reduce((sum, n) => sum + n, 0);
-    const remainders = lanes
-      .map((lane, i) => ({ i, frac: (lane.weight / total) * underCount - counts[i] }))
-      .sort((a, b) => (b.frac - a.frac) || (a.i - b.i));
-    for (let k = 0; assigned < underCount; k = (k + 1) % remainders.length) {
-      counts[remainders[k].i]++;
-      assigned++;
+    const remaining = underCount - assigned;
+    if (remaining > 0) {
+      const quotas = lanes.map(lane => (lane.weight / total) * remaining);
+      for (let i = 0; i < lanes.length; i++) counts[i] += Math.floor(quotas[i]);
+      assigned = counts.reduce((sum, n) => sum + n, 0);
+      const remainders = lanes
+        .map((lane, i) => ({ i, frac: quotas[i] - Math.floor(quotas[i]) }))
+        .sort((a, b) => (b.frac - a.frac) || (a.i - b.i));
+      for (let k = 0; assigned < underCount; k = (k + 1) % remainders.length) {
+        counts[remainders[k].i]++;
+        assigned++;
+      }
     }
     let layer = 0;
     for (let laneIndex = 0; laneIndex < lanes.length; laneIndex++) {
@@ -363,6 +399,16 @@
   }
 
   // ---- mesh pool ----------------------------------------------------------
+  function markGlowMesh(mesh) {
+    mesh.userData.weaponGlowSilhouette = true;
+    // Counter Shield's source collector excludes this flag: without it, it
+    // collected our glow meshes as weapon sources and stacked its ten
+    // layers on each (glow-on-glow, ~65 meshes on one weapon).
+    mesh.userData.counterShieldSilhouetteGlow = true;
+    mesh.userData.noOutline = true; // PNG silhouette: never a generated outline.
+    mesh.userData.sharedToolGeometry = true; // Borrowed geometry: teardown must not dispose it.
+  }
+
   function acquireLayerMesh(source, texture) {
     const kind = materialKindFor(texture);
     for (let i = pool.length - 1; i >= 0; i--) {
@@ -370,6 +416,7 @@
       const entry = pool.splice(i, 1)[0];
       entry.mesh.geometry = source.geometry; // Borrowed; never disposed here.
       if (entry.mesh.material.uniforms?.map) entry.mesh.material.uniforms.map.value = texture;
+      markGlowMesh(entry.mesh);
       return entry;
     }
     const material = kind === 'node' ? makeNodeMaterial(texture, 0)
@@ -377,8 +424,7 @@
         : makeBasicMaterial(0);
     const mesh = new (three().Mesh)(source.geometry, material);
     mesh.name = 'weapon-condition-glow';
-    mesh.userData.weaponGlowSilhouette = true;
-    mesh.userData.sharedToolGeometry = true; // Borrowed geometry: teardown must not dispose it.
+    markGlowMesh(mesh);
     mesh.raycast = () => {}; // Cosmetic only; never a targeting hit.
     return { mesh, kind };
   }
@@ -437,6 +483,11 @@
         ? Number(source.renderOrder || 0) + 4 + layer.layerIndex
         : Number(source.renderOrder || 0) - 8 - layer.layerIndex;
       mesh.visible = source.visible !== false;
+      // Condition glow depth-tests so it does not shine through walls/
+      // actors; the counter profile keeps Counter Shield's authored
+      // depthTest:false presentation. Materials are per-layer while in
+      // use, so setting this on the pooled material is safe.
+      if (mesh.material) mesh.material.depthTest = style.profile === 'counter' ? false : true;
       const opacityPulse = style.pulse ? 0.90 + Math.sin(timeS * 4.8 + layer.phase) * 0.10 : 1;
       const opacity = spec.opacity * style.intensity * opacityPulse
         * overlayOpacityScale(spec, layer.overlayIndex, style)
@@ -458,12 +509,36 @@
   // (Re)build the drawn layers for the winning request. Reuses pooled
   // meshes/materials; sources beyond the per-holder cap are truncated whole
   // (never a partial layer stack on a weapon part).
+  // Flail assemblies have many parts (haft, rope, layered head): with the
+  // full five layers each, the per-holder cap truncated the head away.
+  // Condition glow sheds layers per part as part count grows so every part
+  // glows within the same mesh cap. Counter profile stays exact.
+  function specsFor(record, sourceCount) {
+    const specs = PROFILES[record.style.profile] || PROFILES.condition;
+    if (record.style.profile === 'counter') return specs;
+    if (sourceCount > 13) return [specs[0], specs[4]]; // 2/part, 20 parts.
+    if (sourceCount > 8) return [specs[0], specs[2], specs[4]]; // 3/part, 13 parts.
+    return specs;
+  }
+  function otherHoldersGlowMeshes(state) {
+    let total = 0;
+    for (const other of holders.values()) if (other !== state) total += other.layers.length;
+    return total;
+  }
+
   function buildLayers(state, sources) {
     recycleLayers(state);
+    state.suppressedByCounter = false;
     const record = state.active;
     if (!record || !record.lanes.length) return;
-    const specs = PROFILES[record.style.profile] || PROFILES.condition;
-    const maxSources = Math.floor(MAX_GLOW_MESHES_PER_HOLDER / specs.length);
+    if (record.style.profile !== 'counter' && hasCounterSilhouette(sources)) {
+      state.suppressedByCounter = true; // Counter/charge glow wins; resume on clear.
+      return;
+    }
+    const specs = specsFor(record, sources.length);
+    const meshBudget = Math.min(MAX_GLOW_MESHES_PER_HOLDER,
+      Math.max(0, MAX_GLOW_MESHES_TOTAL - otherHoldersGlowMeshes(state)));
+    const maxSources = Math.floor(meshBudget / specs.length);
     const used = Math.min(sources.length, maxSources);
     state.truncated = sources.length > used;
     const underCount = specs.reduce((n, spec) => n + (spec.kind === 'under' ? 1 : 0), 0);
@@ -501,6 +576,21 @@
     applyStyle(state, lastTimeS);
   }
 
+  // A live Counter Shield / charge silhouette is parented directly to the
+  // weapon source and carries counterShieldSilhouetteGlow WITHOUT our
+  // weaponGlowSilhouette flag (our own meshes carry both).
+  function hasCounterSilhouette(sources) {
+    for (const source of sources) {
+      const children = source?.children || [];
+      for (let i = 0; i < children.length; i++) {
+        const ud = children[i]?.userData;
+        if (ud?.counterShieldSilhouetteGlow && !ud.weaponGlowSilhouette
+            && children[i].visible !== false) return true;
+      }
+    }
+    return false;
+  }
+
   function resolveRequestSources(record) {
     const roots = typeof record.getSources === 'function' ? record.getSources() : record.sources;
     return collectSources(roots, scratchSources, scratchSeen);
@@ -513,9 +603,17 @@
     const record = state.active;
     if (!record) { if (state.layers.length) recycleLayers(state); return; }
     const sources = resolveRequestSources(record);
-    const specs = PROFILES[record.style.profile] || PROFILES.condition;
+    if (record.style.profile !== 'counter' && hasCounterSilhouette(sources)) {
+      if (state.layers.length) recycleLayers(state);
+      state.suppressedByCounter = true;
+      return;
+    }
+    if (state.suppressedByCounter) { buildLayers(state, sources.slice()); return; }
+    const specs = specsFor(record, sources.length);
+    const meshBudget = Math.min(MAX_GLOW_MESHES_PER_HOLDER,
+      Math.max(0, MAX_GLOW_MESHES_TOTAL - otherHoldersGlowMeshes(state)));
     const cappedLength = Math.min(
-      sources.length, Math.floor(MAX_GLOW_MESHES_PER_HOLDER / specs.length));
+      sources.length, Math.floor(meshBudget / specs.length));
     let same = state.sources.length === cappedLength;
     for (let i = 0; same && i < cappedLength; i++) same = state.sources[i] === sources[i];
     if (!same) {
@@ -560,7 +658,7 @@
   function stateFor(holder) {
     let state = holders.get(holder);
     if (!state) {
-      state = { holder, requests: new Map(), active: null, sources: [], layers: [], truncated: false };
+      state = { holder, requests: new Map(), active: null, sources: [], layers: [], truncated: false, suppressedByCounter: false };
       holders.set(holder, state);
     }
     return state;
@@ -694,6 +792,7 @@
         sources: state.sources.length,
         glowMeshes: state.layers.length,
         truncated: state.truncated,
+        suppressedByCounter: !!state.suppressedByCounter,
       });
     }
     return {
@@ -702,6 +801,7 @@
       glowMeshes,
       pooledMeshes: pool.length,
       maxGlowMeshesPerHolder: MAX_GLOW_MESHES_PER_HOLDER,
+      maxGlowMeshesTotal: MAX_GLOW_MESHES_TOTAL,
       holderSummaries,
     };
   }
@@ -716,7 +816,7 @@
     isEligibleSource,
     filterSources,
     PROFILES,
-    MAX_GLOW_MESHES_PER_HOLDER,
+    MAX_GLOW_MESHES_PER_HOLDER, MAX_GLOW_MESHES_TOTAL,
     _test: { allocateUnderLayers, normalizeLanes, poolSize: () => pool.length },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -62,7 +62,19 @@
   const batches = new Map();      // scene -> live batch (one draw per scene).
   const batchPool = [];           // Detached batches; no scene references.
   const sortScratch = [];         // Reused selection ordering buffer.
-  const posScratch = { x: 0, y: 0, z: 0 };
+  // Vector-like scratch: callers legitimately hand `out` to
+  // THREE.Object3D.getWorldPosition(out), which calls
+  // out.setFromMatrixPosition(matrixWorld). A bare {x,y,z} threw there and
+  // the throw was swallowed, so grouped actors never emitted.
+  const posScratch = {
+    x: 0, y: 0, z: 0,
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
+    setFromMatrixPosition(m) {
+      const e = m?.elements;
+      if (e) { this.x = e[12]; this.y = e[13]; this.z = e[14]; }
+      return this;
+    },
+  };
   const victimScratch = { batch: null, slot: -1 };
   const vpScratch = new Float32Array(16); // View-projection for frustum test.
   const camScratch = { x: 0, y: 0, z: 0 };
@@ -139,8 +151,12 @@
 
   function setLanes(emitter, lanes) {
     const priorCounts = {}; // Condition-change only; keeps debug totals cumulative.
+    const priorCurrent = {}; // Preserve weighted round-robin phase across refreshes.
     for (let i = 0; i < emitter.laneCount; i++) {
-      if (emitter.laneIds[i]) priorCounts[emitter.laneIds[i]] = emitter.laneEmitted[i];
+      if (emitter.laneIds[i]) {
+        priorCounts[emitter.laneIds[i]] = emitter.laneEmitted[i];
+        priorCurrent[emitter.laneIds[i]] = emitter.laneCurrent[i];
+      }
     }
     emitter.laneCount = 0;
     emitter.totalWeight = 0;
@@ -156,14 +172,25 @@
     for (let i = 0; i < count; i++) {
       const lane = lanes[order[i]];
       emitter.laneIds[i] = lane.conditionId != null ? String(lane.conditionId) : '';
-      emitter.laneKind[i] = lane.kind === 'debuff' ? 1 : 0;
-      emitter.laneWeight[i] = finite(lane.weight, 1);
-      emitter.laneCurrent[i] = 0;
+      emitter.laneKind[i] = lane.kind === 'debuff' || lane.polarity === 'debuff' ? 1 : 0;
+      emitter.laneWeight[i] = Math.max(0, finite(lane.weight, 1));
+      emitter.laneCurrent[i] = priorCurrent[emitter.laneIds[i]] || 0;
       emitter.laneEmitted[i] = priorCounts[emitter.laneIds[i]] || 0;
       emitter.totalWeight += emitter.laneWeight[i];
       writeLaneColor(emitter, i, lane.color);
     }
     emitter.laneCount = count;
+    // Intensity normalization: proportions are what matter, not raw stack /
+    // reserve magnitudes (a 40-point reserve must not make the round-robin
+    // phase or alpha depend on absolute points). Scale to mean weight 1.
+    if (count && emitter.totalWeight > 0) {
+      const scale = count / emitter.totalWeight;
+      for (let i = 0; i < count; i++) {
+        emitter.laneWeight[i] *= scale;
+        emitter.laneCurrent[i] = clamp(emitter.laneCurrent[i], -count, count);
+      }
+      emitter.totalWeight = count;
+    }
   }
 
   // Smooth weighted round-robin: exact long-run proportions per weight,
@@ -203,11 +230,17 @@
         o.z.add(d.y.mul(along)).add(d.x.mul(across)),
       );
       // Soft ribbon edges from the unit quad alone; fade in fast, out slow.
-      const sx = positionGeometry.x.mul(2), sy = positionGeometry.y.mul(2);
-      const edge = float(1).sub(sx.mul(sx)).mul(float(1).sub(sy.mul(sy)));
+      // The edge term MUST be evaluated per fragment: every quad vertex sits
+      // at |local| = 0.5, so (1-(2x)^2)(1-(2y)^2) is 0 at all four vertices
+      // and interpolating it as a varying alpha made every streak invisible.
+      // Pass the local position itself as the varying and square it in the
+      // fragment stage (outside the varying() call below).
+      const local = varying(positionGeometry.xy, 'vStreakLocal');
+      const sx = local.x.mul(2), sy = local.y.mul(2);
+      const edge = float(1).sub(sx.mul(sx)).max(0).mul(float(1).sub(sy.mul(sy)).max(0));
       const fade = age.div(0.18).clamp(0, 1).mul(float(1).sub(age));
       material.colorNode = varying(vec3(c.x, c.y, c.z));
-      material.opacityNode = varying(c.w.mul(fade).mul(edge));
+      material.opacityNode = varying(c.w.mul(fade)).mul(edge);
       return { material, time, backend: 'TSL' };
     }
     const material = new THREE.MeshBasicMaterial(options);
@@ -216,7 +249,7 @@
       shader.uniforms.streakClock = time;
       shader.vertexShader =
         'attribute vec3 streakOrigin; attribute vec4 streakDir; attribute vec4 streakColor; attribute vec4 streakParams;\n' +
-        'uniform float streakClock; varying vec3 vStreakColor; varying float vStreakAlpha;\n' +
+        'uniform float streakClock; varying vec3 vStreakColor; varying float vStreakAlpha; varying vec2 vStreakLocal;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', `
           float streakAge = clamp((streakClock - streakParams.x) / streakParams.y, 0.0, 1.0);
           float streakAlong = position.x * streakDir.z * (0.75 + streakAge * 0.55);
@@ -225,16 +258,18 @@
             streakDir.x * streakAlong - streakDir.y * streakAcross,
             streakParams.z * streakAge + position.x * streakParams.z * 0.35,
             streakDir.y * streakAlong + streakDir.x * streakAcross);
-          vec2 streakEdge = 1.0 - (position.xy * 2.0) * (position.xy * 2.0);
           float streakFade = clamp(streakAge / 0.18, 0.0, 1.0) * (1.0 - streakAge);
           vStreakColor = streakColor.rgb;
-          vStreakAlpha = streakColor.a * streakFade * streakEdge.x * streakEdge.y;
+          vStreakAlpha = streakColor.a * streakFade;
+          vStreakLocal = position.xy;
         `);
-      shader.fragmentShader = 'varying vec3 vStreakColor; varying float vStreakAlpha;\n' +
+      // Edge fade per fragment (see the TSL path): the squared term is 0 at
+      // every vertex, so it cannot ride a varying alpha.
+      shader.fragmentShader = 'varying vec3 vStreakColor; varying float vStreakAlpha; varying vec2 vStreakLocal;\n' +
         shader.fragmentShader.replace('#include <color_fragment>',
-          '#include <color_fragment>\n diffuseColor.rgb *= vStreakColor; diffuseColor.a *= vStreakAlpha;');
+          '#include <color_fragment>\n vec2 streakEdge = max(vec2(0.0), 1.0 - (vStreakLocal * 2.0) * (vStreakLocal * 2.0));\n diffuseColor.rgb *= vStreakColor; diffuseColor.a *= vStreakAlpha * streakEdge.x * streakEdge.y;');
     };
-    material.customProgramCacheKey = () => 'hobunji-movement-streaks-v1';
+    material.customProgramCacheKey = () => 'hobunji-movement-streaks-v2';
     return { material, time, backend: 'GLSL' };
   }
 
@@ -270,6 +305,7 @@
     return {
       mesh, origin, dir, color, params, time, backend,
       cursor: 0, highWater: 0, live: 0, dirty: false,
+      dirtyMin: Infinity, dirtyMax: -1, // Slot range needing GPU upload.
       slotEmitter: new Array(CAP_TOTAL).fill(null),
       slotExpiry: new Float64Array(CAP_TOTAL),
       slotSeq: new Uint32Array(CAP_TOTAL),
@@ -283,7 +319,8 @@
     const THREE = root.THREE;
     if (!THREE?.InstancedBufferGeometry || !THREE?.Mesh || !scene?.add) return null;
     batch = batchPool.pop() || newBatch(THREE);
-    batch.cursor = 0; batch.highWater = 0; batch.live = 0; batch.dirty = true;
+    batch.cursor = 0; batch.highWater = 0; batch.live = 0; batch.dirty = false;
+    batch.dirtyMin = Infinity; batch.dirtyMax = -1;
     batch.mesh.visible = false;
     batch.time.value = clockSec;
     batches.set(scene, batch);
@@ -297,6 +334,7 @@
     batch.mesh.visible = false;
     batch.mesh.geometry.instanceCount = 0;
     batch.live = 0; batch.highWater = 0; batch.cursor = 0;
+    batch.dirty = false; batch.dirtyMin = Infinity; batch.dirtyMax = -1;
     if (batchPool.length < MAX_BATCH_POOL) batchPool.push(batch);
     else { batch.mesh.geometry.dispose?.(); batch.mesh.material.dispose?.(); }
   }
@@ -336,15 +374,18 @@
     const total = Math.floor(CAP_TOTAL * qualityScale);
     let players = 0;
     for (let i = 0; i < emitters.length; i++) if (emitters[i].isPlayer) players++;
-    // The player reserve is carved out of the NPC budget first, so governor
-    // pressure and NPC crowds can never starve the player's own streaks.
-    const reserve = Math.min(total, CAP_PER_ACTOR * Math.min(players, 4));
+    capScratch.perActorNpc = Math.floor(CAP_PER_ACTOR * qualityScale);
+    // Governor pressure (quality 0.35) sheds NPC density first: the player
+    // per-actor budget stays whole until quality drops under a quarter.
+    capScratch.perActorPlayer = Math.floor(CAP_PER_ACTOR * Math.min(1, qualityScale * 4));
+    // The reserve is exactly what the registered players can actually use,
+    // carved out of the NPC budget first, so NPC crowds/governor pressure
+    // can never starve the players' own streaks (nor block NPCs for a
+    // reserve no player could fill at deep quality cuts).
+    const reserve = Math.min(total, capScratch.perActorPlayer * Math.min(players, 4));
     capScratch.total = total;
     capScratch.npcTotal = players ? Math.max(0, total - reserve) : total;
     capScratch.reserve = reserve;
-    capScratch.perActorNpc = Math.floor(CAP_PER_ACTOR * qualityScale);
-    // Player per-actor budget only shrinks once quality is halved.
-    capScratch.perActorPlayer = Math.floor(CAP_PER_ACTOR * Math.min(1, qualityScale * 2));
     return capScratch;
   }
 
@@ -383,6 +424,11 @@
   }
 
   function emitOne(emitter, x, y, z, dirX, dirZ, cap) {
+    // Cliff/mount NaN interaction guard: a non-finite actor position or
+    // direction must never enter the GPU buffers (NaN vertices poison the
+    // whole instanced draw on some drivers).
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)
+        || !Number.isFinite(dirX) || !Number.isFinite(dirZ)) { shed++; return false; }
     const perActor = emitter.isPlayer ? cap.perActorPlayer : cap.perActorNpc;
     let batch = null, slot = -1;
     if (emitter.live >= perActor) {
@@ -451,6 +497,8 @@
     batch.slotSeq[slot] = seq;
     batch.slotPlayer[slot] = emitter.isPlayer ? 1 : 0;
     if (slot >= batch.highWater) batch.highWater = slot + 1;
+    if (slot < batch.dirtyMin) batch.dirtyMin = slot;
+    if (slot > batch.dirtyMax) batch.dirtyMax = slot;
     batch.live++; batch.dirty = true;
     emitter.live++; totalLive++;
     if (emitter.isPlayer) playerLive++; else npcLive++;
@@ -469,7 +517,12 @@
     }
     if (!p) {
       const actor = emitter.actor;
-      p = actor?.position || actor?.root?.position || actor?.mesh?.position || actor;
+      const group = actor?.avatarRef?.group || actor?.group || actor?.root || actor?.mesh;
+      if (group?.getWorldPosition) {
+        try { group.getWorldPosition(posScratch); p = posScratch; }
+        catch (_) { errors++; p = null; }
+      }
+      if (!p) p = actor?.position || actor?.root?.position || actor?.mesh?.position || actor;
     }
     if (!p || !Number.isFinite(Number(p.x))) return false;
     // World {x,y,z} with y up; a bare {x,y} actor is treated as ground-plane.
@@ -705,18 +758,32 @@
     if (i >= 0) emitters.splice(i, 1);
     emitter.selected = false;
     selectionDirty = true;
+    pruneBatches();
     syncIntegrations(); // Stays enabled until its live streaks expire.
     return true;
   }
 
   function clearStreaks() {
-    for (const batch of batches.values()) {
+    // Release every batch: retaining scene -> batch entries while Off (or
+    // after teardown) pins whole scenes that may have been evicted.
+    for (const [scene, batch] of [...batches]) {
       for (let slot = 0; slot < batch.highWater; slot++) {
         if (batch.slotEmitter[slot]) killSlot(batch, slot, 'shed');
       }
-      batch.mesh.visible = false;
-      batch.mesh.geometry.instanceCount = 0;
-      batch.highWater = 0; batch.cursor = 0; batch.dirty = false;
+      releaseBatch(scene, batch);
+    }
+  }
+
+  // Drop batches whose scene no emitter uses and which hold no live
+  // streaks, so scene references are never retained past their actors.
+  function pruneBatches() {
+    for (const [scene, batch] of batches) {
+      if (batch.live) continue;
+      let inUse = false;
+      for (let i = 0; i < emitters.length; i++) {
+        if (emitters[i].scene === scene) { inUse = true; break; }
+      }
+      if (!inUse) releaseBatch(scene, batch);
     }
   }
 
@@ -800,13 +867,28 @@
     }
 
     for (const batch of batches.values()) {
-      if (batch.dirty) {
-        batch.origin.needsUpdate = true;
-        batch.dir.needsUpdate = true;
-        batch.color.needsUpdate = true;
-        batch.params.needsUpdate = true;
-        batch.dirty = false;
+      // Shrink the drawn prefix past dead tail slots: instanceCount is the
+      // vertex cost, and expired slots beyond the live tail must not keep
+      // the batch at its historical high-water mark forever.
+      while (batch.highWater > 0 && !batch.slotEmitter[batch.highWater - 1]) batch.highWater--;
+      // Keep the ring cursor at the drawn prefix tail when it shrank, so
+      // new streaks append there instead of re-extending instanceCount
+      // over a gap of dead slots.
+      if (batch.cursor > batch.highWater) batch.cursor = batch.highWater;
+      if (batch.dirty && batch.dirtyMax >= batch.dirtyMin) {
+        // Upload only the slots written since the last flush, not all
+        // 768x15 floats. updateRange is the r128-era spelling (also read
+        // by the WebGPU attribute path); addUpdateRange where present.
+        for (const attr of [batch.origin, batch.dir, batch.color, batch.params]) {
+          const size = attr.itemSize || 4;
+          const offset = batch.dirtyMin * size;
+          const count = (batch.dirtyMax - batch.dirtyMin + 1) * size;
+          if (typeof attr.addUpdateRange === 'function') attr.addUpdateRange(offset, count);
+          else if (attr.updateRange) { attr.updateRange.offset = offset; attr.updateRange.count = count; }
+          attr.needsUpdate = true;
+        }
       }
+      batch.dirty = false; batch.dirtyMin = Infinity; batch.dirtyMax = -1;
       batch.mesh.geometry.instanceCount = batch.highWater;
       batch.mesh.visible = batch.live > 0;
       batch.time.value = clockSec;
@@ -824,6 +906,9 @@
       if (mode === 'off') {
         clearStreaks();
         for (let i = 0; i < emitters.length; i++) emitters[i].distAcc = 0;
+        // Off gates the whole condition presentation, not just streaks:
+        // the lease owner releases weapon glow + movement leases too.
+        try { root.ConditionVisuals?.handleVisualsOff?.(); } catch (_) { errors++; }
       }
       lastNowMs = null; // No time jump / emission burst on re-enable.
     }

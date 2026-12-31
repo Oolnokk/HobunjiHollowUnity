@@ -254,4 +254,103 @@ assert.ok(bar.innerHTML.includes('--condition-glow:#b08968'), 'timed debuff icon
 assert.ok(!bar.innerHTML.includes('--condition-glow:#a3d653') || bar.innerHTML.includes('sluggish'),
   'weapon timed debuffs also glow their icon');
 
+
+// --- Audit regressions: polarity, amounts, watcher refresh, Off gate ----
+for (const id of ['hypedStamina', 'echoedStamina', 'furiousStamina', 'unshackledStamina',
+  'tempered', 'currentStamina', 'weightlessStamina', 'windblownStamina']) {
+  assert.equal(ConditionVisuals.describe(id).polarity, 'buff', `${id} is an explicit buff (rise/long)`);
+}
+for (const id of ['sluggish', 'enfeebled', 'startled', 'taxed', 'panickedStamina',
+  'leadboundStamina', 'dementedStamina', 'burningHealth', 'kindlingHealth',
+  'woundedStamina', 'infectedStamina', 'shatteredStamina', 'frostbittenStamina',
+  'heavy', 'disoriented', 'tarred', 'trembling', 'falseBearing']) {
+  assert.equal(ConditionVisuals.describe(id).polarity, 'debuff', `${id} is an explicit debuff (sink/short)`);
+}
+{
+  // Amounts retained through payment and credit as {id, amount}.
+  const payer2 = makeActor();
+  ResourceSystem.addAffliction(payer2, 'hypedStamina', 20);
+  ResourceSystem.addAffliction(payer2, 'woundedStamina', 20);
+  payer2.stamina = 30;
+  const payment = ResourceSystem.spendStamina(payer2, 10, 'combo', { actionKind: 'combatCombo' });
+  const hypedLine = payment.conditionAmounts.find(line => line.id === 'hypedStamina');
+  assert.ok(hypedLine && hypedLine.amount > 0, 'payment retains {id, amount} for consumed reserve');
+  const lanes = ConditionVisuals.lanesForPayment(
+    { conditionAmounts: [{ id: 'hypedStamina', amount: 18 }, { id: 'unshackledStamina', amount: 2 }] }, 'combo');
+  assert.equal(lanes.find(l => l.conditionId === 'hypedStamina').amount, 18, 'two-tone amount survives');
+  assert.equal(lanes.find(l => l.conditionId === 'unshackledStamina').amount, 2);
+  const credit2 = {};
+  ConditionVisuals.retainConditionIds(credit2,
+    { conditionAmounts: [{ id: 'echoedStamina', amount: 8 }, { id: 'woundedStamina', amount: 3 }] }, 'held');
+  assert.equal([...credit2.conditionAmounts].sort((a, b) => a.id.localeCompare(b.id))
+    .map(line => `${line.id}:${line.amount}`).join(','),
+    'echoedStamina:8,woundedStamina:3', 'credit retains {id, amount} pairs');
+  const echo2 = ConditionVisuals.snapshot(makeActor(), 'held',
+    { conditionIds: credit2.conditionIds, conditionAmounts: credit2.conditionAmounts });
+  assert.equal(echo2.lanes.find(l => l.conditionId === 'echoedStamina').amount, 8,
+    'echo snapshot reproduces the paid amount');
+}
+{
+  // Watcher refreshes in place (no unregister/re-register wipe), includes
+  // companions, and Settings Off gates glow + leases.
+  const registerCalls = [], unregisterCalls = [], glowCalls = [], glowReleases = [];
+  let mode = 'full';
+  context.MovementStreakRenderer = {
+    getModeSetting: () => mode,
+    register(actor, opts) { registerCalls.push({ actor, opts }); return { actor }; },
+    unregister(token) { unregisterCalls.push(token); return true; },
+  };
+  context.WeaponGlow = {
+    request(holder, opts) { glowCalls.push({ holder, opts }); return { holder }; },
+    release(handle) { glowReleases.push(handle); return true; },
+    update() { return true; },
+  };
+  const scene = { add() {} };
+  const mover = makeActor();
+  Object.assign(mover, { x: 0, y: 0, vx: 100, vy: 0, health: 100, avatarRef: { group: { parent: scene, getWorldPosition(out) { out.x = 0; out.y = 0; out.z = 0; return out; } } } });
+  ResourceSystem.addAffliction(mover, 'weightlessStamina', 10);
+  const companion = makeActor();
+  Object.assign(companion, { x: 64, y: 0, vx: 100, vy: 0, health: 100, isCompanion: true,
+    avatarRef: { group: { parent: scene, getWorldPosition(out) { out.x = 1; out.y = 0; out.z = 0; return out; } } } });
+  ResourceSystem.addAffliction(companion, 'weightlessStamina', 10);
+  context.Combat.deps = { player: mover, hostileObjects: [], companionObjects: [companion],
+    TILE: 64, getActiveScene: () => scene, toolHolder: () => ({ children: [] }) };
+  clock.ms = 5000;
+  ConditionVisuals._watchMovement();
+  const firstLease = ConditionVisuals.activeLeases(mover)[0];
+  assert.ok(firstLease, 'watcher leases the moving player');
+  assert.ok(ConditionVisuals.activeLeases(companion).length, 'watcher includes companions');
+  const registersAfterFirst = registerCalls.length;
+  clock.ms += 250;
+  ConditionVisuals._watchMovement();
+  assert.equal(ConditionVisuals.activeLeases(mover)[0].id, firstLease.id,
+    'watcher refreshes the same lease in place');
+  assert.equal(unregisterCalls.length, 0, 'watcher never unregisters the emitter (no emission wipe)');
+  assert.ok(registerCalls.length > registersAfterFirst, 'refresh re-registers lanes in place');
+  assert.equal(registerCalls.at(-1).opts.lanes[0].kind, 'buff', 'weightless streaks rise (buff polarity)');
+  // Overlapping dodge lease merges instead of replacing the movement emitter.
+  const dodgeLease = ConditionVisuals.beginAction(mover, 'dodge',
+    { conditionIds: ['panickedStamina'], conditionAmounts: [{ id: 'panickedStamina', amount: 6 }] });
+  const merged = registerCalls.at(-1).opts;
+  assert.equal(merged.mode, 'roll', 'dodge mode wins the merged registration');
+  assert.ok(merged.lanes.some(l => l.conditionId === 'weightlessStamina')
+    && merged.lanes.some(l => l.conditionId === 'panickedStamina'),
+    'movement + dodge lanes merge into one registration');
+  assert.equal(merged.lanes.find(l => l.conditionId === 'panickedStamina').kind, 'debuff',
+    'panicked streaks sink (debuff polarity)');
+  ConditionVisuals.endLease(dodgeLease);
+  assert.equal(unregisterCalls.length, 0, 'ending the dodge lease keeps the movement emitter alive');
+  // Settings Off: no new presentation, existing glow/leases released.
+  mode = 'off';
+  const glowBefore = glowCalls.length;
+  const offLease = ConditionVisuals.beginAction(mover, 'held', {});
+  assert.equal(glowCalls.length, glowBefore, 'Off gates weapon glow presentation');
+  ConditionVisuals.handleVisualsOff();
+  assert.ok(!ConditionVisuals.activeLeases(mover).some(l => l.id === firstLease.id), 'Off ends movement leases');
+  assert.ok(unregisterCalls.length > 0, 'Off unregisters the streak emitter');
+  mode = 'full';
+  ConditionVisuals.endLease(offLease);
+  context.Combat.deps = { player: actor };
+}
+
 console.log('condition-visuals registry/lease/payment checks passed');

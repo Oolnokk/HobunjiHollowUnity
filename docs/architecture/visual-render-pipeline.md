@@ -655,7 +655,9 @@ condition polling; a bounded 4 Hz watcher owns regular-movement leases).
 `MovementStreakRenderer` draws pooled instanced-quad streaks (one batch
 per scene, 768 cap, TSL+GLSL, `noOutline`, Settings Off/Reduced/Full
 default Reduced); `WeaponGlow` draws alpha-silhouette scaled copies of
-the held weapon PNG (Counter Shield presentation extracted, per-holder
-arbitration, two-tone by payment proportion, no generated outline on
+the held weapon PNG (silhouette presentation shared in style with
+Counter Shield, whose collector excludes condition-glow meshes and
+whose live silhouette suppresses condition glow until it clears;
+two-tone by payment proportion, no generated outline on
 PNG planes). Lunge rings (ground stamps), enchantment motes (effect
 trails) and condition glow/streaks are three distinct visual languages.

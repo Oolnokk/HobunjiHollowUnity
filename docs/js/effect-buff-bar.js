@@ -13,8 +13,9 @@
   const TIMED_DEBUFF_ICONS = Object.freeze({
     exposed: '🎯', sapped: '🔋', unsteady: '⚖️', reeling: '💥', heavy: '⚓',
     sluggish: '🐌', brittle: '🧊', taxed: '💧', enfeebled: '💔', inhibited: '🚫',
-    sicced: '🐾', falseBearing: '🧭', lingering: '⏳', aggravated: '🩸',
+    sicced: '🐾', lingering: '⏳', aggravated: '🩸',
     disoriented: '💫', trembling: '〰️', startled: '❗', potionTolerance: '🧪', knockdown: '⬇️',
+    tarred: '🛢️', falseBearing: '🧭',
   }); // Presentation palette for ResourceSystem's timed status IDs.
   const styleDebug = { refreshes: 0, rebuilds: 0, appliedWrites: 0, skippedWrites: 0 }; // Summarized in the mobile Pixel Probe report.
 

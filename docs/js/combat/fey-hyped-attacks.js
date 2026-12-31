@@ -70,6 +70,7 @@
       used: used + (reuse ? old.used : 0),
       abilityId, expiresAt: now() + MAX_CREDIT_AGE_MS,
       conditionIds: reuse ? [...(old.conditionIds || [])] : [],
+      conditionAmounts: reuse ? (old.conditionAmounts || []).map(line => ({ ...line })) : [],
       actionClass: window.ConditionVisuals?.normalizeActionClass?.(transaction.actionKind),
     };
     window.ConditionVisuals?.retainConditionIds?.(credit, payment, transaction.actionKind);
@@ -95,14 +96,14 @@
     const paid = actor && credits.get(actor); // Consumes only the NPC's own eligible stamina transaction, never the player's pending attack.
     if (!actor || actor === window.Combat?.deps?.player || !paid || paid.abilityId !== 'npcMelee' || paid.expiresAt < now()) return null;
     credits.delete(actor); // This one payment funds both stages of exactly one NPC melee action.
-    return Object.freeze({ used: paid.used, ratio: paid.used * ECHO_PER_POINT, share: strikeShare(paid.used * ECHO_PER_POINT), tempo: TEMPO, conditionIds: paid.conditionIds || [] });
+    return Object.freeze({ used: paid.used, ratio: paid.used * ECHO_PER_POINT, share: strikeShare(paid.used * ECHO_PER_POINT), tempo: TEMPO, conditionIds: paid.conditionIds || [], conditionAmounts: paid.conditionAmounts || [] });
   }
 
   function claimCreatureSpecial(actor) {
     const paid = actor && credits.get(actor); // Each wild/companion attack claims only its own recently paid special, never the player's staged weapon attack.
     if (!actor || actor === window.Combat?.deps?.player || !paid || paid.abilityId !== 'creatureSpecial' || paid.expiresAt < now()) return null;
     credits.delete(actor); // The original plus one replay share this single ResourceSystem payment.
-    return Object.freeze({ used: paid.used, ratio: paid.used * ECHO_PER_POINT, share: strikeShare(paid.used * ECHO_PER_POINT), tempo: TEMPO, conditionIds: paid.conditionIds || [] });
+    return Object.freeze({ used: paid.used, ratio: paid.used * ECHO_PER_POINT, share: strikeShare(paid.used * ECHO_PER_POINT), tempo: TEMPO, conditionIds: paid.conditionIds || [], conditionAmounts: paid.conditionAmounts || [] });
   }
 
   function creatureEffectRatio(actor) {
@@ -208,7 +209,7 @@
           return;
         }
         sequence.echo = true; // Original onStrike still owns independent real-time NPC meleeHit and conditional bonuses.
-        sequence.conditionLease = window.ConditionVisuals?.beginAction?.(actor, 'npcMelee', { conditionIds: payment.conditionIds, durationMs: (duration.windupS + duration.strikeS + duration.recoverS) * 1000 }); // Extra strike weapon glow.
+        sequence.conditionLease = window.ConditionVisuals?.beginAction?.(actor, 'npcMelee', { conditionIds: payment.conditionIds, conditionAmounts: payment.conditionAmounts, durationMs: (duration.windupS + duration.strikeS + duration.recoverS) * 1000 }); // Extra strike weapon glow.
         sequence.echoHits = 0;
         actor.telegraphState = 'windup';
         const timing = pairedCadence ? echoTiming(first, 1, true) : null;
@@ -267,7 +268,7 @@
     }
     const attack = {
       id: ++serial, actor, context, used: credit.used, primaryAccelerated: credit.primaryAccelerated === true,
-      conditionIds: credit.conditionIds || [], actionClass: credit.actionClass || null,
+      conditionIds: credit.conditionIds || [], conditionAmounts: credit.conditionAmounts || [], actionClass: credit.actionClass || null,
       createdAt: now(), firstHits: new Map(),
       presentation: null, bound: false, cancelled: false, area: window.Combat?.deps?.getCurrentArea?.() || actor.areaId,
     };
@@ -278,7 +279,7 @@
     attack.perPoint = credit.reserved ? SPLIT_ECHO_PER_POINT : credit.perPoint ?? ECHO_PER_POINT;
     if (credit.reserved) reservedByActor.set(actor, attack);
     attack.share = credit.share ?? strikeShare(attack.used * attack.perPoint);
-    context.metadata.feyHypedCarry = { used: attack.used, perPoint: attack.perPoint, share: attack.share, conditionIds: attack.conditionIds, actionClass: attack.actionClass };
+    context.metadata.feyHypedCarry = { used: attack.used, perPoint: attack.perPoint, share: attack.share, conditionIds: attack.conditionIds, conditionAmounts: attack.conditionAmounts, actionClass: attack.actionClass };
     context.metadata.feyHypedShare = attack.share;
     context.modifiers ||= { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 };
     for (const key of ['damage', 'knockback', 'affliction']) context.modifiers[key] *= attack.share; // Footing follows damage, so it is not scaled twice.
@@ -424,7 +425,7 @@
     };
     const authoredVisualS = numeric(last?.duration, (duration + savedWindupS) * tempoDivisor) / tempoDivisor;
     const visualDuration = Math.max(pairedCadence ? 1e-6 : MIN_SECOND_S, authoredVisualS - savedWindupS); // Remove only discarded windup; preserve strike, hold and return.
-    attack.conditionLease = window.ConditionVisuals?.beginAction?.(attack.actor, attack.actionClass || 'attack', { conditionIds: attack.conditionIds, durationMs: visualDuration * 1000 }); // Hyped/echoed outline glow for the whole extra strike.
+    attack.conditionLease = window.ConditionVisuals?.beginAction?.(attack.actor, attack.actionClass || 'attack', { conditionIds: attack.conditionIds, conditionAmounts: attack.conditionAmounts, durationMs: visualDuration * 1000 }); // Hyped/echoed outline glow for the whole extra strike.
     deps.triggerWeaponSwingVisual?.(visualDuration, {
       ...visual,
       ...(savedWindupS > 0 ? { windupFrac: Math.max(0, authoredVisualS * numeric(visual.windupFrac) - savedWindupS) / visualDuration,

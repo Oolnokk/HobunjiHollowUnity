@@ -90,9 +90,12 @@ assert.match(responseSource, /groundFollow: companion\?\._companionGroundFollow 
 const cliffSource = fs.readFileSync('docs/js/creature-cliff-climb.js', 'utf8'); // Existing production creature traversal, not a test-specific reimplementation.
 const routeNodes = [
   { id: 0, x: 1.5, z: 1.5, y: 0, links: [1] },
-  { id: 1, x: 4.5, z: 1.5, y: 2, links: [0] },
-]; // Handhold endpoints used by the scripted terrain traversal.
-const realRoute = { id: 'test-route', nodes: routeNodes, upperNode: 1 }; // Two-node minimal route with a real elevation transition.
+  { id: 1, x: 2.5, z: 1.5, y: 0.5, links: [0, 2] },
+  { id: 2, x: 3.5, z: 1.5, y: 1, links: [1, 3] },
+  { id: 3, x: 4.5, z: 1.5, y: 1.5, links: [2, 4] },
+  { id: 4, x: 4.5, z: 1.5, y: 2, links: [3] },
+]; // Handhold chain at production spacing (~0.5 rise) so the wall budget resets.
+const realRoute = { id: 'test-route', nodes: routeNodes, upperNode: 4, normal: { x: -1, z: 0 }, tangent: { x: 0, z: 1 } }; // Minimal route with a real elevation transition.
 const climbWindow = {
   CliffRouteNetwork: {
     findIntentionalDrop: require('../docs/js/cliff-route-network.js').findIntentionalDrop, // Production downhill planner replaced the earlier private companion-only ledge scan.
@@ -104,6 +107,7 @@ const climbWindow = {
   MapBoundaryGuard: { isBoundaryTile: () => false },
 }; // Existing shared network contract is injected so the production climb module can advance deterministically.
 const climbContext = { window: climbWindow, Number, Math }; // Browser-style module scope for actual creature traversal.
+climbWindow.CliffWallTravel = require('../docs/js/cliff-wall-travel.js');
 vm.runInNewContext(cliffSource, climbContext, { filename: 'creature-cliff-climb.js' });
 const climbApi = climbWindow.CreatureCliffClimb; // The same public API called by game.js's moveCreatureToward.
 climbApi.init({
@@ -114,11 +118,11 @@ climbApi.init({
 });
 const routedPet = { id: 'route-pet', creatureKey: 'test-animal', x: routeNodes[0].x * TILE,
   y: routeNodes[0].z * TILE, areaId: 'wilderness', health: 100, def: { moveSpeed: TILE * 3 } }; // Live entity shape required by the creature climb runtime.
-assert.equal(climbApi.navigate(routedPet, routeNodes[1].x * TILE, routeNodes[1].z * TILE, TILE * 3, 0.05), true,
+assert.equal(climbApi.navigate(routedPet, routeNodes[4].x * TILE, routeNodes[4].z * TILE, TILE * 3, 0.05), true,
   'the ordinary creature navigation entry accepts the companion approach');
 assert(routedPet._cliffRouteTravel, 'the route navigator acquires the cliff path before movement');
-for (let i = 0; i < 35; i++) climbApi.navigate(routedPet, routeNodes[1].x * TILE, routeNodes[1].z * TILE, TILE * 3, 0.05);
-assert(Math.abs(routedPet.x - routeNodes[1].x * TILE) < 0.5,
+for (let i = 0; i < 80; i++) climbApi.navigate(routedPet, routeNodes[4].x * TILE, routeNodes[4].z * TILE, TILE * 3, 0.05);
+assert(Math.abs(routedPet.x - routeNodes[4].x * TILE) < 0.5,
   'the actual creature cliff animation reaches the destination without a back-attachment');
 assert.equal(routedPet._cliffClimb, null, 'the scripted climb releases movement ownership when it lands');
 

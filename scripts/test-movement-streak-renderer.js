@@ -10,7 +10,10 @@ const SOURCE = fs.readFileSync('docs/js/movement-streak-renderer.js', 'utf8');
 
 function fakeTHREE(nodeMaterials) {
   class BufferAttribute {
-    constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.needsUpdate = false; }
+    constructor(array, itemSize) {
+      this.array = array; this.itemSize = itemSize; this.needsUpdate = false;
+      this.updateRange = { offset: 0, count: -1 };
+    }
     setUsage() { return this; }
   }
   class InstancedBufferAttribute extends BufferAttribute {}
@@ -54,13 +57,18 @@ function fakeTHREE(nodeMaterials) {
       return this;
     }
   }
-  // Chainable TSL stand-in: enough vocabulary for the module's node graph.
+  // Chainable TSL stand-in recording the node tree, so tests can prove
+  // which subexpressions ride a varying (per-vertex) and which evaluate
+  // per fragment.
   class Node {
-    get x() { return new Node(); } get y() { return new Node(); }
-    get z() { return new Node(); } get w() { return new Node(); }
-    add() { return new Node(); } sub() { return new Node(); }
-    mul() { return new Node(); } div() { return new Node(); }
-    clamp() { return new Node(); } negate() { return new Node(); }
+    constructor(op = 'node', children = []) { this.op = op; this.children = children; }
+    get x() { return new Node('x', [this]); } get y() { return new Node('y', [this]); }
+    get z() { return new Node('z', [this]); } get w() { return new Node('w', [this]); }
+    get xy() { return new Node('xy', [this]); }
+    add(o) { return new Node('add', [this, o]); } sub(o) { return new Node('sub', [this, o]); }
+    mul(o) { return new Node('mul', [this, o]); } div(o) { return new Node('div', [this, o]); }
+    clamp() { return new Node('clamp', [this]); } negate() { return new Node('negate', [this]); }
+    max(o) { return new Node('max', [this, o]); }
   }
   const node = () => new Node();
   return {
@@ -69,7 +77,8 @@ function fakeTHREE(nodeMaterials) {
     DoubleSide: 2, NormalBlending: 1, DynamicDrawUsage: 35048,
     TSL: nodeMaterials ? {
       instancedBufferAttribute: node, uniform: value => Object.assign(new Node(), { value }),
-      positionGeometry: node(), vec3: node, float: node, varying: value => value,
+      positionGeometry: node(), vec3: (...a) => new Node('vec3', a), float: node,
+      varying: (value, name) => new Node('varying:' + (name || ''), [value]),
     } : undefined,
   };
 }
@@ -469,7 +478,7 @@ function actorAt(api, scene, x, z, options = {}) {
   assert.ok(shader.vertexShader.includes('streakClock'), 'GLSL path injects the clock uniform');
   assert.ok(shader.vertexShader.includes('streakOrigin'));
   assert.ok(shader.fragmentShader.includes('vStreakAlpha'));
-  assert.equal(gMesh.material.customProgramCacheKey(), 'hobunji-movement-streaks-v1');
+  assert.equal(gMesh.material.customProgramCacheKey(), 'hobunji-movement-streaks-v2');
   assert.equal(glsl.api.debugStats().backends.join(','), 'GLSL');
 
   const tsl = load({ nodeMaterials: true });
@@ -483,6 +492,98 @@ function actorAt(api, scene, x, z, options = {}) {
   assert.equal(tMesh.material.isNodeMaterial, true, 'TSL path builds a node material');
   assert.ok(tMesh.material.positionNode && tMesh.material.opacityNode && tMesh.material.colorNode);
   assert.equal(tsl.api.debugStats().backends.join(','), 'TSL');
+}
+
+
+// --- Audit regressions: fragment edge fade (alpha was 0 at every vertex),
+// grouped-actor scratch, update ranges, high-water shrink, NaN guard -----
+{
+  // GLSL: edge term evaluated in the fragment shader from vStreakLocal.
+  const glsl = load({ nodeMaterials: false });
+  glsl.api.setModeSetting('full');
+  const gScene = new glsl.ctx.THREE.Scene();
+  const gEntry = actorAt(glsl.api, gScene, 0, 0, { mode: 'roll' });
+  glsl.api.update(0); gEntry.pos.x += 1; glsl.api.update(16);
+  const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>' };
+  gScene.children[0].material.onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes('vStreakLocal = position.xy'), 'local position rides the varying');
+  assert.ok(!/vStreakAlpha =[^;]*streakEdge/.test(shader.vertexShader),
+    'vertex alpha carries no edge term (it is 0 at all four vertices)');
+  assert.ok(shader.fragmentShader.includes('vStreakLocal * 2.0'), 'edge fade computed per fragment');
+  // Pixel check of the fragment formula: centre pixel is opaque-ish,
+  // quad corner is fully faded, mid-edge is partial.
+  const edgeAt = (x, y) => Math.max(0, 1 - (2 * x) ** 2) * Math.max(0, 1 - (2 * y) ** 2);
+  assert.equal(edgeAt(0, 0), 1, 'centre pixel alpha is not zero');
+  assert.equal(edgeAt(0.5, 0.5), 0, 'corner pixel fades out');
+  assert.ok(edgeAt(0.25, 0) > 0 && edgeAt(0.25, 0) < 1, 'mid-quad pixel is partial');
+  // Upload range covers only written slots, not the whole 768-slot buffer.
+  const originAttr = gScene.children[0].geometry.getAttribute('streakOrigin');
+  assert.ok(originAttr.updateRange.count > 0 && originAttr.updateRange.count < 768 * 3,
+    'buffer upload uses a bounded updateRange');
+  // High-water shrink: after expiry the drawn prefix collapses.
+  glsl.api.update(2000);
+  assert.equal(gScene.children[0].geometry.instanceCount, 0, 'instanceCount shrinks past dead tail slots');
+  assert.equal(gScene.children[0].visible, false);
+
+  // TSL: opacity = varying(baseAlpha) * edge(varying(local)) — the edge
+  // multiplication sits OUTSIDE the per-vertex varying.
+  const tsl = load({ nodeMaterials: true });
+  tsl.api.setModeSetting('full');
+  const tScene = new tsl.ctx.THREE.Scene();
+  const tEntry = actorAt(tsl.api, tScene, 0, 0, { mode: 'roll' });
+  tsl.api.update(0); tEntry.pos.x += 1; tsl.api.update(16);
+  const opacity = tScene.children[0].material.opacityNode;
+  const treeHas = (node, op) => !!node && (node.op === op
+    || (node.children || []).some(child => treeHas(child, op)));
+  assert.equal(opacity.op, 'mul', 'TSL opacity multiplies base alpha by fragment edge');
+  assert.equal(opacity.children[0].op, 'varying:', 'base alpha rides a varying');
+  assert.ok(treeHas(opacity.children[1], 'varying:vStreakLocal'),
+    'edge term reads the local-position varying in the fragment stage');
+  assert.ok(!treeHas(opacity.children[0], 'varying:vStreakLocal'),
+    'edge term is not baked into the per-vertex alpha varying');
+}
+{
+  // Grouped actor: getWorldPosition(out) needs a Vector3-like scratch.
+  const { ctx, api } = load();
+  api.setModeSetting('full');
+  const scene = new ctx.THREE.Scene();
+  const groupPos = { x: 0, y: 1, z: 0 };
+  const group = {
+    getWorldPosition(out) {
+      if (typeof out.setFromMatrixPosition !== 'function') {
+        throw new TypeError('out.setFromMatrixPosition is not a function');
+      }
+      const e = new Array(16).fill(0);
+      e[12] = groupPos.x; e[13] = groupPos.y; e[14] = groupPos.z;
+      return out.setFromMatrixPosition({ elements: e });
+    },
+  };
+  const actor = { avatarRef: { group } };
+  api.register(actor, {
+    scene, mode: 'roll', isPlayer: true,
+    getPosition: out => group.getWorldPosition(out),
+    lanes: [{ conditionId: 'grouped', color: 0xff0000, kind: 'buff', weight: 1 }],
+  });
+  api.update(0);
+  groupPos.x += 1.4;
+  api.update(16);
+  assert.ok(api.debugStats().emittedByCondition.grouped > 0, 'grouped actor emits');
+  assert.equal(api.debugStats().errors, 0, 'no swallowed getWorldPosition throw');
+  // NaN position (cliff interaction): no emission, no buffer poisoning,
+  // and emission resumes when the position is finite again.
+  const before = api.debugStats().emitted;
+  groupPos.x = NaN;
+  api.update(32);
+  assert.equal(api.debugStats().emitted, before, 'NaN actor position emits nothing');
+  groupPos.x = 2.8;
+  api.update(48); // Re-anchor after the invalid sample.
+  groupPos.x = 4.2;
+  api.update(64);
+  assert.ok(api.debugStats().emitted > before, 'emission resumes after NaN clears');
+  // Governor reserve: quality 0.35 keeps the player per-actor budget whole.
+  api.setQualityScale(0.35);
+  assert.equal(api.debugStats().caps.perActorPlayer, 96, 'governor sheds NPCs before the player reserve');
+  assert.ok(api.debugStats().caps.npcTotal < api.debugStats().caps.effectiveTotal);
 }
 
 console.log('Movement streaks: caps/ring, weighted lanes, NPC-first shedding, settings, distance emission, selection/culling, scheduler/hook and dual materials passed.');

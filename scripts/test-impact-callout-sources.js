@@ -131,7 +131,10 @@ advance();
 {
   const herd = Array.from({ length: Impact.IMPACT_CALLOUT.maxPerWindow + 3 }, (_, i) => entity({ name: 'herd' + i, x: TILE + i }));
   const shown = herd.filter(e => Impact.resolveStrength(e, { kind: 'stone' }, 1, TILE, hooks).impactCallout).length;
-  assert.equal(shown, Impact.IMPACT_CALLOUT.maxPerWindow, 'rolling cap bounds a simultaneous herd');
+  assert.equal(shown, Impact.IMPACT_CALLOUT.maxPerWindow - Impact.IMPACT_CALLOUT.priorityReserve,
+    'rolling cap bounds a simultaneous herd, reserving slots for local/credited impacts');
+  assert.equal(Impact.resolveStrength(player, { kind: 'stone' }, 1, TILE, hooks).impactCallout, true,
+    'the local player is not starved by the herd cap');
   advance(Impact.IMPACT_CALLOUT.windowMs + 1);
   assert.equal(Impact.resolveStrength(herd.at(-1), { kind: 'stone' }, 1, TILE, hooks).impactCallout, true, 'cap refills after the window');
 }
@@ -319,6 +322,33 @@ advance();
   const npc = { root: npcRoot };
   assert.equal(gate.showImpactCallout(npc), 2, 'NPC IMPACT!!! still spawns on its own root');
   assert.equal(spawned[1].root, npcRoot);
+}
+
+
+// --- Audit regressions: min threshold, depleted-Footing fall, NaN --------
+advance();
+{
+  const before = callouts.length;
+  const graze = entity({ name: 'graze', x: TILE });
+  const result = Impact.resolveStrength(graze, { kind: 'fallback' }, 0.02, TILE, hooks);
+  assert.equal(result.impactCallout, false, 'sub-threshold graze shows no IMPACT!!!');
+  assert.equal(callouts.length, before);
+  const nanActor = entity({ name: 'nan', x: NaN, y: NaN });
+  assert.equal(Impact.showImpactCalloutIfNearby(nanActor, TILE), false, 'NaN position never callouts');
+  Impact.begin(nanActor, TILE, 1, true);
+  assert.equal(Impact.resolve(nanActor, { kind: 'stone' }, TILE, hooks).impactCallout, false,
+    'NaN knockback start resolves to no phantom impact');
+}
+advance();
+{
+  window.FallSystem.init({ PLATEAU_UNIT: 2.5, TILE, enterProneIfDepleted: () => false });
+  const depleted = entity({ name: 'depleted faller', x: 2 * TILE, footing: 0 });
+  const cost = window.FallSystem.land(depleted, { dropWorld: 7.5, source: 'fall' });
+  assert.ok(cost.footing > 0 && cost.footingLost === 0, 'hard fall onto depleted Footing loses nothing more');
+  assert.equal(callouts.at(-1), depleted, 'but it still shows IMPACT!!!');
+  const before = callouts.length;
+  window.FallSystem.land(entity({ name: 'nan fall', x: TILE }), { dropWorld: NaN, dirX: NaN, source: 'fall' });
+  assert.equal(callouts.length, before, 'NaN drop shows nothing');
 }
 
 console.log('IMPACT!!! callout sources (hit, friendly NPC/animal, panicked roll self+ally, rebound, falls, descending miss/hit, radius/coalesce/cap): PASS');
