@@ -178,6 +178,7 @@
     if (!node || node.visible === false) return null;
     const data = node.userData || {};
     if (data.isBillboard || data.isRichFoliageBillboard || data.isWildernessGrassChunkGroup) return null;
+    if (data.shattercaskId && window.Shattercasks?.isCarriedGroup?.(node)) return null; // A crate or barrel in someone's arms must not hide them. One lying about is still cover.
     if (data.actor || data.creature || data.isPlayerAvatar || Number.isFinite(data.portraitModelHeight)) return null;
     if (data.projectileCoverUsesTile) {
       return {

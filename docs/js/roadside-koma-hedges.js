@@ -150,7 +150,7 @@
     for (let r = 2; r < rows - 2; r++) for (let c = 2; c < cols - 2; c++) {
       const here = grid[r][c];
       if ((c + r) % 2 || sites.size >= ROAD_BUSH_CAP) continue;
-      if (here.road || String(here.type).toLowerCase() !== 'grass' || here.mapBoundary || here.incline || here.mesaCliffFace) continue;
+      if (here.road || here.depotGround || String(here.type).toLowerCase() !== 'grass' || here.mapBoundary || here.incline || here.mesaCliffFace) continue;
       let beside = false, level = true;
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
         const next = grid[r + dr]?.[c + dc];

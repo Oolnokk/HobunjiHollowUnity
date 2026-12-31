@@ -1,0 +1,258 @@
+// Physical burdens the farm save remembers: what they hold, and which map and tile they are on.
+//
+// An ordinary burden (js/shattercasks.js) lives only as long as its scene. One created here has a record in the farm
+// save (world storage, key STORE_KEY) that outlives the model: the record is rebuilt into a real burden whenever its
+// map is entered, however it got there. It can be carried, thrown, loaded on a wagon, or stolen and left at a bandit
+// camp; it is never lost until its owner calls remove(). Trade barrels (js/trade-barrels.js) and delivery-quest cargo
+// (js/burden-deliveries.js) are both built on it.
+//
+//   { id, kind, tag, label, data, where, at: { area, x, z }, camp?: { zoneId, key, session } }
+//   where: 'ground' | 'carried' (by the player) | 'wagon' | 'thief' | 'camp'
+//
+// `at` is always the last place on a map that keeps its shape between visits. A burden left in a den, mine or ruin
+// (rebuilt on every visit) turns up again where it was last seen outside.
+(() => {
+  'use strict';
+  if (window.PersistentBurdens) return;
+  const STORE_KEY = '__persistentBurdens';
+  const SESSION = Math.random().toString(36).slice(2);
+  const TICK_S = 0.4, CARRIED_SAVE_S = 20;
+  const UNSTABLE = /_(den|cave|mine|ruin|dev|tribal)_|town_mine|random_ruin|^map_dev|_lab$/;
+  const kinds = new Map(); // kind -> { build(record) -> { group, data }, label(record), interaction(record) }
+  const live = new Map();  // record id -> Burden
+  const pending = new Set(); // Records whose model is being built.
+  const held = new Set();    // Records a courier is bringing: saved where they will land, whatever the model is doing.
+  const busy = id => pending.has(id) || held.has(id);
+  let deps = null, records = [], worldId = null, clock = 0, saveClock = 0, dirty = false, lastArea = '';
+  const debug = { spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
+
+  const burdens = () => window.Shattercasks;
+  const area = () => String(deps?.getArea?.() || '');
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const isStable = id => !!id && !UNSTABLE.test(id);
+  const get = id => records.find(record => record.id === id) || null;
+  const liveFor = record => {
+    const burden = live.get(record?.id);
+    if (!burden) return null;
+    if (burden.exploded || !(burden.carried || burden.group?.parent)) { live.delete(record.id); return null; }
+    return burden;
+  };
+  const recordOf = burden => (burden?.payloadId ? get(burden.payloadId) : null);
+
+  // ── Saving ───────────────────────────────────────────────────────────
+  function sync() { // Another world's burdens never follow the player into this one.
+    const id = deps?.worldId?.() || null;
+    if (!id || id === worldId) return !!id;
+    if (worldId && dirty) flush();
+    worldId = id; live.clear(); pending.clear(); held.clear(); dirty = false; lastArea = '';
+    const saved = deps.loadStore()?.[STORE_KEY];
+    records = Array.isArray(saved?.records) ? clone(saved.records).filter(r => r?.id && r.kind && r.at) : [];
+    return true;
+  }
+  const withRecords = store => ({ ...store, [STORE_KEY]: { version: 1, records: clone(records) } });
+  function flush() {
+    if (!worldId || worldId !== deps?.worldId?.()) return false;
+    if (deps.saveStore(withRecords(deps.loadStore() || {})) === false) { debug.failedSaves++; return false; }
+    dirty = false; saveClock = 0; debug.saves++;
+    return true;
+  }
+  // One save for a change to a burden together with the Pack and Farm Storage. `change(store)` edits the records and
+  // the detached storage copy, and returns false to call it off. Everything it did to the records is undone if the save fails;
+  // `undo` puts back what it did to the Pack.
+  function transaction(change, undo = null) {
+    if (!sync()) return false;
+    const before = clone(records), store = deps.loadStore() || {};
+    const next = clone(store);
+    let ok = false;
+    try { ok = change(next) !== false && deps.commitStore(withRecords(next), store) !== false; }
+    catch (error) { debug.lastError = String(error); }
+    if (ok) { dirty = false; return true; }
+    records = before;
+    undo?.();
+    return false;
+  }
+
+  // ── Creating and rebuilding ──────────────────────────────────────────
+  function registerKind(kind, definition) {
+    kinds.set(kind, definition);
+    burdens()?.registerBurdenFactory?.(kind, async options => {
+      const record = get(options.payloadId);
+      if (!record) return null; // Sold or delivered while its cargo slot was being restored.
+      const built = await definition.build(record);
+      return built && {
+        ...built, displayName: definition.label(record), payloadId: record.id, travels: true,
+        primaryInteraction: definition.interaction?.(record) || null,
+        fallGroundY: at => deps.groundY(at.x, at.z),
+        onCreated: burden => live.set(record.id, burden),
+      };
+    });
+  }
+  // `pendingModel`: the caller shows the burden arriving (a courier) and calls spawn() itself.
+  function create({ kind, tag = null, label = '', data = {}, area: mapId, x, z }, { save = true, pendingModel = false } = {}) {
+    if (!kinds.has(kind) || !sync()) return null;
+    const record = { id: 'burden_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7), kind, tag, label, data, where: 'ground', at: { area: mapId, x, z } };
+    records.push(record);
+    if (save && !flush()) { records.pop(); return null; }
+    if (pendingModel) held.add(record.id);
+    return record;
+  }
+  async function spawn(record, place = {}) {
+    if (!record || liveFor(record)) return liveFor(record);
+    pending.add(record.id);
+    try {
+      const mapId = area(), spot = place.exact ? record.at : deps.openSpot(record.at.x, record.at.z) || record.at;
+      const x = place.x ?? spot.x, z = place.z ?? spot.z;
+      const burden = await burdens()?.createHangingBurden?.({
+        id: record.id, kind: record.kind, payloadId: record.id, mapId, hanging: false,
+        x, y: place.y ?? deps.groundY(x, z), z,
+      });
+      if (!burden) return null;
+      if (!get(record.id)) { burdens().discardBurden(burden); return null; }
+      live.set(record.id, burden);
+      debug.spawned++;
+      return burden;
+    } catch (error) { debug.lastError = String(error?.stack || error); return null; }
+    finally { pending.delete(record.id); }
+  }
+  // The burden is finished with: sold, delivered or handed in. Inside a transaction pass `save: false, model: false`
+  // and call discardModel(id) once it has gone through.
+  function remove(id, { save = true, model = true } = {}) {
+    const record = get(id), burden = liveFor(record);
+    if (!record) return false;
+    records = records.filter(other => other !== record);
+    if (save && !flush()) dirty = true;
+    if (!model) return true;
+    if (burden) burdens().discardBurden(burden);
+    live.delete(id);
+    return true;
+  }
+  const discardModel = id => { const burden = live.get(id); live.delete(id); if (burden && !burden.exploded) burdens().discardBurden(burden); };
+  // The name and buttons follow the contents.
+  function refresh(record) {
+    const burden = liveFor(record), kind = kinds.get(record?.kind);
+    if (!burden || !kind) return;
+    burden.displayNameOverride = kind.label(record);
+    burden.primaryInteraction = kind.interaction?.(record) || null;
+    burden.promptButtons = null; burden.primaryButtons = null; burden.toolSelectPromptButtons = null;
+  }
+
+  // ── Bandit camps ─────────────────────────────────────────────────────
+  const campsIn = zoneId => window.BanditCamps?.campInstances?.get?.(zoneId) || [];
+  const campCentre = camp => {
+    const site = camp.instance?.site;
+    return site ? { x: site.x + site.w / 2, z: site.y + site.h / 2 } : { x: camp.homeX / deps.TILE, z: camp.homeY / deps.TILE };
+  };
+  // A cave hideout keeps its loot inside; tent camps and fort yards are out in the open.
+  const campInterior = camp => (camp.hideoutMapId && !window.RuinedForts?.isFortMapId?.(camp.hideoutMapId) ? camp.hideoutMapId : null);
+  function nearestCamp(zoneId, x, z) {
+    let best = null, range = Infinity;
+    for (const camp of campsIn(zoneId)) {
+      if (window.BanditCamps?.isCampCleared?.(camp)) continue;
+      const at = campCentre(camp), d = Math.hypot(at.x - x, at.z - z);
+      if (d < range) { best = camp; range = d; }
+    }
+    return best;
+  }
+  function assignCamp(record, camp, zoneId = camp?.zoneId) {
+    record.where = 'camp';
+    record.camp = { zoneId, key: camp?.instance?.id || null, session: SESSION };
+    const inside = camp && campInterior(camp);
+    if (camp) record.at = { area: inside || zoneId, ...campCentre(camp) };
+    if (inside) record.camp.inside = true;
+    dirty = true;
+  }
+  // Bandits have it now. `at` is where a thief actually put it down, if anyone saw.
+  function leaveAtCamp(record, camp, at = null) {
+    if (camp) {
+      assignCamp(record, camp);
+      if (at) { record.at = { area: at.area, x: at.x, z: at.z }; delete record.camp.inside; }
+    } else moveToRandomCamp(record);
+    flush();
+  }
+  function moveToRandomCamp(record) {
+    const all = deps.zoneIds().flatMap(campsIn).filter(camp => camp.instance?.id !== record.camp?.key);
+    const pick = list => list[Math.floor(deps.random() * list.length)];
+    if (all.length) assignCamp(record, pick(all));
+    else assignCamp(record, null, pick(deps.zoneIds())); // No camp seen yet this session: settled when that zone is entered.
+    debug.relocated++;
+  }
+  // A stolen burden follows its bandits. When their camp is struck or reshaped, another gang somewhere has it.
+  function settleCamps(zoneId) {
+    if (!deps.zoneIds().includes(zoneId) || !campsIn(zoneId).length || window.BanditCamps?.isZonePreparing?.(zoneId)) return;
+    for (const record of records) {
+      if (record.where !== 'camp' || record.camp?.zoneId !== zoneId || liveFor(record)) continue;
+      if (record.camp.key && campsIn(zoneId).some(camp => camp.instance?.id === record.camp.key)) continue;
+      if (record.camp.key && record.camp.session === SESSION) { moveToRandomCamp(record); continue; } // Its camp is gone.
+      const camp = record.camp.key ? nearestCamp(zoneId, record.at.x, record.at.z) : campsIn(zoneId)[Math.floor(deps.random() * campsIn(zoneId).length)];
+      assignCamp(record, camp); // Same zone after a reload (camps get new ids), or first sight of the zone.
+    }
+  }
+
+  // ── Following them around ────────────────────────────────────────────
+  const onSavedWagon = id => (deps.loadWagons?.() || []).some(wagon => (wagon.cargo || []).some(slot => slot?.payloadId === id));
+  function track(record, burden) {
+    const player = burdens().isPlayerCarried(burden), here = area();
+    const onWagon = !player && burden.plinthAttached && burden.plinthSurfaceId === 'wagon-bed';
+    const where = player ? 'carried' : onWagon ? 'wagon' : burden.enemyCarrier ? 'thief' : record.where === 'camp' ? 'camp' : 'ground';
+    const spot = player ? deps.playerTile() : burden.group.getWorldPosition(scratch ||= new window.THREE.Vector3());
+    const moved = isStable(burden.mapId) && (record.at.area !== burden.mapId || Math.hypot(record.at.x - spot.x, record.at.z - spot.z) > 0.6);
+    if (where !== record.where) {
+      record.where = where;
+      if (where === 'carried' || where === 'wagon') delete record.camp; // Taken back.
+      saveClock = Infinity; dirty = true;
+    }
+    if (moved && !burden.flying && burden.mapId === here) {
+      record.at = { area: burden.mapId, x: spot.x, z: spot.z };
+      if (where === 'ground') saveClock = Infinity;
+      dirty = true;
+    }
+  }
+  let scratch = null;
+  function reconcile(mapId) {
+    for (const record of records) {
+      const burden = liveFor(record);
+      if (burden) { // Left behind somewhere that will not look the same again: back to the last lasting place.
+        if (burden.mapId !== mapId && !isStable(burden.mapId) && !burden.carried) discardModel(record.id);
+        continue;
+      }
+      if (record.where === 'thief') { moveToRandomCamp(record); continue; } // Nobody saw where the thief went.
+      if (record.at.area !== mapId || busy(record.id)) continue;
+      if (record.where === 'wagon' && onSavedWagon(record.id)) continue; // The wagon rebuilds its own cargo.
+      if (record.where === 'wagon' || record.where === 'carried') record.where = 'ground';
+      if (record.camp?.inside) {
+        const spot = deps.farthestSpot();
+        if (!spot) continue; // The room is still being laid out.
+        record.at = { area: mapId, ...spot };
+      }
+      void spawn(record);
+    }
+  }
+  function tick({ deltaMs }) {
+    clock += deltaMs / 1000;
+    if (clock < TICK_S || !deps?.ready?.()) return;
+    const step = clock; clock = 0;
+    if (!sync()) return;
+    if (!records.length) { if (dirty) flush(); return; }
+    const mapId = area();
+    settleCamps(mapId);
+    reconcile(mapId);
+    for (const record of records) { const burden = liveFor(record); if (burden && !busy(record.id)) track(record, burden); }
+    lastArea = mapId;
+    if (dirty && (saveClock += step) >= CARRIED_SAVE_S) flush();
+  }
+
+  function init(injected) {
+    deps = { random: Math.random, ...injected };
+    window.RuntimeFrameScheduler?.register?.('persistent-burdens', tick, { phase: 'pre-render', owner: 'PersistentBurdens', description: 'Keeps saved burdens (trade barrels, delivery cargo) in step with their models, wagons and camps.' });
+    window.addEventListener?.('pagehide', () => { if (dirty) flush(); });
+  }
+
+  const debugSnapshot = () => ({ ...debug, world: worldId, area: lastArea, dirty, records: clone(records), live: [...live.keys()], pending: [...pending], held: [...held] });
+  window.PersistentBurdens = Object.freeze({
+    STORE_KEY, init, registerKind, create, spawn, remove, discardModel, refresh, get, transaction, flush, tick,
+    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, debugSnapshot,
+    hold: id => held.add(id), unhold: id => held.delete(id),
+    markDirty: () => { dirty = true; },
+  });
+  window.DevCompanion?.registerStateProvider?.('persistentBurdens', debugSnapshot);
+})();

@@ -108,7 +108,7 @@ function run() {
   assert.ok(!JSON.stringify(loot).includes(id),'retired mastery not awarded by any authored source');
 
   const game = fs.readFileSync('docs/game.js', 'utf8'); // Structural checks for the existing authored ragdoll and shared damage entrypoints.
-  assert.match(game, /window\.HobunjiKnockdown = \{ enter: enterTimedKnockdown \}/);
+  assert.match(game, /window\.HobunjiKnockdown = \{ enter: enterTimedKnockdown\b/);
   assert.match(game, /startProneThrow\(entity, isPlayer, facingAngle, direction\)/);
   assert.match(game, /function proneRecoveryReady\(entity\)/);
   assert.ok((game.match(/getProneAttackMultiplier\?\.\(/g) || []).length >= 2, 'player and creature damage paths use shared prone multipliers');
@@ -116,7 +116,7 @@ function run() {
   // Run the actual game knockdown entry function in isolation: an interrupted
   // somersault must be cancelled before its old callback can stand up an actor.
   const enterStart = game.indexOf('function enterTimedKnockdown(entity, options = {})'); // The production helper is private to game.js.
-  const enterEnd = game.indexOf('window.HobunjiKnockdown = { enter: enterTimedKnockdown }', enterStart);
+  const enterEnd = game.indexOf('window.HobunjiKnockdown = { enter: enterTimedKnockdown', enterStart);
   assert.ok(enterStart > 0 && enterEnd > enterStart, 'live entry helper is registered for ResourceSystem');
   const events = []; // Captures the real helper\'s invocation of movement and ragdoll hooks.
   const recoverer = {

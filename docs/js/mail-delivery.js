@@ -50,6 +50,10 @@
     refreshQueue();
     return true;
   }
+  // A template may write each letter from its instance name: compose(instance) -> { title, from, body }.
+  function seriesLetter(template, instance, id) {
+    return { ...template, ...template.compose?.(instance), id };
+  }
   function restoreSeries() {
     const owned = global.__hobunjiPlayerProfile?.gearInventory?.keyItems; // Character mail travels across worlds.
     if (!Array.isArray(owned)) return;
@@ -58,7 +62,7 @@
       if (!match || letters.has(match[1])) continue;
       for (const [prefix, template] of series) {
         if (match[1].startsWith(prefix + '-') && match[1].length > prefix.length + 1) {
-          register({ ...template, id: match[1] });
+          register(seriesLetter(template, match[1].slice(prefix.length + 1), match[1]));
           break;
         }
       }
@@ -76,7 +80,7 @@
     const template = series.get(prefix); // Template text is authored once, not stored in player saves.
     if (!template || typeof instance !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(instance)) return { ok: false, message: 'Unknown or invalid letter instance.' };
     const id = prefix + '-' + instance;
-    if (!letters.has(id) && !register({ ...template, id })) return { ok: false, message: 'Invalid letter instance.' };
+    if (!letters.has(id) && !register(seriesLetter(template, instance, id))) return { ok: false, message: 'Invalid letter instance.' };
     return send(id);
   }
   function refreshQueue() {
