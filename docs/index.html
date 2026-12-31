@@ -795,7 +795,8 @@
   <script src="js/flying-animal-flight.js?v=20261211quickConditionAudit2"></script> <!-- Shared Tzatzul-derived leg movement, heading and flight pose. -->
   <script src="js/attack-readiness.js?v=20261204hitLockAudit2"></script> <!-- Shared player-activity attack staging; other predator AIs may opt in without changing minigames. -->
   <script src="js/flying-combat-orbit.js?v=20261118circleFallback1"></script> <!-- Shared foe-centred aerial evasion geometry; flight owners still perform their own collision checks. --> <!-- Point/line perches and shared branch-fall release on prone, death, or knockback. -->
-  <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
+  <script src="js/cliff-route-network.js?v=20261231walltravel1"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
+  <script src="js/cliff-wall-travel.js?v=20261231walltravel1"></script> <!-- Continuous wall movement with handhold-node budget resets (window.CliffWallTravel). -->
   <script src="js/fall-system.js?v=20261231haf5c82d"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
   <script src="js/player-jump.js?v=20261229hbda954b"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
@@ -962,7 +963,7 @@
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
   <script src="js/vehicles/wagon-combat.js?v=1"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261230h6d73b76"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231hf5f4de6"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/wagon-garage.js?v=20261230h0b8a286"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>

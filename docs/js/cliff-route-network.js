@@ -348,6 +348,7 @@
         }
       }
     }
+    for (const route of routes) attachResetData(route); // Balcony landings appended above are reset points too.
     const adjacency = components.map(() => []); // Component graph used by creatures to find a real path instead of popping up a wall.
     for (const route of routes) {
       adjacency[route.aComp].push({ next: route.bComp, route, entry: 0 });
@@ -421,8 +422,53 @@
       const at = nodes[i];
       append(facePoint(at.x + tangent.x * sign * 0.58, at.y + 0.02, at.z + tangent.z * sign * 0.58), [i, i + 1]);
     }
-    return { id, a: c.a, b: c.b, aComp: c.aComp, bComp: c.bComp, dir: c.dir, tangent, normal, nodes, upperNode: spans,
+    const route = { id, a: c.a, b: c.b, aComp: c.aComp, bComp: c.bComp, dir: c.dir, tangent, normal, nodes, upperNode: spans,
       project: sampleFace && ((x, y, z) => sampleFace(c, x, y, z)) };
+    attachResetData(route);
+    return route;
+  }
+
+  // Wall-travel budget data (additive): the sorted heights at which a
+  // continuous climber's anchor resets -- ground entrance, every handhold
+  // (including side branches and balcony landings), and the top exit. The
+  // rim transfer node is excluded: it sits above the top and is not a hold.
+  function resetPointsForRoute(route) {
+    if (!route || !Array.isArray(route.nodes) || !route.nodes.length) return [];
+    const base = route.nodes[0];
+    const tangent = route.tangent || { x: 0, z: 0 };
+    const points = [];
+    for (const node of route.nodes) {
+      if (!node || node.transfer || !Number.isFinite(node.y)) continue;
+      points.push({
+        id: node.id, x: node.x, y: node.y, z: node.z,
+        lateral: (node.x - base.x) * tangent.x + (node.z - base.z) * tangent.z,
+        kind: node.id === 0 ? 'ground'
+          : node.id === route.upperNode ? 'top'
+          : node.balconyId ? 'balcony' : 'node',
+      });
+    }
+    points.sort((a, b) => a.y - b.y || a.id - b.id);
+    return points;
+  }
+  // Largest vertical gap between consecutive reset points. A route is
+  // climbable under a height budget B exactly when this gap fits in B:
+  // each reset must be reachable from the previous anchor's ceiling.
+  function maxResetGap(routeOrPoints) {
+    const points = Array.isArray(routeOrPoints) ? routeOrPoints : resetPointsForRoute(routeOrPoints);
+    let gap = 0;
+    for (let i = 1; i < points.length; i++) gap = Math.max(gap, points[i].y - points[i - 1].y);
+    return gap;
+  }
+  function feasibleForBudget(route, budget = 1.1) {
+    if (!route || !Number.isFinite(budget) || budget <= 0) return false;
+    const gap = Number.isFinite(route.maxResetGap) ? route.maxResetGap : maxResetGap(route);
+    return gap <= budget + 1e-9;
+  }
+  function attachResetData(route) {
+    route.resetPoints = resetPointsForRoute(route);
+    route.maxResetGap = maxResetGap(route.resetPoints);
+    route.feasibleForBudget = budget => feasibleForBudget(route, budget);
+    return route;
   }
 
   // Dungeon ShaftHub.reachable checks (col,row,level). Outdoors, ordinary
@@ -1022,6 +1068,7 @@
   }
   return Object.freeze({
     build, forGrid, tryIsolatedDig, verifyReachability, componentAt, crossing, toward, findIntentionalDrop, nextHop, shelfContains, shelfClearanceAt, shelfAt, highestBelow, render, renderRewards, overlapsClimb,
+    resetPointsForRoute, maxResetGap, feasibleForBudget,
     getRewardState, herbRewardMesh, senseTargets, setRewardStage, resetReward, serializeRewards, restoreRewards, releaseArea,
     forArea: area => activeByArea.get(area) || null,
     debugSnapshot: () => ({ ...debug, areas: [...activeByArea.entries()].map(([area,n]) => ({

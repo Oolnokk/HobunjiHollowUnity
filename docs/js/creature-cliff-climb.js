@@ -206,6 +206,7 @@
 
   // Projectile hit while on the face: let go and fall back to the foot.
   function knockOff(c, reason = 'shot while climbing', popupCredit = false) {
+    if (c?._cliffWall) { c._cliffWall = null; c._cliffRouteTravel = null; }
     const climb = c?._cliffClimb;
     if (!climb || climb.phase !== 'climb') return false;
     if (climb.obstacleHop) {
@@ -236,8 +237,70 @@
     return true;
   }
 
+  // Continuous wall travel along a selected route: handhold nodes reset
+  // the height budget, sliding catches a node or reaches the base.
+  // Attempts are capped per route so a failed climb cannot loop forever.
+  const WALL_BUDGET = 1.1, WALL_MAX_ATTEMPTS = 2, WALL_EXCLUDE_MS = 30000;
+  function wallExcluded(c, route) {
+    const ex = c._cliffWallExclude;
+    return !!(ex && ex.routeId === route?.id && performance.now() < ex.until);
+  }
+  function beginWallTravel(c, travel) {
+    const api = window.CliffWallTravel;
+    if (!api?.createSession) return false;
+    if (window.CliffRouteNetwork?.feasibleForBudget &&
+        !window.CliffRouteNetwork.feasibleForBudget(travel.route, WALL_BUDGET)) return false;
+    const descending = travel.exit === 0;
+    const session = api.createSession(travel.route, {
+      budget: WALL_BUDGET, lateralPad: 0.6, fromTop: descending,
+      lateral: 0,
+    });
+    if (!session) return false;
+    c._cliffWall = { session, travel, descending, attempts: c._cliffWallAttempts || 0 };
+    c._cliffClimb = { phase: 'climb', wall: true, surfaceY: session.baseY + session.s,
+      originX: c.x, originY: c.y, originSurfaceY: session.baseY, descending };
+    return true;
+  }
+  function advanceWallTravel(c, dt) {
+    const wall = c._cliffWall, session = wall.session;
+    const events = window.CliffWallTravel.step(session,
+      wall.descending ? { back: 1 } : { forward: 1 }, dt);
+    const pos = window.CliffWallTravel.position(session, wall._pos ||= {});
+    c.x = pos.x * deps.TILE; c.y = pos.z * deps.TILE;
+    c.vx = 0; c.vy = 0;
+    c.facing = Math.atan2(-session.plane.normal.z, -session.plane.normal.x);
+    if (c._cliffClimb) c._cliffClimb.surfaceY = pos.y;
+    for (const e of events) {
+      if (e.type === 'exitTop' || (wall.descending && e.type === 'exitBase')) {
+        const node = wall.travel.route.nodes[wall.travel.exit];
+        if (node) { c.x = node.x * deps.TILE; c.y = node.z * deps.TILE; }
+        c._cliffWall = null; c._cliffClimb = null; c._cliffRouteTravel = null;
+        c._cliffWallAttempts = 0; c._cliffClimbCooldownT = 0.6; debug.completed++;
+        return true;
+      }
+      if (e.type === 'exitBase') { // Slid to the bottom: count, exclude, replan.
+        c._cliffWallAttempts = (c._cliffWallAttempts || 0) + 1;
+        if (c._cliffWallAttempts >= WALL_MAX_ATTEMPTS) {
+          c._cliffWallExclude = { routeId: wall.travel.route.id, until: performance.now() + WALL_EXCLUDE_MS };
+          c._cliffWallAttempts = 0;
+        }
+        c._cliffWall = null; c._cliffClimb = null; c._cliffRouteTravel = null;
+        c._cliffEntryPath = null; c._cliffEntryKey = null;
+        c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
+        return true;
+      }
+    }
+    return true;
+  }
   function update(c, dt, target) {
     if (!deps || !c) return false;
+    if (c._cliffWall) {
+      if (c.health <= 0 || c.areaId !== deps.getCurrentArea() || c.tzatzulCapturedBy || c.prone) {
+        c._cliffWall = null; c._cliffClimb = null; c._cliffRouteTravel = null; return false;
+      }
+      advanceWallTravel(c, Math.max(0, Number(dt) || 0));
+      return true;
+    }
     if (c._cliffClimb) {
       if (c.health <= 0 || c.areaId !== deps.getCurrentArea() || (c._cliffClimb.obstacleHop && c.tzatzulCapturedBy)) {
         if (c._cliffClimb.obstacleHop) {
@@ -258,6 +321,7 @@
       if (travel.node === travel.exit) {
         c._cliffRouteTravel = null; c._cliffClimbCooldownT = 0; return false;
       }
+      if (beginWallTravel(c, travel)) { advanceWallTravel(c, 0); return true; }
       const next = travel.node + Math.sign(travel.exit - travel.node);
       const fromNode = route.nodes[travel.node], toNode = route.nodes[next];
       if (!fromNode || !toNode || !fromNode.links.includes(next)) { c._cliffRouteTravel = null; return false; }
@@ -877,6 +941,12 @@
     const fromC = Math.floor(c.x / deps.TILE), fromR = Math.floor(c.y / deps.TILE);
     const goalC = Math.floor(goalX / deps.TILE), goalR = Math.floor(goalY / deps.TILE);
     const edge = window.CliffRouteNetwork.toward(net, fromC, fromR, goalC, goalR);
+    if (edge && (wallExcluded(c, edge.route) ||
+        (window.CliffRouteNetwork.feasibleForBudget &&
+         !window.CliffRouteNetwork.feasibleForBudget(edge.route, WALL_BUDGET)))) {
+      c._cliffEntryPath = null; c._cliffEntryKey = null;
+      return false; // Infeasible/excluded route: ground replan picks an alternate.
+    }
     if (!edge) {
       c._cliffEntryPath = null;
       c._cliffEntryKey = null;
@@ -890,7 +960,9 @@
     update,
     navigate,
     knockOff,
-    isClimbing: c => !!c?._cliffClimb,
+    isClimbing: c => !!(c?._cliffClimb || c?._cliffWall),
+    wallSession: c => c?._cliffWall?.session || null,
+    wallExcluded,
     tryCompanionLedgeDrop, // Exposed for deterministic regression tests and mobile diagnostics.
     tryIntentionalLedgeDrop,
     settleObstacleHop,
