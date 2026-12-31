@@ -69,7 +69,7 @@ const _PORTRAIT_DEFAULTS = {
       headUrl: 'fightersprites/mao-ao-f/head.png',
       bodyLayers: [
         { id: 'armL', url: 'portraitsprites/arm-L_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
-        { id: 'torso', url: 'portraitsprites/torso_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
+        { id: 'torso', url: 'portraitsprites/torso_mao-ao_f.png', behindUrl: 'portraitsprites/torso-behind_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
         { id: 'armR', url: 'portraitsprites/arm-R_mao-ao_f.png', tintSlot: 'A', pos: 'back' },
       ],
       urLayers: [
