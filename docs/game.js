@@ -5965,7 +5965,11 @@
           else continue;
           if (!hadMap) child.material.needsUpdate = true; // Ordinary frame swaps only change the map uniform.
         }
-        _genotypeTextureResidency.retain(avatarRef, genoTex?.key || null); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
+        // Custom composites built from the bound genotype (voorg kick pose) pass
+        // keepGenotypePin: bind their URL without unpinning the scarred frame
+        // set, so it cannot be evicted during the pose hold/recovery.
+        const keepGenotypePin = !genoTex && priority?.keepGenotypePin === true;
+        _genotypeTextureResidency.retain(avatarRef, genoTex?.key || (keepGenotypePin ? _genotypeTextureResidency.keyFor(avatarRef) : null)); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
         avatarRef._genotypePlainFallback = !genoTex && !!(genotypeKind && genotype); // Plain fallback bound: anim must keep retrying this frame until its composite lands, even if it was once ready.
         return !!genoTex;
       }
