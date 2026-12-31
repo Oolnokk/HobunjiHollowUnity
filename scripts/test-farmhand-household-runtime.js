@@ -34,8 +34,9 @@ const furniture=[
 function session(id, worldMetadata = metadata) {
   const saved=JSON.parse(worldMetadata).worlds[0].members[id], profile={characterId:id,worldId:'world',isWorldOwner:id==='owner',
     membershipRole:id==='owner'?'owner':id==='hand'?'farmhand':'visitor',residence:saved.residence,appearance:characters.find(c=>c.id===id)?.appearance};
-  const walkers=[], feeds=[], spawns=[], previews=[], seatClaims=new Map();
+  const walkers=[], feeds=[], spawns=[], previews=[], seatClaims=new Map(), devPanels=new Map();
   const W={__hobunjiPlayerProfile:profile,__hobunjiGameStarted:true,
+    DevCompanion:{registerPanel:panel=>devPanels.set(panel.id,panel)},
     addEventListener(){}, CalendarSystem:{getRawDay:()=>200,getHour:()=>hour,currentWeekdayName:()=>weekday},
     SCRATCHBONES_CONFIG:{game:{romance:{family:{childTown:{visitPercent:100,stationRoles:['play']}}}}},
     NpcScheduling:{registerTargetOverride(){},invalidateTargetDecisions(){},getTargetRevision:()=>0,findStationsByRole(role,opts){
@@ -77,7 +78,7 @@ function session(id, worldMetadata = metadata) {
     furniture:scoped,furnitureSize:key=>({fw:key==='tableLong'?4:2,fd:2}),seatFurniture:key=>key==='chair',ownsFurniture:item=>access.ownsHome(item.homeId),
     loadStore:()=>{stockReads++;return store;},saveStore:next=>{store=next;return true;},commitStore:next=>{store=next;return true;},
     itemDefs:()=>({}),inventory:{},onFarm:()=>true,playerId:()=>id});
-  return {W,walkers,feeds,spawns,previews,seatClaims};
+  return {W,walkers,feeds,spawns,previews,seatClaims,devPanels};
 }
 (async()=>{
   const owner=session('owner'), hand=session('hand'), visitor=session('visitor');
@@ -222,6 +223,9 @@ function session(id, worldMetadata = metadata) {
   F._test.updateOfflineChildren();F._test.updateOfflineChildren();
   const groups=C.snapshot();
   assert.equal(groups.length,2,'nearby siblings form groups without merging separate households');
+  const panel=socialSession.devPanels.get('resident-family-social');
+  assert(panel?.when());assert.match(panel.render().summary,/2 live sibling groups/);
+  assert(panel.render().rows.some(row=>row[0].includes('play leader')),'actual mobile panel exposes group leadership');
   const handGroup=groups.find(g=>g.household==='resident:hand');
   assert.equal(handGroup.members.length,3);
   assert.notEqual(handGroup.leader,'hand_toddler','older child leads their toddler sibling');
@@ -249,6 +253,7 @@ function session(id, worldMetadata = metadata) {
   area='town';
   assert.equal(childTarget('child_hand').stationId,'family_child_peer_child_hand_gantami_ginju');
   assert.match(childTarget('hand_sibling').activity,/Gantami/);
+  assert(panel.render().rows.some(row=>row[1].includes('Gantami')),'mobile panel reads the cached observed rendezvous');
   C.prune();
   assert.equal(C.snapshot().length,0,'off-area sibling groups release immediately');
 

@@ -910,8 +910,8 @@ romance, food or payment. Walking children use separated family stops;
 physical side-by-side escort between maps and newborn leisure outings
 are not implemented. Off-area families use stable logical schedules
 without peer scans or new rigs. The existing lifecycle prunes groups;
-mobile romance diagnostics expose group membership and cached village
-visits. No added frame loop or separate social registry.
+the Dev Companion resident-family social panel and explicit romance
+snapshot expose group membership, observed targets and cached village visits. No added frame loop or separate social registry.
 
 Keep this PR in draft until the remaining behavior is tested.
 

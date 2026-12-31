@@ -1548,6 +1548,30 @@
       note: 'Births and hatching happen on the first qualifying farmhouse sleep, not automatically when the clock reaches the due date.',
     };
   }
+  function devResidentSocialPanel() {
+    const roster = window.FarmAccess?.otherHouseholds?.() || [], rows = [];
+    const groups = (window.FamilyKidClique?.snapshot?.() || []).filter(group => group.household?.startsWith('resident:'));
+    const block = H.rawDay() + ':' + Math.floor(H.clockHour()/2) + ':'; // The same represented visit block used by the cached logical targets.
+    for (const household of roster) {
+      const spouse = household.romance.spouse?.npcId;
+      const label = spouse ? H.npcName(spouse) : household.characterId;
+      const children = Array.isArray(household.romance.family?.children) ? household.romance.family.children.filter(Boolean) : [];
+      const names = new Map(children.map(child => [child.id, child.name || child.id]));
+      const plan = offlineTownTargets.get(household.characterId);
+      const destination = plan?.key?.startsWith(block) ? (deps().getCurrentArea?.() === 'town' && plan.peer || plan.target) : null;
+      if (destination) rows.push([label + ' · village rendezvous', `${destination.activity} (${destination.c}, ${destination.r})`]);
+      for (const group of groups) if (group.household === 'resident:' + household.characterId) {
+        rows.push([label + ' · play leader', `${names.get(group.leader) || group.leader}: ${group.members.map(id => names.get(id) || id).join(', ')}`]);
+      }
+      for (const id of [spouse, ...names.keys()].filter(Boolean)) {
+        const walker = H.findWalker(id), target = walker?.currentScheduleTarget;
+        rows.push([names.get(id) || label, walker?.area === deps().getCurrentArea?.() && target
+          ? `${target.activity || 'Following schedule'} → ${target.area || walker.area}` : 'No observed schedule target']);
+      }
+    }
+    return { summary: `${roster.length} resident households · ${groups.length} live sibling groups`, rows,
+      note: 'Read-only: cached village meeting places and observed NPC targets. Opening this panel does not route, spawn or pay a resident.' };
+  }
   function registerDevCompanionPanel() {
     window.DevCompanion?.registerPanel?.({
       id: 'family-arrivals',
@@ -1555,6 +1579,13 @@
       order: 25,
       when: () => window.__hobunjiGameStarted === true && !!R && !!H,
       render: devArrivalPanel,
+    });
+    window.DevCompanion?.registerPanel?.({
+      id: 'resident-family-social',
+      title: 'Resident family social life',
+      order: 26,
+      when: () => window.__hobunjiGameStarted === true && !!H && !!window.FarmAccess?.otherHouseholds?.().length,
+      render: devResidentSocialPanel,
     });
   }
 
