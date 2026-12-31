@@ -1786,6 +1786,8 @@
     prompt();
     return true;
   }
+  // Is this scene group a burden in someone's arms or on their back (any carrier)?
+  const isCarriedGroup=group=>!!records.get(group?.userData?.shattercaskMap)?.vases.get(group.userData.shattercaskId)?.carried;
   const isPlayerCarried=burden=>!!burden&&(burden===held||burden===backCarried);
   function refreshBurdenBounds(burden) { refreshMeshBounds(burden); } // For systems that move a burden each frame (a swinging rope).
   function heldBurdenInfo() {
@@ -3356,7 +3358,7 @@
     hasBackBurden:()=>!!backCarried&&!backCarried.exploded, // Allocation-free per-frame form of backCarriedInfo.
     stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
-    claimFromPlayer,handToCarrier,setDownAt,isPlayerCarried,
+    claimFromPlayer,handToCarrier,setDownAt,isPlayerCarried,isCarriedGroup,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
     prepareWagonBurden,commitWagonBurden,snapshotWagonBurden,restoreWagonBurden,suspendWagonBurden,rehomeWagonBurden,
     // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.

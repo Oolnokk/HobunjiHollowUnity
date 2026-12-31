@@ -24,7 +24,7 @@
       sprites: Object.freeze(Object.fromEntries(FRAMES.map(frame => [frame, `assets/creaturesprites/nazgraku_${frame}.png`]))),
     }),
     'voorg-ass': Object.freeze({ // Bandit raiders' usual animal (js/barrel-raiders.js).
-      lowerRig: 'voorg-ass', sizeClass: 'large', modelWidth: 1.5, spriteAspect: 602 / 1024,
+      lowerRig: 'voorg-ass', sizeClass: 'large', modelWidth: 1.6, spriteAspect: 902 / 1282, // The same card as the wild animal in CREATURE_DB.
       sprites: Object.freeze(Object.fromEntries(FRAMES.map(frame => [frame, `assets/creaturesprites/voorg-ass_${frame}.png`]))),
     }),
     moot: Object.freeze({

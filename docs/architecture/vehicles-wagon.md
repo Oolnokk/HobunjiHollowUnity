@@ -368,3 +368,9 @@ snapshots (motifs materialized) in a 5-slot collection on the character save
 duplicates/deletes them and can apply one permanently as the current livery
 through `WagonGarage.applyLivery`. Stowed mounts are excluded
 (counted in a footer row), matching the stable panel's available roster.
+
+## Trade barrels and mounted boarding
+
+Raiders after a trade barrel can jump into the bed from an animal's back, and so can the player (Jump while riding beside
+the wagon). A blast close by jars the wagon and cuts its speed; it still cannot be destroyed. Cargo with a `payloadId`
+is a world-saved burden. See [deliveries-and-trade-barrels.md](deliveries-and-trade-barrels.md).

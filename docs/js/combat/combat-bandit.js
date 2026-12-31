@@ -1041,13 +1041,14 @@
 
   // Flask charges come back one at a time. A flasker holds several; anyone else handed a flask holds one.
   function tickFlaskCharges(c, dt, tuning) {
-    const max = c.banditRank === 'flasker' ? tuning.maxCharges : 1;
+    const flasker = c.banditRank === 'flasker', max = flasker ? tuning.maxCharges : 1;
+    const recovery = tuning.chargeRecoverySeconds * (flasker ? 1 : 1.75); // Others have to dig for another one.
     if (!Number.isFinite(c._banditFlaskCharges)) { c._banditFlaskCharges = max; c._banditFlaskRechargeT = 0; }
     if (c._banditFlaskCharges >= max) { c._banditFlaskRechargeT = 0; return c._banditFlaskCharges; }
     c._banditFlaskRechargeT += dt;
-    while (c._banditFlaskCharges < max && c._banditFlaskRechargeT >= tuning.chargeRecoverySeconds) {
+    while (c._banditFlaskCharges < max && c._banditFlaskRechargeT >= recovery) {
       c._banditFlaskCharges++;
-      c._banditFlaskRechargeT -= tuning.chargeRecoverySeconds;
+      c._banditFlaskRechargeT -= recovery;
     }
     return c._banditFlaskCharges;
   }

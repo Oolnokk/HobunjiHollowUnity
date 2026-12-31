@@ -285,7 +285,7 @@ const flaskContext = vm.createContext({
   },
   deps: { TILE }, finishBanditAction() {},
 });
-vm.runInContext(banditSource.slice(banditSource.indexOf('  function updateBanditFlaskAI('), banditSource.indexOf('  function makeBanditDef(')), flaskContext);
+vm.runInContext(banditSource.slice(banditSource.indexOf('  // Flask charges come back one at a time.'), banditSource.indexOf('  function makeBanditDef(')), flaskContext);
 const flaskDef = { banditFlaskLoadout: ['venom', 'fire'], banditFlaskPotencyTier: 2, banditFlaskerTuning: { minThrowRangeTiles: 2.25, maxThrowRangeTiles: 10, throwCooldownSeconds: 2 } };
 const hiddenFlasker = hidden(fighter('hflask', far, 0, { banditRank: 'flasker', _banditFlaskIndex: 0, def: { ...fighter('x', 0, 0).def, ...flaskDef } }));
 roll = 0;

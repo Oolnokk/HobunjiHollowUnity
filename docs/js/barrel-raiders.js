@@ -17,7 +17,7 @@
     graceTiles: 24, cooldownTiles: 150,              // Quiet after entering a map, and after a raid.
     deliverySafeTiles: 14, wagonNearTiles: 14,
     footSpawnTiles: 10, mountSpawnTiles: 14,
-    boarders: 2, boardFromTiles: 3.2, grabAboardS: 4, grabGroundS: 0.8, grabReachTiles: 1.1,
+    boarders: 2, boardFromTiles: 3.2, grabAboardS: 4, grabGroundS: 0.8, grabReachTiles: 1.1, grabWagonTiles: 2, looseTiles: 26,
     mounts: [['voorg-ass', 0.85], ['nazgraku', 1]],
     mountedPace: 1.12, // Of whichever is faster: the wagon at a cruise, or the player's own animal.
     thiefPace: 0.82, vanishTiles: 46, giveUpS: 200, loseTiles: 40, stuckS: 9,
@@ -224,7 +224,7 @@
   }
 
   function assignRoles(step) {
-    const onWagon = !!wagon()?.location?.aboard || carriedBarrel()?.how === 'wagon';
+    const onWagon = !!wagon()?.location?.aboard;
     const active = raid.members.filter(c => !isDown(c)), here = player();
     // Two at a time go for the wagon; the rest keep their distance and shoot.
     const boarding = active.filter(c => c._wagonAboard || c._wagonBoarding || c._raidBoarder);
@@ -244,16 +244,18 @@
       c._raidAboardS = (c._raidAboardS || 0) + step;
       if (c._raidAboardS >= RAID.grabAboardS && !committed(c) && take(c, cargo.burden)) return;
     }
-    // One lying about: the nearest goes for it.
-    const target = burdens().list().filter(record => record.kind === KIND).map(record => burdens().live(record))
-      .find(burden => burden && !burden.carried && !burden.plinthAttached && burden.mapId === raid.zoneId && !burden.flying && tileDistance(burden.group.position, here) < 24);
+    // One lying about, or in a wagon nobody is minding: the nearest goes for it.
+    const unattended = cargo && !wagon()?.location?.aboard ? cargo : null;
+    const dropped = burdens().list().filter(record => record.kind === KIND).map(record => burdens().live(record))
+      .find(burden => burden && !burden.carried && !burden.plinthAttached && burden.mapId === raid.zoneId && !burden.flying && tileDistance(burden.group.position, here) < RAID.looseTiles);
+    const target = unattended?.burden || dropped, spot = unattended || dropped?.group.position;
     let runner = active.find(c => c._raidGrab === target && !c._wagonAboard) || null;
-    if (target && !runner) runner = active.filter(c => !c._wagonAboard && !committed(c)).sort((a, b) => tileDistance(at(a), target.group.position) - tileDistance(at(b), target.group.position))[0] || null;
+    if (target && !runner) runner = active.filter(c => !c._wagonAboard && !committed(c)).sort((a, b) => tileDistance(at(a), spot) - tileDistance(at(b), spot))[0] || null;
     for (const c of raid.members) if (c !== runner || !target) { c._raidGrab = null; c._raidGrabS = 0; }
     if (!runner || !target) return;
     if (!runner._raidGrab) stopFighting(runner);
-    runner._raidGrab = target;
-    const close = tileDistance(at(runner), target.group.position) <= RAID.grabReachTiles;
+    runner._raidGrab = target; runner._raidGrabAt = { x: spot.x, z: spot.z, reach: unattended ? RAID.grabWagonTiles : RAID.grabReachTiles };
+    const close = tileDistance(at(runner), spot) <= runner._raidGrabAt.reach;
     runner._raidGrabS = close && !(runner.knockbackT > 0) ? (runner._raidGrabS || 0) + step : 0;
     if (runner._raidGrabS >= RAID.grabGroundS) take(runner, target);
   }
@@ -338,8 +340,8 @@
       const moving = deps.travel(c, deps.player.x, deps.player.y, c.def.chaseSpeed, dt);
       return moving ? { moving, aimAngle: deps.travelAim(c) } : null;
     }
-    const spot = c._raidGrab.group.position, here = at(c), aimAngle = Math.atan2(spot.z - here.z, spot.x - here.x);
-    if (tileDistance(spot, here) <= RAID.grabReachTiles * 0.8) return { moving: false, aimAngle };
+    const spot = c._raidGrabAt, here = at(c), aimAngle = Math.atan2(spot.z - here.z, spot.x - here.x);
+    if (tileDistance(spot, here) <= spot.reach * 0.8) return { moving: false, aimAngle };
     return { moving: deps.travel(c, spot.x * deps.TILE, spot.z * deps.TILE, c.def.chaseSpeed, dt), aimAngle };
   }
 
