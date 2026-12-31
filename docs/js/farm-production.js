@@ -475,7 +475,8 @@
     if (!loaded || !deps || !B?.inWorkDay?.(hour) || !Number.isSafeInteger(day) || !Number.isSafeInteger(hour) || world.pendingInactivePlotJob
       || window.FamilyMeals?.MEALS?.some(meal => meal.hour === hour)) return [];
     const stamp = day * 24 + hour, changes = [], patches = [], taken = new Set();
-    for (const { characterId, homeId, romance } of window.FarmMembership.otherHouseholds(world, activeId)) {
+    for (const household of window.FarmMembership.otherHouseholds(world, activeId)) {
+      const { characterId, homeId, romance } = household;
       const member = world.members[characterId], work = member.npcFarmPlotState?.work;
       if (!work || Number(work.lastInactivePlotHour ?? -1) >= stamp || Number(work.lastInactiveLivestockHour ?? -1) >= stamp
         || !window.FarmMembership.permissions(world, characterId).storage || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
@@ -485,7 +486,7 @@
         if (taken.has(id) || window.NpcFarmPlots?.hasFamilyChoreClaim?.('processing:' + id)) continue;
         const worker = assignment?.workerId, eater = eaters.find(e => e.id === worker);
         const pregnancy = romance.family?.pregnancy;
-        if (!eater || window.NpcFollowing?.isCompanion?.(worker) || romance.family?.children?.some(child => child?.id === worker && (child.vatId || child.carryBy || child.followPlayer))
+        if (!eater || window.NpcFollowing?.isCompanion?.(worker) || window.FamilyAgenda?.savedEventBusy?.(household, worker) || romance.family?.children?.some(child => child?.id === worker && (child.vatId || child.carryBy || child.followPlayer))
           || (worker === romance.spouse?.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || ''))) continue;
         const small = smallStation(id); // Furniture jobs use the same assignment and work budget as buildings.
         const entry = buildings.find(candidate => candidate.id === id), def = catalog[entry?.key];

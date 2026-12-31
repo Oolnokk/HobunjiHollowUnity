@@ -48,8 +48,8 @@
     return found && { lead: byId(found.leaderId) };
   }
 
-  function near(spot, child) {
-    const index = Math.max(0, members().indexOf(child));
+  function near(spot, child, kids = members()) {
+    const index = Math.max(0, kids.findIndex(entry => entry.id === child.id));
     const [dc, dr] = AROUND[index % AROUND.length];
     return deps.helpers.nearestWalkable(spot.area, Math.floor(spot.c) + dc, Math.floor(spot.r) + dr, 3);
   }
@@ -102,8 +102,27 @@
     return attending ? { target, walker } : null;
   }
 
+  function offlineEventTarget(child, household) {
+    if (!deps || !child || !household || deps.phaseOf(child) === 'basket' || withPlayer(child)
+      || window.FamilyMeals?.inactiveTargetFor?.({ id: child.id }, household)) return null;
+    const spouseId = household.romance?.spouse?.npcId;
+    if (!spouseId) return null;
+    const H = deps.helpers, spouse = H.npcRecord?.(spouseId) || { id: spouseId };
+    const event = window.FamilyAgenda?.weeklyEvent?.(spouse, household);
+    // A real festival schedule can already have placed the spouse; when unobserved,
+    // use the existing festival destination, not the visiting player's location.
+    const live = H.findWalker?.(spouseId)?.currentScheduleTarget;
+    const target = event?.festival ? (live?.overrideOwner === 'festivals' ? live : window.SpouseSocialLife?.destinationFor?.('festival')) : event;
+    if (!target || !Number.isFinite(target.c) || !Number.isFinite(target.r)) return null;
+    const kids = (household.romance.family?.children || []).filter(entry => entry?.id && deps.phaseOf(entry) !== 'basket');
+    const spot = near(target, child, kids);
+    return spot ? { area: target.area, c: spot.c, r: spot.r, rotY: target.rotY, pose: 'stand',
+      activity: 'with the family', stationId: 'family_event_' + child.id } : null;
+  }
   function eventTarget(rec) {
     if (!deps || !rec?.isChild) return null;
+    const resident = window.FarmAccess?.otherHouseholdNpc?.(rec.id);
+    if (resident?.child) return offlineEventTarget(resident.child, resident.household);
     const child = members().find(entry => entry.id === rec.id);
     if (!child || withPlayer(child) || window.FamilyMeals?.targetFor?.({ id: child.id })) return null; // Meals come before events.
     const event = spouseEvent();
@@ -121,6 +140,6 @@
     window.NpcScheduling?.registerTargetOverride?.(EVENT_OWNER, eventTarget, EVENT_PRIORITY);
   }
 
-  window.FamilyKidClique = Object.freeze({ init, playTarget, eventTarget,
+  window.FamilyKidClique = Object.freeze({ init, playTarget, eventTarget, offlineEventTarget,
     snapshot: () => (social?.snapshot() || []).map(group => ({ members: group.ids, until: group.until, leader: group.leaderId })) });
 })();

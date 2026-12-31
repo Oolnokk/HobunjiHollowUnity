@@ -10,10 +10,14 @@
   const record = id => window.NpcActivityPlanner?.walkerFor?.(id)?.rec;
 
   const TRADITIONS = Object.freeze({ communion: ['engh-sho'] });
-  function observes(tradition) {
-    const helpers = window.RomanceSystem?.helpers, id = spouseId();
+  function observes(tradition, household = null) {
+    const helpers = window.RomanceSystem?.helpers, id = household ? household.romance?.spouse?.npcId : spouseId();
     if (!id) return false;
-    const couple = [helpers?.playerAppearance?.(), helpers?.npcAppearance?.(id)];
+    // Detached clock transactions may pass the minimal saved roster; use its
+    // cached resident identity, never the loaded player's appearance.
+    const cached = household && window.FarmAccess?.otherHouseholdNpc?.(id)?.household;
+    const species = household?.residentSpeciesId || (cached?.characterId === household?.characterId ? cached?.residentSpeciesId : null);
+    const couple = [household ? { speciesId: species } : helpers?.playerAppearance?.(), helpers?.npcAppearance?.(id)];
     return couple.some(person => TRADITIONS[tradition]?.includes(person?.speciesId));
   }
 
@@ -24,8 +28,10 @@
   }
   // The spouse's weekly event: a place to be, { festival: true } to leave them to
   // the festival's own schedule, or null. Children tag along with the spouse.
-  function weeklyEvent(rec) {
-    if (communionNow() && observes('communion')) {
+  function weeklyEvent(rec, household = null) {
+    const pregnancy = household?.romance?.family?.pregnancy;
+    if (pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '')) return null; // A spouse keeping an egg warm cannot lead a family outing.
+    if (communionNow() && observes('communion', household)) {
       const spot = window.SpouseSocialLife?.destinationFor?.('communion');
       if (spot) return { ...spot, activity: 'attending Spirit Communion', familyEvent: 'communion' };
     }
@@ -39,5 +45,11 @@
     const rec = record(id);
     return communionNow() && observes('communion') || !!window.FestivalSystem?.festivalHours?.() || !!(rec && window.NpcCommunitySchedules?.activeForNpc?.(rec));
   }
-  window.FamilyAgenda = Object.freeze({ weeklyEvent, busy, communionNow, observes });
+  function savedEventBusy(household, workerId) {
+    const spouse = household?.romance?.spouse?.npcId;
+    if (!spouse || !workerId || (workerId !== spouse && !household.romance.family?.children?.some(child => child?.id === workerId))) return false;
+    const rec = window.RomanceSystem?.helpers?.npcRecord?.(spouse) || { id: spouse };
+    return !!weeklyEvent(rec, household); // Weekly gatherings outrank both live and detached farmwork.
+  }
+  window.FamilyAgenda = Object.freeze({ weeklyEvent, busy, savedEventBusy, communionNow, observes });
 })();

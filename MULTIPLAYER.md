@@ -762,6 +762,35 @@ receipt is for detached work. Verified metadata/layout/ack interruption,
 receipt recovery, permissions, repeated hours, XP/log, both outputs,
 and schedule handoff in isolated integration tests.
 
+**Stage 18 (implemented; draft):** Absent spouses and older children
+now share their own household's meal-table destinations during the ordinary
+meal hour, using the same selected-table/available-chair logic and food
+preview as the active household. The preview uses a read-only snapshot of
+the resident's kitchen, recipe unlocks and storage grant; existing
+clock-edge receipts remain the only detached meal consumption/work-point
+authority. A meal forecast is cached per meal/roster, chairs are reserved
+individually and moved/occupied seats are revalidated. These are schedule
+targets, not a second bowl-serving animation or an invitation for visitors
+to eat from someone else's pantry.
+
+Offline spouses share the active home-relaxation routine, with their own
+home, nursery, sleep and authored village work hours. Household traditions
+use the saved resident's species and their spouse's appearance. Community
+service, festivals and Spirit Communion can override ordinary sleep and
+work; non-infant children follow the household's event destination. The
+four detached farmwork domains also suspend new work during those events,
+while already-started timed batches may finish and be delivered. Older
+unassigned children can visit the village under the existing daily roll
+and visit window. They select stable authored play/social stations, cached
+by time block and schedule revision; assigned workers remain near the farm.
+Inactive child rigs are still allocated only on an observed home/village
+map after the area is settled. Full inactive spouse farm-chore walking,
+newborn pickup/carry poses, live meal-pot/bowl service, and dynamic inactive
+sibling cliques remain follow-up work. Tests cover meal privacy, chair
+selection/movement/contention, no repeated storage reads, empty pantries,
+separate traditions, schedule priority/visibility, and detached event
+work suspension.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

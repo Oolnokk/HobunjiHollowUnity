@@ -539,11 +539,13 @@
     if (processors.length) return window.WorldMetaStore.stageInactiveLayoutPatch(world, { processors }) ? changes : [];
     if (!B?.inWorkDay?.(hour) || window.FamilyMeals?.MEALS?.some(meal => meal.hour === hour)) return [];
     let piles = null; // Scan the farm only when at least one available child has an unworked, idle vat.
-    for (const { characterId, romance } of residents) {
+    for (const household of residents) {
+      const { characterId, romance } = household;
       const member = world.members[characterId], eaters = family?.savedMealEaters?.(romance, day) || [];
       for (const child of romance.family?.children || []) {
         if (!child?.vatId || child.lastVatWorkDay >= day || child.carryBy || child.followPlayer || taken.has(child.vatId)
-          || window.NpcFollowing?.isCompanion?.(child.id) || assignedWorkerForVat(child.vatId, world.livestock || [])) continue;
+          || window.NpcFollowing?.isCompanion?.(child.id) || window.FamilyAgenda?.savedEventBusy?.(household, child.id)
+          || assignedWorkerForVat(child.vatId, world.livestock || [])) continue;
         const eater = eaters.find(entry => entry.id === child.id), vat = vats.find(entry => entry.id === child.vatId);
         if (!eater || !vat || vat.getJob?.() || window.NpcFarmPlots?.hasFamilyChoreClaim?.('processing:' + vat.id)) continue;
         piles ||= listPiles();

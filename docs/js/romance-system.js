@@ -659,17 +659,20 @@
     const chore = window.NpcFarmPlots?.targetFor?.(rec, { familyOnly: true }); // Assigned household work comes before their old routine.
     if (chore) return chore;
     if (spouseTownVisitNow(rec.id)) return null; // The original NPC agenda owns work and its real visitor windows.
+    return spouseHomeRoutine(rec, householdHomeId(), scfg);
+  }
+  function spouseHomeRoutine(rec, homeId, scfg) {
     const blockMinutes = Math.max(15, num(scfg.seatBlockMinutes, 90));
     const block = Math.floor(hourStamp() * 60 / blockMinutes);
     const roll = hashInt(`${rec.id}:${block}`);
-    const seats = seatStations();
+    const seats = seatStations(homeId);
     if (seats.length && roll % 3 !== 2) {
       const seat = seats[roll % seats.length];
       return { ...seat, activity: 'relaxing at home' };
     }
-    const anchor = farmhouseDoorAnchor();
+    const anchor = farmhouseDoorAnchor(homeId);
     if (anchor) return { area: 'farm', c: anchor.c, r: anchor.r, activity: 'pottering around the farm', stationId: 'spouse_farm_wander', wanderMode: 'radius', wanderRadiusTiles: num(scfg.farmWanderRadiusTiles, 6) };
-    const bed = bedSpot();
+    const bed = bedSpot(homeId);
     return bed ? { area: bed.area, c: bed.c, r: bed.r, activity: 'at home' } : null;
   }
 
@@ -703,17 +706,23 @@
     const sleep = scfg.sleepHours || { start: 22, end: 7 };
     const pregnancy = romance.family?.pregnancy;
     const egg = pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '');
-    if (egg || inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
+    if (egg) {
       const bed = bedSpot(homeId);
-      if (bed) return { ...bed, activity: egg ? 'keeping the egg warm in bed' : 'sleeping', stationId: 'spouse_bed' };
+      if (bed) return { ...bed, activity: 'keeping the egg warm in bed', stationId: 'spouse_bed' };
     }
-    const nursery = window.FamilyBabyCare?.offlineSpouseTarget?.(rec, resident.household, hour); // Preserve the same newborn home hours without borrowing the loaded player's care state.
+    const meal = window.FamilyMeals?.inactiveTargetFor?.(rec, resident.household);
+    if (meal) return meal;
+    const event = window.FamilyAgenda?.weeklyEvent?.(rec, resident.household);
+    if (event?.festival) return rec.id === 'jubmir' ? window.SpouseSocialLife?.destinationFor?.('festival') || null : null;
+    if (event) return event;
+    const nursery = window.FamilyBabyCare?.offlineSpouseTarget?.(rec, resident.household, hour); // Same newborn home hours without borrowing the loaded player's care state.
     if (nursery) return nursery;
+    if (inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
+      const bed = bedSpot(homeId);
+      if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };
+    }
     if (ordinarySpouseWorkWindow(rec.id, hour)) return null;
-    const anchor = farmhouseDoorAnchor(homeId);
-    if (anchor) return { area: 'farm', ...anchor, activity: 'pottering around the farm', stationId: 'spouse_farm_wander', wanderMode: 'radius', wanderRadiusTiles: num(scfg.farmWanderRadiusTiles, 6) };
-    const bed = bedSpot(homeId);
-    return bed ? { area: bed.area, c: bed.c, r: bed.r, activity: 'at home' } : null;
+    return spouseHomeRoutine(rec, homeId, scfg);
   }
   function scheduleOverride(rec) {
     if (window.RomanceWedding?.holds?.(rec?.id)) return null; // Seated guest / spouse at the reception: the wedding's own override places them.

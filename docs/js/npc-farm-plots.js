@@ -536,7 +536,8 @@
       const permissions = window.FarmMembership.permissions(world, characterId);
       if (!permissions.plant && !permissions.harvest && !permissions.alterFarm) continue;
       for (const { id, level } of family?.savedMealEaters?.(romance, day) || []) {
-        if (!workerIds.has(id) || residents.has(id) || window.NpcFollowing?.isCompanion?.(id)) continue;
+        if (!workerIds.has(id) || residents.has(id) || window.NpcFollowing?.isCompanion?.(id)
+          || window.FamilyAgenda?.savedEventBusy?.(household, id)) continue;
         const pregnancy = romance.family?.pregnancy;
         if (id === romance.spouse?.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '')) continue;
         if (romance.family?.children?.some?.(child => child?.id === id && child.vatId)) continue;
@@ -885,7 +886,7 @@
 
   const api = {
     registersCropSpritePlaceholders: true, // Both gameplay crop producers now notify the sprite bridge.
-    init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore, stageInactivePlotJobs, hasFamilyChoreClaim: key => choreOwners.has(key),
+    init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore, stageInactivePlotJobs, hasPlotAssignment: id => workerIds.has(id), hasFamilyChoreClaim: key => choreOwners.has(key),
     targetFor, isWorking, tick, onClockHour, workedSkippedHour: id => skippedWorkers.has(id), invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
     plots: () => [...plotsById.values()],
     snapshot: () => ({

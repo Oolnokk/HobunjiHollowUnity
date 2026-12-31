@@ -135,7 +135,15 @@
     if (!profile?.characterId || !id) return emptyHouseholds;
     if (householdCache?.profile === profile && householdCache.worldId === id) return householdCache;
     let list = [];
-    try { list = window.FarmMembership.otherHouseholds(currentWorld(readSaveMeta()), profile.characterId); } catch {}
+    try {
+      const meta = readSaveMeta(), world = currentWorld(meta); // One read supplies the schedule's own resident identity and cooking policy.
+      list = window.FarmMembership.otherHouseholds(world, profile.characterId).map(household => {
+        const character = meta?.characters?.find(entry => entry.id === household.characterId);
+        return { ...household, residentSpeciesId: character?.appearance?.speciesId || character?.species || null,
+          cookingState: world.members[household.characterId]?.cookingState || {},
+          storageAllowed: window.FarmMembership.permissions(world, household.characterId).storage };
+      });
+    } catch {}
     const byNpc = new Map(); // Stable NPC lookup for schedule and family-protection callers.
     for (const household of list) {
       const spouse = household.romance.spouse?.npcId;

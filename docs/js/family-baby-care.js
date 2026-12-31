@@ -79,7 +79,8 @@
   function offlineSpouseTarget(rec, household, hour) {
     if (!rec?.id || !household || !careShift(hour).stayHome) return null;
     const ctx = context();
-    const child = household.romance.family?.children?.find(c => c?.otherParentId === rec.id && isNewborn(c, ctx));
+    const child = household.romance.family?.children?.find(c => c?.otherParentId === rec.id && isNewborn(c, ctx)
+      && !c.carryBy && !c.followPlayer && !window.NpcFollowing?.isCompanion?.(c.id));
     if (!child) return null;
     const H = ctx.helpers, homeId = household.homeId;
     const basket = (H.deps()?.getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId && obj.key === 'babyBasket');

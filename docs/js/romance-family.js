@@ -804,12 +804,12 @@
     const chance = clamp(num(town.visitPercent, 65), 0, 100);
     return H.hashInt(`${child.id}:${H.rawDay()}:town-visit`) % 100 < chance; // Stable all day; no per-frame rerolls.
   }
-  function childTownTarget(child) {
+  function childTownTarget(child, stationary = false) {
     if (!childVisitDay(child)) return null;
     const town = cfg().childTown || {};
     const friendIds = Array.isArray(town.friendNpcIds) ? town.friendNpcIds : ['gantami_ginju'];
-    const childIds = new Set(fam.children.map(entry => entry.id)); // Siblings aren't moving anchors: prevents circular chasing.
-    const peers = (deps().npcWalkers || []).filter(walker => walker?.area === 'town' && walker.root?.position && !childIds.has(walker.rec?.id)
+    const childIds = stationary ? null : new Set(fam.children.map(entry => entry.id)); // Detached visits choose stable places; active siblings aren't moving anchors.
+    const peers = stationary ? [] : (deps().npcWalkers || []).filter(walker => walker?.area === 'town' && walker.root?.position && !childIds.has(walker.rec?.id)
       && (friendIds.includes(walker.rec?.id) || walker.rec?.isChild || walker.rec?.tags?.includes?.('child')))
       .sort((a, b) => String(a.rec.id).localeCompare(String(b.rec.id)));
     const preferred = peers.filter(walker => friendIds.includes(walker.rec.id));
@@ -823,7 +823,7 @@
         stationId: `family_child_peer_${child.id}_${peer.rec.id}`, wanderMode: 'radius', wanderRadiusTiles: Math.max(1, num(town.wanderRadiusTiles, 3)) };
     }
     const roles = Array.isArray(town.stationRoles) ? town.stationRoles : ['play', 'socialize', 'sit']; // Reuse known safe locations; don't invent town coordinates.
-    const stations = roles.flatMap(role => window.NpcScheduling?.findStationsByRole?.(role, { area: 'town' }) || [])
+    const stations = roles.flatMap(role => window.NpcScheduling?.findStationsByRole?.(role, { area: 'town', deferUnoccupied: stationary }) || [])
       .filter(station => Number.isFinite(station.c) && Number.isFinite(station.r));
     if (!stations.length) return null; // When no town anchors exist, let the child safely stay at the farm.
     const block = Math.floor(H.clockHour() / 2);
@@ -881,6 +881,16 @@
     const anchor = interiorAnchor();
     return anchor ? { ...anchor, activity: 'at home' } : null;
   }
+  const offlineTownTargets = new Map(); // Stable station per visit block; no repeated village station scan on lifecycle ticks.
+  function offlineTownTarget(child) {
+    if (!childVisitDay(child)) return null;
+    const key = H.rawDay() + ':' + Math.floor(H.clockHour() / 2) + ':' + (window.NpcScheduling?.getTargetRevision?.() || 0);
+    const cached = offlineTownTargets.get(child.id);
+    if (cached?.key === key) return cached.target;
+    const target = childTownTarget(child, true);
+    offlineTownTargets.set(child.id, { key, target });
+    return target;
+  }
   function offlineChildTarget(child, household) {
     const homeId = household.homeId, phase = phaseOf(child), hour = H.clockHour();
     if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) return null;
@@ -888,6 +898,10 @@
       const basket = (deps().getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId);
       if (basket) return { area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' };
     } else {
+      const meal = window.FamilyMeals?.inactiveTargetFor?.({ id: child.id }, household);
+      if (meal) return meal;
+      const occasion = window.FamilyKidClique?.offlineEventTarget?.(child, household);
+      if (occasion) return occasion;
       // A real paid batch directs the absent household's child to the same farm
       // station as an active worker. No rig is spawned on an unobserved map.
       const vat = child.vatId && !child.carryBy && !child.followPlayer && vatObject(child);
@@ -898,6 +912,13 @@
         if (spot) return { area: 'farm', ...spot, activity: 'working the squeezing vat', vatId: vat.id };
       }
       if (hour >= 7 && hour < 20) {
+        const chores = household.romance.family?.farmChores;
+        const assigned = window.NpcFarmPlots?.hasPlotAssignment?.(child.id) || chores?.livestock === child.id
+          || Object.values(chores?.processing || {}).some(entry => entry?.workerId === child.id);
+        if (phase === 'child' && !assigned && !child.vatId && !child.carryBy && !child.followPlayer && !window.NpcFollowing?.isCompanion?.(child.id)) {
+          const town = offlineTownTarget(child);
+          if (town) return town;
+        }
         const door = H.farmhouseDoorAnchor(homeId);
         if (door) return { area: 'farm', ...door, activity: 'playing outside', stationId: 'child_play_' + child.id, wanderMode: 'radius', wanderRadiusTiles: phase === 'toddler' ? 3 : 7 };
       }
@@ -917,7 +938,7 @@
   // home/play schedule. Build the ordinary rig only on an observed map.
   function updateOfflineChildren() {
     const area = deps().getCurrentArea?.(), player = deps().getPlayerTilePosition?.();
-    if (!area || window.__hobunjiGameStarted === false) return;
+    if (!area || window.__hobunjiGameStarted === false || deps().isAreaSettled?.() === false) return;
     const observedHome = area === 'interior' && player ? deps().homeAtInteriorCell?.(Math.floor(player.x), Math.floor(player.z)) ?? null : null;
     for (const household of window.FarmAccess?.otherHouseholds?.() || []) {
       const children = household.romance.family?.children; // Saved household roster (may be absent in legacy saves).
@@ -925,7 +946,7 @@
       for (const child of children) {
         if (!child?.id || fam.children.some(entry => entry.id === child.id)) continue;
         const walker = walkerFor(child); // Reuse the one NPC registry, even when a child is already walking to bed.
-        if (area !== 'farm' && area !== 'interior' && !walker) continue;
+        if (!walker && area !== 'farm' && area !== 'interior' && area !== 'town' && !area.startsWith('map_i_')) continue; // Only observed village/home maps can allocate an absent child rig.
         const target = offlineChildTarget(child, household);
         const observed = target?.area === area && (area !== 'interior' || household.homeId === observedHome);
         if (walker) {
@@ -1658,6 +1679,7 @@
     return saved;
   }
   function restore(saved) {
+    offlineTownTargets.clear(); // Station identities never cross world/character restores.
     for (const vatId of vatWorkerPoses.keys()) clearVatWorkerPose(vatId);
     closeUi(); // A naming/dream dialog belongs to the former character/world, not the one being loaded.
     window.FamilyBabyBurdens?.clear?.(); // A new world gets its own baby burden handles.

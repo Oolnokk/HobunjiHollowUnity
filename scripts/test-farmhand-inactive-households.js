@@ -23,7 +23,7 @@ characters:[]};
 let raw = JSON.stringify(initial), fail=false, writes=0, day=200, hour=8;
 const layoutKey = 'hobunji_farm_layout_v3:world'; // Independent persisted farm layout for crop transaction recovery.
 const extraStorage = new Map();
-let failLayout = false, failAck = false; // Separate interruption points after the metadata or layout commit.
+let failLayout = false, failAck = false, festival = false; // Separate interruption points after the metadata or layout commit.
 const state=()=>JSON.parse(raw).worlds[0];
 const ledger=id=>state().members[id]?.npcFarmPlotState?.work;
 const recipes=[
@@ -42,6 +42,7 @@ function session(id, withPlots = false, withProduction = false) {
   };
   const W={__hobunjiGameStarted:true,__hobunjiPlayerProfile:profile,
     CalendarSystem:{getRawDay:()=>day,getHour:()=>hour,getAbsoluteGameHour:()=>day*24+hour,isInitialized:()=>true,getClockAuthority:()=> 'local'},
+    FestivalSystem:{festivalHours:()=>festival},
     HousePieces:{cabinForHome:id=>id===home?{homeId:id,stage:'built'}:null,getFixtureInventory:()=>[]},
     FormatUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))},
     HobunjiCookingData:{categoryLabels:{},itemNameTokenOverrides:{},identityNameRules:{},effectPrefixVariants:{},processingTiers:{raw:{multiplier:1}},items:{},recipes},
@@ -58,7 +59,7 @@ function session(id, withPlots = false, withProduction = false) {
       }else{if(key===layoutKey && failLayout)throw Error('layout quota');extraStorage.set(key,value);}
     }}});
   vm.runInContext(fs.readFileSync('docs/config/romance-config.js','utf8'),ctx);
-  for(const f of ['farm-membership','farm-access','world-meta-store','cooking-system','work-budget','romance-family','romance-system','family-meals','farm-animals','npc-farm-plots'])
+  for(const f of ['farm-membership','farm-access','world-meta-store','cooking-system','work-budget','family-agenda','romance-family','romance-system','family-meals','farm-animals','npc-farm-plots'])
     vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
   W.FarmAccess.init({getWorldId:()=>profile.worldId,getPlayerData:()=>profile});
   W.RomanceSystem.init({npcWalkers:[],getCurrentArea:()=> 'town'});
@@ -128,6 +129,10 @@ function session(id, withPlots = false, withProduction = false) {
   return W;
 }
 const visitor=session('visitor');
+const savedKitchen=state().members.hand.cookingState, savedPantry=state().storage[pantryKey];
+assert(visitor.CookingSystem.canCookSpare(savedPantry,savedKitchen),'saved recipe unlock permits a preview without switching characters');
+assert.equal(savedPantry.rareRoot,4,'preview does not consume stock');
+assert(!visitor.CookingSystem.canCookSpare(savedPantry,{}),'visitor recipe policy cannot lend unlocks to an absent resident');
 const edge=(W,h,source='natural')=>{hour=h;W.FamilyMeals.onClockHour({day,hour:h,source});};
 edge(visitor,8);
 let world=state();
@@ -193,6 +198,8 @@ assert.equal(state().storage.milk,undefined,'owner playing cannot lend the hand 
 world=state();world.farmhands[0].permissions.livestock=true;raw=JSON.stringify({worlds:[world],characters:[]});
 const guest=session('visitor');
 const beforeWork=raw;
+festival=true;workEdge(guest,9);festival=false;
+assert.equal(raw,beforeWork,'festival suspends detached livestock work');
 fail=true;workEdge(guest,9);
 assert.equal(raw,beforeWork,'failed write cannot debit energy, reset cooldown, or grant goods');
 fail=false;workEdge(guest,9);
@@ -258,6 +265,9 @@ assert(cropSession.FarmPlotEditor.family().some(p=>p.id==='spouseHand'),'owner c
 assert(!cropSession.FarmPlotEditor.family().some(p=>p.id==='pendingSpouse'||p.id==='visitorSpouse'||p.id==='baby'));
 assert.equal(cropSession.FarmPlotEditor.updateFamilyPlot('field',{workers:['spouseHand']}),true);
 const beforeCrop=raw;
+festival=true;workEdge(cropSession,9);festival=false;
+assert.equal(raw,beforeCrop,'festival suspends detached crop work');
+assert.equal(tile().type,'grass');
 fail=true;workEdge(cropSession,9);fail=false;
 assert.equal(raw,beforeCrop,'metadata rejection does not pay or modify farm');
 assert.equal(tile().type,'grass');
@@ -377,6 +387,9 @@ workEdge(chores,11);
 assert.equal(mill().queue.length,0,'owner cannot lend storage permission to inactive processor worker');
 world=state();world.farmhands[0].permissions.storage=true;raw=JSON.stringify({worlds:[world],characters:[]});
 chores=session('owner',true,true);
+festival=true;workEdge(chores,11);festival=false;
+assert.equal(mill().queue.length,0,'festival suspends detached processing');
+assert.equal(state().storage.needlegrain,2);
 fail=true;workEdge(chores,11);fail=false;
 assert.equal(mill().queue.length,0,'failed payment does not start the batch');
 assert.equal(state().storage.needlegrain,2);
@@ -570,7 +583,10 @@ assert.equal(chores.fixtureGrid[0][0].dewPile,'yellow');
 assert.equal(station(childVatId).getJob(),null);
 assert.equal(ledger('hand').log[day].toddler['Squeezed dew at the vat'].count,1);
 // A later represented workday may start the next batch, including skipped time.
-day++;workEdge(chores,9,'skip');
+day++;festival=true;workEdge(chores,9,'skip');festival=false;
+assert.equal(station(childVatId).getJob(),null,'festival suspends detached squeezing even on a skipped hour');
+assert.equal(chores.fixtureGrid[0][0].dewPile,'yellow');
+workEdge(chores,10,'skip');
 assert.equal(station(childVatId).getJob().familyVatOwnerId,'hand');
 assert.equal(beforeChild().lastVatWorkDay,day);
 assert(!chores.fixtureGrid[0][0].dewPile);

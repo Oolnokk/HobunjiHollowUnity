@@ -34,6 +34,7 @@
   const MEAL_GRACE_HOURS = 0.5; // In-game time after the later of nominal close and final player delivery.
   let served = { stamp: '', fed: new Set(), dish: false }; // Mirror of the saved state, so idle ticks read no storage.
   let stockCache = { at: 0, value: false };
+  let inactiveTablePlan = null; // One read-only forecast per represented meal; no storage reads per NPC schedule decision.
   let bowlData = null; // Authored bowl, loaded once.
   const debug = { lastServe: null, blocked: '', seated: [], lastAsk: null };
   let askCheckAt = 0, leftoversCache = { at: 0, value: null };
@@ -290,21 +291,29 @@
     const now = Date.now(), stamp = stampFor(meal);
     if (now - stockCache.at < 2000 && stockCache.meal === stamp) return stockCache.value;
     const data = read();
-    const value = (data.state.stamp === stampFor(meal) && !!data.state.dish) || !!stocked(data.pot[meal.id]).length
-      || (data.state.cook && (cooking().canCookSpare(data.pantry) || !!requestedFavorite(data, meal) && cooking().canCookFromStock(requestedFavorite(data, meal), data.pantry, mayUseSharedStock() ? data.store : null)));
+    const value = canServeData(data, meal);
     stockCache = { at: now, meal: stamp, value };
     return value;
   }
 
+  function canServeData(data, meal, { saved = null, day = deps.calendar.day, storageAllowed = mayUseSharedStock() } = {}) {
+    const stamp = stampFor(meal, day);
+    if (mealStampOrder(data.state.stamp) > mealStampOrder(stamp)) return false;
+    const favorite = requestedFavorite(data, meal, saved, day);
+    return (data.state.stamp === stamp && !!data.state.dish) || !!stocked(data.pot[meal.id]).length
+      || (data.state.cook && (cooking()?.canCookSpare?.(data.pantry, saved)
+        || !!favorite && cooking()?.canCookFromStock?.(favorite, data.pantry, storageAllowed ? data.store : null, saved)));
+  }
+
   // ── Tables ─────────────────────────────────────────────────────────────
-  const tables = () => deps.furniture().filter(item => TABLE_KEYS.has(item.key));
+  const tables = (furniture = deps.furniture()) => furniture.filter(item => TABLE_KEYS.has(item.key));
   const tableArea = item => { const size = deps.furnitureSize(item.key, item.rotYDeg || 0, item); return size.fw * size.fd; };
-  const chairsAt = table => deps.furniture().filter(item => item.tableId === table.id && item.area === table.area && deps.seatFurniture(item.key));
+  const chairsAt = (table, furniture = deps.furniture()) => furniture.filter(item => item.tableId === table.id && item.area === table.area && deps.seatFurniture(item.key));
 
   // A free chair at the assigned dinner table, else at the largest table, else at any table with room.
-  function freeSeat(id, assignedId, taken = null) {
-    const ordered = tables().sort((a, b) => (b.id === assignedId) - (a.id === assignedId) || tableArea(b) - tableArea(a));
-    for (const table of ordered) for (const chair of chairsAt(table)) {
+  function freeSeat(id, assignedId, taken = null, furniture = deps.furniture()) {
+    const ordered = tables(furniture).sort((a, b) => (b.id === assignedId) - (a.id === assignedId) || tableArea(b) - tableArea(a));
+    for (const table of ordered) for (const chair of chairsAt(table, furniture)) {
       const count = window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture.peek(chair.key)) || 1;
       for (let seatIndex = 0; seatIndex < count; seatIndex++) {
         const target = { area: chair.area, furnitureId: chair.id, furnitureKey: chair.key, c: chair.col, r: chair.row, seatIndex, rotY: chair.rotYDeg || 0, pose: 'sit' };
@@ -335,6 +344,56 @@
       seats.set(rec.id, seat = { stamp, target });
     }
     return seat.target;
+  }
+
+  // Inactive meals still commit at the existing clock edge. This forecast
+  // only directs residents to their own table during the advertised hour.
+  function clearInactiveTablePlan() {
+    if (!inactiveTablePlan) return;
+    for (const entry of inactiveTablePlan.homes.values()) for (const id of entry.seats.keys()) window.FurnitureTableSystem?.setSeatTarget?.(id, null);
+    inactiveTablePlan = null;
+  }
+  function inactiveMealPlan(meal) {
+    const roster = window.FarmAccess?.otherHouseholds?.() || [], stamp = stampFor(meal);
+    if (inactiveTablePlan?.stamp === stamp && inactiveTablePlan.roster === roster) return inactiveTablePlan;
+    clearInactiveTablePlan();
+    const homes = new Map(); // Each family has its own promised table and seat set.
+    const store = deps.loadStore() || {};
+    for (const household of roster) {
+      const { characterId, homeId, romance, cookingState, storageAllowed } = household;
+      if (!romance.spouse?.npcId || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
+      const eaters = window.RomanceFamily?.savedMealEaters?.(romance, deps.calendar.day) || [];
+      if (!eaters.length) continue;
+      const data = readFromStore(store, homeId);
+      if (!canServeData(data, meal, { saved: cookingState || {}, storageAllowed: storageAllowed === true })) continue;
+      homes.set(characterId, { homeId, tableId: data.state.tableId, diners: new Set(eaters.map(eater => eater.id)), seats: new Map() });
+    }
+    return inactiveTablePlan = { stamp, roster, homes };
+  }
+  function inactiveTargetFor(rec, household) {
+    const meal = deps && currentMeal();
+    if (!meal || !household?.romance?.spouse?.npcId || !rec?.id) return null;
+    const child = household.romance.family?.children?.find(entry => entry?.id === rec.id);
+    if (child && (child.carryBy || child.followPlayer || window.NpcFollowing?.isCompanion?.(rec.id))) return null;
+    const plan = inactiveMealPlan(meal).homes.get(household.characterId);
+    if (!plan?.diners.has(rec.id)) return null; // Basket infants are not work-point eaters.
+    let seat = plan.seats.get(rec.id);
+    const furniture = deps.furniture(plan.homeId); // Existing getter scopes the real layout to this home, including the owner's outdoor table.
+    const chair = seat && furniture.find(item => item.id === seat.furnitureId); // A structural edit may move a previously promised chair.
+    if (seat && (!chair?.tableId || chair.area !== seat.area || chair.col !== seat.c || chair.row !== seat.r || (chair.rotYDeg || 0) !== seat.rotY
+      || !furniture.some(item => item.id === chair.tableId && TABLE_KEYS.has(item.key) && item.area === chair.area)
+      || window.FurnitureTableSystem?.isSeatTaken?.(seat.area, seat, rec.id))) {
+      plan.seats.delete(rec.id); seat = null;
+      window.FurnitureTableSystem?.setSeatTarget?.(rec.id, null);
+    }
+    if (!seat) {
+      const taken = new Set([...plan.seats.values()].map(target => target.furnitureId + ':' + target.seatIndex));
+      seat = freeSeat(rec.id, plan.tableId, taken, furniture);
+      if (!seat) return null;
+      plan.seats.set(rec.id, seat);
+    }
+    window.FurnitureTableSystem?.setSeatTarget?.(rec.id, seat);
+    return { ...seat, stationId: 'family_meal_' + rec.id, activity: 'eating with the family' };
   }
 
   // ── Table service ──────────────────────────────────────────────────────
@@ -657,6 +716,11 @@
   function onClockHour(info) {
     if (!deps) return;
     serveInactiveAtHour(info); // Natural time, Wait and Sleep share the same hour edges.
+    const startingMeal = MEALS.find(entry => entry.hour === Number(info?.hour));
+    if (inactiveTablePlan && (!startingMeal || inactiveTablePlan.stamp !== stampFor(startingMeal))) {
+      clearInactiveTablePlan(); // Release only these households' short chair leases.
+      window.NpcScheduling?.invalidateTargetDecisions?.();
+    }
     ensurePot();
     const starts = MEALS.find(entry => entry.hour === Number(info?.hour));
     const skipped = info?.source && info.source !== 'natural';
@@ -839,6 +903,7 @@
   function close() { if (panel) panel.style.display = 'none'; }
 
   function init(injected) {
+    clearInactiveTablePlan();
     deps = injected || {};
     window.HearthMealPot?.init?.({
       hearths, savedId: savedHearthId, color: deps.potColor, markOutline: deps.markOutline,
@@ -848,10 +913,11 @@
   }
 
   window.FamilyMeals = {
-    MEALS, init, onClockHour, onPlayerSeated, tick, babyTarget, tableCareFor, serve, targetFor, hasUneatenBowl, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
+    MEALS, init, onClockHour, onPlayerSeated, tick, babyTarget, tableCareFor, serve, targetFor, inactiveTargetFor, hasUneatenBowl, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
     pantryFromStore, stageInactiveMeals,
     snapshot: () => ({ homeId: homeId(), ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
       admittedPlayers: [...playerDiners], graceUntil: late?.until ?? null, waitingForPlayers: !!late && late.until === null,
+      inactiveTables: [...(inactiveTablePlan?.homes || [])].map(([characterId, plan]) => ({ characterId, homeId: plan.homeId, seats: [...plan.seats].map(([id, target]) => ({ id, furnitureId: target.furnitureId, seatIndex: target.seatIndex })) })),
       orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };
 })();

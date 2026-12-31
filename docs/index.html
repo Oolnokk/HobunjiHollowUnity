@@ -651,7 +651,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.DewVats.init(...) during its own
        setup. -->
-  <script src="js/dew-vats.js?v=20261231hdbf1483"></script>
+  <script src="js/dew-vats.js?v=20261231had7b519"></script>
   <!-- Wild berry bushes (window.WildBerries) — self-contained aside from
        deps injected via init(), so load order relative to the other
        systems above doesn't matter; must load before game.js, which
@@ -671,11 +671,11 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
-  <script src="js/farm-production.js?v=20261229hd804d3d"></script>
+  <script src="js/farm-production.js?v=20261231h58d3751"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261229hd57a169"></script>
   <script src="js/world-meta-store.js?v=20261231h3e9c222"></script>
-  <script src="js/farm-animals.js?v=20261229ha4be77c"></script>
+  <script src="js/farm-animals.js?v=20261231h3ed3009"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —
@@ -1116,7 +1116,7 @@
   <script src="js/work-budget.js?v=20261231h884c3f3"></script>
   <script src="js/meal-prompt.js?v=0"></script>
   <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
-  <script src="js/family-meals.js?v=20261228hb03293c"></script>
+  <script src="js/family-meals.js?v=20261231ha21f2bc"></script>
   <script src="js/newcomer-arrival.js?v=20261228h935a8d1"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -3410,11 +3410,11 @@
   <script src="js/family-baby-burdens.js?v=20261213heldChildDepth3"></script>
   <script src="js/family-baby-ambient-voice.js?v=20261122decoupledVoice1"></script> <!-- Voice adapter; physical baby carry code unchanged. -->
   <script src="js/family-baby-follow.js?v=20261202rigNpcLean1"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
-  <script src="js/family-baby-care.js?v=20261229h32221a7"></script>
+  <script src="js/family-baby-care.js?v=20261231h466bb37"></script>
   <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
-  <script src="js/family-agenda.js?v=2"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
-  <script src="js/family-kid-clique.js?v=3"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
-  <script src="js/romance-family.js?v=20261231hc579bb1"></script>
+  <script src="js/family-agenda.js?v=20261231h25dc124"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
+  <script src="js/family-kid-clique.js?v=20261231hc5b7b96"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
+  <script src="js/romance-family.js?v=20261231hffae6a0"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
   <script src="js/npc-following.js?v=20261228h80d25b7"></script>
@@ -3427,7 +3427,7 @@
   <!-- Tool mastery XP/level/award helpers extracted out of game.js; must
        load before game.js, which calls window.ToolMastery.init(...). -->
   <script src="js/tool-mastery.js?v=20261124babyFollowRebase1"></script>
-  <script src="js/farm-access.js?v=20261229h7b6b573"></script>
+  <script src="js/farm-access.js?v=20261231hf8143bf"></script>
   <!-- Parser-ordered feature groups; edit their manifests rather than this shared entrypoint.
        See architecture/classic-script-groups.md. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="qol"></script>

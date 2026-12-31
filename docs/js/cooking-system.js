@@ -921,8 +921,8 @@
     const dish = cookStock(best.recipe, store, slot => best.picks[best.recipe.slots.indexOf(slot)]);
     return dish && { dish };
   }
-  const canCookFromStock = (favorite, store, fallback = null) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {})), fallback && JSON.parse(JSON.stringify(fallback))); // Dry run on copies.
-  const canCookSpare = store => !!cookSpare(JSON.parse(JSON.stringify(store || {})));
+  const canCookFromStock = (favorite, store, fallback = null, saved = null) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {})), fallback && JSON.parse(JSON.stringify(fallback)), saved); // Dry run on copies, with the owning household's recipes.
+  const canCookSpare = (store, saved = null) => !!cookSpare(JSON.parse(JSON.stringify(store || {})), saved);
   function favoriteLabel(favorite) {
     const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
     if (!recipe) return '';

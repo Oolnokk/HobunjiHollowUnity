@@ -1594,7 +1594,7 @@
       const member = world.members[characterId], worker = romance.family?.farmChores?.livestock;
       const permissions = window.FarmMembership.permissions(world, characterId);
       if (!worker || !permissions.livestock || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
-      if (!romance.spouse?.npcId || window.NpcFollowing?.isCompanion?.(worker)) continue;
+      if (!romance.spouse?.npcId || window.NpcFollowing?.isCompanion?.(worker) || window.FamilyAgenda?.savedEventBusy?.(household, worker)) continue;
       const pregnancy = romance.family?.pregnancy;
       if (worker === romance.spouse.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '')) continue;
       if (romance.family?.children?.some?.(child => child?.id === worker && child.vatId)) continue;
