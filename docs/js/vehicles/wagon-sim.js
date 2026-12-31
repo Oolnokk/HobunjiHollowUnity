@@ -459,9 +459,11 @@
 
   // Moves on every frame by exactly the frame's time, split so no step exceeds STEP: handling stays the same at any
   // frame rate and nothing stutters between two clocks. Press intents apply after the first step.
-  function step(state, input, env, dt) {
+  // `slice` is the longest single tick. A wagon nobody is riding can take longer ones: each tick asks the world for
+  // ground a dozen times or more.
+  function step(state, input, env, dt, slice = STEP) {
     const span = Math.min(dt, 0.25);
-    const count = Math.ceil(span / STEP - 1e-6);
+    const count = Math.max(1, Math.ceil(span / slice - 1e-6));
     for (let i = 0; i < count; i++) {
       tick(state, input, env, span / count);
       if (i > 0) continue;
