@@ -14995,10 +14995,13 @@
       // an NPC inside a deck it crossed while unseen. A jump in XZ over a tile
       // is a teleport/placement, so it resolves without a ceiling.
       function npcFootingYAt(walker, area, x, z) {
-        const near = Number.isFinite(walker._npcFootingY)
+        // Area is part of the tracked footing's identity: a transfer can land
+        // within a tile of the departure XZ, and the old area's height must
+        // not become this area's step-up ceiling.
+        const near = walker._npcFootingArea === area && Number.isFinite(walker._npcFootingY)
           && Math.hypot(x - walker._npcFootingX, z - walker._npcFootingZ) <= 1;
         const y = npcSurfaceYAt(area, x, z, near ? walker._npcFootingY : undefined);
-        walker._npcFootingY = y; walker._npcFootingX = x; walker._npcFootingZ = z;
+        walker._npcFootingY = y; walker._npcFootingX = x; walker._npcFootingZ = z; walker._npcFootingArea = area;
         return y;
       }
       function resolveNpcSpawnPosition(rec, target) {
@@ -15767,6 +15770,11 @@
             const unseen = deferLoad && !window.OffAreaNpcTick?.isSceneObserved?.(area); // Unoccupied tiles are logical until the destination is actually entered.
             const arrival = unseen ? spawnPos : window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r);
             root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5);
+            // Reseed tracked footing at the placement surface; an unseen
+            // arrival's placeholder Y=0 is not a surface, so invalidate it
+            // and let the first footing query resolve without a ceiling.
+            this._npcFootingArea = area; this._npcFootingX = root.position.x; this._npcFootingZ = root.position.z;
+            this._npcFootingY = unseen ? undefined : root.position.y;
             if (parkOnDeparture) window.OffAreaNpcTick.noteDeparture(this); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
           },
           // Surface/interior-aware placeholder footstep hook — shared by every
@@ -16626,6 +16634,36 @@
         refreshNpcInteriorStationMetadata(maps);
       }
 
+      // Authored town tiles arrive as a "c,r" dict (map file) or a
+      // [{c,r,...}] list (workspace/editor). bridgeCrossing is the one
+      // authored flag beyond type: it marks stream tiles under the town
+      // stair bridge as NPC-walkable (js/npc-pathfinding.js). Dropping it
+      // in either conversion here left the deck tiles plain stream, so the
+      // route graph lost its 24,21<->27,14 edge and A* refused the crossing
+      // entirely — NPCs stalled at the bridge steps. Load-time only.
+      function townLayoutTilesFromMap(townM) {
+        const tiles = [];
+        const push = (c, r, t, sparse) => {
+          if (!t || !Number.isFinite(c) || !Number.isFinite(r)) return;
+          const type = window.NpcFarmPlots?.isManagedTile(townM.id, c, r) && (t.type === 'tilled' || t.type === 'trench') ? 'grass' : (t.type || 'grass');
+          if (sparse && type === 'grass' && t.bridgeCrossing !== true) return; // List form spells out every grass tile; layout tiles stay sparse overrides like the dict form.
+          const tile = { c, r, type };
+          if (t.bridgeCrossing === true) tile.bridgeCrossing = true;
+          tiles.push(tile);
+        };
+        if (Array.isArray(townM.tiles)) for (const t of townM.tiles) push(t?.c, t?.r, t, true);
+        else for (let r = 0; r < townM.rows; r++) for (let c = 0; c < townM.cols; c++) push(c, r, townM.tiles?.[`${c},${r}`], false);
+        return tiles;
+      }
+      function stampTownGridTiles(grid, layoutTiles) {
+        for (const tile of (layoutTiles || [])) {
+          const cell = grid[tile.r]?.[tile.c];
+          if (!cell) continue;
+          cell.type = tile.type || TileType.GRASS;
+          if (tile.bridgeCrossing === true) cell.bridgeCrossing = true; // NPC pathfinding's bridge exemption reads the live grid, not the authored map.
+        }
+      }
+
       async function _loadTownFromWorkspace(workspaceOverride = null, options = {}) {
         try {
           // One-shot override: docs/tools/index.html's "Open Game" button stashes the
@@ -16688,10 +16726,15 @@
               if (data?.schema === 'hobunji_building_interior.v1' && m?.schema !== 'hobunji_building_interior.v1') {
                 return { ...m, buildingInteriorBase: data };
               }
-              // Normalise tiles: array [{c,r,type,crop}] → dict {"c,r":{type,crop}}
+              // Normalise tiles: array [{c,r,type,crop}] → dict {"c,r":{type,crop}};
+              // bridgeCrossing (town bridge deck over stream) must survive, or
+              // NPC pathfinding never sees the crossing as walkable.
               if (Array.isArray(data.tiles)) {
                 const d = {};
-                for (const t of data.tiles) d[`${t.c},${t.r}`] = { type: t.type, crop: t.crop || '' };
+                for (const t of data.tiles) {
+                  d[`${t.c},${t.r}`] = { type: t.type, crop: t.crop || '' };
+                  if (t.bridgeCrossing === true) d[`${t.c},${t.r}`].bridgeCrossing = true;
+                }
                 data.tiles = d;
               }
               // Resolve exterior layouts while preserving their raw base maps.
@@ -17023,11 +17066,7 @@
           _workspaceDefinition = window.MapLivePreview.clone({ ...ws, maps: resolvedMaps.map(map => _rawExteriorMaps.get(map.id) || map) });
           await window.TownMine?.decorateTownMap?.(townM);
           window.NpcFarmPlots?.registerMap(townM.id, townM.farmPlots); // NPC-tended plots start as grass (js/npc-farm-plots.js).
-          const layout = { id: townM.id, version: 1, activeLayoutId: townM.activeLayoutId || 'default', name: townM.name || 'Hobunji Hollow — Town', cols: townM.cols, rows: townM.rows, tiles: [], npcPaths: [], transitions: [], npcStations: [], buildings: townM.buildings || [], decor: townM.decor || [], furniture: townM.furniture || [] };
-          for (let r = 0; r < townM.rows; r++) for (let c = 0; c < townM.cols; c++) {
-            const t = townM.tiles[`${c},${r}`];
-            if (t) layout.tiles.push({ c, r, type: window.NpcFarmPlots?.isManagedTile(townM.id, c, r) && (t.type === 'tilled' || t.type === 'trench') ? 'grass' : (t.type || 'grass') });
-          }
+          const layout = { id: townM.id, version: 1, activeLayoutId: townM.activeLayoutId || 'default', name: townM.name || 'Hobunji Hollow — Town', cols: townM.cols, rows: townM.rows, tiles: townLayoutTilesFromMap(townM), npcPaths: [], transitions: [], npcStations: [], buildings: townM.buildings || [], decor: townM.decor || [], furniture: townM.furniture || [] };
           layout.routes = [];
           (townM.routes || townM.npcPaths || []).forEach(p => {
             if (!p.nodes?.length) return;
@@ -17078,9 +17117,7 @@
             cropAge: 0, cropReady: false, stress: '', variation: 0,
           }))
         );
-        for (const { c, r, type } of (layout.tiles || [])) {
-          if (townGrid[r]?.[c]) townGrid[r][c].type = type || TileType.GRASS;
-        }
+        stampTownGridTiles(townGrid, layout.tiles);
         // Per-column far-terrain water level south of the town grid — same
         // gap-continuation tracking as the farm's farSouthLevel (see recomputeWater).
         townSouthLevel = new Float32Array(TCOLS).fill(0.5);
