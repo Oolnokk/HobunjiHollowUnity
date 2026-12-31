@@ -887,9 +887,20 @@
     if (phase === 'basket') {
       const basket = (deps().getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId);
       if (basket) return { area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' };
-    } else if (hour >= 7 && hour < 20) {
-      const door = H.farmhouseDoorAnchor(homeId);
-      if (door) return { area: 'farm', ...door, activity: 'playing outside', stationId: 'child_play_' + child.id, wanderMode: 'radius', wanderRadiusTiles: phase === 'toddler' ? 3 : 7 };
+    } else {
+      // A real paid batch directs the absent household's child to the same farm
+      // station as an active worker. No rig is spawned on an unobserved map.
+      const vat = child.vatId && !child.carryBy && !child.followPlayer && vatObject(child);
+      const job = vat?.getJob?.();
+      if (job?.source === 'family' && job.familyVatOwnerId === household.characterId && job.familyVatWorkerId === child.id
+          && vatJobActive(vat) && !window.NpcFollowing?.isCompanion?.(child.id)) {
+        const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
+        if (spot) return { area: 'farm', ...spot, activity: 'working the squeezing vat', vatId: vat.id };
+      }
+      if (hour >= 7 && hour < 20) {
+        const door = H.farmhouseDoorAnchor(homeId);
+        if (door) return { area: 'farm', ...door, activity: 'playing outside', stationId: 'child_play_' + child.id, wanderMode: 'radius', wanderRadiusTiles: phase === 'toddler' ? 3 : 7 };
+      }
     }
     const bed = H.bedSpot(homeId);
     return bed ? { area: 'interior', c: bed.c, r: bed.r, activity: phase === 'basket' ? 'napping' : 'sleeping' } : null;
@@ -1073,12 +1084,15 @@
   }
 
   function onNewDay() {
-    const workers = fam.children.filter(child => child.vatId && phaseOf(child) !== 'basket' && !isFamilyWorkUnavailable(child.id)).map(child => ({ id: child.id, name: child.name, vatId: child.vatId })); // Squeezing is a child/toddler chore; spouses retain ordinary plot work.
+    const day = H.rawDay(); // A character switch cannot grant another batch on the same day.
+    const workers = fam.children.filter(child => child.vatId && !(child.lastVatWorkDay >= day) && phaseOf(child) !== 'basket' && !isFamilyWorkUnavailable(child.id)); // Squeezing is a child/toddler chore; spouses retain ordinary plot work.
     for (const worker of workers) {
       const status = window.DewVats?.squeezePileWithExternalWorker?.(worker.vatId);
       if (status === 'started') {
+        worker.lastVatWorkDay = day;
         awardWork(worker.id, 'squeeze');
         window.WorkBudget?.record?.(worker.id, 'Squeezed dew at the vat'); // Costs no work points.
+        H.persist(); // Persist the day stamp even at maximum usefulness.
         H.toast(`🥛 ${worker.name} squeezed dew at the vat (${num(cfg().vatEfficacyMultiplier, 2)}× yield).`, true);
       }
     }
@@ -1163,9 +1177,9 @@
       child.vatId = null;
       H.persist(); H.say(walker, 'Okay! Time to play!');
     } }];
-    const vats = (window.DewVats?.listSqueezingVats?.() || []).filter(vat => !window.DewVats.assignedWorkerForVat(vat.id));
+    const vats = (window.DewVats?.listSqueezingVats?.() || []).filter(vat => !window.DewVats.assignedWorkerForVat(vat.id) && !window.DewVats.reservedInactiveVatWorker?.(vat.id));
     return [...infantOptions, { id: 'vat', icon: '🥛', label: 'Work the Vat', muted: !vats.length, run: () => {
-      const available = (window.DewVats?.listSqueezingVats?.() || []).find(vat => !window.DewVats.assignedWorkerForVat(vat.id));
+      const available = (window.DewVats?.listSqueezingVats?.() || []).find(vat => !window.DewVats.assignedWorkerForVat(vat.id) && !window.DewVats.reservedInactiveVatWorker?.(vat.id));
       if (!available) { H.toast('There is no free squeezing vat on the farm.', false); return; }
       child.vatId = available.id;
       window.DewVats.setExternalWorker(available.id, { id: child.id, name: child.name, efficacy: num(cfg().vatEfficacyMultiplier, 2), familyWorker: true });
@@ -1713,7 +1727,7 @@
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
-    savedMealEaters, awardSavedWork, rollWorkQualityForLevel, stageInactiveFamilyLifecycle, onInactiveClockHour,
+    savedMealEaters, awardSavedWork, rollWorkQualityForLevel, vatEfficacy: () => num(cfg().vatEfficacyMultiplier, 2), stageInactiveFamilyLifecycle, onInactiveClockHour,
     _test: { finishPendingBaby, childTree, tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateFamilyPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, offlineChildTarget, updateOfflineChildren, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;

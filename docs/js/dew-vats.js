@@ -322,6 +322,14 @@
   function assignedWorkerForVat(vatId, list = deps.loadWorldLivestock()) {
     return list.find(rec => rec.assignedVatId === vatId && _workerCanOperate(rec)) || externalWorkers.get(vatId) || null;
   }
+  function reservedInactiveVatWorker(vatId) {
+    for (const { homeId, romance } of window.FarmAccess?.otherHouseholds?.() || []) {
+      if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) continue;
+      const child = romance.family?.children?.find(entry => entry?.vatId === vatId);
+      if (child) return child;
+    }
+    return null;
+  }
   function hasSavedVatWorker(world, activeId, vatId, day) {
     // The inactive chore may load a vat only if its regular stomper requirement is satisfied.
     const worker = assignedWorkerForVat(vatId, world.livestock || []);
@@ -399,7 +407,7 @@
     const vat = findVatById(vatId);
     if (!vat || deps.PROCESSING_FURNITURE_DEFS[vat.furnitureKey]?.method !== 'squeezing') return { ok: false, message: 'That is not a squeezing vat.' };
     const worker = assignedWorkerForVat(vatId, list); // Same authority as processing and animated worker dispatch.
-    if (worker && (worker.external || worker.id !== livestockId)) return { ok: false, message: 'That vat already has a worker assigned to it.' };
+    if (reservedInactiveVatWorker(vatId) || worker && (worker.external || worker.id !== livestockId)) return { ok: false, message: 'That vat already has a worker assigned to it.' };
     const oldVatId = rec.assignedVatId; // Used to release a live pose when transferring a worker between vats.
     rec.assignedVatId = vatId;
     deps.saveWorldLivestock(list);
@@ -463,7 +471,8 @@
       stars = Math.max(1, Math.min(5, baseStars + heartStars));
     }
     const yieldMultiplier = worker.external ? Math.max(1, Number(worker.efficacy) || 1) : 1; // Used so an external worker's efficacy multiplies each output unit.
-    const result = vat.startTimedJob?.({ outputs, inputStars: stars, inputLabel: `${colorKey} dew`, source: familyWorker ? 'family' : worker.external ? 'worker' : 'livestock', yieldMultiplier });
+    const familyVat = familyWorker ? { characterId: window.__hobunjiPlayerProfile?.characterId, workerId: worker.id, colorKey } : null; // Preserve the loading household for detached collection.
+    const result = vat.startTimedJob?.({ outputs, inputStars: stars, inputLabel: `${colorKey} dew`, source: familyWorker ? 'family' : worker.external ? 'worker' : 'livestock', yieldMultiplier, familyVat });
     if (result?.busy) return 'busy';
     return result?.ok ? 'started' : false;
   }
@@ -485,6 +494,77 @@
     return status;
   }
 
+  // Hour-edge preflight uses the cached roster, not a metadata read for
+  // worlds whose absent households have no dedicated vat assignments/batches.
+  function hasInactiveVatWork() {
+    const residents = window.FarmAccess?.otherHouseholds?.() || [];
+    if (!residents.length) return false;
+    const assigned = new Set(); // Only the small set of saved assignment IDs is needed.
+    for (const { romance } of residents) for (const child of romance.family?.children || []) if (child?.vatId) assigned.add(child.vatId);
+    for (const vat of deps?.processingFurnitureObjects || []) {
+      if (vat.method !== 'squeezing') continue;
+      const owner = vat.getJob?.()?.familyVatOwnerId;
+      if (assigned.has(vat.id) || owner && residents.some(resident => resident.characterId === owner)) return true;
+    }
+    return false;
+  }
+
+  // This runs on represented clock edges only. A paid batch and its dew pile share
+  // one durable layout receipt, so neither a failed save nor a character switch
+  // can replay the ingredient or the child's usefulness/log award.
+  function stageInactiveVatJobs(world, activeId, info) {
+    const day = Number(info?.day), hour = Number(info?.hour);
+    const family = window.RomanceFamily, B = window.WorkBudget;
+    if (!deps || !Number.isSafeInteger(day) || !Number.isSafeInteger(hour) || world.pendingInactivePlotJob) return [];
+    const residents = window.FarmMembership.otherHouseholds(world, activeId).filter(({ characterId, homeId }) =>
+      window.FarmMembership.permissions(world, characterId).storage && (!homeId || window.HousePieces?.cabinForHome?.(homeId)));
+    const changes = [], processors = [], tiles = [], taken = new Set();
+    const vats = [...deps.processingFurnitureObjects].filter(station => station.method === 'squeezing');
+    const patchFor = (vat, after) => ({ id: vat.id, kind: 'furniture', key: vat.furnitureKey, c: vat.col, r: vat.row, after });
+    // Collect already paid dedicated batches first, even outside work hours.
+    // Legacy batches may be attributed to an unambiguous saved assignment.
+    for (const vat of vats) {
+      const job = vat.getJob?.();
+      if (job?.source !== 'family' || job.sharedDelivery || vat.inactiveFamilyJobKind?.() !== 'processingCollect') continue;
+      const owners = residents.filter(({ characterId, romance }) => job.familyVatOwnerId
+        ? job.familyVatOwnerId === characterId : romance.family?.children?.some(child => child?.vatId === vat.id));
+      if (owners.length !== 1 || (!job.familyVatOwnerId && assignedWorkerForVat(vat.id, world.livestock || []))) continue;
+      const ready = vat.planInactiveFamilyCollection?.();
+      const stock = { ...world.storage }; // Only publish a complete collection.
+      if (!ready?.length || !ready.every(output => window.CookingSystem?.stageStorageOutput?.(stock, output.key, output.stars, output.count))) continue;
+      world.storage = stock;
+      processors.push(patchFor(vat, null));
+      changes.push({ characterId: owners[0].characterId, worker: job.familyVatWorkerId, job: 'vatCollect', stationId: vat.id });
+    }
+    if (processors.length) return window.WorldMetaStore.stageInactiveLayoutPatch(world, { processors }) ? changes : [];
+    if (!B?.inWorkDay?.(hour) || window.FamilyMeals?.MEALS?.some(meal => meal.hour === hour)) return [];
+    let piles = null; // Scan the farm only when at least one available child has an unworked, idle vat.
+    for (const { characterId, romance } of residents) {
+      const member = world.members[characterId], eaters = family?.savedMealEaters?.(romance, day) || [];
+      for (const child of romance.family?.children || []) {
+        if (!child?.vatId || child.lastVatWorkDay >= day || child.carryBy || child.followPlayer || taken.has(child.vatId)
+          || window.NpcFollowing?.isCompanion?.(child.id) || assignedWorkerForVat(child.vatId, world.livestock || [])) continue;
+        const eater = eaters.find(entry => entry.id === child.id), vat = vats.find(entry => entry.id === child.vatId);
+        if (!eater || !vat || vat.getJob?.() || window.NpcFarmPlots?.hasFamilyChoreClaim?.('processing:' + vat.id)) continue;
+        piles ||= listPiles();
+        const pile = piles[0];
+        if (!pile) break;
+        const after = vat.planInactiveVatJob?.(deps.dewItemKey(pile.colorKey), pile.colorKey, family.rollWorkQualityForLevel(eater.level),
+          family.vatEfficacy(), characterId, child.id);
+        const tile = window.FarmEditor?.planInactiveDewRemoval?.(pile.col, pile.row, pile.colorKey);
+        if (!after || !tile) continue;
+        piles.shift(); taken.add(vat.id);
+        child.lastVatWorkDay = day;
+        family.awardSavedWork(romance, child.id, 'squeeze', day);
+        B.recordSaved(member, child.id, 'Squeezed dew at the vat', day);
+        tiles.push({ ...tile, vatId: vat.id });
+        processors.push(patchFor(vat, after));
+        changes.push({ characterId, worker: child.id, job: 'vatSqueeze', stationId: vat.id });
+      }
+    }
+    return processors.length && window.WorldMetaStore.stageInactiveLayoutPatch(world, { kind: 'vat-dew', tiles, processors }) ? changes : [];
+  }
+
   window.DewVats = {
     init,
     canPlaceAt,
@@ -496,7 +576,7 @@
     drop,
     dropOnRandomOpenTile,
     vatCanAccept,
-    assignedWorkerForVat, hasSavedVatWorker,
+    assignedWorkerForVat, hasSavedVatWorker, reservedInactiveVatWorker, hasInactiveVatWork, stageInactiveVatJobs,
     findVatById,
     findSqueezingVatById,
     assignToVat,

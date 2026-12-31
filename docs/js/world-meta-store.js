@@ -329,6 +329,9 @@
     runInactivePlotJobs(worldId, activeId, info) {
       return runInactiveLayoutJobs(worldId, activeId, info, window.NpcFarmPlots?.stageInactivePlotJobs);
     },
+    runInactiveVatJobs(worldId, activeId, info) {
+      return runInactiveLayoutJobs(worldId, activeId, info, window.DewVats?.stageInactiveVatJobs);
+    },
     runInactiveProcessingJobs(worldId, activeId, info) {
       return runInactiveLayoutJobs(worldId, activeId, info, window.FarmProduction?.stageInactiveProcessingJobs);
     },

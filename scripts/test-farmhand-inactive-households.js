@@ -37,6 +37,7 @@ function session(id, withPlots = false, withProduction = false) {
     root:{label:'Root',cookingCategories:['root'],cookingPrimaryEffect:'speed',cookingBaseBoost:1,cookingDefaultStars:3},
     rareRoot:{label:'Rare root',cookingCategories:['rare'],cookingPrimaryEffect:'speed',cookingBaseBoost:1,cookingDefaultStars:3},
     milk:{label:'Milk',cookingCategories:['milk'],cookingPrimaryEffect:'speed',cookingBaseBoost:1,cookingDefaultStars:3},
+    yellowDew:{label:'Yellow Uumkao\'ii Dew',cat:'material',tags:['Material','Dew','Uumkao\'ii'],sellPrice:18,spriteColor:0xF3D23A},
     needlegrain:{label:'Needlegrain',cat:'crop',tags:['Grain'],cookingCategories:['grain'],cookingPrimaryEffect:'speed',cookingBaseBoost:1,cookingDefaultStars:3},
   };
   const W={__hobunjiGameStarted:true,__hobunjiPlayerProfile:profile,
@@ -98,7 +99,7 @@ function session(id, withPlots = false, withProduction = false) {
     if(withProduction){
       barns.push(...(recovered?.buildings||[]));
       W.FarmWorldSettings={read:()=>({world:state()})};
-      W.AuthoredFurniture={load:async()=>null};
+      W.AuthoredFurniture={load:async()=>null,primaryProcessTimeline:()=>null};
       vm.runInContext(fs.readFileSync('docs/config/farm-specializations.js','utf8'),ctx);
       for(const f of ['item-processing','farm-production','dew-vats'])vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
       const cropData={needlegrain:{cropKey:'needlegrain',growDays:3}};
@@ -118,6 +119,10 @@ function session(id, withPlots = false, withProduction = false) {
         hasFarmPermission:W.FarmAccess.hasFarmPermission,loadStorage:()=>W.WorldMetaStore.loadStorage('world'),
         saveStorage:stock=>W.WorldMetaStore.saveStorage('world',stock),saveFarmLayout:()=>W.FarmEditor.saveFarmLayout(),debugLog(){}});
       W.FarmProduction.load(recovered?.productionBuildings||[]);
+      W.DewVats.init({COLS:2,ROWS:1,TileType,getGrid:()=>grid,processingFurnitureObjects,
+        PROCESSING_FURNITURE_DEFS:ctx.PROCESSING_FURNITURE_DEFS,ITEM_DEFS:defs,
+        dewItemKey:W.ItemProcessing.dewItemKey,getProcessingOutputs:W.ItemProcessing.getProcessingOutputs,
+        loadWorldLivestock:()=>state().livestock||[],saveWorldLivestock(){},hasFarmPermission:W.FarmAccess.hasFarmPermission});
     }
   } else W.NpcFarmPlots.init({getCurrentArea:()=> 'town'});
   return W;
@@ -492,3 +497,81 @@ assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),true);
 world.livestock[0].barnId=null;
 assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),false);
 console.log('Inactive vat eligibility: housed Small livestock and available saved children only.');
+
+// Dedicated vat work consumes a real farm dew pile and creates the real two-output
+// recipe under a single recoverable receipt with no work-point debit.
+day+=1;hour=9;world=state();
+world.livestock=[];
+world.members.owner.romanceState.family.farmChores={};
+world.members.hand.romanceState.family.farmChores={};
+world.members.hand.romanceState.family.children.find(c=>c.id==='baby').vatId=null;
+const childVatId='processor_squeezer_1_0';
+const savedChild=world.members.hand.romanceState.family.children.find(c=>c.id==='toddler');
+Object.assign(savedChild,{vatId:childVatId,carryBy:null,followPlayer:false,lastVatWorkDay:day-1});
+world.farmhands[0].permissions.storage=false;
+raw=JSON.stringify({worlds:[world],characters:[]});
+const vatLayout=JSON.parse(extraStorage.get(layoutKey));
+vatLayout.furniture=[{key:'squeezer',col:1,row:0,rotYDeg:90}];
+vatLayout.tiles=[{c:0,r:0,type:'grass',depth:0,crop:'',dewPile:'yellow',cropAge:0,cropReady:false,fertilized:false}];
+extraStorage.set(layoutKey,JSON.stringify(vatLayout));
+chores=session('owner',true,true);
+assert.equal(chores.DewVats.reservedInactiveVatWorker(childVatId).id,'toddler');
+workEdge(chores,9);
+assert.equal(station(childVatId).getJob(),null,'active owner cannot lend storage permission to absent resident');
+assert.equal(chores.fixtureGrid[0][0].dewPile,'yellow');
+world=state();world.farmhands[0].permissions.storage=true;
+raw=JSON.stringify({worlds:[world],characters:[]});
+chores=session('visitor',true,true);
+const beforeEnergy=ledger('hand').energy.toddler;
+const beforeChild=()=>state().members.hand.romanceState.family.children.find(c=>c.id==='toddler');
+const beforeXp=beforeChild().usefulnessXp || 0;
+fail=true;workEdge(chores,9);fail=false;
+assert.equal(station(childVatId).getJob(),null);
+assert.equal(chores.fixtureGrid[0][0].dewPile,'yellow');
+assert.equal(beforeChild().lastVatWorkDay,day-1);
+failLayout=true;workEdge(chores,9);failLayout=false;
+let vatReceipt=state().pendingInactivePlotJob;
+assert.equal(vatReceipt.kind,'vat-dew');
+assert.equal(vatReceipt.tiles[0].beforeDewPile,'yellow');
+assert.equal(vatReceipt.processors[0].after.familyVatWorkerId,'toddler');
+const persistedVatLayout=JSON.parse(extraStorage.get(layoutKey));
+assert(chores.FarmEditor.validateInactiveLayoutPatch(persistedVatLayout,vatReceipt));
+assert(!chores.FarmEditor.validateInactiveLayoutPatch(persistedVatLayout,{...vatReceipt,tiles:[{...vatReceipt.tiles[0],beforeDewPile:'red'}]}));
+assert(!chores.FarmEditor.validateInactiveLayoutPatch(persistedVatLayout,{...vatReceipt,tiles:[{...vatReceipt.tiles[0],vatId:'wrong'}]}));
+assert(!chores.FarmEditor.validateInactiveLayoutPatch(persistedVatLayout,{...vatReceipt,kind:'unknown'}));
+assert.equal(station(childVatId).getJob().yieldMultiplier,2);
+assert.equal(station(childVatId).getJob().outputs.length,2);
+assert.equal(chores.fixtureGrid[0][0].dewPile,'');
+assert.equal(beforeChild().lastVatWorkDay,day);
+assert(beforeChild().usefulnessXp>beforeXp);
+assert.equal(ledger('hand').energy.toddler,beforeEnergy);
+assert.equal(ledger('hand').log[day].toddler['Squeezed dew at the vat'].count,1);
+assert.equal(ledger('hand').log[day].toddler['Squeezed dew at the vat'].points,0);
+chores=session('visitor',true,true);
+assert(!state().pendingInactivePlotJob);
+assert(!chores.fixtureGrid[0][0].dewPile);
+assert.equal(station(childVatId).rotYDeg,90);
+assert.equal(station(childVatId).getJob().familyVatOwnerId,'hand');
+// A second pile may appear on the same day, but must not be consumed again.
+chores.fixtureGrid[0][0].dewPile='yellow';chores.FarmEditor.saveFarmLayout();
+const milkKey=chores.ItemProcessing.dewMilkKey('yellow'), curdsKey=chores.ItemProcessing.dewCurdsKey('yellow');
+const milkBefore=state().storage[milkKey]||0, curdsBefore=state().storage[curdsKey]||0;
+failAck=true;workEdge(chores,13);failAck=false;
+assert.equal(station(childVatId).getJob(),null);
+assert.equal(state().storage[milkKey],milkBefore+2);
+assert.equal(state().storage[curdsKey],curdsBefore+2);
+assert(state().pendingInactivePlotJob);
+chores=session('visitor',true,true);
+assert(!state().pendingInactivePlotJob);
+workEdge(chores,14);
+assert.equal(state().storage[milkKey],milkBefore+2);
+assert.equal(state().storage[curdsKey],curdsBefore+2);
+assert.equal(chores.fixtureGrid[0][0].dewPile,'yellow');
+assert.equal(station(childVatId).getJob(),null);
+assert.equal(ledger('hand').log[day].toddler['Squeezed dew at the vat'].count,1);
+// A later represented workday may start the next batch, including skipped time.
+day++;workEdge(chores,9,'skip');
+assert.equal(station(childVatId).getJob().familyVatOwnerId,'hand');
+assert.equal(beforeChild().lastVatWorkDay,day);
+assert(!chores.fixtureGrid[0][0].dewPile);
+console.log('Dedicated inactive vat: reservation, isolated grants, atomic dew/start, recovery, zero-point XP/log, output collection and once-daily replay passed.');

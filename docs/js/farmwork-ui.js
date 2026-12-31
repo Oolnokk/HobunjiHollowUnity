@@ -467,7 +467,7 @@
     const hasChild = window.RomanceFamily?.snapshot?.()?.children?.some(child => child.phase === 'child');
     const vats = hasChild ? (window.DewVats?.listSqueezingVats?.() || []).filter(vat => {
       const worker = window.DewVats?.assignedWorkerForVat?.(vat.id);
-      return !worker || worker.external; // Occupied livestock vats cannot receive a family member.
+      return !window.DewVats?.reservedInactiveVatWorker?.(vat.id) && (!worker || worker.external); // Another household or livestock occupies the exclusive slot.
     }) : [];
     return [...highlightRoots, ...vats.map(vat => ({ root: vat.promptRoot || vat.root || vat.group || vat.mesh, category: 'farmAssignable' }))];
   }

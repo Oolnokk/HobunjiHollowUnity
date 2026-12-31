@@ -4,9 +4,9 @@
   // FarmEditor registers first; the shared family plot loader and farmwork UI follow.
   const scriptUrls = [
     "js/farm-expansion.js?v=20261129farmExpansion",
-    "js/farm-editor.js?v=20261229hb2f1795",
+    "js/farm-editor.js?v=20261231h50624d1",
     "js/farm-plot-editor.js?v=20261228h9b5782d",
-    "js/farmwork-ui.js?v=20261228h661b28f"
+    "js/farmwork-ui.js?v=20261231h1525fc7"
   ]; // Feature-owned script versions; bump these here instead of touching index.html.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   document.write(scriptUrls.map(src => '<script src="' + src.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"><\/script>').join('\n'));

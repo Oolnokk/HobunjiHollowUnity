@@ -75,6 +75,13 @@ function session(id) {
   owner.W.RomanceFamily._test.updateOfflineChildren();
   assert.equal(owner.spawns.length,0,'a sleeping child in another household does not create a rig');
   hour=10;area='farm';playerTile={x:7,z:6};
+  const handHousehold=owner.W.FarmAccess.otherHouseholdNpc('child_hand').household;
+  const assignedChild={...handChild,vatId:'vat'};
+  owner.W.DewVats={findSqueezingVatById:()=>({id:'vat',col:11,row:12,getJob:()=>({kind:'timed',source:'family',familyVatOwnerId:'hand',familyVatWorkerId:'child_hand',readyAtGameHour:99999})})};
+  owner.W.ItemProcessing={gameHour:()=>4810};
+  assert.equal(owner.W.RomanceFamily._test.offlineChildTarget(assignedChild,handHousehold).vatId,'vat');
+  owner.W.ItemProcessing.gameHour=()=>100000;
+  assert.equal(owner.W.RomanceFamily._test.offlineChildTarget(assignedChild,handHousehold).vatId,undefined);
   owner.W.RomanceFamily._test.updateOfflineChildren();
   await Promise.resolve(); await Promise.resolve();
   assert.equal(owner.spawns.length,1);

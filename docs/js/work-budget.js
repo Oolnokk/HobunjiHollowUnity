@@ -74,6 +74,14 @@
     recordToLog(work.log ||= {}, day, id, detail?.label || JOB_NAME[job] || job, cost, detail?.count || 1);
     return true;
   }
+  // Dedicated child work is free but still belongs in the saved household's activity ledger.
+  function recordSaved(member, id, what, day) {
+    if (!member || !id || !what || !Number.isSafeInteger(day)) return false;
+    const plots = member.npcFarmPlotState ||= { version: 1, states: {}, rainedToday: false };
+    const work = plots.work ||= { day, energy: {}, purse: 0, mining: null, minedToday: 0, log: {} };
+    recordToLog(work.log ||= {}, day, id, what, 0, 1);
+    return true;
+  }
   const canAfford = (id, job) => remaining(id) >= costOf(job);
   const pruneLog = (ledger, today) => { for (const key of Object.keys(ledger)) if (Number(key) <= today - LOG_DAYS) delete ledger[key]; };
   const trimLog = () => pruneLog(log, day);
@@ -186,7 +194,7 @@
 
   window.WorkBudget = {
     HIRED_ID, HIRED_NAME, HIRED_QUALITY_LEVEL, GOLD_PER_POINT, COSTS, MINE_PER_DAY, WORK_DAY,
-    init, isHired, costOf, capacity, remaining, feed, feedSaved, savedRemaining, chargeSaved, canAfford, charge, inWorkDay,
+    init, isHired, costOf, capacity, remaining, feed, feedSaved, savedRemaining, chargeSaved, recordSaved, canAfford, charge, inWorkDay,
     deposit, withdraw, purse: () => purse, record, activity, itemName,
     mining: () => mining && { ...mining }, mineFloors, setMining, miningActive, onClockHour,
     serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),

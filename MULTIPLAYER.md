@@ -740,6 +740,28 @@ ordinary-wall free aiming is unchanged. Exact cabin mounting checks run
 during aiming/confirmation or structural edits, with no new idle frame loop.
 Interactive visual checks remain pending.
 
+**Stage 17 (implemented; draft):** A saved non-infant child assigned to a
+squeezing vat can work that assignment while a different local character
+plays the world, including a visitor. The owning household must have
+storage access and a placed home; a carried/following child cannot work.
+Each successful workday consumes one actual dew pile and starts the
+authored timed milk-and-curds recipe using that child's usefulness and
+configured yield. Its day stamp, free work log, usefulness XP and paired
+dew/processor after-states share the detached metadata and layout recovery
+receipt. Ready batches from inactive households deliver through the same
+shared storage transaction without charging a second chore. Successful
+daily work is remembered across character switches; an idle/busy/empty
+vat may be retried at later represented work hours, with no new frame
+polling. The inactive child has an ordinary schedule target at their
+unfinished batch; the full inactive stomping pose remains unverified.
+Another household cannot silently take, move or remove a reserved vat;
+its resident can stop the assignment first. Existing active vat jobs
+now identify their owning household for detached collection. The existing
+active start still uses its original layout-save sequence; the new paired
+receipt is for detached work. Verified metadata/layout/ack interruption,
+receipt recovery, permissions, repeated hours, XP/log, both outputs,
+and schedule handoff in isolated integration tests.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

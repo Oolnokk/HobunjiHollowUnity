@@ -614,6 +614,15 @@
       if (editor?.flushInactivePlotJob && !editor.flushInactivePlotJob()) return;
       window.FarmAnimals?.onInactiveHouseholdHour?.(info);
       if (editor?.flushInactivePlotJob && !editor.flushInactivePlotJob()) return;
+      if (window.DewVats?.hasInactiveVatWork?.()) {
+        const result = window.WorldMetaStore?.runInactiveVatJobs?.(profile.worldId, profile.characterId, info);
+        debug.inactiveVatJobs = result || { ok: false, jobs: [] }; // Mobile diagnostics use the existing clock-work snapshot.
+        if (result?.ok && result.jobs.length) {
+          window.FarmAccess?.invalidateOtherHouseholds?.();
+          if (!editor?.flushInactivePlotJob?.()) return;
+          window.FarmPanel?.refreshProductionViews?.();
+        }
+      }
       if (budget()?.inWorkDay?.(Number(info.hour)) && !window.FamilyMeals?.MEALS?.some(meal => meal.hour === Number(info.hour))
           && window.FarmAccess?.otherHouseholds?.().some(household => Object.values(household.romance.family?.farmChores?.processing || {}).some(assignment => assignment?.workerId))) {
         if (info.source === 'natural') window.FarmProduction?.tick?.(); // Resolve ready batches on the represented work edge, not a new timer.

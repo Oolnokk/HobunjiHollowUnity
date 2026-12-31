@@ -3341,10 +3341,13 @@
           if (!aging) record.substanceColor = timelineSubstanceColor(outputs);
           return record;
         }
-        function startTimedJob(outputs, inputStars, inputLabel, source = 'manual', yieldMultiplier = 1) {
+        function startTimedJob(outputs, inputStars, inputLabel, source = 'manual', yieldMultiplier = 1, familyVat = null) {
           if (job) return { ok: false, busy: true, message: `${def.name} is already working on a batch.` };
           const record = processingJobRecord(outputs, inputStars, inputLabel, source, yieldMultiplier);
           if (!record) return { ok: false, message: 'The recipe or game calendar is not ready for processing.' };
+          if (source === 'family' && def.method === 'squeezing' && familyVat?.characterId && familyVat.workerId) {
+            Object.assign(record, { familyVatOwnerId: familyVat.characterId, familyVatWorkerId: familyVat.workerId, familyVatDewColor: familyVat.colorKey });
+          }
           nextFamilyDeliveryHour = -Infinity;
           job = record;
           const saved = window.FarmEditor.saveFarmLayout();
@@ -3472,7 +3475,7 @@
           label: def.icon + ' ' + def.name,
           update: updateVfx,
           triggerVfx: triggerBurst, // used by autoSqueezeDewAtVat (livestock-to-vat automation)
-          startTimedJob({ outputs, inputStars, inputLabel, source, yieldMultiplier } = {}) { return startTimedJob(outputs, inputStars, inputLabel, source, yieldMultiplier); }, // Used by assigned livestock without coupling dew-vats.js to timeline internals.
+          startTimedJob({ outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat } = {}) { return startTimedJob(outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat); }, // Used by assigned livestock without coupling dew-vats.js to timeline internals.
           getJob() { return job; }, // read by saveFarmLayout
           familyRecipe(itemKey) {
             // Tea is a three-herb recipe UI, not a single-ingredient processor.
@@ -3500,6 +3503,11 @@
             if (obj.inactiveFamilyJobKind() !== 'processingLoad' || (def.method === 'squeezing' && !vatAllowed)) return null;
             return processingJobRecord(obj.familyRecipe(itemKey), inputStars, ITEM_DEFS[itemKey]?.label || itemKey, 'family-chore', 1, isAging);
           },
+          planInactiveVatJob(itemKey, colorKey, inputStars, efficacy, characterId, workerId) {
+            if (def.method !== 'squeezing' || job || !characterId || !workerId) return null;
+            const after = processingJobRecord(obj.familyRecipe(itemKey), inputStars, colorKey + ' dew', 'family', Math.max(1, Number(efficacy) || 1));
+            return after && { ...after, familyVatOwnerId: characterId, familyVatWorkerId: workerId, familyVatDewColor: colorKey };
+          },
           planInactiveFamilyCollection() {
             if (obj.inactiveFamilyJobKind() !== 'processingCollect') return null;
             // Preserve an already rolled batch; otherwise use its input grade, never the visiting player's perks.
@@ -3511,7 +3519,9 @@
           canApplyInactiveFamilyJob(after) {
             if (after === null) return obj.inactiveFamilyJobKind() === 'processingCollect';
             return obj.inactiveFamilyJobKind() === 'processingLoad' && after?.kind === (isAging ? 'aging' : 'timed')
-              && after.source === 'family-chore' && after.outputs?.length > 0 && Number.isFinite(after.readyAtGameHour);
+              && (after.source === 'family-chore' || (def.method === 'squeezing' && after.source === 'family'
+                && after.familyVatOwnerId && after.familyVatWorkerId && after.familyVatDewColor))
+              && after.outputs?.length > 0 && Number.isFinite(after.readyAtGameHour);
           },
           applyInactiveFamilyJob(after) {
             // FarmProduction validates the whole receipt before applying any station. Storage and work are already paid.
@@ -3673,6 +3683,7 @@
       function moveProcessingFurniture(id, col, row, rotYDeg = null) {
         const obj = processingFurnitureById(id);
         if (!obj) return { ok: false, message: 'Processing furniture not found.' };
+        if ((col !== obj.col || row !== obj.row) && window.DewVats?.reservedInactiveVatWorker?.(id)) return { ok: false, message: 'Ask the other household to stop vat work before moving its assigned vat.' };
         if (!canPlaceFurnitureAt(col, row, obj)) return { ok: false, message: 'Place furniture on an empty grass, tilled, or raised tile.' };
         const oldId = obj.id; // Used to preserve any livestock assignment attached to a moved squeezing vat.
         worldObjects.delete(obj.col + ',' + obj.row);
@@ -3702,6 +3713,7 @@
       function removeProcessingFurniture(id) {
         const obj = processingFurnitureById(id);
         if (!obj) return { ok: false, message: 'Processing furniture not found.' };
+        if (window.DewVats?.reservedInactiveVatWorker?.(id)) return { ok: false, message: 'Ask the other household to stop vat work before removing its assigned vat.' };
         const def = PROCESSING_FURNITURE_DEFS[obj.furnitureKey];
         if (obj.getJob?.()) return { ok: false, message: `${def?.name || 'This processor'} cannot be removed until its contents are collected.` };
         window.DewVats?.retargetAssignments(obj.id, null);

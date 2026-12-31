@@ -288,12 +288,23 @@
     return { c, r, after };
   }
 
+  function planInactiveDewRemoval(c, r, color) {
+    const tile = deps.getGrid()[r]?.[c];
+    if (!color || tile?.dewPile !== color) return null;
+    return { c, r, beforeDewPile: color, after: { type: tile.type, depth: tile.depth || 0, water: tile.water || 0,
+      crop: tile.crop || deps.CropType.NONE, cropAge: tile.cropAge || 0, cropReady: !!tile.cropReady,
+      fertilized: !!tile.fertilized, stress: tile.stress || '', dewPile: '' } };
+  }
+
   function applyFamilyPlotChanges(changes) {
     const grid = deps.getGrid();
     if (!Array.isArray(changes) || !changes.length || changes.some(({ c, r, after }) => !grid[r]?.[c] || !after)) return false;
     for (const { c, r, after } of changes) Object.assign(grid[r][c], after);
     try {
-      for (const { c, r } of changes) deps.markTileDirty(c, r);
+      for (const { c, r, beforeDewPile } of changes) {
+        if (beforeDewPile) window.DewVats?.removeMesh?.(c, r);
+        deps.markTileDirty(c, r);
+      }
       if (deps.getCurrentArea() === 'farm') window.WaterSystem?.recomputeWater?.(false);
     } catch (error) { console.warn('Family plot visual refresh failed', error); }
     return true;
@@ -315,13 +326,22 @@
       return ok;
     }
     if (inactivePlotReceipt?.key !== key || inactivePlotReceipt.id !== pending.id) {
-      // Each detached transaction changes one layout domain. Validate the
+      // Each detached transaction changes one layout domain, or a paired dew/vat input. Validate the
       // entire patch before mutating live state, then persist its receipt.
       const tiles = pending.tiles || [], troughs = pending.troughs || [], processors = pending.processors || [];
       if (!validateInactiveLayoutPatch(saved, pending)) return false;
-      if (tiles.length && !applyFamilyPlotChanges(tiles)) return false;
-      if (troughs.length && !window.FarmAnimals?.applyInactiveTroughChanges?.(troughs)) return false;
-      if (processors.length && !window.FarmProduction?.applyInactiveProcessorChanges?.(processors)) return false;
+      if (pending.kind === 'vat-dew') {
+        // Processor changes validate their entire set before mutation. Ensure every dew
+        // tile is still present before applying either side of this composite receipt.
+        const grid = deps.getGrid();
+        if (tiles.some(tile => grid[tile.r]?.[tile.c]?.dewPile !== tile.beforeDewPile)
+          || !window.FarmProduction?.applyInactiveProcessorChanges?.(processors)) return false;
+        if (!applyFamilyPlotChanges(tiles)) return false;
+      } else {
+        if (tiles.length && !applyFamilyPlotChanges(tiles)) return false;
+        if (troughs.length && !window.FarmAnimals?.applyInactiveTroughChanges?.(troughs)) return false;
+        if (processors.length && !window.FarmProduction?.applyInactiveProcessorChanges?.(processors)) return false;
+      }
       inactivePlotReceipt = { key, id: pending.id, pending: true };
     }
     // Do not replay the after-state if the live tile has changed since it was applied.
@@ -333,7 +353,17 @@
   function validateInactiveLayoutPatch(layout, pending) {
     if (layout?.version !== 3 || !pending?.id) return false;
     const tiles = pending.tiles || [], troughs = pending.troughs || [], processors = pending.processors || [];
-    if (![tiles, troughs, processors].every(Array.isArray) || [tiles, troughs, processors].filter(list => list.length).length !== 1) return false;
+    if (![tiles, troughs, processors].every(Array.isArray)) return false;
+    const vatDew = pending.kind === 'vat-dew'; // Only the dedicated paired input receipt may span domains.
+    if (vatDew) {
+      if (!tiles.length || troughs.length || tiles.length !== processors.length
+        || new Set(tiles.map(tile => tile.c + ',' + tile.r)).size !== tiles.length
+        || new Set(tiles.map(tile => tile.vatId)).size !== tiles.length
+        || !tiles.every(tile => tile.beforeDewPile && tile.after?.dewPile === ''
+          && layout.tiles?.some(old => old.c === tile.c && old.r === tile.r && old.dewPile === tile.beforeDewPile)
+          && processors.some(patch => patch.id === tile.vatId && patch.kind === 'furniture'
+            && patch.after?.source === 'family' && patch.after.familyVatDewColor === tile.beforeDewPile))) return false;
+    } else if ([tiles, troughs, processors].filter(list => list.length).length !== 1) return false;
     return tiles.every(tile => Number.isInteger(tile.c) && Number.isInteger(tile.r) && tile.after)
       && troughs.every(patch => Array.isArray(patch.after) && layout.buildings?.some(barn => barn.id === patch.id && barn.kind === 'barn' && barn.tier === patch.tier && barn.stage === 'built'))
       && new Set(processors.map(patch => patch.id)).size === processors.length
@@ -344,7 +374,8 @@
         const placement = layout.furniture?.find(entry => entry.key === patch.key && entry.col === patch.c && entry.row === patch.r);
         return Number.isSafeInteger(patch.c) && Number.isSafeInteger(patch.r) && patch.id === 'processor_' + patch.key + '_' + patch.c + '_' + patch.r
           && !!placement && !placement.job?.sharedDelivery && (after === null ? !!placement.job : !placement.job)
-          && (after === null || (['timed','aging'].includes(after?.kind) && after.source === 'family-chore'
+          && (after === null || (['timed','aging'].includes(after?.kind) && (after.source === 'family-chore' || (vatDew && after.kind === 'timed' && after.source === 'family'
+              && after.familyVatOwnerId && after.familyVatWorkerId && after.familyVatDewColor))
             && Array.isArray(after.outputs) && after.outputs.length > 0 && Number.isFinite(after.readyAtGameHour)));
       });
   }
@@ -1137,7 +1168,7 @@
     init,
     toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess, unassignedReadyHarvestCount,
     farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid,
-    commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, applyFamilyPlotChanges, flushInactivePlotJob, validateInactiveLayoutPatch,
+    commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, planInactiveDewRemoval, applyFamilyPlotChanges, flushInactivePlotJob, validateInactiveLayoutPatch,
     inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
     cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,
     isRestoringLayout: () => _restoringLayoutObjects, // Prevent intermediate house-piece rebuilds from moving furniture during load.

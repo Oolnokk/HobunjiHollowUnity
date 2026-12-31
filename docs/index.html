@@ -651,7 +651,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.DewVats.init(...) during its own
        setup. -->
-  <script src="js/dew-vats.js?v=20261229hd022dcf"></script>
+  <script src="js/dew-vats.js?v=20261231hdbf1483"></script>
   <!-- Wild berry bushes (window.WildBerries) — self-contained aside from
        deps injected via init(), so load order relative to the other
        systems above doesn't matter; must load before game.js, which
@@ -674,7 +674,7 @@
   <script src="js/farm-production.js?v=20261229hd804d3d"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261229hd57a169"></script>
-  <script src="js/world-meta-store.js?v=20261229h92b5265"></script>
+  <script src="js/world-meta-store.js?v=20261231h3e9c222"></script>
   <script src="js/farm-animals.js?v=20261229ha4be77c"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -1022,7 +1022,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20261229h45df4b0"></script>
+  <script src="js/farm-panel.js?v=20261231haa69dd0"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1113,7 +1113,7 @@
   <script src="js/mine-skeeri-flock.js?v=20261211prConflictBundle1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
   <script src="js/mine-floor-encounters.js?v=20261210grehlrGenotype1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
   <script src="js/town-mine.js?v=20261225hdde34c9"></script>
-  <script src="js/work-budget.js?v=20261228h2a21b4a"></script>
+  <script src="js/work-budget.js?v=20261231h884c3f3"></script>
   <script src="js/meal-prompt.js?v=0"></script>
   <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
   <script src="js/family-meals.js?v=20261228hb03293c"></script>
@@ -3414,7 +3414,7 @@
   <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
   <script src="js/family-agenda.js?v=2"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
   <script src="js/family-kid-clique.js?v=3"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
-  <script src="js/romance-family.js?v=20261229hb0e2b25"></script>
+  <script src="js/romance-family.js?v=20261231hc579bb1"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
   <script src="js/npc-following.js?v=20261228h80d25b7"></script>
@@ -3438,7 +3438,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261230h5c66dae"></script>
+  <script src="game.js?v=20261231h904d31b"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

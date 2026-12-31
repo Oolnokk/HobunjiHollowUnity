@@ -1346,7 +1346,9 @@
     const isAging = deps.AGING_METHODS.has(def.method);
     const job = obj.getJob ? obj.getJob() : null;
     const list = livestock || (def.method === 'squeezing' ? deps._loadWorldLivestock() : null);
-    const worker = def.method === 'squeezing' && list ? window.DewVats.assignedWorkerForVat(obj.id, list) : null;
+    const reserved = def.method === 'squeezing' ? window.DewVats.reservedInactiveVatWorker?.(obj.id) : null; // Display-only; never expose livestock controls for a saved child.
+    const worker = def.method === 'squeezing' && list ? (window.DewVats.assignedWorkerForVat(obj.id, list)
+      || (reserved ? { id: reserved.id, name: reserved.name || 'Another household', external: true } : null)) : null;
     if (job) {
       const currentHour = window.ItemProcessing?.gameHour?.(); // Used to report the same in-game deadline as the processor object.
       const baseHours = window.ItemProcessing?.baseProcessHours?.(def.method) || 1;
@@ -1625,8 +1627,9 @@
           const vats = [...deps.processingFurnitureObjects].filter(o => deps.PROCESSING_FURNITURE_DEFS[o.furnitureKey]?.method === 'squeezing');
           const stations = vats.map(v => {
             const takenBy = window.DewVats.assignedWorkerForVat(v.id, livestock); // Children occupy the same exclusive worker slot as livestock.
-            const occupied = !!(takenBy && (takenBy.external || takenBy.id !== entry.id)); // External workers never share the animal's assignment slot.
-            return { value: v.id, text: v.label + (occupied ? ` (worked by ${takenBy.name})` : ''), disabled: occupied };
+            const reserved = window.DewVats.reservedInactiveVatWorker?.(v.id); // Detached children still occupy their assigned vat.
+            const occupied = !!(reserved || takenBy && (takenBy.external || takenBy.id !== entry.id)); // External workers never share the animal's assignment slot.
+            return { value: v.id, text: v.label + (occupied ? ` (worked by ${reserved?.name || takenBy?.name || "another household"})` : ''), disabled: occupied };
           });
           extra.appendChild(_manageChoices('Squeezing vat', 'farmVat_' + entry.id, [{ value: '', text: '🚫 No vat (drops a pile)' }, ...stations], entry.assignedVatId || '', vatId => {
             const result = vatId ? window.DewVats.assignToVat(entry.id, vatId) : window.DewVats.unassignFromVat(entry.id);
