@@ -409,6 +409,41 @@ assert.equal(visual.diagnostics().active, false, 'animation finishes and cleans 
 assert.equal(visual.diagnostics().lastResult.reason, 'completed');
 assert.equal(partnerLegs.limit, .55, 'completed kiss restores normal knee cap');
 
+// A bed kiss targets the head at the mattress, not a fictitious upright mouth.
+// Exercise the actual animation callback against the real saved romance provider.
+sceneWalker._bedLieActive = true;
+sceneWalker.currentScheduleTarget = { pose: 'lie' };
+const sleepingNeck = sceneWalker.avatarGroup.userData.neckRig.neckJoint; // Bed pose's live neck position.
+sleepingNeck.getWorldPosition = out => Object.assign(out, { x: 0, y: .35, z: .65 });
+visualWindow.SharedAttackPose = { createHeadFrame: () => ({}), headFrame: () => false }; // No visible lip pixels (e.g. occluded by bedding).
+const startBedKiss = () => visual.start(sceneWalker, () => romance.completeSpouseKiss('spouse'));
+const sleepingRoot = { ...npcRoot.position };
+const sleepingTilt = sceneWalker.avatarGroup.rotation.x;
+assert.equal(startBedKiss(), true);
+assert.equal(visual.diagnostics().session.bedside, true);
+for (let i = 0; i < 9; i++) renderFrame({ deltaMs: 80 });
+assert.equal(romance.remainingKissHours(), 0, 'bedside kiss has not reached its contact phase');
+assert.equal(visual.stop('dodge'), true);
+assert.equal(romance.remainingKissHours(), 0, 'canceling before contact grants nothing');
+assert.equal(startBedKiss(), true);
+for (let i = 0; i < 34; i++) {
+  renderFrame({ deltaMs: 80 });
+  assert.deepEqual(npcRoot.position, sleepingRoot, 'bedside kiss never slides the sleeper');
+  assert.equal(sceneWalker.avatarGroup.rotation.x, sleepingTilt, 'bedside kiss never bends the sleeper');
+  assert.equal(partnerLegs.limit, .55, 'bedside kiss never changes sleeper knee limits');
+}
+assert.equal(visual.diagnostics().lastResult.reason, 'completed');
+assert.equal(visual.diagnostics().lastResult.touched, true);
+assert.equal(romance.remainingKissHours(), 24, 'bedside contact grants the same saved 24-hour Beloved buff');
+assert.equal(resourceProviders[0](player, 'staminaRegen'), 1.10);
+assert.equal(activeTokens.size, 0);
+assert.equal(sceneWalker._bedLieActive, true, 'the spouse remains in bed');
+sleepingNeck.getWorldPosition = out => Object.assign(out, { x: 0, y: .35, z: 4 });
+assert.equal(startBedKiss(), false, 'a distant bedside kiss is refused');
+sceneWalker._bedLieActive = false;
+sceneWalker.currentScheduleTarget = null;
+delete visualWindow.SharedAttackPose;
+
 // The taller player needs the real body composer and floor-anchored procedural legs.
 avatarRoot.userData.portraitModelHeight = 5;
 playerPortrait.userData.portraitModelHeight = 5; // The visible avatar model, not only the outer body container, changes size.

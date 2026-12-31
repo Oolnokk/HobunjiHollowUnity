@@ -28,6 +28,7 @@
   const persisted = new Set(); // Already shattered/looted IDs, saved per player world.
   const terrainHistory = new Map(); // Area -> Map(tile -> original resource kind), preserves blasted openings on reload.
   const pileHistory = new Map(); // Area -> Map(pile id -> unlooted debris), restores one-input collectible piles.
+  const retiredWagonFruitIds = new Set(); // Prevent new fruit from reusing a source identity retired into cargo this cycle.
   const looseFruitHistory = new Map(); // Area -> Map(burden id -> intact safely dropped fruit); restores unthrown fruit after reload.
   const lastEquipment = { weapon:null, tool:null, item:null }; // Pickup-time equipment snapshot used to drop carried vases on selection changes.
   // All physical carryables share this record and Shattercask's pickup/drop/throw state machine.
@@ -61,12 +62,15 @@
   function beginSharedThrowVisual(){
     const anim=throwAnimation(),ranged=window.RangedWeapons;
     if(!anim?.poses || !ranged?.triggerPlayerVisual)return false;
-    ranged.triggerPlayerVisual(Number(anim.durationS)||1.04,{
+    // burdenCarry: the hands hold physical furniture, not the ranged tool,
+    // so the pose owner must start/advance in the carry state (heldMode
+    // 'none', activeTool whatever was last out) instead of refusing.
+    const started=ranged.triggerPlayerVisual(Number(anim.durationS)||1.04,{
       sequence:'attack',pose:anim.poses,gripMode:anim.gripMode||'palm-parallel',
-      held:true,alignToReticle:true,
+      held:true,alignToReticle:true,burdenCarry:true,animation:anim,
       windupFrac:anim.windupFrac,strikeFrac:anim.strikeFrac,holdFrac:anim.holdFrac,
     });
-    return true;
+    return started===true; // Honest: only an explicit start is a shared pose; anything else falls back to SHATTER_RELEASE_FALLBACK timing.
   }
   function releaseSharedThrowVisual(){
     const ranged=window.RangedWeapons;
@@ -109,6 +113,11 @@
   const heldAnchorEuler = THREE.Euler && new THREE.Euler();
   const posteriorLocal = THREE.Vector3 && new THREE.Vector3();
   const posteriorOffset = THREE.Vector3 && new THREE.Vector3();
+  const socketChain = []; // Reused holder->body chain for the per-frame throw-socket sample.
+  const socketLive = { holder:null, position:THREE.Vector3 && new THREE.Vector3(), quaternion:THREE.Quaternion && new THREE.Quaternion() }; // Live socket scratch; the aim's captured base owns its copies.
+  const socketDelta = THREE.Quaternion && new THREE.Quaternion(); // Reused socket-delta rotation while aiming.
+  const socketBaseInverse = THREE.Quaternion && new THREE.Quaternion();
+  const posteriorOpts = { speciesId:null, gender:null, modelHeight:null, handAttachY:null, liveY:null }; // Reused alignHeldVase argument; carrierPosteriorLocal retains nothing.
   const defaultPosteriorY = .42;
   function finite(v, defaultValue=0){const n=Number(v);return Number.isFinite(n)?n:defaultValue;}
   let emitterVisibilityElapsed = 0; // Cull only on the 140ms poll cadence, not every frame.
@@ -130,8 +139,9 @@
     return p ? {x:p.x/t,z:p.y/t,angle:Number(p.angle ?? p.facing)||0} : null;
   }
   function worldId() {
+    const profileId=window.__hobunjiPlayerProfile?.worldId;
+    if (profileId) resolvedWorldId=String(profileId); // A live world switch cannot retain the old world's cargo ledger.
     if (!resolvedWorldId) {
-      const profileId=window.__hobunjiPlayerProfile?.worldId;
       // FarmWorldSettings resolves the same selected-world id as the game's save system;
       // unlike __hobunjiPlayerProfile it is present on ordinary production saves.
       const selected=profileId || window.FarmWorldSettings?.read?.()?.world?.id;
@@ -151,7 +161,7 @@
     // pointers, or a charge could remain visibly stuck on the next avatar.
     if(held||backCarried||backXray.size)setHeldRearXray(null);
     for(const burden of [held,backCarried])burden?.group?.parent?.remove?.(burden.group);
-    storeIdentity=identity;persisted.clear();terrainHistory.clear();pileHistory.clear();looseFruitHistory.clear();records.clear();placementCache.clear();
+    storeIdentity=identity;persisted.clear();terrainHistory.clear();pileHistory.clear();looseFruitHistory.clear();retiredWagonFruitIds.clear();records.clear();placementCache.clear();
     held=null;backCarried=null;observedCarrier=null;observedAttackAt=null; // A different world must not inherit physical charges.
     promptClaim='';
     if (identity.startsWith('session|')) return;
@@ -164,6 +174,11 @@
       const savedFruit=JSON.parse(localStorage.getItem('hobunji.burdens.looseFruit.v1:'+identity)||'{}');
       for(const [area,fruits] of Object.entries(savedFruit))looseFruitHistory.set(area,new Map(Object.entries(fruits)));
     }catch(error){window.__farmLog?.('[shattercask] partial persistence recovery: '+error.message,'warn');}
+    // Cargo origins are committed in the same world metadata as the saved slots.
+    // Merge them before any area spawns, even if the original area is entered first.
+    const cycle = identity.slice(identity.lastIndexOf('|')+1);
+    for (const source of window.WorldMetaStore?.loadWagonCargoOrigins?.(resolvedWorldId,cycle)||[]) retireWagonSource(source);
+    window.WagonPrototype?.cargoRegistryReset?.();
   }
   function persistWorld() {
     if(explosionBatchDepth){explosionBatchDirty=true;return;} // Chained detonations write one complete snapshot on exit.
@@ -209,6 +224,7 @@
   function releaseZone(mapId) {
     records.delete(mapId);
     placementCache.delete(mapId);
+    window.WagonPrototype?.cargoRegistryReset?.(mapId);
   }
   function recordFor(mapId, targetScene) {
     const existing=records.get(mapId);
@@ -823,7 +839,8 @@
   }
   function heldItemHolder(){
     const d=carryDeps();
-    return d?.getHeldItemHandTarget?.()?.holder
+    return d?.heldItemHolder // The throw socket itself; getHeldItemHandTarget is null while carrying (no held plane).
+      ||d?.getHeldItemHandTarget?.()?.holder
       ||d?.playerMesh?.children?.find(o=>o?.type==='Group'&&o.userData?.isPngPlane&&!String(o.name||'').trim())||null;
   }
   // "billboardAnchor.position" is the exact point on the authored furniture
@@ -834,19 +851,22 @@
   // Capture the actual held-item animation socket in player portrait space.
   // No hardcoded lateral/forward offsets or duplicated attack-pose samples:
   // the animation driver is the sole owner of the throw sweep.
-  function currentThrowSocketPose(){
+  function currentThrowSocketPose(out=null){
     const body=carryDeps()?.playerMesh,holder=heldItemHolder();
     if(!body?.worldToLocal||!holder?.getWorldPosition||!holder?.quaternion)return null;
     let cursor=holder;
-    const chain=[];
-    while(cursor&&cursor!==body){chain.unshift(cursor);cursor=cursor.parent;}
-    if(cursor!==body)return null;
+    socketChain.length=0;
+    while(cursor&&cursor!==body){socketChain.unshift(cursor);cursor=cursor.parent;}
+    if(cursor!==body){socketChain.length=0;return null;}
     body.updateWorldMatrix?.(true,false);
     holder.updateWorldMatrix?.(true,false);
-    const position=body.worldToLocal(holder.getWorldPosition(new THREE.Vector3()));
-    const quaternion=new THREE.Quaternion();
-    for(const part of chain)quaternion.multiply(part.quaternion);
-    return{holder,position,quaternion};
+    const pose=out||{holder:null,position:new THREE.Vector3(),quaternion:new THREE.Quaternion()}; // No out: the captured aim base, allocated once per throw.
+    pose.holder=holder;
+    body.worldToLocal(holder.getWorldPosition(pose.position));
+    if(pose.quaternion.identity)pose.quaternion.identity();else pose.quaternion.yaw=0; // Reset the reused live scratch (the Node test rig models yaw only).
+    for(const part of socketChain)pose.quaternion.multiply(part.quaternion);
+    socketChain.length=0; // Do not retain the holder chain between frames.
+    return pose;
   }
   function alignHeldVase(vase) {
     const isBack=backCarried===vase;
@@ -871,21 +891,22 @@
     // Never inherit the *generic held-item holder's* extra bottle/tool rotation
     // or its world position: doing so rotates authored Z clearance into a
     // different axis and makes authoring disagree with gameplay.
-    carrierPosteriorLocal(posteriorLocal,{
-      speciesId,gender,modelHeight,handAttachY,liveY}); // Live composer posterior is authoritative; changing it re-anchors the baby.
+    posteriorOpts.speciesId=speciesId;posteriorOpts.gender=gender;posteriorOpts.modelHeight=modelHeight;
+    posteriorOpts.handAttachY=handAttachY;posteriorOpts.liveY=liveY;
+    carrierPosteriorLocal(posteriorLocal,posteriorOpts); // Live composer posterior is authoritative; changing it re-anchors the baby.
     solveCarryMount(vase.group,carryable,isBack,posteriorLocal);
     vase._backBodyMount=bodyMountedBaby?{body,revision,liveY,modelHeight,handAttachY,speciesId,gender}:null; // Retrieval and avatar changes invalidate the cached body pose.
     if(isBack&&portrait)moveBackBurdenToPortrait(vase,body,portrait);
     const base=aimingThrow?.socketBase;
     if(aimingThrow?.vase===vase&&base){
-      const live=currentThrowSocketPose();
+      const live=currentThrowSocketPose(socketLive);
       if(live?.holder===base.holder){
         // Rigidly carry the assembled furniture along the same animated tool
         // socket used by thrown weapons. Both authored hand targets now follow
         // the real windup/strike rotation right up to the projectile release.
-        const delta=live.quaternion.clone().multiply(base.quaternion.clone().invert());
-        vase.group.position.sub(base.position).applyQuaternion(delta).add(live.position);
-        vase.group.quaternion.premultiply(delta);
+        socketDelta.copy(live.quaternion).multiply(socketBaseInverse.copy(base.quaternion).invert());
+        vase.group.position.sub(base.position).applyQuaternion(socketDelta).add(live.position);
+        vase.group.quaternion.premultiply(socketDelta);
       }
     }
     return true;
@@ -1008,6 +1029,16 @@
   }
   // Branch fruit is the same physical Burden as pottery, with a different
   // impact strategy. The gameplay module owns its mesh after registration.
+  function makeLooseFruitMesh() {
+    return new THREE.Mesh(new THREE.SphereGeometry(.15,8,6),
+      new THREE.MeshStandardMaterial({color:0xd9542b,roughness:.6,metalness:.05}));
+  }
+  registerBurdenFactory('soursap', () => {
+    ensureFruitCarryTemplate();
+    const group = new THREE.Group();
+    group.add(makeLooseFruitMesh());
+    return {group,data:{carryable:fruitCarryableFromShattercask(fruitCarryTemplate)},displayName:'Soursap Fruit'};
+  });
   function registerFruit(mapId, branch, mesh) {
     if (!branch?.fruit?.available || !mesh || !mapId) return null;
     ensureFruitCarryTemplate(); // Can also hydrate the exact authored pose in zones without Shattercask spawns.
@@ -1016,7 +1047,7 @@
     const rec = recordFor(mapId, targetScene);
     const stem = 'soursap_' + branch.col + '_' + branch.row; // Branch identity is stable; detached fruits need unique physical IDs.
     let id = stem, serial = 2; // Enables the same tree to regrow while its previous fruit is still intact nearby.
-    while (rec.vases.has(id) && !rec.vases.get(id).hanging) id = stem + '_' + serial++;
+    while (retiredWagonFruitIds.has(mapId+':'+id) || (rec.vases.has(id) && !rec.vases.get(id).hanging)) id = stem + '_' + serial++;
     const existing = rec.vases.get(id);
     if (existing && !existing.exploded) {
       existing.fruitBranch = branch; // Chunk regeneration replaces branch objects while preserving coordinates.
@@ -1119,7 +1150,7 @@
       onDrop:typeof options.onDrop==='function'?options.onDrop:null,
       onLost:typeof options.onLost==='function'?options.onLost:null,
       lostNotified:false,
-      fuseSeconds:Number.isFinite(Number(options.fuseSeconds))?Math.max(.5,Number(options.fuseSeconds)):null,
+      fuseSeconds:options.fuseSeconds!=null&&Number.isFinite(Number(options.fuseSeconds))?Math.max(.5,Number(options.fuseSeconds)):null,
       spawnedAtMs:performance.now(),
       fallGroundY:typeof options.fallGroundY==='function'?options.fallGroundY:null,
       hangingMechanismId:options.mechanismId||null,
@@ -1161,10 +1192,12 @@
     const group=built?.group?.isObject3D?built.group:(built?.isObject3D?built:null);
     if(!group)return null;
     data=built?.data||data;
-    if(records.get(mapId)!==rec||scene()!==targetScene||area()!==mapId){
+    if(records.get(mapId)!==rec||scene()!==targetScene||area()!==mapId||options.isCurrent?.()===false){
       group.parent?.remove(group);
       return null; // An asynchronous factory may never populate a stale ruin scene.
     }
+    const concurrent = rec.vases.get(id);
+    if (concurrent && !concurrent.exploded) return concurrent; // Another factory won while this one awaited its art.
     group.name=group.name||('burden_'+kind+'_'+id);
     if(options.anchor?.isObject3D){
       options.anchor.add(group);
@@ -1205,6 +1238,7 @@
     const rec=records.get(burden.mapId);
     if(rec?.vases.get(burden.id)===burden)rec.vases.delete(burden.id);
     burden.exploded=true;burden.flying=false;burden.hanging=false;
+    window.WagonPrototype?.cargoDestroyed?.(burden);
     for(const fx of burden.emitters||[])fx.dispose?.();
     burden.group.parent?.remove(burden.group);
     lastEvent='discarded ceiling Burden '+burden.id;
@@ -1443,7 +1477,7 @@
     window.ActionArcUI?.stowForCarry?.();
   }
   function pickUp(cask) {
-    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area())return false;
+    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area()||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))return false;
     // The contextual Tool Select press stows whatever is held automatically.
     stowEquipmentForCarry();
     held=cask;cask.carried=true;
@@ -1571,6 +1605,126 @@
     lastEvent='rebound Burden '+burden.id+' after scene rebuild';
     return true;
   }
+  // Owned wagon cargo is a detached physical item, not a second copy of a
+  // procedural source or a serialized Three.js object. Factories rebuild its
+  // native model and impact behavior; actor/puzzle-owned proxies are not cargo.
+  function canPersistWagonBurden(burden) {
+    return !!burden && !burden.invulnerable && (isSolidShattercask(burden)
+      || BURDEN_FACTORIES.has(burden.kind));
+  }
+  function retireWagonSource(source) {
+    if (!source?.mapId || !source.id) return;
+    if (source.kind === 'charge') persisted.add(source.mapId+':'+source.id);
+    else if (source.kind === 'fruit') {
+      retiredWagonFruitIds.add(source.mapId+':'+source.id);
+      looseFruitHistory.get(source.mapId)?.delete(source.id);
+    }
+  }
+  function prepareWagonBurden(burden) {
+    if (!canPersistWagonBurden(burden)) return null;
+    loadPersistence();
+    const snapshot = snapshotWagonBurden(burden);
+    if (burden.id.startsWith('wagon_cargo_')) return {snapshot,source:null};
+    // Prepare a serializable identity but leave the original object and
+    // source alone until the same save commits both cargo and source receipt.
+    snapshot.id = 'wagon_cargo_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2);
+    const kind = isSolidShattercask(burden) && !burden._backOriginalSpawnRetired ? 'charge'
+      : burden.kind === 'soursap' && looseFruitHistory.get(burden.mapId)?.has(burden.id) ? 'fruit' : null;
+    const source = kind ? {mapId:burden.mapId,id:burden.id,kind,cycle:storeIdentity.slice(storeIdentity.lastIndexOf('|')+1)} : null;
+    return {snapshot,source};
+  }
+  function commitWagonBurden(burden, prepared) {
+    const {snapshot,source} = prepared;
+    retireWagonSource(source); // Save already committed the receipt; no separate storage write can lose the item.
+    const rec = recordFor(burden.mapId, scene());
+    if (rec.vases.get(burden.id) === burden) rec.vases.delete(burden.id);
+    burden.id = snapshot.id;
+    burden._backOriginalSpawnRetired = true;
+    burden._backTravelId = burden.id;
+    burden.group.userData.shattercaskId = burden.id;
+    rec.vases.set(burden.id, burden);
+  }
+  function snapshotWagonBurden(burden) {
+    const snapshot = {id:burden.id,kind:burden.kind,displayName:burden.displayName,localY:burden.group.position.y};
+    if (Number.isFinite(burden.fuseSeconds))
+      snapshot.fuseSeconds = Math.max(.5, burden.fuseSeconds-(performance.now()-burden.spawnedAtMs)/1000);
+    return snapshot;
+  }
+  async function restoreWagonBurden(snapshot, anchor, isCurrent) {
+    if (typeof snapshot?.id !== 'string' || typeof snapshot.kind !== 'string' || !isCurrent()) return null;
+    loadPersistence(); // Do not let the first ordinary burden poll erase new registrations.
+    const burden = await createHangingBurden({
+      ...snapshot, anchor, localY: Number.isFinite(snapshot.localY) ? snapshot.localY : .015,
+      hanging:false, isCurrent,
+    });
+    if (!burden) return null;
+    if (!isCurrent()) {
+      if (burden.group.parent === anchor) suspendWagonBurden(burden);
+      return null;
+    }
+    if (burden.group.parent !== anchor) return null; // Never claim a conflicting live ID.
+    burden.plinthAttached = true;
+    burden.plinthAnchor = anchor;
+    burden.plinthSurfaceId = 'wagon-bed';
+    burden._backOriginalSpawnRetired = true;
+    burden._backTravelId = burden.id;
+    refreshMeshBounds(burden);
+    return burden;
+  }
+  // Suspend is terminal for the live object: every caller keeps only the
+  // saved snapshot and restoreWagonBurden rebuilds through the factory, so
+  // the detached group's GPU resources must be released here or each
+  // wagon send-home/rehome leaks a full authored model. Producers mark
+  // borrowed/shared art on the node (wall-torch cache, shared canvas
+  // sprites, boulder art, shingles, foliage, tool geometry) and shared
+  // part textures self-protect (furnitureShared/statueSharedTexture, with
+  // no-op dispose in ProceduralFurniture); those are never disposed.
+  // Only material.map is considered, matching FestivalProps/
+  // FurnitureVesselRuntime teardown: other texture slots in this pipeline
+  // are cache-owned. Suspend-time only; no per-frame cost.
+  function disposeSuspendedBurdenVisual(burden) {
+    const group = burden?.group;
+    if (!group?.traverse) return;
+    const geometries = new Set(), materials = new Set(), textures = new Set(); // Dedupe parts sharing one geometry/material within the group.
+    const sharedGeometries = new Set(), sharedMaterials = new Set(), sharedTextures = new Set(); // A resource borrowed by any marked node survives, even if an unmarked sibling also uses it.
+    const nodeMaterials = node => (Array.isArray(node.material) ? node.material : [node.material]).filter(Boolean);
+    group.traverse(node => {
+      const ud = node.userData || {};
+      if (!(ud.hobunjiSharedWallTorchArt || ud.hobunjiSharedSurfaceSprite || ud.hobunjiSharedBurdenArt
+        || ud.sharedShingle || ud.sharedToolGeometry || ud.festivalSharedFoliage)) return;
+      if (node.geometry) sharedGeometries.add(node.geometry);
+      for (const material of nodeMaterials(node)) { sharedMaterials.add(material); if (material.map) sharedTextures.add(material.map); }
+    });
+    group.traverse(node => {
+      if (node.isInstancedMesh) node.dispose?.(); // Instance buffers are instance-owned even when geometry/material are shared.
+      if (node.geometry && !sharedGeometries.has(node.geometry)
+        && !node.geometry.userData?.devRuinSharedPrimitive) geometries.add(node.geometry);
+      for (const material of nodeMaterials(node)) {
+        if (sharedMaterials.has(material) || materials.has(material)) continue;
+        materials.add(material);
+        const map = material.map;
+        if (map && !sharedTextures.has(map) && !map.userData?.furnitureShared && !map.userData?.statueSharedTexture) textures.add(map);
+      }
+    });
+    for (const texture of textures) texture.dispose?.();
+    for (const material of materials) material.dispose?.();
+    for (const geometry of geometries) geometry.dispose?.();
+    burden.meshColliders = []; // Drop references so the retired group can be collected with the burden.
+  }
+  function suspendWagonBurden(burden) {
+    if (!burden) return;
+    const rec = records.get(burden.mapId);
+    if (rec?.vases.get(burden.id) === burden) rec.vases.delete(burden.id);
+    disposeEmitters(burden);
+    burden.group.parent?.remove(burden.group);
+    disposeSuspendedBurdenVisual(burden);
+  }
+  function rehomeWagonBurden(burden, mapId) {
+    if (!burden || burden.exploded || mapId !== area()) return false;
+    loadPersistence();
+    if (burden.mapId !== mapId) transferBackToArea(mapId, burden);
+    return rebindRegisteredBurden(burden);
+  }
   // Takes the carried burden out of the player's hands without placing it anywhere; the caller owns
   // positioning it next (hanging it on a rope). Mirrors the hand-off in placeHeldBurdenOnSurface.
   function detachHeldBurden() {
@@ -1589,8 +1743,9 @@
   function heldBurdenInfo() {
     return held && !held.exploded ? { id:held.id, kind:held.kind, displayName:held.displayName } : null;
   }
-  function placeHeldBurdenOnSurface(anchor, surfaceId) {
+  function placeHeldBurdenOnSurface(anchor, surfaceId, persistent = false) {
     if (!held || held.exploded || held.flying || !anchor || typeof anchor.add !== 'function' || held.mapId !== area()) return null;
+    if (persistent && !canPersistWagonBurden(held)) return null;
     const burden = held;
     cancelShatterAim(); setHeldRearXray(null);
     anchor.add(burden.group); // Reparent the real physical Burden; do not create an inventory copy or sprite proxy.
@@ -1619,8 +1774,9 @@
     window.__farmLog?.('[burden] ' + lastEvent, 'world');
     return burden;
   }
-  function retrievePlacedBurden(burden, anchor) {
+  function retrievePlacedBurden(burden, anchor, beforeRetrieve = null) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
+    if (beforeRetrieve && !beforeRetrieve()) return false;
     stowEquipmentForCarry();
     held = burden;
     burden.carried = true;
@@ -1859,12 +2015,20 @@
   }
   function startShatterAim(){
     if(!held||aimingThrow)return false;
-    const socketBase=currentThrowSocketPose(); // Capture before the shared pose starts moving the holder.
-    const sharedPose=beginSharedThrowVisual();
-    aimingThrow={vase:held,phase:'aim',elapsed:0,target:throwTarget(),rayElapsed:0,sharedPose,
+    let sharedPose=beginSharedThrowVisual(); // Seats the socket at authored neutral first.
+    const socketBase=sharedPose?currentThrowSocketPose():null; // Capture that neutral socket; the burden follows its delta.
+    const socketMissing=sharedPose&&!socketBase;
+    if(socketMissing){
+      // The pose started but its socket is unreachable (holder not under the
+      // player body), so the burden could never follow it. Cancel the visual
+      // and report honestly: release uses fallback timing from the carry pose.
+      cancelSharedThrowVisual();sharedPose=false;
+      lastEvent='throw socket missing for '+held.id+'; shared pose cancelled, fallback timing';
+    }
+    aimingThrow={vase:held,phase:'aim',elapsed:0,target:throwTarget(),rayElapsed:0,sharedPose,socketMissing,
       socketBase:sharedPose?socketBase:null};
     showThrowRing(aimingThrow.target);
-    lastEvent='started ' + held.displayName + ' throw aim';
+    if(!socketMissing)lastEvent='started ' + held.displayName + ' throw aim';
     return true;
   }
   function releaseShatterAim(){
@@ -2094,7 +2258,7 @@
     const mag=Math.hypot(forward.x,forward.z)||1;
     let result=null,closest=1.65;
     for(const cask of rec.vases.values()){
-      if(cask.exploded||cask.carried||cask.flying||cask.hanging)continue;
+      if(cask.exploded||cask.carried||cask.flying||cask.hanging||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))continue;
       const dx=cask.col+.5-p.x,dz=cask.row+.5-p.z,d=Math.hypot(dx,dz);
       if(d>=closest)continue;
       const vx=cask.col+.5-origin.x,vz=cask.row+.5-origin.z;
@@ -2121,7 +2285,7 @@
     btn.classList?.toggle?.('shattercask-context',!!action);
     if(action){
       btn.dataset.shattercaskIcon=held?'🎒':'✋';
-      const label=held?'Store '+held.displayName+' on back':'Pick up '+facedShattercask().displayName;
+      const label=held?'Store '+held.displayName+' on back':'Pick up '+(facedShattercask()?.displayName||'wagon cargo');
       btn.setAttribute?.('aria-label',label);
       btn.title=label;
     }else{
@@ -2410,8 +2574,7 @@
     if(!history?.size)return;
     for(const [id,info] of history) {
       if(rec.vases.has(id)||!Number.isFinite(info?.col)||!Number.isFinite(info?.row))continue;
-      const mesh=new THREE.Mesh(new THREE.SphereGeometry(.15,8,6),
-        new THREE.MeshStandardMaterial({color:0xd9542b,roughness:.6,metalness:.05}));
+      const mesh=makeLooseFruitMesh();
       mesh.position.set(info.col+.5,baseHeight(info.col,info.row)+.16,info.row+.5);
       const branch={col:info.treeCol??info.col,row:info.treeRow??info.row,
         fruit:{available:true,reserved:false}}; // Constructor-only stand-in; never registered as a climbable branch.
@@ -2638,6 +2801,7 @@
     looseFruitHistory.get(fruit.mapId)?.delete(fruit.id);
     const rec=records.get(fruit.mapId);
     fruit.exploded=true;fruit.flying=false;
+    window.WagonPrototype?.cargoDestroyed?.(fruit);
     markFruitHarvested(fruit);
     fruit.group.parent?.remove(fruit.group);
     rec?.vases.delete(fruit.id);
@@ -2672,6 +2836,7 @@
     const flaskmasterRadius=Math.max(1,Number(attribution?.radius)||1); // A subsequent gear swap cannot boost or weaken a fired Shattercask.
     const empower=Number(attribution?.empower)||0; // Also widens the flame patch and strengthens knockback, which gear does not.
     cask.exploded=true;
+    window.WagonPrototype?.cargoDestroyed?.(cask);
     explosionBatchDepth++; // Includes recursive chain reactions until the outermost charge returns.
     try {
     if(held===cask){cancelShatterAim();held=null;setHeldRearXray(null);if(backCarried)setHeldRearXray(backCarried);prompt();deps()?.refreshActionBar?.();}
@@ -2944,7 +3109,8 @@
     if(held) {
       setHeldRearXray(held); // Recheck both rigid/skinned rear portraits after async avatar rebuilds (7 Hz).
       const p=playerPosition(),equipment=switchEquipment();
-      if(equipment.weapon!==lastEquipment.weapon||equipment.tool!==lastEquipment.tool||equipment.item!==lastEquipment.item)drop();
+      if(aimingThrow)Object.assign(lastEquipment,equipment); // A selection change mid-aim must not drop the burden out of a held throw; absorbing it into the snapshot forgives that change permanently (it stays forgiven after the aim ends; the next change while not aiming still drops).
+      else if(equipment.weapon!==lastEquipment.weapon||equipment.tool!==lastEquipment.tool||equipment.item!==lastEquipment.item)drop();
       // The held visual already follows the player at full frame rate above.
     }
     prompt();
@@ -3068,7 +3234,7 @@
     // Tool Select pickup is handled by game.js's existing semantic action path.
     window.addEventListener('blur',()=>{throwPointers.clear();cancelShatterAim();});
     window.addEventListener('pointerdown',event=>{
-      if(!held)return;
+      if(!held||aimingThrow)return; // Mid-aim (arch/second pointer) an equipment tap must not drop the burden out of a held throw, matching the equipment poll.
       const id=event.target?.closest?.('button')?.id||'';
       // Do not intercept existing Tool Select or native carried-action buttons;
       // equipment changes elsewhere can still release the carried vase.
@@ -3120,6 +3286,7 @@
     stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
+    prepareWagonBurden,commitWagonBurden,snapshotWagonBurden,restoreWagonBurden,suspendWagonBurden,rehomeWagonBurden,
     // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.
     // The actor-depth sorter ranks these WITH the carrier so their renderOrder stays meaningful
     // (otherwise every portrait sorts at order 2 and a stowed Burden at 2.15 paints over the front face).
@@ -3162,7 +3329,7 @@
         cachedPlacementAreas:placementCache.size},
       throwPreview:{visible:!!throwRing?.visible,spherical:throwRing?.name==='throw_reticle_spherical_preview',radius:throwRing?.userData?.radius??RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
       throwAim:aimingThrow?{phase:aimingThrow.phase,target:aimingThrow.target,manual:!!aimingThrow.manualTarget,
-        heading:throwHeading(),sharedPose:aimingThrow.sharedPose,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
+        heading:throwHeading(),sharedPose:aimingThrow.sharedPose,socketMissing:!!aimingThrow.socketMissing,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
       throwFlight:flight?{origin:{x:flight.origin.x,y:flight.origin.y,z:flight.origin.z},target:flight.target,
         progress:flight.t/flight.duration,distance:flight.distanceTiles}:null,
       interactionClaim:window.WorldActionInputClaims?.claimFor?.('interact')?.ownerId||null}),

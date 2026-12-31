@@ -44,7 +44,7 @@
   }
 
   async function loadMap(area) {
-    if (!supportedArea(area)) return null;
+    if (!supportedArea(area) || area.startsWith('map_i_town_mine_f_')) return null; // Procedural mine floors have no authored config; skip the guaranteed 404.
     if (!mapCache.has(area)) {
       mapCache.set(area, fetch(`config/maps/${encodeURIComponent(area)}.json`, { cache: 'no-store' })
         .then(response => {

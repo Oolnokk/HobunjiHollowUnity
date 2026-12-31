@@ -14,21 +14,32 @@
         || material?.uniforms?.uGrassTex?.value || null; // ReagentPlants' leaf silhouettes are custom grass shaders; preserve their texture alpha in the glow.
     }
 
-    function maskMaterialFor(source, category, skinned, customColor = null, pairedAnimalFace = false) {
+    // Fury alpha encodes into mask alpha [0.51, 0.99] (1.0 stays ordinary
+    // targets); quantized to 8 buckets so the material cache stays bounded
+    // through the ramp. Pure-red color distinguishes it in the post shader.
+    function encodeAlpha(alpha) {
+      if (!Number.isFinite(alpha)) return null;
+      const norm = Math.max(0, Math.min(1, (alpha - 0.34) / 0.56));
+      return 0.51 + 0.48 * (Math.round(norm * 7) / 7);
+    }
+
+    function maskMaterialFor(source, category, skinned, customColor = null, pairedAnimalFace = false, alpha = null) {
       let byCategory = maskMaterials.get(source);
       if (!byCategory) { byCategory = new Map(); maskMaterials.set(source, byCategory); }
       // Opposite-facing animal cards must keep their normal face culling even
       // in the depth-independent mask, otherwise both mirrored heads appear.
       const side = pairedAnimalFace ? (source.side ?? THREE().FrontSide) : THREE().DoubleSide; // Other targets retain their two-sided reveal.
-      const key = category + ':' + (customColor || '') + (skinned ? ':s' : '') + ':' + side; // Separate colors, skinning and culling even with shared source materials.
+      const encodedAlpha = encodeAlpha(alpha);
+      const key = category + ':' + (customColor || '') + (skinned ? ':s' : '') + ':' + side + (encodedAlpha === null ? '' : ':a' + encodedAlpha.toFixed(3)); // Separate colors, skinning and culling even with shared source materials.
       let mat = byCategory.get(key);
       const map = sourceMap(source);
       if (!mat) {
         mat = new (THREE().MeshBasicMaterial)({
           color: customColor || COLORS[category],
           map,
-          alphaTest: map ? Math.max(0.35, Number(source?.alphaTest) || 0) : 0,
+          alphaTest: map ? Math.max(0.35, Number(source?.alphaTest) || 0) * (encodedAlpha === null ? 1 : encodedAlpha) : 0, // Encoded fury alpha multiplies diffuse alpha; scale the cutout so the silhouette shape survives.
           transparent: false,
+          opacity: encodedAlpha === null ? 1 : encodedAlpha, // Written to mask RT alpha even unblended; post decodes fury strength.
           depthTest: false, // Visible through obstacles.
           depthWrite: false,
           fog: false,
@@ -43,23 +54,23 @@
             '#ifdef USE_MAP\n  diffuseColor.a *= texture2D( map, vUv ).a;\n#endif');
         };
         mat.customProgramCacheKey = () => 'perception-mask';
-        window.HobunjiNodePorts?.mapAlphaOnly(mat, 'perception-mask'); // WebGPURenderer twin.
+        window.HobunjiNodePorts?.mapAlphaOnly(mat, 'perception-mask', encodedAlpha, encodedAlpha); // WebGPURenderer twin; encoded alpha multiplies map alpha there.
         byCategory.set(key, mat);
       } else if (mat.map !== map) {
         // Sprite animations can swap the source's texture; follow it.
         const toggled = !mat.map !== !map;
         mat.map = map;
-        mat.alphaTest = map ? Math.max(0.35, Number(source?.alphaTest) || 0) : 0;
+        mat.alphaTest = map ? Math.max(0.35, Number(source?.alphaTest) || 0) * (encodedAlpha === null ? 1 : encodedAlpha) : 0; // Same encoded scaling as creation; frame swaps must not erode the silhouette.
         if (toggled) mat.needsUpdate = true;
       }
       return mat;
     }
 
-    function maskSlot(source, category, skinned, color, pairedAnimalFace) {
+    function maskSlot(source, category, skinned, color, pairedAnimalFace, alpha = null) {
       // A cached mesh may have become invisible or acquired non-rendering slots.
       // Use null for excluded slots; Three skips missing group materials.
       if (!source || source.visible === false || source.colorWrite === false || (source.transparent && source.opacity < 0.05)) return null;
-      return maskMaterialFor(source, category, skinned, color, pairedAnimalFace);
+      return maskMaterialFor(source, category, skinned, color, pairedAnimalFace, alpha);
     }
 
     // ── Rendering ────────────────────────────────────────────────────────
@@ -79,14 +90,21 @@
           varying vec2 vUv;
           void main() {
             vec4 c = texture2D(tMask, vUv);
-            if (c.a > 0.5) { gl_FragColor = vec4(c.rgb, 0.34 + 0.08 * sin(uTime * 3.0)); return; }
+            bool fury = c.r > 0.9 && c.g < 0.05 && c.b < 0.05;
+            if (c.a > 0.5) {
+              float fill = fury && c.a < 0.995 ? 0.34 + 0.56 * clamp((c.a - 0.51) / 0.48, 0.0, 1.0)
+                : 0.34 + 0.08 * sin(uTime * 3.0);
+              gl_FragColor = vec4(c.rgb, fill); return;
+            }
             float best = 0.0; vec3 col = vec3(0.0);
             for (int i = 0; i < 8; i++) {
               float ang = float(i) * 0.7853982;
               vec2 dir = vec2(cos(ang), sin(ang)) * uTexel;
               for (int r = 1; r <= 3; r++) {
                 vec4 s = texture2D(tMask, vUv + dir * float(r));
-                float w = s.a * (r == 1 ? 1.0 : (r == 2 ? 0.85 : 0.45));
+                bool sFury = s.r > 0.9 && s.g < 0.05 && s.b < 0.05;
+                float sStrength = sFury && s.a > 0.5 && s.a < 0.995 ? 0.34 + 0.56 * clamp((s.a - 0.51) / 0.48, 0.0, 1.0) : s.a;
+                float w = sStrength * (r == 1 ? 1.0 : (r == 2 ? 0.85 : 0.45));
                 if (w > best) { best = w; col = s.rgb; }
               }
             }
@@ -116,14 +134,20 @@
       material.fragmentNode = Fn(() => {
         const coord = vec2(uv().x, uv().y.oneMinus()).toVar();
         const c = tMask.sample(coord).toVar();
-        const result = vec4(c.rgb, sin(u.uTime.mul(3)).mul(0.08).add(0.34)).toVar();
+        const fury = c.r.greaterThan(0.9).and(c.g.lessThan(0.05)).and(c.b.lessThan(0.05));
+        const furyFill = c.a.sub(0.51).div(0.48).clamp(0, 1).mul(0.56).add(0.34);
+        const fill = select(fury.and(c.a.greaterThan(0.5)).and(c.a.lessThan(0.995)), furyFill, sin(u.uTime.mul(3)).mul(0.08).add(0.34));
+        const result = vec4(c.rgb, fill).toVar();
         If(c.a.lessThanEqual(0.5), () => {
           const best = float(0).toVar(), col = vec3(0).toVar();
           for (let i = 0; i < 8; i++) {
             const ang = i * 0.7853982;
             for (let r = 1; r <= 3; r++) {
               const s = tMask.sample(coord.add(vec2(Math.cos(ang) * r, Math.sin(ang) * r).mul(u.uTexel))).toVar();
-              const w = s.a.mul(r === 1 ? 1 : (r === 2 ? 0.85 : 0.45)).toVar();
+              const sFury = s.r.greaterThan(0.9).and(s.g.lessThan(0.05)).and(s.b.lessThan(0.05));
+              const sStrength = select(sFury.and(s.a.greaterThan(0.5)).and(s.a.lessThan(0.995)),
+                s.a.sub(0.51).div(0.48).clamp(0, 1).mul(0.56).add(0.34), s.a);
+              const w = sStrength.mul(r === 1 ? 1 : (r === 2 ? 0.85 : 0.45)).toVar();
               col.assign(select(w.greaterThan(best), s.rgb, col));
               best.assign(select(w.greaterThan(best), w, best));
             }
@@ -178,8 +202,8 @@
             const face = mesh.userData?.hobunjiPlaneFace; // Survives weighted animal head-rig replacement.
             const pairedAnimalFace = face === 'front' || face === 'back';
             const replacement = Array.isArray(original)
-              ? original.map(m => maskSlot(m, target.category, skinned, target.color, pairedAnimalFace))
-              : maskSlot(original, target.category, skinned, target.color, pairedAnimalFace);
+              ? original.map(m => maskSlot(m, target.category, skinned, target.color, pairedAnimalFace, target.alpha))
+              : maskSlot(original, target.category, skinned, target.color, pairedAnimalFace, target.alpha);
             if (!replacement || (Array.isArray(replacement) && !replacement.some(Boolean))) continue;
             const originalLayers = mesh.layers.mask; // Restore all layer bits exactly, including preexisting perception membership.
             const originalVisible = mesh.visible; // Distinguish authored-hidden and temporary batch-hidden meshes.

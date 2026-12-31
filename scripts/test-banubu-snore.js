@@ -9,7 +9,8 @@ const indexSource = fs.readFileSync('docs/index.html', 'utf8'); // Confirms the 
 const pixelProbeSource = fs.readFileSync('docs/js/pixel-probe.js', 'utf8'); // Confirms mobile diagnostics ship with the feature.
 
 let now = 1000; // Simulated performance clock used to verify measured snore duration and the following pause.
-let phase = 'night'; // Simulated shared fishing time-of-day used by the night-only gate.
+let phase = 'night'; // Simulated fishing time band; the snore gate must NOT follow it (00:00-08:00 is 'dawn' there).
+let caveAlpha = 1; // Simulated cave facade alpha, the snore gate's actual owner (visible ~17:09-07:51).
 let scheduled = null; // Captures the one shared RuntimeFrameScheduler callback registered by the runtime.
 const calls = []; // Captures animal voice requests so origin/tuning/distance can be asserted without real audio.
 const logs = []; // Captures status changes to ensure diagnostics do not require a browser console.
@@ -49,6 +50,7 @@ const windowObject = {
   WildernessChunks: { constants: { CHUNK_TILES } },
   PlayerBodyTransformComposer: { getPlayerMesh: () => playerMesh },
   Fishing: { timeOfDay: () => phase },
+  ZoneDenTotemFeatures: { updateBanubuVisibility: () => caveAlpha },
   AnimalVocalizations: {
     profileForDebug: () => ({
       chatter: {
@@ -143,6 +145,7 @@ assert.equal(calls[2].options.tempo, 1 / 9);
 
 calls[2].options.onStarted();
 phase = 'day';
+caveAlpha = 0;
 now = 28100;
 calls[2].options.onFinished();
 now = 28200;
@@ -173,6 +176,7 @@ windowObject.Combat.deps.getCurrentArea = () => 'map_northern_cliffs';
 talking = false;
 
 phase = 'night';
+caveAlpha = 1;
 player.x = (96.5) * TILE; // Entrance chunk=1, player chunk=6 -> five chunks away.
 now = 28850;
 scheduled({ timestamp: now });
@@ -189,6 +193,40 @@ delete entrance.__banubuVisibleTarget;
 now = 29400;
 scheduled({ timestamp: now });
 assert.equal(entrance.target, undefined, 'a stale serialized daytime entrance must be restored on nightfall');
+
+// Regression: the exterior gate follows cave alpha, not Fishing bands. Post-midnight/dawn (Fishing
+// 'dawn') and dusk must still snore while the cave facade is visible; midday (alpha 0) must not.
+calls[4].options.onStarted();
+now = 40000;
+calls[4].options.onFinished();
+now = 40001;
+scheduled({ timestamp: now });
+assert.equal(calls.length, 6, 'short follow-up after the four-chunk long snore');
+calls[5].options.onStarted();
+now = 43001;
+calls[5].options.onFinished();
+phase = 'dawn'; // 06:30: Fishing says dawn, cave alpha is 0.5.
+caveAlpha = 0.5;
+player.x = (24.5) * TILE;
+player.y = (22.5) * TILE;
+now = 49902; // Past the pair pause (half of 10600 + 3000).
+scheduled({ timestamp: now });
+assert.equal(calls.length, 7, 'snore must be audible after midnight/at dawn while the cave is visible');
+assert.equal(windowObject.BanubuSnore.debugSnapshot().night, true, 'debug night follows cave alpha, not Fishing bands');
+calls[6].options.onStarted();
+now = 59902;
+calls[6].options.onFinished();
+now = 59903;
+scheduled({ timestamp: now });
+assert.equal(calls.length, 8, 'short follow-up at dawn');
+calls[7].options.onStarted();
+now = 62903;
+calls[7].options.onFinished();
+phase = 'day';
+caveAlpha = 0;
+now = 70000;
+scheduled({ timestamp: now });
+assert.equal(calls.length, 8, 'midday alpha 0 suppresses the exterior snore');
 
 assert(audioSource.includes('function animalVoiceAcousticDistancePx(c, opts = {})'), 'AudioSystem must accept an acoustic-distance override');
 assert(audioSource.includes('const distance = animalVoiceAcousticDistancePx(c, opts);'), 'animal voice volume falloff must consume acoustic distance');

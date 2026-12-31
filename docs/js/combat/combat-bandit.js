@@ -1681,7 +1681,7 @@
     const desiredX = c._windBanditLungeIntegrated ? c.x + (motion?.x ?? c._banditLungeDirX * lungeStep) : c._banditLungeStartX + c._banditLungeDirX * c._banditLungeDistancePx * eased;
     const desiredY = c._windBanditLungeIntegrated ? c.y + (motion?.y ?? c._banditLungeDirY * lungeStep) : c._banditLungeStartY + c._banditLungeDirY * c._banditLungeDistancePx * eased;
     c._banditLungeHopCurrent = (c._banditLungeHopUnits || 0) * Math.sin(eased * Math.PI);
-    const swept = deps.sweptMove(c.x, c.y, desiredX, desiredY, (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32));
+    const swept = c._wagonAboard ? { x: desiredX, y: desiredY } : deps.sweptMove(c.x, c.y, desiredX, desiredY, (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32)); // Bed lunge: WagonPrototype.pinBoarders contains it at the boards.
     const stepPx = Math.hypot(swept.x - c.x, swept.y - c.y);
     if(window.BattleTactics?.hasTrap?.()){
       const remaining=Math.max(0,c._banditLungeDistancePx-Math.hypot(c.x-c._banditLungeStartX,c.y-c._banditLungeStartY));
@@ -3036,9 +3036,9 @@
       const witchResult = window.GhoulWyrmWitches?.update?.(c, dt, targetPlayer, distToPlayer, witchApi); // Dedicated spells run before normal ranged/melee.
       if (witchResult?.handled) { releaseBanditApproach(c); return witchResult; }
     }
-    const flaskResult = c._banditPreparedCharge || c._banditAction ? null : updateBanditFlaskAI(c, dt, targetPlayer, distToPlayer); // Do not let a flask throw interrupt a held or committed melee windup.
+    const flaskResult = c._wagonAboard || c._banditPreparedCharge || c._banditAction ? null : updateBanditFlaskAI(c, dt, targetPlayer, distToPlayer); // Aboard the wagon bed it is melee only. // Do not let a flask throw interrupt a held or committed melee windup.
     if (flaskResult?.handled) { releaseBanditApproach(c); return flaskResult; }
-    const rangedResult = c._banditPreparedCharge || c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
+    const rangedResult = c._wagonAboard || c._banditPreparedCharge || c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
     if (rangedResult?.handled) { releaseBanditApproach(c); return rangedResult; }
     if (c._banditHold1CdT > 0) c._banditHold1CdT = Math.max(0, c._banditHold1CdT - dt);
     if (c._banditChargeDecisionCdS > 0) c._banditChargeDecisionCdS = Math.max(0, c._banditChargeDecisionCdS - dt); // One random charge decision per short interval, never every frame.

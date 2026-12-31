@@ -187,7 +187,7 @@
     }
     ctx = {...ctx, animalMasteryId:id}; // Committed attack identity for native and approach lunge geometry.
     const phase = beginSpecialPhase(c, def, ctx, deps);
-    const hype = ctx?.furiousSpecial ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c);
+    const hype = (ctx?.furiousSpecial || def.noHypedEcho) ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c); // noHypedEcho: unpaid boss escapes never consume a paid-special credit.
     c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
       outcome: def.trackAttackOutcome ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // Opt-in only when the registered special owns a terminal hit/miss seam.
       hyped: hype ? { ...hype, phase: 0, hits: 0, area: c.areaId, deps: null } : null };
@@ -387,7 +387,7 @@
       for (let i = 0; i < splits; i++) {
         const nx = c.x + dx / splits, ny = c.y + dy / splits;
         const petAtDoor = c.isCompanion && !c.banditCompanion && window.InteriorDoorTiles?.blocksBox(c.areaId, nx / deps.TILE, ny / deps.TILE, state.lungeCollideRadiusPx / deps.TILE); // Pets never lunge through a shut door.
-        if (petAtDoor || (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx))) {
+        if (petAtDoor || (!c._wagonAboard && deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx))) { // Aboard, the wagon boards contain the pounce (pinBoarders).
           if (motion?.wind) rs.commitMovement?.(c, motion, i / splits, window.Combat?.deps?.movementFootingDepleted);
           return 'blocked';
         }
@@ -651,7 +651,7 @@
         if (c.def.sprites) {
           const frameUrl = c.def.sprites.run[0];
           const genotypeKind = deps.genotypeKindFor ? deps.genotypeKindFor(c) : null;
-          deps.setCreatureFrame(c.avatarRef, frameUrl, genotypeKind, 'run1', c.genotype);
+          deps.setCreatureFrame(c.avatarRef, frameUrl, genotypeKind, 'run1', deps.renderGenotypeFor?.(c) ?? c.genotype);
           c.currentFrameUrl = frameUrl;
         }
       }

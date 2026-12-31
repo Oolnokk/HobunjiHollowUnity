@@ -378,7 +378,7 @@
       speakerId: c.id,
       profile: chatheadCreatureKind ? {
         chatheadCreatureKind,
-        creatureGenotype: c.genotype || null,
+        creatureGenotype: window.VeteranWildlife?.renderGenotypeFor?.(c) ?? c.genotype ?? null, // Scarred for veterans, so the chathead matches the body.
       } : null, // Gives the shared portrait renderer animal species/genetics without pretending the creature is an NPC fighter profile.
       mode: chatheadCreatureKind ? 'chathead' : 'overhead',
       durationMs: Math.max(500, finite(cfg.textDurationMs, 1600)),

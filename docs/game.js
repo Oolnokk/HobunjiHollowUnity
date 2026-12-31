@@ -4261,7 +4261,7 @@
         const eased = 1 - Math.pow(1 - t, 3); // Fast ease-out reads as a fall/landing rather than a slow scripted elevator.
         entity.x = fall.startX + (fall.endX - fall.startX) * eased;
         entity.y = fall.startY + (fall.endY - fall.startY) * eased;
-        fall.visualSurfaceY = fall.startSurfaceY + (fall.endSurfaceY - fall.startSurfaceY) * eased;
+        fall.visualSurfaceY = fall.startSurfaceY + (fall.endSurfaceY - fall.startSurfaceY) * eased + Math.sin(Math.PI * t) * (fall.arcHeight || 0); // arcHeight: prone launch over a wagon side.
         entity.vx = 0; entity.vy = 0;
         if (t < 1) return true;
         entity.x = fall.endX; entity.y = fall.endY;
@@ -5930,11 +5930,18 @@
       // frame/genotype completed, permanently stranding it on the plain
       // fallback if its own specific frame wasn't ready at that exact
       // moment and nothing else ever bumped the counter again).
+      const renderGenotypeFor = (c) => window.VeteranWildlife?.renderGenotypeFor?.(c) || c?.genotype || null; // Delegates to the veteran owner; scars are presentation-only.
       function _showingSameGenotype(avatarRef, kind, genotype) {
         const boundKey = _genotypeTextureResidency.keyFor(avatarRef);
         if (!boundKey || !_genotypeTexCache.front.has(boundKey)) return false; // Nothing colored is actually on screen yet.
         const sig = window.CreatureGeneticsRender?.genotypeSignature?.(kind, genotype);
-        return sig != null && window.CreatureTextureCache.genotypeFrameSetKey(boundKey) === `${kind}|${sig}`;
+        if (sig == null) return false;
+        const boundSet = window.CreatureTextureCache.genotypeFrameSetKey(boundKey);
+        const requestedSet = `${kind}|${sig}`;
+        // A scarred bound frame also satisfies an unscarred request for the same
+        // base genotype: never flash the raw sprite (or unpin the scarred
+        // composite) because a caller asked without veteran scars.
+        return boundSet === requestedSet || boundSet.startsWith(requestedSet + '|scar:');
       }
       function setCreatureFrame(avatarRef, url, genotypeKind, frameKey, genotype, blinkShut = false, priority = 'normal') {
         if (window.CreatureTextureCache.isDisposed(avatarRef)) return false; // Prevent a late visual update from reacquiring removed-avatar memory.
@@ -5958,7 +5965,12 @@
           else continue;
           if (!hadMap) child.material.needsUpdate = true; // Ordinary frame swaps only change the map uniform.
         }
-        _genotypeTextureResidency.retain(avatarRef, genoTex?.key || null); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
+        // Custom composites built from the bound genotype (voorg kick pose) pass
+        // keepGenotypePin: bind their URL without unpinning the scarred frame
+        // set, so it cannot be evicted during the pose hold/recovery.
+        const keepGenotypePin = !genoTex && priority?.keepGenotypePin === true;
+        _genotypeTextureResidency.retain(avatarRef, genoTex?.key || (keepGenotypePin ? _genotypeTextureResidency.keyFor(avatarRef) : null)); // Pins only the texture pair actually bound on this avatar; previous frames become evictable.
+        avatarRef._genotypePlainFallback = !genoTex && !!(genotypeKind && genotype); // Plain fallback bound: anim must keep retrying this frame until its composite lands, even if it was once ready.
         return !!genoTex;
       }
 
@@ -6498,8 +6510,11 @@
         // freeze below and letting it resume where it left off once knockback
         // decays.
         if (dmgOpts?.noStagger || window.Combat?.attach?.suppressesStagger(c)) { c.lastAttackReceivedAt = window.SimClock?.now?.() ?? performance.now(); return true; } // Damage-over-time ticks and an attached rider take the damage without being staggered, knocked back or scared off.
-        window.Combat?.telegraph?.cancel(c);
-        window.Combat?.animalAttacks?.cancel(c);
+        const bossRadialActive = window.BossRadialThrow?.isActive?.(c); // Radial windup is not interruptible by hits; counterplay is leaving the radius. Footing-break prone/death below still cancel it.
+        if (!bossRadialActive) {
+          window.Combat?.telegraph?.cancel(c);
+          window.Combat?.animalAttacks?.cancel(c);
+        }
         // Getting hit breaks a bandit's in-progress ability the same way it
         // cancels any other mid-attack state above, rather than letting a
         // combo silently resume its step count once it recovers.
@@ -6507,8 +6522,8 @@
           const groundY = knockbackSurfaceAtPixel(c.x, c.y);
           const hopY = Number(c._banditLungeHopCurrent) || 0; // Snapshot used if this hit also causes knockdown after cancelLunge clears the hop.
           c._proneAirFallStartY = Number.isFinite(groundY) && hopY > KNOCKBACK_LEDGE_HEIGHT_EPSILON ? groundY + hopY : null;
-          c._banditAction?.cancel(); c._banditAction = null;
-          window.RangedWeapons?.cancelBanditAction?.(c); c.telegraphState = null; c._banditComboIndex = 0;
+          if (!bossRadialActive) { c._banditAction?.cancel(); c._banditAction = null; window.RangedWeapons?.cancelBanditAction?.(c); c.telegraphState = null; }
+          c._banditComboIndex = 0;
           window.BanditCombat?.cancelLunge?.(c);
         }
         // Referenced by wildlife-territorial.js's own attackedDuringWarning
@@ -6562,6 +6577,7 @@
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
+        if (bossRadialActive && c.prone) window.BossRadialThrow?.cancel?.(c); // Footing break topples the boss out of its radial windup; routine stagger does not.
         const footingLost = Math.max(0, footingBefore - (Number(c.footing) || 0)) +
           Math.max(0, reserveBefore - (window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0));
         if (footingLost > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, footingLost);
@@ -7776,6 +7792,14 @@
           if (via) { tx = via.x; ty = via.y; }
         }
         if (c._knockbackLedgeFall || c._battleTrapHeld || c._enemyDodge?.source==='beast-trap') return false; // Exclusive motion owners must not be overwritten by ordinary locomotion.
+        if (c._wagonAboard) { // In the wagon bed: step directly; WagonPrototype.pinBoarders clamps to the bed and rides the cart.
+          const dx = tx - c.x, dy = ty - c.y, dist = Math.hypot(dx, dy);
+          if (dist < 1) { c.vx = 0; c.vy = 0; return false; }
+          const step = Math.min(dist, speed * dt);
+          c.x += dx / dist * step; c.y += dy / dist * step;
+          c.vx = dx / dist * speed; c.vy = dy / dist * speed;
+          return true;
+        }
         // One central navigation entry for herds, prey, companions and
         // returning wildlife. The route graph prevents shortcutting vertically.
         const heavyMoveMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'moveSpeed') ?? 1; // Heavy affects both cliff-route approaches and ground motion.
@@ -7857,6 +7881,7 @@
         const resolvedVelocity = dt > 0 && (motion?.wind || localRoute || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
         c.vx = resolvedVelocity ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = resolvedVelocity ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
         if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), moved);
+        window.BossRadialThrow?.noteMovement?.(c, dt, step, moved, blockedX, blockedY, movementOptions?.bossRadialIntent || null); // Wall-pinned boss tracking at the locomotion choke point.
         if (moved > 0) {
           window.DevRandomRuin?.syncShaftCreatureFloor?.(c);
           if (c.ruinSkeletonTheme === 'kanthic') window.MinionCombat?.trailMovement?.(c, prevX, prevY, c.x, c.y, 'move', TILE); // Accepted walking, including wander and return-home; no render-dependent sampling.
@@ -8164,7 +8189,7 @@
             grp.position.y += Math.sin(performance.now() / 120) * (MOVE_BOB_WALK_AMP + (MOVE_BOB_RUN_AMP - MOVE_BOB_WALK_AMP) * bobEffort);
           }
         }
-        const breathScaleY = kickPoseHeld ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Keep the whole held kick silhouette truly still, without idle breathing.
+        const breathScaleY = kickPoseHeld || c._bossRadialCrouch ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Fury crouch hold stays still like the kick pose. // Keep the whole held kick silhouette truly still, without idle breathing.
         const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
           ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
         const petShoulderScale = authoredPetPerchScale ? window.CreatureGenetics.creatureShoulderScale(c.creatureKey) : 1; // Per-species shoulder-only size (eye-line fit); ground size is untouched.
@@ -8205,7 +8230,10 @@
         // Prism (group) tracks the raw aim angle freely — deadzone only governs
         // the interior PNG plane, not the prism's spatial orientation or the
         // movement/targeting logic that drives aimAngle.
+        const furySpinYaw = Number.isFinite(c._furySpinYaw) ? c._furySpinYaw : null; // Boss radial spin owns facing unwrapped through the perp deadzone.
+        if (furySpinYaw !== null) c.groupRot = furySpinYaw;
         if (headtakerOwnsFacing) { /* Skyfall/grapple already authored groupRot parallel to the target portrait, including its 15-degree forward lean. */ }
+        else if (Number.isFinite(c._furySpinYaw)) { /* Boss radial spin already authored groupRot above. */ }
         else if (c._enemyDodge?.animal) c.groupRot = rawTargetRotY; // Turn the body into the committed headward roll before pitching it.
         else if (kickPoseHeld) c.groupRot = rawTargetRotY; // Finish the 180° turn at impact rather than leaving the render rig slowly rotating through the held pose.
         else c.groupRot += angleDiff(rawTargetRotY, c.groupRot) * Math.min(1, dt * 10);
@@ -8229,7 +8257,9 @@
         c.perpState.correctiveYawOffset = -(c.def.aimAngleOffset || 0); // Convert world-bearing hints into this creature's sprite yaw convention.
         window.PerpRotation.setMovementHint(c.perpState, creatureIsMoving ? Math.atan2(creatureMoveX, creatureMoveY) : null);
         const shoulderPetBypassesPlaneDeadzone = c.stableRole === 'shoulderPet';
-        if (headtakerOwnsFacing) {
+        if (Number.isFinite(c._furySpinYaw)) {
+          c.pngRot = c._furySpinYaw; // Sprite planes rotate with the spin instead of halting edge-on in the deadzone.
+        } else if (headtakerOwnsFacing) {
           c.pngRot = c.groupRot; // Portrait, legs, and hands stay in the grapple frame even while the victim turns or moves.
         } else if (c._enemyDodge?.animal) {
           c.pngRot = c.groupRot; // Keep the side plane aligned to the physical roll axis during the somersault.
@@ -8350,7 +8380,7 @@
         // knows, otherwise composeFrame silently no-ops for them (spec not
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
-        const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
+        const renderGenotype = renderGenotypeFor(c); // Scars are never inherited.
         const ownedAppearance = c.health > 0 && (c.master || player) === player && (c.stableRole === 'companion' || c.stableRole === 'mount' || c.stableRole === 'shoulderPet'); // First fully colored appearance outranks ordinary pet animation frames.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
@@ -8395,7 +8425,7 @@
         if (!moving) {
           const frameKey = 'idle';
           const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
-          const needsRetry = genotypeKind && !c._genotypeReadyFrames?.has(blinkFrameKey);
+          const needsRetry = genotypeKind && (!c._genotypeReadyFrames?.has(blinkFrameKey) || c.avatarRef?._genotypePlainFallback);
           if (needsRetry && !c._genotypeLogged?.has(blinkFrameKey)) {
             (c._genotypeLogged || (c._genotypeLogged = new Set())).add(blinkFrameKey);
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
@@ -8438,7 +8468,7 @@
         const url = c.def.sprites.run[c.runFrame];
         const frameKey = 'run' + (c.runFrame + 1);
         const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
-        const needsRetry = genotypeKind && !c._genotypeReadyFrames?.has(blinkFrameKey);
+        const needsRetry = genotypeKind && (!c._genotypeReadyFrames?.has(blinkFrameKey) || c.avatarRef?._genotypePlainFallback);
         if (needsRetry && !c._genotypeLogged?.has(blinkFrameKey)) {
           (c._genotypeLogged || (c._genotypeLogged = new Set())).add(blinkFrameKey);
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
@@ -8813,6 +8843,12 @@
           // damage can find them, but companionObjects owns their movement
           // and attacks so they can follow their bandit master.
           if (c.banditCompanion) continue;
+          if (window.WagonPrototype?.ownsEnemy?.(c)) { // Boarding jump into the wagon bed: the wagon owns the arc.
+            if (!tickCreatureResources(c, dt, false)) continue;
+            window.WagonPrototype.advanceOwnedEnemy(c, dt);
+            updateCreatureMesh(c, dt, c.facing); updateCreatureAnimFrame(c, dt, true);
+            continue;
+          }
           // The canonical wildlife tick already moved this Tzatzul's body
           // before updateHostiles. Keep live vitals/LOD/portrait animation,
           // but do not let the ordinary ground AI move it a second time.
@@ -9075,6 +9111,10 @@
             }
           }
 
+          if (window.WagonPrototype?.considerBoarder?.(c, targetPlayer)) { // Committed to jumping into the wagon bed.
+            updateCreatureMesh(c, entityDt, c.facing); updateCreatureAnimFrame(c, entityDt, true);
+            continue;
+          }
           const windStartX = c.x, windStartY = c.y; // Idle fallback is eligible only if no other motion owner moved this actor.
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
@@ -9091,7 +9131,10 @@
           } else if (c._knockbackLedgeFall) {
             advanceKnockbackLedgeFall(c, entityDt);
             if (c._deathTransitionStarted) continue; // Corpse playback owns the rest of this frame.
+          } else if (c._wagonAboard && (c.prone || c.knockbackT > 0)) {
+            if (c.knockbackT > 0) c.knockbackT = Math.max(0, c.knockbackT - entityDt); // WagonPrototype.pinBoarders slides it to a board / launches a prone body over the side.
           } else if (c.prone) {
+            if (c._animalAttack?.id === 'radialThrow') window.BossRadialThrow?.cancel?.(c); // Prone cancels the fury telegraph; ordinary hits do not.
             // The dedicated throw channel survives the general prone-motion
             // cleanup adapters and moves through the same swept terrain test
             // as ordinary knockback. ImpactRagdollPlayback simultaneously
@@ -9172,8 +9215,11 @@
                 c._voorgRearKickThreat = null;
                 c.targetCreature = null;
               } else {
+                if (c.veteran && !window.Combat?.animalAttacks?.isBusy(c) && window.BossRadialThrow?.tryStartVeteran?.(c, prey)) {
+                  aimAngle = c.facing; // Same wall-pinned radial throw against a creature opponent.
+                } else {
                 const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Preserve existing Voorg-Ass defense.
-                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
+                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget || c._animalAttack?.id === 'radialThrow') && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
                 } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
@@ -9200,6 +9246,7 @@
                   }
                 }
               }
+                }
             }
           } else if (c.state === 'searching') {
             aimAngle = updateEnemySearch(c, entityDt, targetPlayer);
@@ -9239,6 +9286,8 @@
               // scale, and sprite frame for its full duration.
               window.Combat.animalAttacks.update(c, entityDt);
               aimAngle = c.facing;
+            } else if (c.veteran && window.BossRadialThrow?.tryStartVeteran?.(c, targetPlayer)) {
+              aimAngle = c.facing; // Wall-pinned veteran crouches, glows, and spins instead of dying against the wall.
             } else if (c._voorgRearKickThreat && window.VoorgAssRearKick?.isVoorgAss?.(c)
               && (targetPlayer.health <= 0 || c.stamina < def.attackStaminaCost || isCreatureSwimming(c))) {
               c._voorgRearKickSpent = true; // Match creature-target retaliation: an unavailable kick ends the defense instead of chasing forever.
@@ -9636,6 +9685,7 @@
           if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, entityDt, c.x !== windStartX || c.y !== windStartY); // Running Guard Charge owns motion, but uses the native distance-driven run frames.
           else if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c, entityDt, moving);
         }
+        if (_areaScopeDepth === 0) window.WagonPrototype?.pinBoarders?.(dt); // Bed clamp/ride/knockback boards/prone launch after ordinary AI.
         if(_areaScopeDepth>0)currentHostilesFrame.length=0; // Remote simulation does not retain unloaded creatures between coarse ticks.
       }
 
@@ -9655,7 +9705,7 @@
         TILE, player, getCurrentArea: () => currentArea, getActiveGrid: window.GridTileAccessors.getActiveGrid,
         isWilderness: area => Object.hasOwn(EXTERIOR_ZONES, area),
         isAreaSettled: () => sceneTransDir === 0 && !_layoutSwapInProgress,
-        travelCreatureToward, canEnter: creatureCanEnterTile, surfaceY: npcSurfaceY, scheduleMemberSave: () => scheduleLootMemberSave(),
+        travelCreatureToward, canEnter: creatureCanEnterTile, surfaceY: npcSurfaceYAt, scheduleMemberSave: () => scheduleLootMemberSave(),
         getToddlerWalkSpeed: walker => (npcMovementConfig().speedTilesPerSecond ?? 1.25) * (window.NpcCharacterState?.movementSpeedMultiplier?.(walker.rec?.id) ?? 1) / Math.max(.001, devGlobalSpeedMul), // Compensate for the creature mover applying the global speed multiplier; ordinary humanoid walking does not.
       }); // Uses the exact companion movement executor; no new wildlife combat object or second frame loop.
 
@@ -12036,13 +12086,17 @@
         }
       }
 
-      // The wagon places its riders, so a hit cannot move them, but it must still wear off. Without this a shove or
-      // knockdown taken aboard never expires, and Dodge and Jump stay refused for as long as they stay on the bed.
+      // The wagon places its riders and resolves aboard knockback against its boards; the impulse must still
+      // wear off here, or Dodge and Jump stay refused for as long as they stay on the bed.
       function updatePlayerAboard(dt) {
-        if (player.knockbackT > 0 || player.proneThrowT > 0) window.KnockbackCollisionImpact?.cancel?.(player);
+        // WagonPrototype.playerCombatTick already slid the knockback to a board (or absorbed it
+        // seated) and launched a prone rider over the side; here the impulse only wears off.
         player.knockbackT = Math.max(0, player.knockbackT - dt);
-        player.knockbackVX = 0; player.knockbackVY = 0;
-        player.proneThrowT = 0; player.proneThrowVX = 0; player.proneThrowVY = 0;
+        if (player.knockbackT <= 0) {
+          player.knockbackVX = 0; player.knockbackVY = 0;
+          window.KnockbackCollisionImpact?.cancel?.(player);
+        }
+        if (!player.prone) { player.proneThrowT = 0; player.proneThrowVX = 0; player.proneThrowVY = 0; }
         clearKnockbackLedgeMotion(player);
         if (player.prone) updateProneState(dt);
       }
@@ -12551,6 +12605,19 @@
       // mouse immediately.
       let s_shoulderSurfOffsetH_current = s_shoulderSurfOffsetH_default;
       let s_shoulderSurfOffsetV_current = s_shoulderSurfOffsetV_default;
+      // Reins camera profile (Settings -> Camera -> Reins *): the wagon driver
+      // seat's own zoom/offsets in the same terms as the regular settings
+      // above, defaults 100% / 0.70 / 0.35, persisted by js/camera-profiles.js.
+      // Applied only while driving (derived from the seat each frame, so every
+      // exit path restores regular framing with no enter/leave bookkeeping);
+      // offsets ease through _current above, zoom through s_zoomCurrent.
+      const s_reinsCamera = window.CameraProfiles?.loadReins(localStorage)
+        || { zoom: 1, offsetH: 0.70, offsetV: 0.35 };
+      let s_zoomCurrent = 1.5; // Eased zoom the camera reads; target is reins zoom while driving, else s_zoomScale.
+      function reinsCameraActive() {
+        return !!window.WagonPrototype?.driving && activeCameraMode === SHOULDER_SURF_MODE
+          && !dialogueZoomActive() && !cutscenePreviewActive;
+      }
       const SHOULDER_SURF_OFFSET_LERP = 6;
       let _shoulderSurfOffsetSliderCombat = false; // last-synced stance, for the slider UI sync below
       // One-shot azimuth snap for whenever shoulder-surf is already the
@@ -14919,8 +14986,11 @@
         if (_isZoneArea(area)) return _zoneScenes.get(area)?.grid || null;
         return grid;
       }
-      // Exact rendered substrate for settled portrait clearance. Do not use
-      // npcSurfaceY: it samples tile centers and may include a furniture deck.
+      // Exact rendered substrate at an actual XZ: zones have plateau/ramp
+      // heightfields, the farm the live farmhouse/barn subtle hill, town its
+      // smooth authored contour; other areas retain their flat local tile
+      // surface. Settled portrait clearance uses this directly — do not use
+      // npcSurfaceY for it: that samples tile centers and may include a deck.
       function cardTerrainYAt(area,x,z) {
         const tile=npcGridForArea(area)?.[Math.floor(z)]?.[Math.floor(x)]; // Reject outside-map samples.
         if(!tile)return NaN;
@@ -14929,23 +14999,39 @@
         const base=tileSurfaceYInArea(tile,area)+(window.RuinedForts?.floorHeightAt?.(area,x,z)||0);
         return area==='town' ? base+(Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x,z))||0) : base;
       }
+      // NPC footing at the actor's actual XZ. Porches, stages and stair
+      // bridges are genuine standing floors, not a second render-space
+      // offset, so their absolute top wins over the terrain base — but only
+      // when reachable from currentY under the player's step-up rule, which
+      // HobunjiWalkableElevation.npcSurfaceYAt owns. Walking callers pass
+      // root.position.y; placement callers omit it so an authored station
+      // on a deck (e.g. the inn musician) still resolves to the deck top.
+      function npcSurfaceYAt(area, x, z, currentY) {
+        const base = cardTerrainYAt(area, x, z);
+        if (!Number.isFinite(base)) return 0;
+        return window.HobunjiWalkableElevation?.npcSurfaceYAt?.(x, z, base, area, currentY) ?? base;
+      }
+      // Tile-centre placement sample (spawn, station, seat and probe
+      // queries). Per-frame walking must use npcSurfaceYAt at the real XZ:
+      // a tile centre inside a deck's bounds lifted NPCs walking beside it.
       function npcSurfaceY(area, c, r) {
-        const g = npcGridForArea(area);
-        const tile = g?.[r]?.[c];
-        if (!tile) return 0;
-        // Zones have plateau/ramp heightfields; the farm additionally has the
-        // live farmhouse/barn subtle hill. Other areas retain their flat local
-        // tile surface.
-        const x = c + 0.5, z = r + 0.5; // NPC path nodes sample the same absolute support surface as the player.
-        const base = area === 'farm'
-          ? farmSurfaceYAtWorld(x, z)
-          : (_isZoneArea(area) ? surfaceYAtWorld(area, x, z)
-            : tileSurfaceYInArea(tile, area) + (window.RuinedForts?.floorHeightAt?.(area, x, z) || 0)
-              + (area === 'town' ? (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x, z)) || 0) : 0));
-        // Porches, stages and stair bridges are genuine standing floors, not a
-        // second render-space offset. Use their absolute top rather than adding
-        // a relative lift to a separately sampled terrain height.
-        return window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(x, z, base, area) ?? base;
+        return npcSurfaceYAt(area, c + 0.5, r + 0.5);
+      }
+      // Walking footing with a tracked physical height, mirroring the player's
+      // physicalFeetY: the smoothed visual root Y lags its target, and using it
+      // as the step-up ceiling eats the musician margin, sinks NPCs on stairs
+      // (lag -> tread ineligible -> dive -> ceiling drops further), and strands
+      // an NPC inside a deck it crossed while unseen. A jump in XZ over a tile
+      // is a teleport/placement, so it resolves without a ceiling.
+      function npcFootingYAt(walker, area, x, z) {
+        // Area is part of the tracked footing's identity: a transfer can land
+        // within a tile of the departure XZ, and the old area's height must
+        // not become this area's step-up ceiling.
+        const near = walker._npcFootingArea === area && Number.isFinite(walker._npcFootingY)
+          && Math.hypot(x - walker._npcFootingX, z - walker._npcFootingZ) <= 1;
+        const y = npcSurfaceYAt(area, x, z, near ? walker._npcFootingY : undefined);
+        walker._npcFootingY = y; walker._npcFootingX = x; walker._npcFootingZ = z; walker._npcFootingArea = area;
+        return y;
       }
       function resolveNpcSpawnPosition(rec, target) {
         const legacy = target?.legacyPath || null;
@@ -15363,7 +15449,7 @@
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.RemotePlayerAvatar.init({
-        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceY,
+        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt,
         getCurrentArea: () => currentArea,
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
@@ -15713,6 +15799,11 @@
             const unseen = deferLoad && !window.OffAreaNpcTick?.isSceneObserved?.(area); // Unoccupied tiles are logical until the destination is actually entered.
             const arrival = unseen ? spawnPos : window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r);
             root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5);
+            // Reseed tracked footing at the placement surface; an unseen
+            // arrival's placeholder Y=0 is not a surface, so invalidate it
+            // and let the first footing query resolve without a ceiling.
+            this._npcFootingArea = area; this._npcFootingX = root.position.x; this._npcFootingZ = root.position.z;
+            this._npcFootingY = unseen ? undefined : root.position.y;
             if (parkOnDeparture) window.OffAreaNpcTick.noteDeparture(this); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
           },
           // Surface/interior-aware placeholder footstep hook — shared by every
@@ -15873,6 +15964,7 @@
             window.RigTransformLayers?.clear(root, 'npc-move-bob'); // Remove last frame's visual bounce before any movement mode or early return.
             this._lastUpdateDt = dt; // Animal-facing deadzone/smoothing consumes the same real dt as updateCreatureMesh.
             if (this._familyBabyFollowing && window.FamilyBabyFollow?.updateWalker?.(this, dt)) return;
+            if (this._wagonSeatIndex != null && window.WagonPrototype?.updatePassengerWalker?.(this, dt)) return; // Seated follower: the wagon owns the root/pose.
             if (window.NpcPathfinding?.updateCliffClimb?.(this, dt)) return; // A selected cliff crossing owns all three world coordinates during its hops.
             // Scheduled NPCs don't carry creature Health; a Nazgraku bite provokes
             // a visible nonlethal flight instead of a fake resource-system death.
@@ -15953,7 +16045,7 @@
             this._bedLieSurface = null; // Clear stale bedroom contacts before state handlers can return early.
             if (window.NpcCharacterState?.update?.(this, dt, {
               resolveScheduleTarget: resolveNpcScheduleTarget,
-              surfaceY: npcSurfaceY,
+              surfaceY: npcSurfaceYAt,
               shadowSurfaceOffset: characterGroundShadowSurfaceOffset,
             })) return;
             const cfg = npcMovementConfig();
@@ -16010,7 +16102,7 @@
             this._legsPrevX = root.position.x; this._legsPrevZ = root.position.z;
             const dialogueSeatHold = this.pause === Infinity && !cutscenePreviewActive && dialogueOpen && _dialogueWalker === this && seatedAtTarget; // Ordinary paused conversations still anchor their seated participant.
             if (leftSeat && (this.pause !== Infinity || (dialogueOpen && _dialogueWalker === this && !cutscenePreviewActive))) {
-              const floor = npcSurfaceY(this.area, Math.floor(root.position.x), Math.floor(root.position.z));
+              const floor = npcFootingYAt(this, this.area, root.position.x, root.position.z); // Stand up onto the floor under the real XZ, not the tile centre's deck or an overhead bridge.
               root.position.y = floor;
               groundShadow.position.y = characterGroundShadowSurfaceOffset();
             }
@@ -16113,7 +16205,7 @@
               // normally from wherever it was left.
               if (isVisibleArea) {
                 this._updateStationWander(target, dt);
-                const wty = this._cliffNpcY ?? npcSurfaceY(this.area, Math.floor(root.position.x), Math.floor(root.position.z));
+                const wty = this._cliffNpcY ?? npcFootingYAt(this, this.area, root.position.x, root.position.z); // Actual XZ + tracked physical footing ceiling, like the player.
                 root.position.y += (wty - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Framerate-independent ground-snap: same catch-up feel at any dt, not just one frame's worth per call.
                 if (this._moveSpeedTiles > 0.05) {
                   const npcBobEffort = window.FormatUtils.clamp(this._moveSpeedTiles / (cfg.speedTilesPerSecond ?? 1.25), 0, 1);
@@ -16125,7 +16217,7 @@
             }
             if (Math.hypot(root.position.x - tx, root.position.z - tz) <= arrival) this.state = 'idle';
             if (this.state === 'idle' && Math.hypot(root.position.x - tx, root.position.z - tz) <= arrival) {
-              const groundY = npcSurfaceY(this.area, Math.floor(tx), Math.floor(tz));
+              const groundY = npcSurfaceYAt(this.area, tx, tz); // Station placement: authored spot resolves to its deck top (musician on stage), off-deck spots stay on terrain.
               if (seatTransform) {
                 root.position.x = seatTransform.x;
                 root.position.z = seatTransform.z;
@@ -16277,7 +16369,7 @@
               this.routeNode = this.routeTarget; this.routeTarget = null; this.routePath = null; this.state = 'on-route';
             }
             if (this.state === 'breakoff') this.state = 'idle';
-            const ty = this._cliffNpcY ?? npcSurfaceY(this.area, Math.floor(root.position.x), Math.floor(root.position.z));
+            const ty = this._cliffNpcY ?? npcFootingYAt(this, this.area, root.position.x, root.position.z); // Actual XZ + tracked physical footing ceiling, like the player; tile-centre sampling floated NPCs beside decks.
             root.position.y += (ty - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Framerate-independent ground-snap.
             // Bob animation when moving — mirrors the player's own
             // effort-based move bob (updateMovement): amplitude ramps from
@@ -16571,6 +16663,36 @@
         refreshNpcInteriorStationMetadata(maps);
       }
 
+      // Authored town tiles arrive as a "c,r" dict (map file) or a
+      // [{c,r,...}] list (workspace/editor). bridgeCrossing is the one
+      // authored flag beyond type: it marks stream tiles under the town
+      // stair bridge as NPC-walkable (js/npc-pathfinding.js). Dropping it
+      // in either conversion here left the deck tiles plain stream, so the
+      // route graph lost its 24,21<->27,14 edge and A* refused the crossing
+      // entirely — NPCs stalled at the bridge steps. Load-time only.
+      function townLayoutTilesFromMap(townM) {
+        const tiles = [];
+        const push = (c, r, t, sparse) => {
+          if (!t || !Number.isFinite(c) || !Number.isFinite(r)) return;
+          const type = window.NpcFarmPlots?.isManagedTile(townM.id, c, r) && (t.type === 'tilled' || t.type === 'trench') ? 'grass' : (t.type || 'grass');
+          if (sparse && type === 'grass' && t.bridgeCrossing !== true) return; // List form spells out every grass tile; layout tiles stay sparse overrides like the dict form.
+          const tile = { c, r, type };
+          if (t.bridgeCrossing === true) tile.bridgeCrossing = true;
+          tiles.push(tile);
+        };
+        if (Array.isArray(townM.tiles)) for (const t of townM.tiles) push(t?.c, t?.r, t, true);
+        else for (let r = 0; r < townM.rows; r++) for (let c = 0; c < townM.cols; c++) push(c, r, townM.tiles?.[`${c},${r}`], false);
+        return tiles;
+      }
+      function stampTownGridTiles(grid, layoutTiles) {
+        for (const tile of (layoutTiles || [])) {
+          const cell = grid[tile.r]?.[tile.c];
+          if (!cell) continue;
+          cell.type = tile.type || TileType.GRASS;
+          if (tile.bridgeCrossing === true) cell.bridgeCrossing = true; // NPC pathfinding's bridge exemption reads the live grid, not the authored map.
+        }
+      }
+
       async function _loadTownFromWorkspace(workspaceOverride = null, options = {}) {
         try {
           // One-shot override: docs/tools/index.html's "Open Game" button stashes the
@@ -16633,10 +16755,15 @@
               if (data?.schema === 'hobunji_building_interior.v1' && m?.schema !== 'hobunji_building_interior.v1') {
                 return { ...m, buildingInteriorBase: data };
               }
-              // Normalise tiles: array [{c,r,type,crop}] → dict {"c,r":{type,crop}}
+              // Normalise tiles: array [{c,r,type,crop}] → dict {"c,r":{type,crop}};
+              // bridgeCrossing (town bridge deck over stream) must survive, or
+              // NPC pathfinding never sees the crossing as walkable.
               if (Array.isArray(data.tiles)) {
                 const d = {};
-                for (const t of data.tiles) d[`${t.c},${t.r}`] = { type: t.type, crop: t.crop || '' };
+                for (const t of data.tiles) {
+                  d[`${t.c},${t.r}`] = { type: t.type, crop: t.crop || '' };
+                  if (t.bridgeCrossing === true) d[`${t.c},${t.r}`].bridgeCrossing = true;
+                }
                 data.tiles = d;
               }
               // Resolve exterior layouts while preserving their raw base maps.
@@ -16968,11 +17095,7 @@
           _workspaceDefinition = window.MapLivePreview.clone({ ...ws, maps: resolvedMaps.map(map => _rawExteriorMaps.get(map.id) || map) });
           await window.TownMine?.decorateTownMap?.(townM);
           window.NpcFarmPlots?.registerMap(townM.id, townM.farmPlots); // NPC-tended plots start as grass (js/npc-farm-plots.js).
-          const layout = { id: townM.id, version: 1, activeLayoutId: townM.activeLayoutId || 'default', name: townM.name || 'Hobunji Hollow — Town', cols: townM.cols, rows: townM.rows, tiles: [], npcPaths: [], transitions: [], npcStations: [], buildings: townM.buildings || [], decor: townM.decor || [], furniture: townM.furniture || [] };
-          for (let r = 0; r < townM.rows; r++) for (let c = 0; c < townM.cols; c++) {
-            const t = townM.tiles[`${c},${r}`];
-            if (t) layout.tiles.push({ c, r, type: window.NpcFarmPlots?.isManagedTile(townM.id, c, r) && (t.type === 'tilled' || t.type === 'trench') ? 'grass' : (t.type || 'grass') });
-          }
+          const layout = { id: townM.id, version: 1, activeLayoutId: townM.activeLayoutId || 'default', name: townM.name || 'Hobunji Hollow — Town', cols: townM.cols, rows: townM.rows, tiles: townLayoutTilesFromMap(townM), npcPaths: [], transitions: [], npcStations: [], buildings: townM.buildings || [], decor: townM.decor || [], furniture: townM.furniture || [] };
           layout.routes = [];
           (townM.routes || townM.npcPaths || []).forEach(p => {
             if (!p.nodes?.length) return;
@@ -17023,9 +17146,7 @@
             cropAge: 0, cropReady: false, stress: '', variation: 0,
           }))
         );
-        for (const { c, r, type } of (layout.tiles || [])) {
-          if (townGrid[r]?.[c]) townGrid[r][c].type = type || TileType.GRASS;
-        }
+        stampTownGridTiles(townGrid, layout.tiles);
         // Per-column far-terrain water level south of the town grid — same
         // gap-continuation tracking as the farm's farSouthLevel (see recomputeWater).
         townSouthLevel = new Float32Array(TCOLS).fill(0.5);
@@ -23135,11 +23256,11 @@
       // Full-circle burst at the player's position with an explicit color —
       // used for non-attack feedback like shield blocks. halfConeRad = π gives
       // a full 360° fan in weaponTrailParticleSeeds.
-      function spawnBurstEffect({ color, rangePx }) {
+      function spawnBurstEffect({ color, rangePx, x, y }) {
         const fx = {
           isCone: true,
-          x: player.x / TILE,
-          z: player.y / TILE,
+          x: Number.isFinite(x) ? x / TILE : player.x / TILE,
+          z: Number.isFinite(y) ? y / TILE : player.y / TILE,
           y: weaponTrailCenterY(),
           angle: 0,
           halfConeRad: Math.PI,
@@ -25094,13 +25215,23 @@
         }
         return false;
       }
-      function currentAreaOcclusionMeshes() {
+      // Dynamic obstacle owners append their live meshes: barricades for every consumer, the wagon's
+      // sides/bottom only for the shoulder/aim boom (`cameraBoom`, set by occlusionSafeCameraPosition).
+      // The wagon is deliberately kept out of the sight/auto-target lists this collector also feeds —
+      // its front board stands above the player's centre, so centre-to-centre rays would eat it and
+      // ranged aim from the bed would get harder, the opposite of the boom collision's purpose; enemy
+      // shots still meet the wagon body itself. The follow boom is excluded too: its 3-tile minimum
+      // plus rise-over lift would turn the boards all around a standing rider into a near-permanent
+      // overhead zoom, where the side peek already frames the view over the boards.
+      function currentAreaOcclusionMeshes(cameraBoom = false) {
         if (_isZoneArea(currentArea)) {
           const meshes = (_zoneScenes.get(currentArea)?.occlusionMeshes || []).slice();
           for (const entry of (_zoneBuildingGroups.get(currentArea) || [])) if (entry.group) meshes.push(entry.group);
           const fort = window.RuinedForts?.cameraObstacles?.(currentArea); // Built after the zone's cached list.
           if (fort) meshes.push(fort);
-          return window.BattleBarricades?.addCameraObstacles(currentArea, meshes) || meshes;
+          window.BattleBarricades?.addCameraObstacles(currentArea, meshes);
+          if (cameraBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, meshes);
+          return meshes;
         }
         const meshes = [];
         // Generic building interiors (map_i_* — dens, shops, workshops...):
@@ -25138,7 +25269,9 @@
               : obj.key === sitInteraction.furnitureKey && obj.col === sitInteraction.col && obj.row === sitInteraction.row);
           if (obj.area === currentArea && obj.mesh && !isActiveSeat) meshes.push(obj.mesh);
         }
-        return window.BattleBarricades?.addCameraObstacles(currentArea, meshes) || meshes;
+        window.BattleBarricades?.addCameraObstacles(currentArea, meshes);
+        if (cameraBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, meshes);
+        return meshes;
       }
       let enemySightOccluderFrame = -1; // Rebuilds the NPC sight obstacle list once per gameplay frame, not once per hostile.
       let enemySightOccluderArea = null; // Prevents an old area's wall meshes surviving a fast doorway transition.
@@ -25297,7 +25430,7 @@
       }
       function occlusionSafeCameraPosition(lookAtX, lookAtY, lookAtZ, idealX, idealY, idealZ) {
         const originalIdealX = idealX, originalIdealZ = idealZ; // Authored X/Z intent, preserved for diagnostics.
-        const horizontalObstacles = currentAreaOcclusionMeshes() // Same tagged walls/furniture used by the existing full 3D boom collision,
+        const horizontalObstacles = currentAreaOcclusionMeshes(activeCameraMode === SHOULDER_SURF_MODE && !cutscenePreviewActive && !dialogueZoomActive()) // Same tagged walls/furniture used by the existing full 3D boom collision, plus the wagon boards around a standing rider in shoulder/aim view,
           .concat(window.RuinedForts?.roofCameraWalls?.(currentArea) || []); // plus the parapet rails and open canopy walls while the player is up on a fort.
         const activeCinematicShot = window.CinematicCameraRuntime?.activeRecord?.(); // The active authored shot alone controls whether extra horizontal collision probes run.
         const horizontalSqueezeEnabled = activeCinematicShot?.camera?.horizontalCameraCollision === true; // Off in ordinary gameplay, interiors and unmarked cutscenes.
@@ -25646,8 +25779,12 @@
           }
         }
         const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles
-          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean));
-        if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
+          : [window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean);
+        if (currentArea !== 'map_i_dev_random_ruin') {
+          window.BattleBarricades?.addCameraObstacles(currentArea, shell);
+          if (shoulderBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, shell); // Only where the shoulder setback could push back across the boards; the follow boom stays outside them by design.
+        }
+        if (shell.length) { // Recheck the final camera against ruin/fort masonry and the wagon boards: the framing
           // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
           const originZ = shoulderBoom && Number.isFinite(camTargetZ) ? camTargetZ : lookAtZ;
@@ -25734,7 +25871,7 @@
         // Cutscene/dialogue/portrait framing is deliberately scripted — only
         // clamp the ordinary gameplay camera against tree canopies.
         const ignoreGlobalZoom = modeCfg.ignoreGlobalZoom === true; // Scripted close cameras such as fishing keep their authored world-space distance instead of inheriting the player's shoulder-camera zoom.
-        let effectiveZoomScale = ignoreGlobalZoom ? 1 : s_zoomScale;
+        let effectiveZoomScale = ignoreGlobalZoom ? 1 : s_zoomCurrent; // Eased toward reins/regular zoom in the per-frame sync.
         if (!ignoreGlobalZoom && !cutscenePreviewActive && !dialogueZoomActive()) {
           const approxLookY = camTargetY + (modeCfg.targetYOffsetTiles ?? 0);
           const floor = window.CameraCanopyZoom.floor(tx, tz, approxLookY);
@@ -26617,6 +26754,8 @@
       let combatSwingAimTargetOverride = null; // Optional finite world point used by fishing so a camera move cannot redirect the held throw away from the selected water tile.
       let combatSwingToolEndFlip = false; // Requests the same visible tip↔handle in-plane reversal previewed by the Attack Animation Editor.
       let fishingThrowSpinVisual = null; // Carries the shared thrown-weapon spin basis/revolutions while the harpoon slot owns a fishing throw pose.
+      let combatSwingBurdenCarry = false; // A carried Burden (shattercask/statue/baby) owns the throw pose/hands until it ends, whatever heldMode a mid-aim selection set; the held-item holder is its socket.
+      let combatSwingBurdenAnimation = null; // Authored throw animation sampled onto heldItemHolder during a burden carry throw.
       // Swing interpolation, per-style rest poses and pose / legacy-arc sampling
       // are shared with every BanditCombat humanoid (bandits, ghouls, skeletons,
       // ...): editing js/combat/shared-attack-pose.js changes the player and
@@ -26799,6 +26938,8 @@
         combatSwingAimTargetOverride = null;
         combatSwingToolEndFlip = false;
         fishingThrowSpinVisual = null;
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingWindupSlowdown = Math.max(0, Number(opts.windupSlowdown) || 0);
         combatSwingWindupPoseProgress = 0;
         combatSwingSequence = 'attack';
@@ -26832,7 +26973,15 @@
       // authored playback sequences. Fishing uses the same pose timeline on
       // the harpoon slot, but never enters RangedWeapons' projectile state.
       function triggerPoseDrivenToolVisual(requiredTool, durationS, opts = {}) {
-        if (activeTool !== requiredTool) return false;
+        // burdenCarry is the one legitimate entry without the tool out: pickup
+        // stowed held equipment (heldMode 'none') and activeTool is whatever
+        // was last selected, but the hands still owe the throw windup.
+        if (activeTool !== requiredTool && opts.burdenCarry !== true) return false;
+        combatSwingBurdenCarry = opts.burdenCarry === true;
+        combatSwingBurdenAnimation = combatSwingBurdenCarry ? (opts.animation || null) : null;
+        // Seat the socket at the authored neutral immediately so the burden's
+        // socket-delta starts at identity instead of jumping from a stale pose.
+        if (combatSwingBurdenAnimation) applyHeldDrinkPose(combatSwingBurdenAnimation, 0);
         toolSwingDur = Math.max(0.05, durationS);
         toolSwingT = toolSwingDur;
         toolSwingStartedAtMs = Number.isFinite(opts.startedAtMs) ? opts.startedAtMs : performance.now();
@@ -26947,6 +27096,10 @@
         if (combatSwingHeld && Number.isFinite(requestedPoseProgress)) {
           const poseProgress = window.FormatUtils.clamp(requestedPoseProgress, 0, 1);
           if (combatSwingPose) combatSwingPose = partialCombatPoseAtCharge(combatSwingPose, poseProgress);
+          if (combatSwingBurdenCarry && combatSwingBurdenAnimation?.poses) {
+            combatSwingBurdenAnimation = { ...combatSwingBurdenAnimation,
+              poses: partialCombatPoseAtCharge(combatSwingBurdenAnimation.poses, poseProgress) }; // Same partial windup, sampled on the burden socket.
+          }
           // Move the timeline to the windup boundary while replacing that
           // boundary with the current partial pose. The next frame therefore
           // proceeds directly into Strike with no hidden remainder of windup
@@ -26976,6 +27129,8 @@
       // back to its rest pose (progress 0, same as the start of any other
       // swing's windup) instead of carrying on into the strike.
       function cancelWeaponSwingHold() {
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingHeld = false;
         combatSwingWindupDriver = null;
         combatSwingWindupSlowdown = 0;
@@ -27309,21 +27464,25 @@
       let _heldDrinkAnimDuration = 0;
       const _heldDrinkIdleStart = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), active: false }; // Saved visible carry transform used by drinking and processor insertion.
 
-      function heldActionPoseAt(animation, progress) {
+      const _heldPoseScratch = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false }; // Reused by applyHeldDrinkPose every frame; external poseAt callers still get a fresh object.
+      const _heldEmptyPose = Object.freeze({});
+      function heldActionPoseAt(animation, progress, out = null) {
         const windupFrac = window.FormatUtils.clamp(Number(animation.windupFrac) || 0.38, 0.01, 0.97);
         const strikeFrac = window.FormatUtils.clamp(Number(animation.strikeFrac) || 0.62, windupFrac + 0.01, 0.98);
         const holdFrac = window.FormatUtils.clamp(Number(animation.holdFrac) || 0.78, strikeFrac, 0.99);
-        const neutral = animation.poses?.neutral || {};
+        const neutral = animation.poses?.neutral || _heldEmptyPose;
         const windup = animation.poses?.windup || neutral;
         const strike = animation.poses?.strike || windup;
-        const channel = key => fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac,
-          Number(windup[key]) || 0, Number(strike[key]) || 0, Number(neutral[key]) || 0);
-        return {
-          x: channel('x'), y: channel('y'), z: channel('z'),
-          pitch: channel('pitch'), yaw: channel('yaw'), roll: channel('roll'),
-          bodyYaw: channel('bodyYaw'),
-          headRelative: animation.headRelative === true || neutral.headRelative === true,
-        };
+        const pose = out || { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false };
+        pose.x = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.x) || 0, Number(strike.x) || 0, Number(neutral.x) || 0);
+        pose.y = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.y) || 0, Number(strike.y) || 0, Number(neutral.y) || 0);
+        pose.z = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.z) || 0, Number(strike.z) || 0, Number(neutral.z) || 0);
+        pose.pitch = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.pitch) || 0, Number(strike.pitch) || 0, Number(neutral.pitch) || 0);
+        pose.yaw = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.yaw) || 0, Number(strike.yaw) || 0, Number(neutral.yaw) || 0);
+        pose.roll = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.roll) || 0, Number(strike.roll) || 0, Number(neutral.roll) || 0);
+        pose.bodyYaw = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.bodyYaw) || 0, Number(strike.bodyYaw) || 0, Number(neutral.bodyYaw) || 0);
+        pose.headRelative = animation.headRelative === true || neutral.headRelative === true;
+        return pose;
       }
 
       // Consumed by procedural-hand-frame-driver.js: bag items have no toolHolder, so the
@@ -27480,7 +27639,7 @@
         heldItemHolder.scale.lerp(_heldDrinkIdleStart.scale, idleWeight);
       }
       function applyHeldDrinkPose(animation, progress) {
-        const pose = heldActionPoseAt(animation, progress);
+        const pose = heldActionPoseAt(animation, progress, _heldPoseScratch); // Sampled and consumed this frame; no per-frame pose object.
         const windupFrac = Math.max(0.01, Number(animation.windupFrac) || 0.38); // Transition completes at the original authored windup.
         const t = Math.max(0, Math.min(1, progress / windupFrac));
         const idleBlend = t * t * (3 - 2 * t); // Smooth wrist ascent from the actual idle hand position.
@@ -27488,7 +27647,8 @@
         if (_heldItemPlane) _heldItemPlane.rotation.x = Math.PI / 2;
         if (pose.headRelative && SharedAttackPose.headFrame(_headFrame, playerAvatarGroup)) {
           SharedAttackPose.placeAtMouth(heldItemHolder, _headFrame, pose, 0.5, heldItemAperture(), playerMesh); // Bottle opening mates with the mouth; rotation/scale come from the head.
-          Object.assign(_heldAttachJob.pose, { x: pose.x, y: pose.y, z: pose.z, pitch: pose.pitch, yaw: pose.yaw, roll: pose.roll });
+          _heldAttachJob.pose.x = pose.x; _heldAttachJob.pose.y = pose.y; _heldAttachJob.pose.z = pose.z;
+          _heldAttachJob.pose.pitch = pose.pitch; _heldAttachJob.pose.yaw = pose.yaw; _heldAttachJob.pose.roll = pose.roll;
           _heldAttachJob.stamp = _heldAttachStamp; // Replayed against the drawn head by the composer's post-head-aim hook.
           _heldAttachJob.idleBlend = idleBlend; // The render-time head correction uses the same neutral-start blend.
         } else {
@@ -27756,6 +27916,8 @@
 
       function cancelPlayerToolAnimationForInteraction() {
         toolSwingT = 0;
+        combatSwingBurdenCarry = false;
+        combatSwingBurdenAnimation = null;
         combatSwingHeld = false;
         combatSwingAnim = null;
         combatSwingPose = null;
@@ -28110,6 +28272,23 @@
         }),
       });
 
+      // The swing pose clock, owned here rather than buried behind tool-mesh
+      // visibility: a burden carry throw advances it while heldMode==='none'
+      // and no tool holder is drawn. Returns normalized progress 0..1.
+      function advanceCombatSwingClock(swingDt) {
+        if (!(toolSwingT > 0)) return toolSwingDur > 0 ? 1 : 0;
+        if (combatSwingHeld) {
+          const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
+          const driven = combatSwingWindupDriver?.();
+          toolSwingT = Number.isFinite(driven)
+            ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
+            : Math.max(holdFloorT, toolSwingT - swingDt);
+        } else {
+          toolSwingT = Math.max(0, toolSwingT - swingDt);
+        }
+        return 1 - toolSwingT / toolSwingDur;
+      }
+
       function updateToolMesh(dt) {
         if (toolHolder.userData) toolHolder.userData.authoredToolActionActive = false; // Clear an old work pose on instrument/lock returns; isolated instrument previews may supply a holder without metadata.
         _toolPoseCentroidDebug.reticleOrbitApplied = false;
@@ -28134,6 +28313,39 @@
             heldItemHolder.visible = false; // Flute uses a mouth-mounted sprite rather than duplicating it on the chest.
           }
           return;
+        }
+        // A burden throw owns the hands until its pose ends naturally,
+        // whatever equipment selection did mid-aim: pickup stowed gear
+        // (heldMode 'none'), but a mid-hold arch/second-pointer selection can
+        // flip heldMode to 'tool'/'item' while the burden stays in the throw
+        // (the equipment poll absorbs that change). Advancing here, before
+        // the heldMode branches, keeps the socket sampling and clears the
+        // carry ownership at natural end in every mode instead of freezing
+        // in 'item', leaking the flags past the tool branch's natural end,
+        // or resurrecting a tool/held plane over the burden. The absorbed
+        // selection takes visual effect once the throw pose finishes.
+        // (Quick-drink/action-lock/music returns above still preempt: a
+        // quick drink cannot queue while a burden is held, and a tools lock
+        // freezes presentation until it releases, then this resumes/clears.)
+        if (combatSwingBurdenCarry) {
+          if (!combatSwingAnim) {
+            combatSwingBurdenCarry = false; // Self-heal a stale carry flag; no pose owns the hands.
+            combatSwingBurdenAnimation = null;
+          } else {
+            toolHolder.visible = false;
+            heldItemHolder.visible = false;
+            const progress = advanceCombatSwingClock(dt);
+            if (combatSwingBurdenAnimation) applyHeldDrinkPose(combatSwingBurdenAnimation, progress);
+            if (toolSwingT <= 0 && !combatSwingHeld) {
+              combatSwingBurdenCarry = false;
+              combatSwingBurdenAnimation = null;
+              combatSwingAnim = null; combatSwingPose = null; combatSwingHoldS = 0;
+              combatSwingWindupSlowdown = 0; combatSwingWindupPoseProgress = 0;
+              combatSwingAlignToReticle = false; combatSwingAimTargetOverride = null;
+              combatSwingToolEndFlip = false; combatSwingSequence = 'attack'; combatSwingSequenceHoldFrac = null;
+            }
+            return;
+          }
         }
         if (heldMode === 'none') {
           toolHolder.visible = false;
@@ -28204,16 +28416,7 @@
         if (toolSwingT > 0) {
           const swingDt = combatSwingAnim && (activeTool === 'weapon' || activeTool === 'ranged')
             ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
-          if (combatSwingHeld) {
-            const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            const driven = combatSwingWindupDriver?.();
-            toolSwingT = Number.isFinite(driven)
-              ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
-              : Math.max(holdFloorT, toolSwingT - swingDt);
-          } else {
-            toolSwingT = Math.max(0, toolSwingT - swingDt);
-          }
-          progress   = 1 - toolSwingT / toolSwingDur;
+          progress = advanceCombatSwingClock(swingDt);
         }
 
         _qFac.setFromAxisAngle(_tUp, θ);
@@ -28737,6 +28940,7 @@
         if (combatSwingAnim && toolSwingT <= 0) {
           const finishedFishingThrow = fishingThrowSpinVisual !== null; // Used to clear the temporary palm-parallel fishing grip only after Strike/return finishes.
           combatSwingAnim = null; combatSwingPose = null; combatSwingHoldS = 0; combatSwingHeld = false; combatSwingWindupSlowdown = 0; combatSwingWindupPoseProgress = 0; combatSwingAlignToReticle = false; combatSwingAimTargetOverride = null; combatSwingToolEndFlip = false; combatSwingSequence = 'attack'; combatSwingSequenceHoldFrac = null; combatSwingAfflictionIds = []; combatSwingAfflictionMuls = {}; combatSwingCone = null; fishingThrowSpinVisual = null;
+          combatSwingBurdenCarry = false; combatSwingBurdenAnimation = null; // A burden pose normally ends in its own branch above; never leak its ownership past a natural end.
           if (finishedFishingThrow) window.ProceduralHandGripRuntime?.clear?.();
         }
       }
@@ -29755,6 +29959,7 @@
         const min = Number.isFinite(Number(cfg.wheelZoomMin)) ? Number(cfg.wheelZoomMin) : 0.75;
         const max = Number.isFinite(Number(cfg.wheelZoomMax)) ? Number(cfg.wheelZoomMax) : 2.5;
         s_zoomScale = window.FormatUtils.clamp(Number(value) || 1.5, min, max);
+        if (!reinsCameraActive()) s_zoomCurrent = s_zoomScale; // Live drag/wheel tracks immediately; boarding eases instead.
         const zoomSetting = document.getElementById('settingZoom');
         if (zoomSetting) zoomSetting.value = String(s_zoomScale);
         updateCameraPosition();
@@ -29762,6 +29967,44 @@
       document.getElementById('settingZoom').addEventListener('change', e => {
         setCameraZoomScale(parseFloat(e.target.value) || 1.5);
       });
+      function saveReinsCamera() {
+        Object.assign(s_reinsCamera, window.CameraProfiles?.saveReins(localStorage, s_reinsCamera) || s_reinsCamera);
+      }
+      function setReinsZoomScale(value) {
+        const cfg = desktopControlsConfig();
+        const min = Number.isFinite(Number(cfg.wheelZoomMin)) ? Number(cfg.wheelZoomMin) : 0.75;
+        const max = Number.isFinite(Number(cfg.wheelZoomMax)) ? Number(cfg.wheelZoomMax) : 2.5;
+        s_reinsCamera.zoom = window.FormatUtils.clamp(Number(value) || 1, min, max);
+        if (reinsCameraActive()) s_zoomCurrent = s_reinsCamera.zoom;
+        const zoomSetting = document.getElementById('settingReinsZoom');
+        if (zoomSetting) zoomSetting.value = String(s_reinsCamera.zoom);
+        saveReinsCamera();
+        updateCameraPosition();
+      }
+      document.getElementById('settingReinsZoom')?.addEventListener('change', e => {
+        setReinsZoomScale(parseFloat(e.target.value) || 1);
+      });
+      // Reins offset sliders mirror the regular pair: live drag sets _current
+      // directly while driving, and the profile persists on input.
+      for (const [id, key] of [['settingReinsOffsetH', 'offsetH'], ['settingReinsOffsetV', 'offsetV']]) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        el.value = String(s_reinsCamera[key]);
+        const valueEl = document.getElementById(id + 'Value');
+        if (valueEl) valueEl.textContent = s_reinsCamera[key].toFixed(2);
+        el.addEventListener('input', e => {
+          const v = parseFloat(e.target.value) || 0;
+          s_reinsCamera[key] = v;
+          if (reinsCameraActive()) {
+            if (key === 'offsetH') s_shoulderSurfOffsetH_current = v; else s_shoulderSurfOffsetV_current = v;
+          }
+          if (valueEl) valueEl.textContent = v.toFixed(2);
+          saveReinsCamera();
+          updateCameraPosition();
+        });
+      }
+      const reinsZoomEl = document.getElementById('settingReinsZoom');
+      if (reinsZoomEl) reinsZoomEl.value = String(s_reinsCamera.zoom);
       // Shoulder Cam / Character View Pointer Lock now lives in js/shoulder-cam-pointer-lock.js
       // (window.ShoulderCamPointerLock). These thin wrappers keep every existing call site
       // (openMenu/closeMenu above run before this line, but only from user events after boot).
@@ -29887,7 +30130,7 @@
         arrivalArtGeneration=generation;arrivalArtPending=0;
         const needsArrivalColor=c=>{ // Bound first composited frame, not an unrelated queue counter.
           const kind=c.genotype&&(window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey);
-          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,c._veteranRenderGenotype||c.genotype));
+          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,renderGenotypeFor(c)));
         };
         for (const {c,d2} of nearby) {
           const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
@@ -30235,11 +30478,14 @@
         // transient eased position.
         if (activeCameraMode === SHOULDER_SURF_MODE) {
           const combatStance = shoulderSurfCombatStanceActive();
-          const targetH = combatStance ? s_shoulderSurfOffsetH_combat : s_shoulderSurfOffsetH_default;
-          const targetV = combatStance ? s_shoulderSurfOffsetV_combat : s_shoulderSurfOffsetV_default;
+          const reins = reinsCameraActive(); // Reins profile wins over Default/Combat presets while driving.
+          const targetH = reins ? s_reinsCamera.offsetH : combatStance ? s_shoulderSurfOffsetH_combat : s_shoulderSurfOffsetH_default;
+          const targetV = reins ? s_reinsCamera.offsetV : combatStance ? s_shoulderSurfOffsetV_combat : s_shoulderSurfOffsetV_default;
           s_shoulderSurfOffsetH_current += (targetH - s_shoulderSurfOffsetH_current) * Math.min(1, SHOULDER_SURF_OFFSET_LERP * dt);
           s_shoulderSurfOffsetV_current += (targetV - s_shoulderSurfOffsetV_current) * Math.min(1, SHOULDER_SURF_OFFSET_LERP * dt);
-          if (combatStance !== _shoulderSurfOffsetSliderCombat) {
+          const targetZoom = reins ? s_reinsCamera.zoom : s_zoomScale;
+          s_zoomCurrent += (targetZoom - s_zoomCurrent) * Math.min(1, SHOULDER_SURF_OFFSET_LERP * dt);
+          if (!reins && combatStance !== _shoulderSurfOffsetSliderCombat) {
             _shoulderSurfOffsetSliderCombat = combatStance;
             const hEl = document.getElementById('settingShoulderSurfOffsetH');
             const vEl = document.getElementById('settingShoulderSurfOffsetV');
@@ -30705,9 +30951,14 @@
       function setActiveTool(tool, opts = {}) {
         if (!toolActions[tool]) return;
         equipmentSelectionEpoch++;
+        // A burden throw owns the hands/pose until it ends naturally; a
+        // mid-aim selection is absorbed (see the equipment poll) and takes
+        // visual effect afterward, so it must not cancel the shared pose
+        // the way a jug/adventuring switch normally cancels a swing hold.
+        const burdenThrowOwnsPose=combatSwingBurdenCarry&&!!combatSwingAnim;
         const selectingJug=tool==='adventuring'&&equipmentSlots.adventuring==='jug'; // Separates the liquid pose owner from all legacy attack/charge clocks.
         if(!selectingJug)window.AdventuringJug?.cancelGesture?.('tool-switch');
-        else if(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose){
+        else if(!burdenThrowOwnsPose&&(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose)){
           cancelChargeAction('jug-equipped');
           (window.Combat?.deps?.cancelWeaponSwingHold||cancelWeaponSwingHold)(); // Clears the shared visual and procedural grip owner too.
           cancelPlayerToolAnimationForInteraction();
@@ -30716,7 +30967,7 @@
         releaseManualClothingForEquipmentSwitch(); // Tool and weapon selection relinquish an explicit clothing Hold.
         if (activeTool === 'adventuring' && tool !== 'adventuring') {
           if (pendingAction?.tool === 'adventuring') pendingAction = null;
-          if (combatSwingAnim && toolSwingT > 0) {
+          if (!burdenThrowOwnsPose && combatSwingAnim && toolSwingT > 0) {
             (window.Combat?.deps?.cancelWeaponSwingHold || cancelWeaponSwingHold)();
             combatSwingAnim = null;
             combatSwingPose = null;
@@ -33983,7 +34234,8 @@
         if (cameraModeConfig(activeCameraMode).ignoreGlobalZoom === true) return true; // Fixed-distance authored modes consume wheel input without silently changing the gameplay zoom restored afterward.
         const cfg = desktopControlsConfig();
         const step = Number.isFinite(Number(cfg.wheelZoomStep)) ? Number(cfg.wheelZoomStep) : 0.05;
-        setCameraZoomScale(s_zoomScale + (-dir * step));
+        if (reinsCameraActive()) setReinsZoomScale(s_reinsCamera.zoom + (-dir * step));
+        else setCameraZoomScale(s_zoomScale + (-dir * step));
         return true;
       }
       window.addEventListener('wheel', (e) => { if (handleGameWheel(e, true)) e.stopPropagation(); }, { passive: false, capture: true });
@@ -34715,6 +34967,10 @@
         }, // One ordinary undoubled combo step; queried only when starting a lunge.
         hostileObjects,
         companionObjects,
+        npcWalkers, // Boss radial throw friendly-fire roster.
+        creatureCanEnterTile, // Boss radial throw bearing-confirmation probe.
+        isCreatureSwimming, // Boss radial guard.
+        getPlayerSeat: () => sitInteraction, // Boss radial seated-victim exclusion.
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
         visualCompanionObjects,
         getCurrentArea: () => currentArea,
@@ -34799,6 +35055,7 @@
         setCreatureFrame,
         releaseCreatureTemporaryFrameTexture, // Lets the shoulder presenter release each generated PNG's GPU pair when it releases the URL.
         genotypeKindFor: (c) => (c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null),
+        renderGenotypeFor, // Frame-lock callers must request the scarred render genotype, not c.genotype.
         showToast,
         triggerWeaponSwingVisual,
         getWeaponAttackTimeline,
@@ -35148,12 +35405,22 @@
         isOutdoorArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
         isDeepTile: type => CARVED_TILE_TYPES.has(type) && type !== TileType.RAISED,
         isRoadTile: type => type === TileType.PATH || type === TileType.RAMP, // Roads climb on ramps (js/wilderness-roads.js).
+        isPavedRoadAt: (x, z) => currentArea === 'farm' && !!window.FarmPathBricks?.pavedAt?.(x, z), // Farm exit paving is visual-only; without this the wagon road-crossing gate never fires leaving the farm.
         cameraFacingAngleRad,
         faceCameraAlong: heading => { // Shoulder cam looks down the road on boarding.
           cameraAzimuthOffsetDeg = wrapAzimuthDeg(-heading * 180 / Math.PI - 90 - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0));
           _cachedPerspectiveTargetAt = -1;
         },
         hipHeight: () => (Number(playerLegs?.standingPosteriorY) || playerAttachmentAnchorY('posterior') || 0) * (Number(playerMesh?.scale?.y) || 1),
+        findWalker: npcId => findNpcWalker(npcId), // Follower seating resolves NPC walkers by id.
+        isCombatActive: isPlayerInCombat, // Seated followers alight to cover only once the wagon stops.
+        sideImpact: (entity, deficitTiles, dirX, dirY) => { // A body stopped by a wagon board: the existing wood collision profile.
+          const descriptor = { kind: 'wood', label: 'Wagon side' };
+          const len = Math.hypot(dirX, dirY) || 1;
+          return window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, deficitTiles, TILE,
+            knockbackImpactHooks(entity, descriptor, dirX / len, dirY / len),
+            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false });
+        },
         showToast,
         closeMenu,
       });
@@ -36516,7 +36783,7 @@
         getPlayerLegs: () => playerLegs,
         shoulderOffsetH: () => s_shoulderSurfOffsetH_current, // Dance follow view shares the player's live horizontal shoulder setting.
         refreshActions: refreshActionBar,
-        surfaceY: (x,z) => npcSurfaceY('town',x,z), // Existing terrain and walkable furniture supports remain the floor authority.
+        surfaceY: (x,z,currentY) => npcSurfaceYAt('town',x,z,currentY), // Actual-XZ footing under the step-up ceiling; tile-centre sampling floated dancers beside decks.
         refreshCamera: updateCameraPosition,
         captureCamera: () => ({azimuth:cameraAzimuthOffsetDeg,angle:cameraAngleOffsetDeg}),
         restoreCamera: state => { if(state){cameraAzimuthOffsetDeg=state.azimuth;cameraAngleOffsetDeg=state.angle;} }, // Manual look input during the cinematic never leaks into the restored gameplay view.
@@ -36684,7 +36951,7 @@
         getCurrentArea: () => currentArea,
         setCurrentArea: (v) => { currentArea = v; },
         getActiveScene: window.GridTileAccessors.getActiveScene,
-        playerMesh, playerGroundShadow, toolHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
+        playerMesh, playerGroundShadow, toolHolder, heldItemHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
         _isBuildingArea,
         enterBuilding, // Empty Test Room teleport enters its authored interior through the ordinary door path.
         setCurrentBuildingMapId: (v) => { _currentBuildingMapId = v; },
@@ -37802,7 +38069,7 @@
         npcWalkers,
         makeNpcWalker,
         despawnNpcWalker: despawnNpcVisitor, // Async builders may explicitly retire unadopted results; normal exits still require membership.
-        npcSurfaceY,
+        npcSurfaceYAt,
         getZoneLayout: zoneId => _zoneLayouts.get(zoneId),
         getTownGrid: () => townGrid,
         isTownTileWalkable: (c, r) => window.NpcPathfinding.isNpcTileWalkable('town', c, r),
@@ -38852,7 +39119,7 @@
 
       window.CutscenePreviewHelpers.init({
         cardTerrainYAt,
-        TILE, TileType, isSolid, npcSurfaceY, sceneForNpcArea, npcGridForArea,
+        TILE, TileType, isSolid, npcSurfaceY, npcSurfaceYAt, sceneForNpcArea, npcGridForArea,
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
 
@@ -38885,7 +39152,7 @@
         const first=[],extras=[]; // One first-visible request per signature before optional animation/blink variants.
         for(const c of actors){
           const kind=window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey;
-          const genotype=c._veteranRenderGenotype||c.genotype; // Exactly the genotype used by ordinary playback, including veteran scars.
+          const genotype=renderGenotypeFor(c); // Exactly the genotype used by ordinary playback, including veteran scars.
           if(!genotype||!api.SPECIES?.[kind])continue;
           const signature=api.genotypeSignature(kind,genotype);
           const initialEye=c._cfDrenkirra?.mode==='sleeping'; // Matches updateCreatureAnimFrame's canonical first idle request, including boolean Nelk eyes.
@@ -38934,12 +39201,13 @@
           for (const entity of entities.values()) {
             const c = entity.creature, kind = c && (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey); // Shared alias matches normal animated texture playback.
             if (!c?.genotype || !window.CreatureGeneticsRender?.SPECIES?.[kind]) continue;
+            const genotype = renderGenotypeFor(c); // Scarred for veterans: preload the frames gameplay will actually bind.
             for (const frame of ['idle', ...(c.def.sprites.run || []).map((_, i) => 'run' + (i + 1))]) for (const blink of window.CreatureGeneticsRender.eyeStatesForKind(kind)) {
-              const key = `${kind}|${frame}|${window.CreatureGeneticsRender.genotypeSignature(kind, c.genotype)}|${window.CreatureGeneticsRender.eyeStateKey(blink)}`; // Same cache key as normal gameplay, no duplicate asset pipeline.
+              const key = `${kind}|${frame}|${window.CreatureGeneticsRender.genotypeSignature(kind, genotype)}|${window.CreatureGeneticsRender.eyeStateKey(blink)}`; // Same cache key as normal gameplay, no duplicate asset pipeline.
               const pin = {}; // A distinct temporary owner lets every preloaded frame stay resident.
               preloadPins.push(pin);
               _genotypeTextureResidency.retain(pin, key);
-              _getGenotypeTextures(kind, frame, c.genotype, blink);
+              _getGenotypeTextures(kind, frame, genotype, blink);
               jobs.push(Promise.resolve(_genotypeTexPending.get(key)).then(() => {
                 if (!_genotypeTexCache.front.has(key)) throw new Error('Introduction animal texture failed: ' + key);
               }));
@@ -39397,7 +39665,7 @@
             const arrived = entity.walker.moveToward(tx, tz, dt);
             entity.walker._moveSpeedTiles = dt > 0 ? Math.hypot(entity.root.position.x - beforeX, entity.root.position.z - beforeZ) / dt : 0;
             entity.walker._lastUpdateDt = dt;
-            entity.root.position.y = npcSurfaceY(area, Math.floor(entity.root.position.x), Math.floor(entity.root.position.z));
+            entity.root.position.y = npcFootingYAt(entity.walker, area, entity.root.position.x, entity.root.position.z); // Same actual-XZ tracked footing as scheduled walking.
             entity.walker.legs?.update(dt, entity.walker._moveSpeedTiles, false);
             window.NpcHeldEquipment?.updateCutsceneWalker?.(entity.walker);
             st.c = entity.root.position.x - 0.5;

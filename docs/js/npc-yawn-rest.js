@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 9; // Fallback yawns now use shared species/gender pitch while retaining 0.350x tempo and natural audio tails.
+  const VERSION = 10; // Yawn recordings resolve from an explicit manifest instead of HEAD-probing slug/format variants that mostly 404.
   if (Number(window.NpcYawnRest?.version) >= VERSION) return;
   const YAWN_DURATION_S = 5; // Used for the head/body yawn pose and its movement debuff.
   const FATIGUE_SPEED_MULTIPLIER = 0.25; // While yawning, NPCs move 75% slower.
@@ -18,13 +18,22 @@
   const PLAYER_KOMA_SPECIES = new Set(['tletingan', 'nuhongan', 'longoran']); // Only these three player subspecies receive the Koma ritual and its second-person toast.
   const PLAYER_KOMA_ID = '__player_daily_koma__'; // Separate per-character cooldown key for the player's own daily Koma dose.
   const SAVE_PREFIX = 'hobunji_npc_yawn_rest_v2:'; // New per-character namespace avoids importing old, non-monotonic midnight timestamps.
-  const YAWN_ROOT = 'assets/audio/sfx/utterances/'; // A new recording can be dropped here without changing NPC logic.
+  const YAWN_ROOT = 'assets/audio/sfx/utterances/'; // Dedicated yawn recordings live beside the other utterance clips.
+  // Manifest of the yawn recordings that actually exist in the repo, keyed by
+  // canonical species slug (lowercase, hyphenated, as sourceIdentity produces)
+  // + ':' + gender, valued by the exact filename under YAWN_ROOT. This is the
+  // ONLY discovery path: unlisted identities use the breath fallback below
+  // with zero network probes. To add a recording: upload the file to
+  // YAWN_ROOT, then add one entry here, e.g.
+  //   'tletingan:male': 'sfx_yawn_tletingan_male.ogg',
+  // (No sfx_yawn_* file ships today, so the manifest is intentionally empty;
+  // scripts/test-npc-yawn-rest.js fails if an entry names a missing file.)
+  const YAWN_RECORDINGS = {};
   const BREATH_FALLBACK = 'assets/audio/sfx/combat/sfx_heavybreath_intensity5.m4a'; // Missing yawn recordings use the existing intensity-5 breath asset.
   const BREATH_FALLBACK_TEMPO = 0.35; // The ordinary utterance renderer plays this breath at a fixed, pitch-preserving 0.350x tempo.
   const active = new Set(); // Live 5-second presentation/voice objects; nothing is evaluated per-frame for inactive walkers.
   const trailingBreaths = new Set(); // Completed poses retain audible fallback breaths until the recording ends or the save is unloaded.
   const activeById = new Map(); // O(1) lookups from each NPC's movement-speed chokepoint, even during crowd-wide yawns.
-  const fileProbes = new Map(); // One HEAD lookup per future yawn-asset filename, reused for every NPC.
   const voicePlans = new Map(); // Species+gender-specific resolution promises shared by all actors of that identity.
   let walkerStates = new WeakMap(); // Transient walking/sleeping/wake presentation per instantiated NPC.
   let lastCheckMs = -Infinity; // Polling gate; the runtime scheduler remains the only frame source.
@@ -171,33 +180,22 @@
       || { pitchSemitones: 0, tempo: 1, gain: 1 };
   }
 
-  function probeFile(url) {
-    if (!fileProbes.has(url)) {
-      fileProbes.set(url, (typeof fetch === 'function'
-        ? fetch(url, { method: 'HEAD' }).then(response => response.ok).catch(() => false)
-        : Promise.resolve(false)));
-    }
-    return fileProbes.get(url);
-  }
-  async function findVoiceFile(species, gender) {
-    const variants = [...new Set([species, species.replace(/-/g, '_')])]; // Supports either established species slug spelling.
-    const candidates = []; // Prioritized audio URLs probed together to keep first-time yawns audible on mobile.
-    for (const variant of variants) {
-      for (const ext of ['ogg', 'm4a', 'mp3']) {
-        candidates.push(YAWN_ROOT + 'sfx_yawn_' + variant + '_' + gender + '.' + ext);
-      }
-    }
-    const exists = await Promise.all(candidates.map(probeFile)); // A missing recording must not cost nine serial HTTP round trips.
-    return candidates.find((url, index) => exists[index]) || null;
+  function findVoiceFile(species, gender) {
+    // Canonical slug only: one manifest key per identity, no slug-spelling or
+    // format variants and no HEAD probes (previously up to 12 per identity,
+    // nearly all 404s). Returns null for unlisted identities.
+    const slug = String(species || '').toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    const file = YAWN_RECORDINGS[slug + ':' + (gender === 'female' ? 'female' : 'male')];
+    return file ? YAWN_ROOT + file : null;
   }
   async function voiceFor(species, gender) {
     const key = species + ':' + gender;
     if (!voicePlans.has(key)) voicePlans.set(key, (async () => {
-      const genderFile = await findVoiceFile(species, gender);
+      const genderFile = findVoiceFile(species, gender);
       if (genderFile) return { type: 'gender', url: genderFile }; // Only file discovery is stable enough to cache across combat-voice config reloads.
       if (gender === 'female') {
-        const maleFile = await findVoiceFile(species, 'male');
-        if (maleFile) return { type: 'borrowed male', url: maleFile }; // Share HEAD probes, not the female-to-male pitch offset.
+        const maleFile = findVoiceFile(species, 'male');
+        if (maleFile) return { type: 'borrowed male', url: maleFile }; // Borrow the recording, not the female-to-male pitch offset.
       }
       return { type: 'fallback' };
     })());
@@ -597,8 +595,8 @@
       active: [...active].map(entry => ({ npcId: entry.state.id, elapsedS: (performance.now() - entry.startedAt) / 1000, koma: entry.komaStarted })),
       trackedRecords: Object.keys(saved).length, playerWakePending, playerSlowMultiplier: playerMovementMultiplier(), lastYawn, lastVoice, lastPlayerVoice, trailingBreathCount: trailingBreaths.size, lastError,
       playerStretch: window.PlayerYawnStretchPresentation?.debugSnapshot?.() || null,
-      fileChecks: fileProbes.size, pendingSave: dirty,
+      fileChecks: 0, pendingSave: dirty, // Manifest lookup replaced HEAD probing; kept for diagnostic shape compatibility.
     }),
-    _test: Object.freeze({ frame, nowGameHour, stateFor, voiceFor, sourceIdentity, finish, combatNow, resolvePlayerWalker, playerHourlyYawn, playerCanYawn, playerAttackInputBusy, syncCharacter }),
+    _test: Object.freeze({ frame, nowGameHour, stateFor, voiceFor, findVoiceFile, YAWN_RECORDINGS, sourceIdentity, finish, combatNow, resolvePlayerWalker, playerHourlyYawn, playerCanYawn, playerAttackInputBusy, syncCharacter }),
   });
 })();

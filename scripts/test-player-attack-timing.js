@@ -28,6 +28,8 @@ function extract(source, marker, endMarker) {
 }
 const timelineSource=extract(gameSource,'      function getWeaponAttackTimeline(', '\n      // Ranged actions supply');
 const getTimeline=vm.runInNewContext(timelineSource+'\ngetWeaponAttackTimeline;',visual);
+visual.combatSwingWindupDriver=null;visual.combatSwingBurdenCarry=false;visual.combatSwingBurdenAnimation=null; // Pose clock extracted with its driver state, as in game.js.
+vm.runInNewContext(extract(gameSource,'      function advanceCombatSwingClock(','\n      function updateToolMesh('),visual);
 const swingTick=extract(gameSource,'        let progress = 0;\n        if (toolSwingT > 0) {','\n        _qFac.setFromAxisAngle(_tUp, θ);');
 const tickVisual=vm.runInNewContext('(dt => {\n'+swingTick+'\nreturn progress;\n})',visual);
 const releaseSource=extract(gameSource,'      function releaseWeaponSwingHold(', '\n      // Abandons a held windup');
