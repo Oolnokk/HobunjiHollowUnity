@@ -1476,8 +1476,14 @@
     if (window.MusicMinigame?.state?.active) window.MusicMinigame.close?.(); // Release instrument grips and the music action lock before claiming both hands.
     window.ActionArcUI?.stowForCarry?.();
   }
+  // Burdens no direct pickup may take: wagon cargo (the wagon unloads it) and a
+  // Key Statue seated in a plinth, which stays there for good. Every direct
+  // pickup path (Tool Select, contextual actions, scripts) goes through here.
+  function pickupLocked(cask) {
+    return !!cask.plinthAttached&&(cask.plinthSurfaceId==='wagon-bed'||cask.kind==='keyStatue');
+  }
   function pickUp(cask) {
-    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area()||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))return false;
+    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area()||pickupLocked(cask))return false;
     // The contextual Tool Select press stows whatever is held automatically.
     stowEquipmentForCarry();
     held=cask;cask.carried=true;
@@ -1776,6 +1782,7 @@
   }
   function retrievePlacedBurden(burden, anchor, beforeRetrieve = null) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
+    if (burden.kind === 'keyStatue' && burden.plinthSurfaceId !== 'wagon-bed') return false; // Seated for good.
     if (beforeRetrieve && !beforeRetrieve()) return false;
     stowEquipmentForCarry();
     held = burden;
@@ -2270,7 +2277,7 @@
     const mag=Math.hypot(forward.x,forward.z)||1;
     let result=null,closest=1.65;
     for(const cask of rec.vases.values()){
-      if(cask.exploded||cask.carried||cask.flying||cask.hanging||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))continue;
+      if(cask.exploded||cask.carried||cask.flying||cask.hanging||pickupLocked(cask))continue;
       const dx=cask.col+.5-p.x,dz=cask.row+.5-p.z,d=Math.hypot(dx,dz);
       if(d>=closest)continue;
       const vx=cask.col+.5-origin.x,vz=cask.row+.5-origin.z;
