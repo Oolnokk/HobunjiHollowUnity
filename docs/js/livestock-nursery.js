@@ -60,6 +60,7 @@
   let originalDemolishBuilding = null;
   let originalSynthesizeBarnInterior = null;
   let originalPanelRender = null;
+  let nurserySavePending = false; // Nursery seeded before farm hydration: its layout save was refused by the hydration guard and is retried once the game has started.
   let selectedBabyId = null; // Persists the compact-list selection while the Farm panel partially rerenders.
   let farmBabyInventoryCollapsed = true; // Keeps the dedicated Farm Nursery baby inventory collapsed by default.
   let panelObserver = null; // Reapplies Nursery decoration after FarmPanel's private partial renders.
@@ -224,6 +225,12 @@
       nursery.w = turned ? NURSERY_PIECE_DEF.h : NURSERY_PIECE_DEF.w;
       nursery.h = turned ? NURSERY_PIECE_DEF.w : NURSERY_PIECE_DEF.h;
       patchNurseryWorldObject(nursery);
+      if (nurserySavePending && window.__hobunjiGameStarted === true) {
+        // One post-hydration retry of the seed-time save the hydration guard
+        // refused; cleared first so a genuine failure logs once, not per call.
+        nurserySavePending = false;
+        buildingDeps.saveFarmLayout?.();
+      }
       return nursery;
     }
 
@@ -242,7 +249,11 @@
     buildings.push(nursery);
     window.FarmBuildings.spawnEntry(nursery);
     window.FarmBuildings.clearFootprint?.(nursery.col, nursery.row, nursery.w, nursery.h);
-    buildingDeps.saveFarmLayout?.();
+    // Seed in memory immediately as before. A brand-new farm can persist
+    // right away; an existing save still hydrating refuses the write (debug
+    // log, no console error), so remember to retry once after hydration.
+    if (buildingDeps.saveFarmLayout?.() === false && window.__hobunjiGameStarted !== true) nurserySavePending = true;
+    else nurserySavePending = false;
     buildingDeps.saveMemberWorldData?.();
     window.__farmLog?.(`[Nursery] seeded free 3x2 Nursery at ${nursery.col},${nursery.row}`, 'wildlife');
     return nursery;

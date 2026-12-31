@@ -35,6 +35,7 @@ const sandbox = {
 vm.createContext(sandbox);
 vm.runInContext(`
   const RUN_FRAME_STRIDE_PX = 30;
+  const renderGenotypeFor = c => c?._veteranRenderGenotype || c?.genotype || null; // Same owner contract as game.js.
   const _areaScopeDepth = 0; // Local-area tick; the animator only builds genotype frames outside remote-area ticks.
   function setCreatureFrame(_avatarRef, url, kind, frameKey, _genotype, _blink, priority) {
     swaps.push({ url, kind, frameKey, priority: priority?.priority ?? priority }); // Production passes { priority, distanceSquared }.

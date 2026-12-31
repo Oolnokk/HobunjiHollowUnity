@@ -313,16 +313,26 @@
     }
   }
 
+  // Expected, transient hydration blocks (startup/restore still in flight)
+  // are tagged so saveFarmLayout can log them at debug level instead of
+  // console.error; the save is still refused exactly as before. Genuine
+  // failures (e.g. processing stations that failed to restore) stay untagged.
+  function hydrationBlockedError(message) {
+    const error = new Error(message);
+    error.hobunjiHydrationBlocked = true;
+    return error;
+  }
+
   function captureFarmLayout(previousLayout = parseStoredJson(farmLayoutKey()), options = null) {
     const key = farmLayoutKey(); // The restore barrier is world-specific; switching worlds cannot inherit another world's failure.
-    if (_restoringLayoutObjects) throw new Error('Farm layout capture blocked: world objects are still being restored.');
+    if (_restoringLayoutObjects) throw hydrationBlockedError('Farm layout capture blocked: world objects are still being restored.');
     const allowStarterGrant = options?.allowStartupStarterGrant === true
       && !!(window.__hobunjiPlayerProfile || deps.getPlayerData())?.worldId
       && _restoreProcessingState?.key === key
       && _restoreProcessingState.complete === true
       && _restoreProcessingState.pending.size === 0; // FarmProduction is allowed to commit its one-time starter grant only after this world's farm finished restoring.
     if (window.__hobunjiGameStarted !== true && previousLayout?.version === 3 && !allowStarterGrant) {
-      throw new Error('Farm layout capture blocked: the existing saved world is not fully hydrated yet.');
+      throw hydrationBlockedError('Farm layout capture blocked: the existing saved world is not fully hydrated yet.');
     }
     if (_restoreProcessingState?.key === key && _restoreProcessingState.pending.size) {
       throw new Error('Farm layout capture blocked: ' + _restoreProcessingState.pending.size + ' saved processing stations failed to restore.');
@@ -420,8 +430,15 @@
       }
       localStorage.setItem(key, JSON.stringify(layout));
     } catch (error) {
-      console.error('saveFarmLayout:', error);
-      deps.debugLog('Farm layout save failed: ' + (error?.message || error), 'error');
+      if (error?.hobunjiHydrationBlocked) {
+        // Expected during startup/restore (e.g. Nursery seeding before the
+        // saved world hydrated): refuse the write as before, but don't
+        // report a console error for a guard working as designed.
+        deps.debugLog('Farm layout save deferred until hydration completes: ' + (error?.message || error));
+      } else {
+        console.error('saveFarmLayout:', error);
+        deps.debugLog('Farm layout save failed: ' + (error?.message || error), 'error');
+      }
       return false;
     }
     // Primary layout is durable: a failed optional backup must never report that commit as rejected.

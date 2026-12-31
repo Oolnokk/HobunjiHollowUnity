@@ -181,7 +181,18 @@
     return rigPromise;
   }
   function buildRig({ settings, images }, identity, options) {
-    const instance = window.FlyingAnimalRig.create(settings, images);
+    // Wandering veterans show scars: body/wing art goes through the shared
+    // VeteranWildlife scar painter (same seed/rank determinism as genotype
+    // species; cached per source image, so remounts reuse one composite).
+    // Eyes/blink stay authored. Non-veterans pass the shared images through.
+    const veteran = window.VeteranWildlife?.valid?.(identity?.veteran);
+    const art = veteran ? {
+      ...images,
+      flying: window.VeteranWildlife.scarredCanvas(images.flying, veteran, 'tzatzul-flying'),
+      perched: window.VeteranWildlife.scarredCanvas(images.perched, veteran, 'tzatzul-perched'),
+      wings: window.VeteranWildlife.scarredCanvas(images.wings, veteran, 'tzatzul-wings'),
+    } : images;
+    const instance = window.FlyingAnimalRig.create(settings, art);
     if (options.undeformedPerch) instance.setPerchSpline(null); // Hatchling uses flat perched art, oriented as flying.
     instance.talonCarry = settings.talonCarry; // Live actors use the same authored socket and payload poses as the editor.
     if (identity?.tintHex && window.THREE) {

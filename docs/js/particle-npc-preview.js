@@ -35,7 +35,7 @@
   "js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2",
   "js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2",
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
-  "js/sprite-recolor.js?v=20261225h3d55395",
+  "js/sprite-recolor.js?v=20261231h5008c47",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261227engraving5",
   "js/npc-wardrobe.js?v=20261227hf34a6e7",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261230h1819bce",
   "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261230hab452af",
-  "js/held-action-animations.js?v=20261230hfcaabf7"
+  "js/held-action-animations.js?v=20261231h318feb1"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

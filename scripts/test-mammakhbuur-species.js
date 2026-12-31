@@ -50,11 +50,11 @@ for (const gender of ['male','female']) {
 // Execute the actual portrait image-load branch to prove a configured fallback still fills a missing primary image without changing composition identity.
 const portrait = read('docs/js/portrait-utils.js'); // Isolates only loading, before canvas composition.
 const start = portrait.indexOf('  let imgMap;\n');
-const end = portrait.indexOf('  // Load mouth expression', start);
+const end = portrait.indexOf('  // Mouth expression sprite is optional', start);
 const image = {}; // Donor image identity must be registered under the requested primary URL for composition.
 const cache = new Map();
 // Supply the renderer-local mask options for the ordinary composite loading path in this VM fixture.
-const loader = {onlyOverwear:false,overwearLayers:[],onlyTorsoSprite:false,baseTorsoLayers:[],onlyHeadSprite: false, hatOnly: false, hatOnlyUrls: null, optionalBehindUrls: new Set(), neededUrls: new Set(['future-head']), layerImageOverrides:null, IMG_CACHE: cache, Image: class {}, headUrl:'future-head', resolvedFighter: {headFallbackUrls:['mashtz-head']}, fighter:{}, console, loadImg: async url => {if(url==='future-head') throw Error('404'); return image;}}; // No per-render override: verify ordinary NPC fallback unchanged.
+const loader = {onlyOverwear:false,overwearLayers:[],onlyTorsoSprite:false,baseTorsoLayers:[],onlyHeadSprite: false, hatOnly: false, hatOnlyUrls: null, optionalBehindUrls: new Set(), neededUrls: new Set(['future-head']), layerImageOverrides:null, IMG_CACHE: cache, Image: class {}, headUrl:'future-head', resolvedFighter: {headFallbackUrls:['mashtz-head']}, fighter:{}, console, _knownMissingPortraitAsset: () => false, _portraitOptionalNegatives: new Map(), PORTRAIT_OPTIONAL_LOAD: Object.freeze({optional:true}), blinkUrls: new Set(), headFallbackUrls: ['mashtz-head'], renderOptions: {}, loadImg: async url => {if(url==='future-head') throw Error('404'); return image;}}; // No per-render override: verify ordinary NPC fallback unchanged.
 vm.runInNewContext('(async () => {' + portrait.slice(start,end) + '\nreturn imgMap;})()',loader).then(images => {
   assert.equal(images.get('future-head'), image);
   assert.equal(cache.get('future-head'), image);

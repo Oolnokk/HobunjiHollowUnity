@@ -322,6 +322,10 @@
   function loadEnvironmentForMap(mapId) {
     const key = String(mapId || '').trim();
     if (!/^map_i_[A-Za-z0-9_-]+$/.test(key)) return Promise.resolve(null);
+    // Procedural town-mine floors have no authored config/maps file (only the
+    // authored map_i_town_mine_safe does); resolve null — the same procedural
+    // fallback a 404 produced — without a doomed fetch per floor.
+    if (key.startsWith('map_i_town_mine_f_')) return Promise.resolve(null);
     if (configCache.has(key)) return configCache.get(key);
     const promise = fetch(`config/maps/${encodeURIComponent(key)}.json`, { cache: 'no-store' })
       .then(response => response.ok ? response.json() : null)

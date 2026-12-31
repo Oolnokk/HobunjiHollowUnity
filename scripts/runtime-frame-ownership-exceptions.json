@@ -15,7 +15,7 @@
     "function": "buildBuildingScene",
     "reason": "Defers loading-label rendering to the next paints before worker-backed den carving, mine generation or their synchronous fallbacks; each deferral runs once per scene-load request.",
     "migrationStage": "not-planned",
-    "line": 17241
+    "line": 17332
   },
   {
     "file": "docs/game.js",
@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 39909
+    "line": 40012
   },
   {
     "file": "docs/game.js",
@@ -33,7 +33,7 @@
     "function": "runFade",
     "reason": "Defers writing the fade element's target opacity to the next paint so the CSS transition actually animates instead of jumping instantly; runs once per fade stage.",
     "migrationStage": "not-planned",
-    "line": 40074
+    "line": 40179
   },
   {
     "file": "docs/game.js",
@@ -42,7 +42,7 @@
     "function": "runZoom",
     "reason": "Eases the preview camera's zoom toward a target percentage over the stage's authored duration and stops once t reaches 1.",
     "migrationStage": "not-planned",
-    "line": 40093
+    "line": 40198
   },
   {
     "file": "docs/game.js",
@@ -51,7 +51,7 @@
     "function": "cutsceneRotationTick",
     "reason": "Eases previewed actors' facing every frame for the scene's lifetime, gated on the same running flag every other preview RAF loop checks, so stopping the preview stops it too.",
     "migrationStage": "not-planned",
-    "line": 40185
+    "line": 40290
   },
   {
     "file": "docs/game.js",
@@ -60,7 +60,7 @@
     "function": "finish (live fade restoration)",
     "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
     "migrationStage": "not-planned",
-    "line": 39624
+    "line": 39729
   },
   {
     "file": "docs/game.js",
@@ -69,7 +69,7 @@
     "function": "runCutscenePreviewScene (failure fade restoration)",
     "reason": "Defers the failed live-scene fade restoration to the next paint so gameplay cannot remain black.",
     "migrationStage": "not-planned",
-    "line": 40216
+    "line": 40321
   },
   {
     "file": "docs/js/action-arc-ui.js",
@@ -508,7 +508,7 @@
     "owner": "ProceduralHandFrameDriver",
     "classification": "isolated-context",
     "function": "frame (fallback branch inside the trailing if/else)",
-    "reason": "This module also loads inside the standalone Attack Animation Editor and Animation Author tool pages (docs/tools/*), which never load RuntimeFrameScheduler. When the scheduler is absent this fallback keeps the original combined per-frame loop for that isolated editor/preview context. In the shipped game, RuntimeFrameScheduler.register('procedural-hand-attachment', ...) and RuntimeFrameScheduler.register('procedural-hand-pose-sync', { phase: 'pre-render' }, ...) run instead, with no raw RAF call site at all — attachment/discovery has no ordering dependency on simulation or rendering; pose-sync needs this frame's simulation state but must run before Three.js traverses the scene. The final exact tool/hand matrix stays entirely in ensureSyncSentinel's onBeforeRender hook, untouched by either migrated piece.",
+    "reason": "This module also loads inside the standalone Attack Animation Editor and Animation Author tool pages (docs/tools/*), which never load RuntimeFrameScheduler. When the scheduler is absent this fallback keeps the original combined per-frame loop for that isolated editor/preview context. In the shipped game, RuntimeFrameScheduler.register('procedural-hand-attachment', ...) and RuntimeFrameScheduler.register('procedural-hand-pose-sync', { phase: 'pre-render' }, ...) run instead, with no raw RAF call site at all \u2014 attachment/discovery has no ordering dependency on simulation or rendering; pose-sync needs this frame's simulation state but must run before Three.js traverses the scene. The final exact tool/hand matrix stays entirely in ensureSyncSentinel's onBeforeRender hook, untouched by either migrated piece.",
     "migrationStage": "not-planned",
     "line": 1330
   },
@@ -571,7 +571,7 @@
     "owner": "UIElementEditor",
     "classification": "bounded-animation",
     "function": "tick",
-    "reason": "RAF loop only runs while the dev UI-element-editor panel is shown — started in updateListeners() when shown becomes true (line 879) and explicitly cancelAnimationFrame'd when it becomes false — to keep the selection highlight box's position synced to the selected element; a dev-tool-gated bounded loop, not a permanent gameplay subscription.",
+    "reason": "RAF loop only runs while the dev UI-element-editor panel is shown \u2014 started in updateListeners() when shown becomes true (line 879) and explicitly cancelAnimationFrame'd when it becomes false \u2014 to keep the selection highlight box's position synced to the selected element; a dev-tool-gated bounded loop, not a permanent gameplay subscription.",
     "migrationStage": "not-planned",
     "line": 557
   },
@@ -661,7 +661,7 @@
     "owner": "SelectSteppers",
     "classification": "one-shot",
     "function": "onArrow",
-    "reason": "After a ◀/▶ press, checks once on the next frame whether the owning panel rerendered away the focused arrow and, if so, hands focus to the replacement select's arrow; it never reschedules.",
+    "reason": "After a \u25c0/\u25b6 press, checks once on the next frame whether the owning panel rerendered away the focused arrow and, if so, hands focus to the replacement select's arrow; it never reschedules.",
     "migrationStage": "not-planned",
     "line": 233
   },
@@ -699,7 +699,7 @@
     "function": "scheduleSelectedLayout",
     "reason": "Guarded one-shot callback batches selected-character layout changes; checks active/building and never reschedules itself.",
     "migrationStage": "not-planned",
-    "line": 1093
+    "line": 1172
   },
   {
     "file": "docs/js/character-scale-comparison.js",
@@ -708,7 +708,7 @@
     "function": "queueAgeRender",
     "reason": "Guarded one-shot callback coalesces multiple age inputs; flushAgeRender clears the pending handle and does not recurse.",
     "migrationStage": "not-planned",
-    "line": 1127
+    "line": 1206
   },
   {
     "file": "docs/vendor/three/three.webgpu.global.min.js",
@@ -744,5 +744,14 @@
     "reason": "Steps one cutscene prop beat (paper throw, burn, slide) and stops rescheduling when its duration elapses or the scene stops running.",
     "migrationStage": "not-planned",
     "line": 129
+  },
+  {
+    "file": "docs/js/ambient-dialogue.js",
+    "owner": "AmbientDialogue chathead dispose",
+    "classification": "one-shot",
+    "function": "disposePart afterFrames",
+    "reason": "Defers chathead geometry/material/texture disposal by two frames plus submitted-work completion so WebGPU never destroys a texture used in an in-flight submit; bounded, non-recursive beyond the two-frame countdown.",
+    "migrationStage": "not-planned",
+    "line": 654
   }
 ]

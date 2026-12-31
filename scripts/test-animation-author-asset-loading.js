@@ -58,7 +58,7 @@ assert.match(html, /boundedEditorLoad\(loadRepositoryRuntime\(settings\)/,
 assert.match(html, /boundedEditorLoad\(window\.MultiAvatarAnimationAuthor\.repositoryReady\(\)/,
   'workspace initialization must have a finite deadline');
 
-const debug = { requests: 0, timeouts: 0, slowLoads: 0, longestLoadMs: 0, slowestAsset: null, failures: 0, cacheHits: 0, pendingHits: 0, retries: 0, recoveries: 0 };
+
 const seen = []; // Captures the two mirrors actually requested by the production image loader.
 class FakeImage {
   set src(url) {
@@ -70,20 +70,20 @@ class FakeImage {
 const patchedPortrait = prepare(portrait, 'js/portrait-utils.js', { docsRoot: 'docs/' }); // The editor's dynamically loaded runtime is intentionally bounded without changing game.js.
 assert.notEqual(patchedPortrait, portrait, 'editor should install a bounded image loader');
 assert.match(patchedPortrait, /Portrait image timeout \(15s\)/, 'portrait editor shim must report the failing URL');
-const repositoryStart = patchedPortrait.indexOf('function portraitRepositoryUrlCandidates(');
+const repositoryStart = patchedPortrait.indexOf('const KNOWN_MISSING_PORTRAIT_ASSETS');
 const repositoryEnd = patchedPortrait.indexOf('// ── CSS filter helpers', repositoryStart);
 assert(repositoryStart > 0 && repositoryEnd > repositoryStart);
-const runSource = patchedPortrait.slice(repositoryStart, repositoryEnd) + '; return { loadImg };';
+const runSource = patchedPortrait.slice(repositoryStart, repositoryEnd) + '; return { loadImg, portraitImageLoadDebug };';
 const cdnRoot = 'https://cdn.jsdelivr.net/gh/Oolnokk/HobunjiHollowUnity@TEST_COMMIT/docs/assets/';
 const timeouts = new Set(); // Advances stalled image timers quickly without waiting 15 seconds in CI.
 const setTimeoutFast = fn => { const timer = setTimeout(fn, 2); timeouts.add(timer); return timer; };
 const clearTimeoutFast = timer => { clearTimeout(timer); timeouts.delete(timer); };
 const runtimeGlobal = {}; // Inject the optional shared source owner without mutating Node's global object.
-const { loadImg } = new Function('Image','URL','document','_puAssetBase','IMG_CACHE','portraitImageLoadDebug',
-  'PORTRAIT_IMAGE_RETRY_BASE_MS','PORTRAIT_IMAGE_RETRY_MAX_MS','PORTRAIT_IMAGE_REQUEST_TIMEOUT_MS',
+const { loadImg, portraitImageLoadDebug: debug } = new Function('Image','URL','document','_puAssetBase','IMG_CACHE',
+  'PORTRAIT_IMAGE_RETRY_BASE_MS','PORTRAIT_IMAGE_RETRY_MAX_MS','PORTRAIT_OPTIONAL_IMAGE_MAX_ATTEMPTS','PORTRAIT_OPTIONAL_LOAD','PORTRAIT_IMAGE_REQUEST_TIMEOUT_MS',
   'setTimeout','clearTimeout','globalThis',runSource)(
   FakeImage, URL, { baseURI: 'https://raw.githack.com/Oolnokk/HobunjiHollowUnity/TEST_COMMIT/docs/tools/animation-author/index.html' },
-  cdnRoot, new Map(), debug, 1000, 30000, 15000, setTimeoutFast, clearTimeoutFast, runtimeGlobal
+  cdnRoot, new Map(), 1000, 30000, 3, Object.freeze({optional:true}), 15000, setTimeoutFast, clearTimeoutFast, runtimeGlobal
 );
 
 (async () => {

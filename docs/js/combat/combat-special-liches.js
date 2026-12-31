@@ -775,7 +775,7 @@
     if(actor.lichType==='tothal') {
       const kneel=actor._specialStage?.kind==='kneel',avatar=actor.avatarRef;
       actor._specialKneelBlend=Math.min(1,Math.max(0,(actor._specialKneelBlend||0)+(kneel?dt*4:-dt*4)));
-      for(const joint of [avatar?.neckJoint?.front,avatar?.neckJoint?.back])if(joint?.rotation)joint.rotation.x=-.38*actor._specialKneelBlend;
+      for(const joint of [avatar?.neckJoint?.front,avatar?.neckJoint?.back])if(joint?.rotation)joint.rotation.x=-.38*actor._specialKneelBlend-.49*(Number(actor._lichRadialCurl)||0);
       actor._specialHoverTarget=kneel?0:1;
     }
     if(actor.lichType==='hronal') {

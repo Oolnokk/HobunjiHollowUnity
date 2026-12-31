@@ -121,10 +121,26 @@ async function main() {
     getItem: key => storage.get(key) || null,
     setItem: (key, value) => storage.set(key, value),
   };
-  const fetch = async url => ({ ok: /sfx_yawn_tletingan_male\.ogg$/.test(url) }); // Female borrows the male clip; other species lack a yawn.
+  let fetchCalls = 0; // Yawn discovery must never probe the network; any fetch here is a regression.
+  const fetch = async () => { fetchCalls++; return { ok: false }; };
   const source = fs.readFileSync(path.join(__dirname, '../docs/js/npc-yawn-rest.js'), 'utf8');
   vm.runInNewContext(source, { window, localStorage, performance: { now: () => ms }, fetch, Promise });
   const runtime = window.NpcYawnRest;
+  // Every shipped manifest entry must name a recording that exists in the
+  // repo, so adding an entry without uploading the file fails here instead
+  // of silently replacing the breath fallback with a missing clip in game.
+  for (const [identity, file] of Object.entries(runtime._test.YAWN_RECORDINGS)) {
+    assert.ok(fs.existsSync(path.join(__dirname, '../docs/assets/audio/sfx/utterances', file)),
+      `manifest entry ${identity} names a missing recording: ${file}`);
+  }
+  assert.equal(runtime._test.findVoiceFile('kenkari', 'female'), null,
+    'unlisted identities resolve to the breath fallback with no probe');
+  // Simulate Benjamin uploading a recording and adding its manifest entry:
+  // female tletingan then borrows the male clip, other species still lack one.
+  runtime._test.YAWN_RECORDINGS['tletingan:male'] = 'sfx_yawn_tletingan_male.ogg';
+  assert.equal(runtime._test.findVoiceFile('tletingan', 'male'),
+    'assets/audio/sfx/utterances/sfx_yawn_tletingan_male.ogg',
+    'manifest lookup uses the canonical slug and the one listed filename');
   assert.equal(typeof frame, 'function', 'module must register its live scheduler');
 
   frame({ timestamp: ms });
@@ -237,10 +253,10 @@ async function main() {
   assert.equal(maleFallback.tempo, 0.35, 'male fallback keeps the authored 0.350x utterance tempo');
   const originalModulation = window.CombatVocalizations.getVoiceModulation; // Yawns must re-read edits to the shared live voice config, not cache old semitone choices.
   window.CombatVocalizations.getVoiceModulation = entity => {
-    const gender = entity.rec.appearance.gender; // Simulates a mid-save voice-config reload without changing the probed recording URLs.
+    const gender = entity.rec.appearance.gender; // Simulates a mid-save voice-config reload without changing the manifest recording URLs.
     return { pitchSemitones: gender === 'female' ? 12 : 2, tempo: gender === 'female' ? 0.8 : 1, gain: 1 };
   };
-  assert.equal((await runtime._test.voiceFor('kenkari', 'female')).pitch, 12, 'cached missing-recording probes must not cache stale species/gender pitch');
+  assert.equal((await runtime._test.voiceFor('kenkari', 'female')).pitch, 12, 'cached missing-recording plans must not cache stale species/gender pitch');
   assert.equal((await runtime._test.voiceFor('tletingan', 'female')).pitch, 10, 'borrowed male recordings must recompute the current female-minus-male pitch offset');
   window.CombatVocalizations.getVoiceModulation = originalModulation; // Restore the test voice table for subsequent player/NPC assertions.
   assert.equal((await runtime._test.voiceFor('kenkari', 'female')).pitch, 7, 'restoring the shared voice config immediately updates the same cached fallback');
@@ -384,7 +400,7 @@ async function main() {
   playerRested = false;
   hour += 2; ms += 600; frame({ timestamp: ms }); // Start an audible un-rested fallback yawn before its five-second cleanup.
   assert.equal(runtime.playerMovementMultiplier(), .25, 'the fallback voice is checked while its yawn is still active');
-  for (let index = 0; index < 32; index++) await Promise.resolve(); // Await asset probes and voice planning while the yawn still owns the voice.
+  for (let index = 0; index < 32; index++) await Promise.resolve(); // Await voice planning while the yawn still owns the voice.
   const playerBreath = audioCalls.find(call => call.url === expectedYawnBreathUrl
     && call.opts.tempo === 0.35 && call.opts.pitchSemitones === 7
     && call.opts.trimSilence === false
@@ -472,7 +488,7 @@ async function main() {
   window.__hobunjiPlayerProfile.characterId = 'tail-test-save'; // Fresh save starts its own fatigue timer without inheriting prior Koma data.
   ms += 600; frame({ timestamp: ms }); // Initialize the new player adapter before its first hourly yawn is due.
   hour += 2; ms += 600; frame({ timestamp: ms });
-  for (let index = 0; index < 32; index++) await Promise.resolve(); // Resolve cached missing-recording probes.
+  for (let index = 0; index < 32; index++) await Promise.resolve(); // Resolve the cached missing-recording plan.
   const tailCall = audioCalls.filter(call => call.url === expectedYawnBreathUrl && call.opts.sourceActor === null).at(-1); // The last player-specific breath is the newly started yawn.
   assert.ok(tailCall, 'a fresh character can still start the same fallback utterance');
   tailCall.opts.onStarted?.();
@@ -496,6 +512,9 @@ async function main() {
   ms += 16; frame({ timestamp: ms });
   assert.equal(unloadTailCall.stops, 1, 'leaving the save stops a fallback still playing after its pose');
   assert.equal(runtime.debugSnapshot().trailingBreathCount, 0, 'save unload clears all outstanding audio tails');
+
+  assert.equal(fetchCalls, 0, 'yawn voice resolution performs zero HEAD/fetch probes across every identity exercised');
+  assert.equal(runtime.debugSnapshot().fileChecks, 0, 'diagnostics report no file probes');
 
   console.log('Player/NPC fatigue, species/gender-pitched 0.350x Breath 5 fallback, natural voice tails, and rested buffs: OK');
 }
