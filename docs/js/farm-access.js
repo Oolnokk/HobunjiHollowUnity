@@ -103,7 +103,7 @@
     return data?.membershipRole || 'farmhand';
   }
 
-  function canRomance() { const role = membershipRole(); return role === 'owner' || role === 'farmhand'; }
+  function canRomance() { const role = membershipRole(); return (role === 'owner' || role === 'farmhand') && !playerData()?.displacedMarriage; }
 
   // Null is the owner's legacy farmhouse storage/geometry namespace. A
   // missing entitlement must not turn an accepted farmhand into the owner.
@@ -129,12 +129,12 @@
     return canRomance() && hasHousehold();
   }
 
-  const emptyHouseholds = { list: [], byNpc: new Map() }; // Pre-onboarding has no resident roster.
+  const emptyHouseholds = { list: [], displaced: [], childRoster: [], byNpc: new Map(), displacedByNpc: new Map(), watchhouse: [], newcomersIntroduced:false }; // Pre-onboarding has no resident roster.
   function otherHouseholdIndex() {
     const profile = playerData(), id = worldId();
     if (!profile?.characterId || !id) return emptyHouseholds;
     if (householdCache?.profile === profile && householdCache.worldId === id) return householdCache;
-    let list = [];
+    let list = [], displaced = [], watchhouse = [], newcomersIntroduced = false; // Cached independently of the working farm roster.
     try {
       const meta = readSaveMeta(), world = currentWorld(meta); // One read supplies the schedule's own resident identity and cooking policy.
       list = window.FarmMembership.otherHouseholds(world, profile.characterId).map(household => {
@@ -144,6 +144,9 @@
           cookingState: member?.cookingState || {}, storageAllowed: permissions.storage, permissions,
           lastInactiveTask: world.pendingInactivePlotJob ? null : window.WorkBudget?.paidSavedTask?.(member?.npcFarmPlotState?.work) || null };
       });
+      displaced = window.FarmMembership.displacedHouseholds(world);
+      newcomersIntroduced = world?.newcomersIntroduced === true || Object.values(world?.members || {}).some(member => !!member?.doorstepVisitState?.done?.newcomers_introduced);
+      if (world?.ownerCharacterId === profile.characterId) watchhouse = watchhouseCandidates(world,meta);
     } catch {}
     const byNpc = new Map(); // Stable NPC lookup for schedule and family-protection callers.
     for (const household of list) {
@@ -154,11 +157,24 @@
         if (child?.id && !byNpc.has(child.id)) byNpc.set(child.id, { household, child });
       }
     }
-    householdCache = { profile, worldId: id, list, byNpc };
+    const displacedByNpc = new Map(); // Never feed a town family into farmwork/meal/bed owners.
+    for (const household of displaced) {
+      displacedByNpc.set(household.romance.spouse.npcId,{household,child:null});
+      for (const child of household.romance.family?.children || []) if (child?.id) displacedByNpc.set(child.id,{household,child});
+    }
+    householdCache = { profile, worldId: id, list, byNpc, displaced, displacedByNpc, childRoster:[...list,...displaced], watchhouse, newcomersIntroduced };
     return householdCache;
   }
   const otherHouseholds = () => otherHouseholdIndex().list;
   const otherHouseholdNpc = npcId => otherHouseholdIndex().byNpc.get(npcId) || null;
+  const displacedHouseholds = () => otherHouseholdIndex().displaced;
+  const displacedHouseholdNpc = npcId => otherHouseholdIndex().displacedByNpc.get(npcId) || null;
+  const childRoster = () => otherHouseholdIndex().childRoster;
+  const projectedChildNpc = npcId => otherHouseholdNpc(npcId) || displacedHouseholdNpc(npcId);
+  function invalidateOtherHouseholds(scheduleChanged = false) {
+    householdCache = null; commitmentCache = null;
+    if (scheduleChanged) window.NpcScheduling?.invalidateTargetDecisions?.(); // A changed custody roster affects the live NPC schedule immediately.
+  }
 
   function commitmentIndex(fresh = false) {
     const data = playerData();
@@ -239,8 +255,8 @@
       const world = currentWorld(meta);
       if (!world || playerData()?.characterId !== world.ownerCharacterId) return { ok: false, message: 'Only the owner can manage farmhands.' };
       if (!(meta.characters || []).some(character => character.id === characterId)) return { ok: false, message: 'Character not found.' };
-      const result = action(world);
-      if (result.ok) { localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); householdCache = null; commitmentCache = null; }
+      const result = action(world,meta);
+      if (result.ok) { localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); invalidateOtherHouseholds(true); }
       return result;
     } catch { return { ok: false, message: 'Could not save farmhand membership.' }; }
   }
@@ -272,12 +288,89 @@
     });
   }
 
+  function watchhouseCandidates(world,meta) {
+    return (meta?.characters || []).filter(person => ['missing','evicted'].some(reason => window.FarmMembership.departureEligible(world,person.id,reason)))
+      .map(person => ({ id:person.id, name:person.nickname || person.id,
+        missing:window.FarmMembership.departureEligible(world,person.id,'missing'),
+        evicted:window.FarmMembership.departureEligible(world,person.id,'evicted') }));
+  }
+  function watchhouseOfficial(walker) {
+    if (!isFarmOwner() || membershipRole() !== 'owner' || window.CalendarSystem?.getClockAuthority?.() === 'guest') return false;
+    const area = deps?.getCurrentArea?.();
+    if (!['namui_u_hakaru','spearhead_unumanuk'].includes(walker?.rec?.id) || !area || walker.area !== area) return false;
+    return window.NewcomerArrival?.introduced?.() === true
+      ? walker.rec.id === 'namui_u_hakaru' && area === 'map_i_watchhouse'
+      : walker.rec.id === 'spearhead_unumanuk';
+  }
+  function declareDeparture(walker,characterId,reason) {
+    if (!watchhouseOfficial(walker)) return { ok:false, message:'Speak to the watchhouse official first.' };
+    return mutateMembership(characterId,(world,meta) => {
+      if (world.pendingInactivePlotJob) return { ok:false, message:'A farm job is still being saved. Try again shortly.' };
+      let layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+      const residence = world.members?.[characterId]?.residence;
+      const live = residence && window.HousePieces?.cabinForHome?.(residence.id);
+      if (!layout && !live && residence?.placement !== 'placed') layout = {housePieces:[]};
+      if (live && !window.FarmMembership.hasPlacedCabin(world,characterId,layout)) return {ok:false,message:'Save the cabin layout before filing a report.'};
+      const now = window.FarmMembership.absoluteHour();
+      if (!Number.isFinite(now)) return {ok:false,message:'The world calendar is not available yet.'};
+      const person = (meta.characters || []).find(entry => entry.id === characterId);
+      const appearance = window.RomanceSystem?.helpers?.appearanceOf?.(person) || person?.appearance;
+      return window.FarmMembership.departFarmhand(world,characterId,reason,layout,now,appearance);
+    });
+  }
+  function openWatchhouse(walker) {
+    if (!watchhouseOfficial(walker)) return false;
+    let candidates;
+    try { const meta = readSaveMeta(); candidates = watchhouseCandidates(currentWorld(meta),meta); }
+    catch { return false; }
+    const options = candidates.map(person => ({label:person.name,run:() => [{
+      text:'What do you wish to report about ' + person.name + '?',
+      choices:[...(person.missing ? [{label:'Declare missing',run:() => confirmDeparture(walker,person,'missing')}]:[]),
+        ...(person.evicted ? [{label:'Evict household',run:() => confirmDeparture(walker,person,'evicted')}]:[]),
+        {label:'Never mind',goto:'end'}]
+    }]}));
+    return window.RomanceSystem?.helpers?.converse?.(walker,[{text:'Whose farmhand records do you need to change?',choices:[...options,{label:'Never mind',goto:'end'}]}]);
+  }
+  function confirmDeparture(walker,person,reason) {
+    return [{text:reason === 'missing'
+      ? 'Their cabin will be left intact, but their farmhand status will be revoked. Their spouse will return to town and may remarry until they return. File the report?'
+      : 'Their cabin will be left intact, but their farmhand status will be revoked. Their spouse will return to town and remain married to them. Proceed?',
+      choices:[{label:'Confirm',run:() => { const result = declareDeparture(walker,person.id,reason); return [{text:result.message || (result.ok ? 'Recorded.' : 'Could not save the report.'),expression:result.ok ? 'neutral' : 'frown'}]; }},
+        {label:'Cancel',goto:'end'}]}];
+  }
+  function watchhouseOptions(walker) {
+    if (!watchhouseOfficial(walker) || !otherHouseholdIndex().watchhouse.length) return [];
+    return [{id:'farmhand_watchhouse',icon:'📋',label:'Farmhand records',run:() => openWatchhouse(walker)}];
+  }
+  function assignVacantCabin(characterId,homeId) {
+    return mutateMembership(characterId,world => {
+      const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+      return window.FarmMembership.assignVacantResidence(world,characterId,homeId,layout);
+    });
+  }
+  function reunionTreeFor(rec) {
+    const reunion = playerData()?.farmhandReunion;
+    if (!rec?.id || !reunion || (rec.id !== reunion.spouseId && !(reunion.childIds || []).includes(rec.id))) return null;
+    const id = 'farmhand_reunion_' + reunion.serial + '_' + rec.id;
+    if (window.DialogueContent?.npcDlgState?.get?.(rec.id)?.heardTrees?.includes(id)) return null;
+    const spouse = rec.id === reunion.spouseId;
+    const age = spouse ? null : window.RomanceFamily?.voiceAgePhase?.(rec.id);
+    const text = spouse && reunion.movedOn ? "You're alive! I'm so glad. But... I'm sorry. I've already moved on."
+      : spouse ? "You're alive! I thought I'd never see you again!"
+      : age === 'baby' ? '*gurgles and reaches toward you*' : age === 'toddler' ? 'You’re back! Up! Up!'
+      : "You're back! You're really back!";
+    return {id,label:'Reunion',trigger:'interact',entryNode:id+'_line',nodes:[{id:id+'_line',type:'text',text,expression:spouse && reunion.movedOn ? 'sad' : 'smile',next:null}]};
+  }
   window.__hobunjiSetFarmRole = setDebugFarmRole;
   window.__hobunjiAddFarmhand = addFarmhand;
   window.__hobunjiRemoveFarmhand = removeFarmhand;
 
   window.FarmAccess = {
-    init(injected) { deps = injected || null; commitmentCache = null; householdCache = null; },
+    init(injected) {
+      deps = injected || null; commitmentCache = null; householdCache = null;
+      window.DialogueContent?.registerContextProvider?.('farmhand-reunion',{ treeFor:reunionTreeFor });
+      window.NpcDialogueEntryRouter?.registerPriorityProvider?.('farmhand-reunion',rec => !!reunionTreeFor(rec));
+    },
     getFarmName,
     setFarmName,
     getFarmOwnerName,
@@ -286,7 +379,8 @@
     isFarmOwner,
     hasFarmPermission,
     membershipRole, canRomance, canStartMarriage, npcReservedByOther, expireInactiveDates, inactiveDateDiagnostics, householdHomeId, hasHousehold, canVisitHome, ownsHome, otherHouseholds, otherHouseholdNpc,
-    invalidateOtherHouseholds() { householdCache = null; commitmentCache = null; }, // Called once after a successful detached family update.
+    invalidateOtherHouseholds, displacedHouseholds, displacedHouseholdNpc, childRoster, projectedChildNpc, reunionTreeFor,
+    watchhouseOptions, declareDeparture, assignVacantCabin, worldNewcomersIntroduced: () => otherHouseholdIndex().newcomersIntroduced,
     setDebugFarmRole,
     addFarmhand,
     removeFarmhand, cabinEntitlement, ownCabinHomeId,

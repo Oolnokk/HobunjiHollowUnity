@@ -19,10 +19,10 @@
   function knownAlready() {
     const memory = window.DialogueContent?.npcDlgState;
     if (NEWCOMERS.some(id => memory?.get?.(id)?.memory?.length)) return true;
-    if (NEWCOMERS.includes(window.RomanceSystem?.getSpouse?.()?.npcId) || NEWCOMERS.some(id => { const resident = window.FarmAccess?.otherHouseholdNpc?.(id); return resident && !resident.child; })) return true;
+    if (NEWCOMERS.includes(window.RomanceSystem?.getSpouse?.()?.npcId) || NEWCOMERS.some(id => { const resident = window.FarmAccess?.otherHouseholdNpc?.(id) || window.FarmAccess?.displacedHouseholdNpc?.(id); return resident && !resident.child; })) return true;
     return !!(window.WorkBudget?.purse?.() > 0 || window.WorkBudget?.mining?.());
   }
-  const introduced = () => !!doorstep()?.isDone?.(INTRO_FLAG) || knownAlready();
+  const introduced = () => !!doorstep()?.isDone?.(INTRO_FLAG) || window.FarmAccess?.worldNewcomersIntroduced?.() === true || knownAlready();
   const isAbsent = npcId => NEWCOMERS.includes(npcId) && !introduced();
   const miningOpen = () => (window.TownMine?.hireableFloors?.() || []).length > 0;
 

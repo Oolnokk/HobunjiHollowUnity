@@ -83,6 +83,7 @@
   function acceptFarmhand(world, id, changes, createMember) {
     const role = roleOf(world, id);
     if (role !== 'visitor' && role !== 'farmhand') return { ok: false, message: 'This character must visit your world first.' };
+    if (world.members?.[id]?.departure?.status === 'missing') return { ok:false, message:'They must return before you can accept them again.' };
     world.farmhands ||= [];
     let grant = grantFor(world, id);
     if (!grant && world.farmhands.length >= MAX_FARMHANDS) return { ok: false, message: 'All three farmhand places are taken.' };
@@ -108,7 +109,7 @@
     const member = world?.members?.[id];
     const romance = member?.romanceState;
     // Do not silently strand a spouse/child or delete an established home.
-    return !hasPlacedCabin(world, id, layout) && !romance?.spouse && !romance?.engagement && !romance?.family?.children?.length
+    return !member?.displacedHousehold && !hasPlacedCabin(world, id, layout) && !romance?.spouse && !romance?.engagement && !romance?.family?.children?.length
       && !(member?.residence?.kind === 'cabin' && member.residence.placement === 'placed');
   }
   function revokeFarmhand(world, id, layout) {
@@ -126,6 +127,166 @@
       }
     }
     return { ok: true };
+  }
+  // Displacement is distinct from divorce or ordinary Leave. The detached
+  // spouse/family is the single canonical record until a new home or marriage.
+  function departureEligible(world, id, reason) {
+    const member = world?.members?.[id], role = roleOf(world, id);
+    if (!member || (reason !== 'missing' && reason !== 'evicted')) return false;
+    if (role === 'farmhand') return true;
+    return role === 'visitor' && reason === 'missing' && ['evicted','returned'].includes(member.departure?.status) && !!member.displacedHousehold?.spouse?.npcId;
+  }
+  function releaseChildWork(child) {
+    // No chore or carry slot follows a child out of a farmhouse.
+    child.carryBy = null; child.carryPose = null; child.carrySpot = null;
+    child.followPlayer = false; child.vatId = null;
+  }
+  function departFarmhand(world, id, reason, layout, now, parentAppearance) {
+    if (!departureEligible(world, id, reason)) return { ok:false, message:'This character cannot be declared ' + reason + '.' };
+    const member = world.members[id], romance = member.romanceState;
+    const old = member.departure;
+    const household = member.displacedHousehold || (romance?.spouse?.npcId
+      ? { spouse: romance.spouse, family: romance.family || { children: [] } } : null);
+    // No child is discarded even for malformed old saves.
+    if (household && household.family?.children != null && !Array.isArray(household.family.children)) return {ok:false,message:'Invalid child records; no household was changed.'};
+    if (!household && (romance?.family?.children?.length || romance?.family?.pendingBaby || romance?.family?.pendingAdoption)) return { ok:false, message:'The family record needs its NPC parent before it can be displaced.' };
+    let vacantHomeId = old?.vacantHomeId || null;
+    if (roleOf(world,id) === 'farmhand') {
+      const vacant = unassignResidence(world,id,layout);
+      if (!vacant.ok) return vacant;
+      vacantHomeId = vacant.vacantHomeId || vacantHomeId;
+      world.farmhands = world.farmhands.filter(grant => grant.characterId !== id);
+    }
+    member.visiting = true;
+    if (household) {
+      household.family ||= {children:[]};
+      household.formerHomeId ||= vacantHomeId;
+      for (const child of household.family.children || []) {
+        releaseChildWork(child);
+        child.originalParentCharacterId ||= id; // Preserve the pre-adoption parent even when custody changes.
+      }
+      if (household.family.pendingBaby) household.family.pendingBaby.originalParentCharacterId ||= id;
+      household.family.farmChores = { livestock:'', processing:{} };
+      const plan = household.family.pregnancy;
+      if (plan && !plan.born && !household.family.pendingAdoption && !household.family.pendingBaby) {
+        if (plan.announced && /^spouse_/.test(plan.kind || '')) {
+          // An established NPC pregnancy/egg progresses in town with the
+          // original biological parent's identity, even after remarriage.
+          plan.townPregnancy = true;
+          plan.originalParentCharacterId ||= id;
+          plan.biologicalPlayerAppearance ||= parentAppearance || null;
+        } else if (!Number.isFinite(plan.pausedAtRawDay) && Number.isFinite(now)) {
+          plan.pausedAtRawDay = Math.floor((now - 6) / 24);
+        }
+      }
+      member.displacedHousehold = household;
+    }
+    if (romance) {
+      // Only a marriage survives this procedure, not an unfinished courtship.
+      romance.spouse = null; romance.engagement = null; romance.family = null;
+      if (!settleExpiredDate(romance, now)) romance.date = null;
+      romance.outing = null; romance.kissBuff = null;
+    }
+    member.departure = {
+      status:reason, serial:(Number.isSafeInteger(old?.serial) ? old.serial : 0) + 1,
+      declaredHour:Number.isFinite(now) ? now : null, vacantHomeId,
+      spouseId:household?.spouse?.npcId || null,
+      childIds:(household?.family?.children || []).map(child => child.id),
+      remarriedTo:null, reunion:null,
+    };
+    return { ok:true, vacantHomeId, message:reason === 'missing' ? 'The missing-person report has been filed.' : 'The household has been evicted.' };
+  }
+  function returnMissing(world, id, now) {
+    const member = world?.members?.[id], record = member?.departure;
+    if (record?.status !== 'missing') return false;
+    record.status = 'returned';
+    member.visiting = true; // Never reinstate a grant at Play.
+    record.reunion = { serial:record.serial, spouseId:record.spouseId, childIds:[...(record.childIds || [])], movedOn:!!record.remarriedTo, returnedHour:Number.isFinite(now) ? now : null };
+    // The spouse remains married until another wedding is actually saved.
+    // Revoke any intervening dates/engagements, not an intervening marriage.
+    const spouseId = member.displacedHousehold?.spouse?.npcId;
+    if (spouseId && !record.remarriedTo) {
+      for (const [otherId, other] of Object.entries(world.members)) {
+        if (otherId === id) continue;
+        const love = other?.romanceState;
+        if (love?.date?.npcId === spouseId) {
+          if (!settleExpiredDate(love,now)) love.date = null;
+        }
+        if (love?.engagement?.npcId === spouseId) love.engagement = null;
+      }
+    }
+    return true;
+  }
+  function displacedHouseholds(world) {
+    const list = []; // Includes a returning visitor's own family but never a simulated player.
+    for (const [characterId, member] of Object.entries(world?.members || {})) {
+      const romance = member?.displacedHousehold;
+      if (romance?.spouse?.npcId) list.push({ characterId, homeId:null, displaced:true, status:member.departure?.status, romance });
+    }
+    return list;
+  }
+  function resetChildNursery(child,fromHomeId,toHomeId) {
+    releaseChildWork(child);
+    if (fromHomeId && fromHomeId === toHomeId && child.basketId) return; // Reassigned original cabin still contains the same basket.
+    // The previous basket remains a furnishing of that cabin. A fresh
+    // nursery ID is allocated by the new household instead of reusing it.
+    child.basketId = null;
+    child.needsHouseholdNursery = true;
+  }
+  function resumePausedPlan(family, now) {
+    const plan = family?.pregnancy;
+    if (!Number.isFinite(plan?.pausedAtRawDay) || !Number.isFinite(now)) return;
+    const shift = Math.max(0, Math.floor((now - 6) / 24) - plan.pausedAtRawDay);
+    for (const key of ['announceRawDay','dueRawDay','nextDreamRawDay']) if (Number.isFinite(plan[key])) plan[key] += shift;
+    delete plan.pausedAtRawDay;
+  }
+  function rehouseDisplaced(world,id,layout,now) {
+    const member = world?.members?.[id], family = member?.displacedHousehold;
+    if (roleOf(world,id) !== 'farmhand' || !family || !['returned','evicted'].includes(member.departure?.status)) return false;
+    const homeId = member.residence?.id;
+    if (!homeId || !layout?.housePieces?.some(piece => piece.homeId === homeId && piece.id === 'cabin:' + homeId && piece.stage === 'built')) return false;
+    member.romanceState ||= {};
+    const romance = member.romanceState;
+    if (romance.spouse || romance.engagement || romance.family?.children?.length) return false; // Fail closed on legacy inconsistent data.
+    for (const child of family.family?.children || []) resetChildNursery(child,family.formerHomeId,homeId);
+    resumePausedPlan(family.family,now);
+    romance.spouse = family.spouse; romance.family = family.family;
+    delete member.displacedHousehold;
+    member.departure.status = 'rehoused';
+    return true;
+  }
+  function stageRemarriage(world,id,npcId,now) {
+    const member = world?.members?.[id], romance = member?.romanceState;
+    if (!['owner','farmhand'].includes(roleOf(world,id)) || romance?.spouse?.npcId !== npcId) return { ok:false, message:'Marriage is not established.' };
+    const sources = displacedHouseholds(world).filter(entry => entry.characterId !== id && entry.romance.spouse.npcId === npcId);
+    if (!sources.length) return { ok:true, changed:false };
+    if (sources.length !== 1 || sources[0].status !== 'missing') return { ok:false, message:'This spouse is still committed.' };
+    const source = sources[0], previous = world.members[source.characterId], displaced = source.romance.family || { children:[] };
+    const incoming = displaced.children || [];
+    const existing = romance.family?.children || [];
+    if (existing.some(child => incoming.some(entry => entry.id === child.id))) return { ok:false, message:'Duplicate child identity; marriage was not saved.' };
+    // The spouse's existing children travel as the same records, with their
+    // original appearance, name, birth day, parentage, skills and identity.
+    const newHomeId = roleOf(world,id) === 'owner' ? null : member.residence?.id;
+    for (const child of incoming) {
+      resetChildNursery(child,source.romance.formerHomeId,newHomeId);
+      child.adoptedByCharacterIds = [...new Set([...(child.adoptedByCharacterIds || []), id])];
+    }
+    const plan = displaced.pregnancy;
+    if (displaced.pendingBaby) displaced.pendingBaby.adoptedByCharacterIds = [...new Set([...(displaced.pendingBaby.adoptedByCharacterIds || []),id])];
+    if (plan?.townPregnancy && !plan.born) plan.adoptedByCharacterIds = [...new Set([...(plan.adoptedByCharacterIds || []),id])];
+    if (plan && !plan.born && (/^player_/.test(plan.kind || '') || (!plan.announced && plan.kind !== 'adoption'))) {
+      // A player-carried pregnancy cannot move to a different player. Retain
+      // the paused plan in the biological parent's record, not the new spouse.
+      previous.pausedFamilyPlan = plan;
+      displaced.pregnancy = null;
+    }
+    resumePausedPlan(displaced,now);
+    romance.family = { ...displaced, children:[...existing,...incoming] };
+    previous.departure.remarriedTo = id;
+    previous.departure.childIds = incoming.map(child => child.id);
+    delete previous.displacedHousehold;
+    return { ok:true, changed:true, family:romance.family, previousCharacterId:source.characterId };
   }
   // Read-only logical household roster. Do not synthesize a second family
   // save; each member's existing romanceState remains its authority.
@@ -215,11 +376,14 @@
       const { engagement, spouse } = member?.romanceState || {};
       if (engagement?.npcId) ids.add(engagement.npcId);
       if (spouse?.npcId) ids.add(spouse.npcId);
+      const displaced = member?.displacedHousehold?.spouse?.npcId;
+      if (displaced && member.departure?.status !== 'missing') ids.add(displaced);
     }
     return ids;
   }
 
   window.FarmMembership = Object.freeze({ MAX_FARMHANDS, CABIN_SCALE, roleOf, grantFor, permissions,
     ensureResidence, unassignResidence, assignVacantResidence, joinVisitor, acceptFarmhand, farmLayoutKey, hasPlacedCabin, canLeave, revokeFarmhand, reservedNpcIds, otherHouseholds,
-    absoluteHour, dateDeadline, migrateDateClock, settleExpiredDate, inactiveDateDeadlines, stageInactiveDates });
+    absoluteHour, dateDeadline, migrateDateClock, settleExpiredDate, inactiveDateDeadlines, stageInactiveDates,
+    departureEligible, departFarmhand, returnMissing, displacedHouseholds, rehouseDisplaced, stageRemarriage });
 })();

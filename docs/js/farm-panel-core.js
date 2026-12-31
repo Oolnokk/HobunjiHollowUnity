@@ -2237,12 +2237,55 @@
         wrap.appendChild(removeBtn);
         list.appendChild(wrap);
       });
+      // Vacant cabins are explicit building identities, not another grant.
+      for (const vacant of world.vacantCabins || []) {
+        const cabin = window.HousePieces?.cabinForHome?.(vacant.id);
+        const row = document.createElement('div');
+        row.className = 'farm-row';
+        row.style.flexWrap = 'wrap';
+        const label = document.createElement('span');
+        label.className = 'farm-row-value';
+        label.textContent = cabin ? `Unassigned cabin (${cabin.col}, ${cabin.row})` : 'Unassigned cabin (layout unavailable)';
+        row.appendChild(label);
+        const eligible = farmhands.filter(grant => {
+          const residence = world.members?.[grant.characterId]?.residence;
+          return residence?.placement !== 'placed' && !window.HousePieces?.cabinForHome?.(residence?.id);
+        });
+        if (cabin && eligible.length) {
+          const target = document.createElement('select');
+          for (const grant of eligible) {
+            const option = document.createElement('option');
+            option.value = grant.characterId;
+            option.textContent = (meta.characters || []).find(person => person.id === grant.characterId)?.nickname || 'Farmhand';
+            target.appendChild(option);
+          }
+          const assign = document.createElement('button');
+          assign.className = 'settings-small-btn';
+          assign.textContent = 'Assign intact cabin';
+          assign.addEventListener('click', () => {
+            const result = window.FarmAccess.assignVacantCabin(target.value,vacant.id);
+            deps.showToast?.(result.ok ? 'Cabin assigned.' : result.message,result.ok);
+            if (result.ok) renderFarmhandsSection();
+          });
+          row.append(target,assign);
+        }
+        list.appendChild(row);
+      }
+      for (const [id,member] of Object.entries(world.members || {})) {
+        const record = member.departure;
+        if (!record || record.status === 'rehoused' || window.FarmMembership.roleOf(world,id) === 'farmhand') continue;
+        const note = document.createElement('div');
+        note.className = 'farm-note';
+        const name = (meta.characters || []).find(person => person.id === id)?.nickname || 'Former farmhand';
+        note.textContent = name + ': ' + (record.status === 'missing' ? 'Reported missing' : record.status === 'evicted' ? 'Evicted' : 'Returned (visitor)');
+        list.appendChild(note);
+      }
     }
 
     const select = document.getElementById('farmAddFarmhandSelect');
     if (select) {
       const full = (world.farmhands || []).length >= window.FarmMembership.MAX_FARMHANDS; // Accepted residents, not current online players.
-      const candidates = full ? [] : (meta.characters || []).filter(c => window.FarmMembership.roleOf(world, c.id) === 'visitor');
+      const candidates = full ? [] : (meta.characters || []).filter(c => window.FarmMembership.roleOf(world, c.id) === 'visitor' && world.members?.[c.id]?.departure?.status !== 'missing');
       select.innerHTML = candidates.length
         ? candidates.map(c => `<option value="${deps.esc(c.id)}">${deps.esc(c.nickname || 'Unnamed')}</option>`).join('')
         : `<option value="">${full ? 'All farmhand places taken' : 'No visitors awaiting acceptance'}</option>`;

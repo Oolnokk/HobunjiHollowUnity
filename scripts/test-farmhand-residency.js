@@ -17,6 +17,7 @@ setMeta({
     { id: 'other', label: 'Other farm', ownerCharacterId: 'guest', farmhands: [], members: {} }],
 });
 let failWrites = false; // Inject browser quota errors only during explicit join/play operations.
+let newcomerArrived = false, currentArea = 'town'; // Watchhouse official follows the real arrival and physical location rules.
 const clock = { day: 7, hour: 12 }; // Shared represented time across local character switches.
 let reads = 0; // Prove command wheel eligibility avoids repeated world-meta parsing.
 const localStorage = { getItem: key => { if (key === saveKey) reads++; return backing.get(key) ?? null; }, setItem: (key, value) => { if (key === saveKey && failWrites) throw Error('QuotaExceededError'); backing.set(key, String(value)); } };
@@ -25,7 +26,7 @@ function boot(characterId, worldId, join = false, deferPlay = false) {
   let ready;
   const alerts = []; // Browser-facing failure feedback captured without a console.
   const W = { FarmWorldSettings: { normalize: () => ({}), randomName: () => 'Generated Farm', initializeWorld: world => world }, CalendarSystem: { getHour: () => clock.hour, getRawDay: () => clock.day },
-    NpcFavorBalance: { relationshipHeartsForNpc: () => 10 } };
+    NpcFavorBalance: { relationshipHeartsForNpc: () => 10 }, NewcomerArrival:{introduced:()=>newcomerArrived} };
   const context = vm.createContext({ window: W, localStorage, console, setTimeout() {}, setInterval: () => 1,
     document: { dispatchEvent: event => { ready = event.detail; } }, alert: message => alerts.push(message),
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
@@ -65,7 +66,7 @@ function boot(characterId, worldId, join = false, deferPlay = false) {
   assert.ok(ready, 'real save-select emits a playable profile');
   W.__hobunjiGameStarted = true;
   W.__hobunjiPlayerProfile = ready;
-  W.FarmAccess.init({ getWorldId: () => ready.worldId, getPlayerData: () => ready });
+  W.FarmAccess.init({ getWorldId: () => ready.worldId, getPlayerData: () => ready, getCurrentArea:()=>currentArea });
   W.HousePieces = { cabinForHome: id => JSON.parse(backing.get(W.FarmMembership.farmLayoutKey(worldId)) || '{}').housePieces?.find(piece => piece.homeId === id) || null };
   load('docs/js/romance-system.js');
   const walkers = ['taken', 'free'].map(id => ({ rec: { id, name: id, relationship: { canDate: true } }, area: 'town' }));
@@ -73,7 +74,14 @@ function boot(characterId, worldId, join = false, deferPlay = false) {
     saveMemberWorldData() {
       const meta = getMeta();
       meta.worlds.find(w => w.id === worldId).members[characterId].romanceState = W.RomanceSystem.serialize();
-      setMeta(meta);
+      localStorage.setItem(saveKey,JSON.stringify(meta));
+    },
+    commitWeddingFamily(npcId) {
+      const meta = getMeta(), world = meta.worlds.find(entry => entry.id === worldId);
+      world.members[characterId].romanceState = W.RomanceSystem.serialize();
+      const result = W.FarmMembership.stageRemarriage(world,characterId,npcId,W.FarmMembership.absoluteHour());
+      if (result.ok) localStorage.setItem(saveKey,JSON.stringify(meta));
+      return result;
     },
   });
   W.RomanceSystem.restore(ready.romanceState);
@@ -280,3 +288,117 @@ assert.equal(membership.assignVacantResidence(cabinWorld,'a',aHome.id,preserveLa
 assert.equal(JSON.stringify(preserveLayout),beforeLayout,'cabin footprint, all rooms and furnishings remain untouched');
 assert.notEqual(bHome.id,cabinWorld.members.b.residence.id);
 console.log('Vacant cabin metadata foundation: secure unique home IDs, explicit reassignment, no changes to physical layout or furnishings.');
+
+// Full detached save transition using the shipping Play, owner-action,
+// reservation and wedding APIs. Keep the physical cabin bytes identical.
+const departureFixture = {characters:['owner','guest','third'].map(person),worlds:[{
+  id:'farm',label:'Hollow',ownerCharacterId:'owner',calendar:{day:20,time01:.25},
+  farmhands:[{characterId:'guest',permissions:{plant:true}}],members:{
+    owner:{npcRelationships:{},romanceState:{}}, third:{visiting:true,npcRelationships:{},romanceState:{}},
+    guest:{npcRelationships:{},residence:{id:'home:guest',kind:'cabin',placement:'placed'},romanceState:{
+      spouse:{npcId:'free',marriedRawDay:2},family:{children:[{id:'kid-old',name:'Old Child',otherParentId:'free',origin:'birth',bornRawDay:1,basketId:'original-basket',vatId:'vat-old',followPlayer:true}]},
+    }},
+  }}]};
+const savedWorld = () => getMeta().worlds[0];
+const placedLayout = JSON.stringify({housePieces:[{id:'cabin:home:guest',homeId:'home:guest',stage:'built'}],interiorFurniture:[{id:'original-basket',homeId:'home:guest'}]});
+function resetDepartureFixture() {
+  setMeta(JSON.parse(JSON.stringify(departureFixture)));
+  backing.set(membership.farmLayoutKey('farm'),placedLayout);
+  clock.day=20;clock.hour=12;newcomerArrived=false;currentArea='town';
+}
+resetDepartureFixture();
+const spear={rec:{id:'spearhead_unumanuk'},area:'town'};
+const namui={rec:{id:'namui_u_hakaru'},area:'map_i_watchhouse'};
+let reportOwner=boot('owner','farm');
+assert.equal(reportOwner.W.FarmAccess.watchhouseOptions(spear).length,1);
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(namui,'guest','missing').ok,false);
+assert.equal(boot('third','farm').W.FarmAccess.declareDeparture(spear,'guest','missing').ok,false,'even real official cannot authorize a visitor');
+const originalReport=backing.get(saveKey);
+failWrites=true;
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(spear,'guest','evicted').ok,false);
+assert.equal(backing.get(saveKey),originalReport);
+failWrites=false;
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(spear,'guest','evicted').ok,true);
+assert.equal(savedWorld().members.guest.departure.status,'evicted');
+assert.equal(savedWorld().farmhands.length,0);
+assert.equal(savedWorld().members.guest.romanceState.spouse,null);
+assert.equal(savedWorld().members.guest.displacedHousehold.spouse.npcId,'free');
+assert.equal(savedWorld().vacantCabins[0].id,'home:guest');
+assert.equal(backing.get(membership.farmLayoutKey('farm')),placedLayout);
+assert.equal(reportOwner.W.FarmAccess.npcReservedByOther('free',true),true,'evicted partner remains married');
+assert.equal(reportOwner.W.FarmAccess.otherHouseholdNpc('free'),null,'town spouse is not an inactive farm worker');
+assert.equal(reportOwner.W.FarmAccess.displacedHouseholdNpc('kid-old').child.id,'kid-old');
+assert.equal(reportOwner.W.FarmAccess.projectedChildNpc('kid-old').child.vatId,null);
+newcomerArrived=true;
+assert.equal(reportOwner.W.FarmAccess.watchhouseOptions(spear).length,0);
+currentArea='town';
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(namui,'guest','missing').ok,false);
+currentArea='map_i_watchhouse';
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(namui,'guest','missing').ok,true,'evicted spouse opens up only through proper report');
+assert.equal(reportOwner.W.FarmAccess.npcReservedByOther('free',true),false);
+assert.equal(reportOwner.W.FarmAccess.addFarmhand('guest',{}).ok,false,'missing player cannot be accepted before returning');
+assert.equal(reportOwner.W.RomanceSystem.startDate('free'),true);
+assert.equal(reportOwner.W.RomanceSystem.engage('free'),true);
+// Before remarriage, the missing person returns. No phantom transition on failed Play.
+const pendingReturn=boot('guest','farm',false,true), beforeReturn=backing.get(saveKey);
+failWrites=true;
+pendingReturn.W.__offlineTest.play();
+assert.equal(pendingReturn.profile(),undefined);
+assert.equal(backing.get(saveKey),beforeReturn);
+failWrites=false;
+const returned=boot('guest','farm');
+assert.equal(returned.ready.membershipRole,'visitor');
+assert.equal(returned.ready.displacedMarriage,true);
+assert.equal(savedWorld().members.guest.departure.status,'returned');
+assert.equal(savedWorld().members.owner.romanceState.engagement,null,'return before wedding cancels intervening engagement');
+assert.equal(returned.W.FarmAccess.canRomance(),false);
+assert.match(returned.W.FarmAccess.reunionTreeFor({id:'free'}).nodes[0].text,/You're alive/);
+assert.ok(returned.W.FarmAccess.reunionTreeFor({id:'kid-old'}));
+reportOwner=boot('owner','farm');
+assert.equal(reportOwner.W.FarmAccess.npcReservedByOther('free'),true);
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(namui,'guest','missing').ok,true,'returned visitor can be redeclared missing');
+assert.equal(reportOwner.W.FarmAccess.npcReservedByOther('free'),false);
+assert.equal(reportOwner.W.RomanceSystem.engage('free'),true);
+const beforeMarriage=backing.get(saveKey);
+failWrites=true;
+assert.equal(reportOwner.W.RomanceSystem.completeWedding('free'),false);
+assert.equal(reportOwner.W.RomanceSystem.getSpouse(),null);
+assert.equal(backing.get(saveKey),beforeMarriage);
+failWrites=false;
+assert.equal(reportOwner.W.RomanceSystem.completeWedding('free'),true);
+const adoptedChild=savedWorld().members.owner.romanceState.family.children[0];
+assert.equal(adoptedChild.id,'kid-old');
+assert.equal(adoptedChild.name,'Old Child');
+assert.equal(adoptedChild.bornRawDay,1);
+assert.equal(adoptedChild.originalParentCharacterId,'guest');
+assert.equal(adoptedChild.adoptedByCharacterIds[0],'owner');
+assert.equal(adoptedChild.basketId,null);
+assert.equal(savedWorld().members.guest.displacedHousehold,undefined);
+assert.equal(savedWorld().members.guest.departure.remarriedTo,'owner');
+assert.equal(backing.get(membership.farmLayoutKey('farm')),placedLayout,'the former nursery furnishing and cabin remain intact');
+const remarriedReturn=boot('guest','farm');
+assert.match(remarriedReturn.W.FarmAccess.reunionTreeFor({id:'free'}).nodes[0].text,/moved on/);
+assert.ok(remarriedReturn.W.FarmAccess.reunionTreeFor({id:'kid-old'}));
+assert.equal(remarriedReturn.ready.membershipRole,'visitor');
+assert.equal(remarriedReturn.ready.displacedMarriage,false);
+assert.equal(boot('owner','farm').W.RomanceSystem.serialize().family.children.length,1,'adoptive family remains after character switches');
+
+// No remarriage: reaccept and assign the original intact cabin explicitly.
+resetDepartureFixture();
+reportOwner=boot('owner','farm');
+assert.equal(reportOwner.W.FarmAccess.declareDeparture(spear,'guest','missing').ok,true);
+boot('guest','farm');
+reportOwner=boot('owner','farm');
+assert.equal(reportOwner.W.FarmAccess.addFarmhand('guest',{}).ok,true);
+assert.notEqual(savedWorld().members.guest.residence.id,'home:guest');
+assert.equal(boot('guest','farm').ready.displacedMarriage,true,'accepted without a built home cannot yet move the family');
+assert.equal(reportOwner.W.FarmAccess.assignVacantCabin('guest','home:guest').ok,true);
+const rehoused=boot('guest','farm');
+assert.equal(rehoused.ready.membershipRole,'farmhand');
+assert.equal(rehoused.ready.displacedMarriage,false);
+assert.equal(rehoused.W.RomanceSystem.getSpouse().npcId,'free');
+assert.equal(rehoused.W.RomanceSystem.serialize().family.children[0].id,'kid-old');
+assert.equal(savedWorld().members.guest.displacedHousehold,undefined);
+assert.equal(savedWorld().vacantCabins.length,0);
+assert.equal(backing.get(membership.farmLayoutKey('farm')),placedLayout);
+console.log('Watchhouse authority, eviction versus missing, failed writes, return and redeclaration, atomic remarriage/adoption and explicit cabin reassignment passed.');

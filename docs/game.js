@@ -11461,6 +11461,7 @@
       window.FarmAccess.init({
         getWorldId: () => _tothalWorldId(),
         getPlayerData: () => _playerData,
+        getCurrentArea: () => currentArea,
         showToast: (...args) => showToast(...args),
       });
       const {
@@ -11542,6 +11543,7 @@
         member.caveSiteState = window.CaveSiteSystem?.serialize?.() || null;
         member.ruinedFortState = window.RuinedForts?.serialize?.() || null;
         member.doorstepVisitState = window.DoorstepVisits?.serialize?.() || {};
+        if (member.doorstepVisitState.done?.newcomers_introduced) world.newcomersIntroduced = true; // Arrival is a world event, not only this member's memory.
         member.romanceState = window.RomanceSystem?.serialize?.() || null;
         member.npcFarmPlotState = window.NpcFarmPlots?.serialize?.() || null; // Persist NPC-tended field state.
         // Only ever consumed on the next boot if it lands in a wilderness
@@ -11561,10 +11563,10 @@
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
       let lootSaveGeneration = 0, lootBackgroundInFlight = false; // Later pickups must not be acknowledged by a previously captured browser write.
-      function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null) { // Optional food transfer commits world storage and member inventory in the same canonical save.
+      function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null, worldMutation = null) { // Explicit transactions may append a detached family mutation to the same canonical save.
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
-          if (storageTransfer) return false; // A storage transaction cannot be deferred or replayed after its live inventory is rolled back.
+          if (storageTransfer || worldMutation) return false; // Explicit transactions cannot be deferred after their live state is rolled back.
           if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
             if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
             saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
@@ -11582,7 +11584,13 @@
               if (!world || JSON.stringify(world.storage || {}) !== JSON.stringify(storageTransfer.expected)) throw new Error('Farm storage changed before the transfer could commit.');
               world.storage = storageTransfer.next; // A single metadata write now contains both sides of the transaction.
             }
-            return captureMemberWorldData(value, saveClock, includeGear);
+            const captured = captureMemberWorldData(value, saveClock, includeGear);
+            if (worldMutation) {
+              const world = captured.worlds.find(entry => entry.id === _tothalWorldId());
+              const activeId = (window.__hobunjiPlayerProfile || _playerData)?.characterId;
+              worldMutation(world,activeId); // Same write as the active romance snapshot.
+            }
+            return captured;
           };
           if (window.CharacterMetaSave?.commitWithPending) {
             if (window.CharacterMetaSave.commitWithPending(meta, capture, { baselineRaw: raw }) === false) return false;
@@ -36608,6 +36616,14 @@
           return walker;
         },
         saveMemberWorldData, scheduleMemberSave: () => scheduleLootMemberSave(),
+        commitWeddingFamily: npcId => {
+          let result; // Publish the transferred family only after the metadata write succeeds.
+          const ok = saveMemberWorldData(true,false,null,(world,activeId) => {
+            result = window.FarmMembership.stageRemarriage(world,activeId,npcId,window.FarmMembership.absoluteHour());
+            if (!result.ok) throw new Error(result.message);
+          });
+          return ok && result?.ok ? result : {ok:false,message:result?.message || 'Could not save the wedding.'};
+        },
       });
       window.NpcSeatRequest?.init?.({ // "Ask for seat" on the More wheel: the module owns the request; these are the game's narrow adapters.
         getArea: () => currentArea,

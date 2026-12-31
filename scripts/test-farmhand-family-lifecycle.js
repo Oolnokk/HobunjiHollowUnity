@@ -232,3 +232,62 @@ W.RomanceFamily.stageInactiveFamilyLifecycle(capacity,'owner',day+300,chars,true
 assert.equal(capacityFamily.pregnancy,null,'later mornings cannot schedule a seventh child');
 assert.equal(capacityFamily.children.length,6);
 console.log('Six-child cap counts adopted children and prevents legacy unfulfilled plans from producing a seventh child.');
+
+// Departures: an established NPC pregnancy progresses in town, while an
+// expecting player and adoption plan stay paused without fictitious sleep.
+const town = world(), townMeta = JSON.parse(raw);
+const d0=day+1, absolute=d0*24+12;
+const townMother=town.members.missing.romanceState;
+townMother.family={children:[],pregnancy:{spouseId:'missingSpouse',kind:'spouse_live',announced:true,born:false,dueRawDay:d0+2,announceRawDay:d0-26}};
+const awayMother=town.members.hand.romanceState;
+awayMother.family={children:[],pregnancy:{spouseId:'handSpouse',kind:'player_egg',announced:true,born:false,dueRawDay:d0+2,announceRawDay:d0-26}};
+town.members.adopt.romanceState.family={children:[],pregnancy:{spouseId:'adoptSpouse',kind:'adoption',announced:true,born:false,dueRawDay:d0+2,announceRawDay:d0-26,nextDreamRawDay:d0+3}};
+const detachedLayout={housePieces:houses.map(room=>({...room,id:'cabin:'+room.homeId}))};
+assert.equal(W.FarmMembership.departFarmhand(town,'missing','missing',detachedLayout,absolute,chars.find(person=>person.id==='missing').appearance).ok,true);
+assert.equal(W.FarmMembership.departFarmhand(town,'hand','missing',detachedLayout,absolute,chars.find(person=>person.id==='hand').appearance).ok,true);
+assert.equal(W.FarmMembership.departFarmhand(town,'adopt','evicted',detachedLayout,absolute,chars.find(person=>person.id==='adopt').appearance).ok,true);
+townMeta.worlds[0]=town;raw=JSON.stringify(townMeta);
+const displaced=id=>world().members[id].displacedHousehold.family;
+W=session('visitor');
+failMeta=true;edge(W,d0+2,6);failMeta=false;
+assert.equal(displaced('missing').children.length,0,'failed town birth commit never reveals a child');
+edge(W,d0+2,7);
+assert.equal(displaced('missing').children.length,1,'town birth settles on retried morning');
+const townBaby=displaced('missing').children[0];
+assert.equal(townBaby.bornRawDay,d0+2);
+assert.equal(townBaby.originalParentCharacterId,'missing');
+assert.equal(townBaby.basketId,null,'no fixture inserted into the farm on town birth');
+assert.equal(displaced('hand').pregnancy.born,false);
+assert.equal(displaced('hand').pregnancy.pausedAtRawDay,d0);
+assert.equal(displaced('adopt').pregnancy.born,false);
+assert.equal(displaced('adopt').pregnancy.pausedAtRawDay,d0);
+edge(W,d0+20,6);
+assert.equal(displaced('missing').children.length,1,'town birth persists exactly once');
+assert.equal(displaced('missing').children[0].id,townBaby.id);
+
+// Reuse the authored Gantami play place and the actual parent's home rule;
+// displaced child routing cannot use the working farm household's stations.
+npcs.missingSpouse.homeId='authoredHome';
+npcs.missingSpouse.scheduleHooks={rules:[{stationId:'parentBed',activity:'sleeping at home'}]};
+npcs.gantami_ginju={id:'gantami_ginju',scheduleHooks:{rules:[{stationId:'gantamiPlay',activity:'playing'}]}};
+const stations={parentBed:{area:'map_i_parent_home',c:5,r:6},gantamiPlay:{area:'town',c:20,r:21}};
+W.NpcScheduling={resolveNpcStationTarget:id=>stations[id]};
+const projected=W.FarmAccess.displacedHouseholdNpc(townBaby.id);
+assert.ok(projected?.household.displaced);
+assert.equal(W.FarmAccess.otherHouseholdNpc(townBaby.id),null);
+assert.equal(W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household).area,'map_i_parent_home');
+day=d0+400;hour=12;
+assert.equal(W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household).area,'town');
+hour=22;
+assert.equal(W.RomanceFamily._test.offlineChildTarget(projected.child,projected.household).area,'map_i_parent_home');
+
+// Returning and rehousing a still-married player resumes the remaining
+// gestation/adoption duration, not the original overdue deadline.
+const resumed=world(), later=d0+20, laterHour=later*24+12;
+assert.equal(W.FarmMembership.returnMissing(resumed,'hand',laterHour),true);
+assert.equal(W.FarmMembership.acceptFarmhand(resumed,'hand',{},()=>({})).ok,true);
+assert.equal(W.FarmMembership.assignVacantResidence(resumed,'hand',home,detachedLayout).ok,true);
+assert.equal(W.FarmMembership.rehouseDisplaced(resumed,'hand',detachedLayout,laterHour),true);
+assert.equal(resumed.members.hand.romanceState.family.pregnancy.dueRawDay,later+2);
+assert.equal(resumed.members.hand.romanceState.family.pregnancy.pausedAtRawDay,undefined);
+console.log('NPC town birth, player/adoption pause, durable retry, Gantami/parent-home schedule and resumed gestation passed.');

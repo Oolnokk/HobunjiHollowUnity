@@ -231,6 +231,8 @@
   }
 
   function startDate(npcId) {
+    const partner = state.spouse?.npcId || state.engagement?.npcId;
+    if (partner && partner !== npcId) return false;
     if (!canRomance() || reservedByOther(npcId, true)) return false; // Recheck after a dialogue choice or direct action.
     window.NpcFollowing?.clearRetreat?.(npcId); // New dates must not inherit a previous companion's hiding place.
     const start = outingHourStamp();
@@ -428,6 +430,7 @@
   }
 
   function engage(npcId) {
+    if (state.spouse || (state.engagement && state.engagement.npcId !== npcId)) return false;
     if (!canRomance() || !canStartMarriage() || reservedByOther(npcId, true)) return false;
     state.engagement = { npcId, proposedRawDay: rawDay(), weddingFromRawDay: rawDay() + weddingDelayDays() };
     if (state.date?.npcId === npcId) endDate('dismissed');
@@ -497,12 +500,33 @@
   }
 
   function completeWedding(npcId) {
+    if (state.spouse || (state.engagement && state.engagement.npcId !== npcId)) return false;
     if (!canRomance() || !canStartMarriage() || reservedByOther(npcId, true)) return false;
     weddingInProgress = false;
+    const previous = { engagement:state.engagement, spouse:state.spouse, kissBuff:state.kissBuff, outing:state.outing };
     state.engagement = null;
     state.spouse = { npcId, marriedRawDay: rawDay(), marriedHourStamp: hourStamp() };
-    state.kissBuff = null; // A new marriage never inherits another spouse's timed bonus.
-    state.outing = null; // New weddings cannot inherit the prior partner's invitations.
+    state.kissBuff = null;
+    state.outing = null;
+    // The canonical save commits the newly married player and displaced
+    // household together. A failed write leaves both partners untouched.
+    if (deps?.commitWeddingFamily) {
+      let result;
+      try { result = deps.commitWeddingFamily(npcId); } catch (_) {}
+      if (!result?.ok) {
+        Object.assign(state,previous);
+        toast(result?.message || 'Could not save the wedding. No marriage was changed.',false);
+        return false;
+      }
+      window.FarmAccess?.invalidateOtherHouseholds?.(true);
+      if (result.changed) {
+        state.family = result.family;
+        window.RomanceFamily?.restore?.(result.family);
+      }
+    } else if (window.FarmAccess?.displacedHouseholdNpc?.(npcId)) {
+      Object.assign(state,previous); // Never allow a fallback that duplicates custody.
+      return false;
+    }
     debug.lastWedding = { npcId, rawDay: rawDay(), at: Date.now() };
     window.DialogueContent?.recordNpcMemory?.(npcId, 'married');
     toast(`💒 You married ${npcName(npcId)}! They'll move into your ${householdHomeId() ? 'cabin' : 'farmhouse'}.`, true);

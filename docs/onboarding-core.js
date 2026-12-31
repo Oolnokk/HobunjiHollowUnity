@@ -1652,6 +1652,16 @@
       window.FarmMembership.stageInactiveDates(world, char.id, now);
       window.FarmMembership.settleExpiredDate(memberState.romanceState, now);
     }
+    // A successful Play, not choosing the character or Join, ends a missing
+    // report. Its reunion and spouse exclusivity share the same atomic save.
+    const savedHour = Number.isFinite(calendar?.day) && Number.isFinite(calendar?.time01) ? calendar.day * 24 + 6 + calendar.time01 * 24 : NaN;
+    window.FarmMembership.returnMissing(world,char.id,savedHour);
+    if (memberState.displacedHousehold && window.FarmMembership.roleOf(world,char.id) === 'farmhand') {
+      try {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+        window.FarmMembership.rehouseDisplaced(world,char.id,layout,savedHour);
+      } catch (_) {} // Unavailable physical layout leaves the family safely in town.
+    }
     char.lastPlayed = Date.now();
     ensureCharacterStarterFlute(char); // Persist the flute before constructing the live player snapshot; no dependency on Gear UI opening.
     if (!saveSaveMeta(candidate)) {
@@ -1695,6 +1705,8 @@
       isWorldOwner:      isWorldOwner(world, char.id),
       membershipRole:    window.FarmMembership.roleOf(world, char.id), // Role is independent of farmwork permission flags.
       residence:         memberState.residence || null,
+      displacedMarriage: !!memberState.displacedHousehold?.spouse,
+      farmhandReunion: memberState.departure?.reunion || null,
       farmhandPermissions: getFarmhandPermissions(world, char.id),
       nonGearInventory:  { ...(memberState.nonGearInventory || {}) },
       packClothing:      [...(memberState.packClothing || [])],
@@ -2222,6 +2234,7 @@
       delete w.packInventory; // dead stub field, superseded by per-member nonGearInventory
       if (!w.farmhands) w.farmhands = [];
       if (!w.members)   w.members   = {};
+      if (Object.values(w.members).some(member => member?.doorstepVisitState?.done?.newcomers_introduced)) w.newcomersIntroduced = true;
       if (!w.livestock) w.livestock = [];
       if (!w.breedingPairs) w.breedingPairs = [];
       if (!w.storage)   w.storage   = {};

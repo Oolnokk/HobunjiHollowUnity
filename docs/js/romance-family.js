@@ -260,6 +260,7 @@
   }
   function resolveKind(spouseId) { return resolveKindFor(H.playerAppearance(), H.npcAppearance(spouseId)); }
   function correctFamilyPlanKind(plan, you, them) {
+    if (plan.townPregnancy) return false; // Preserve the original biological pregnancy through remarriage.
     const kind = resolveKindFor(you, them); // Shared migration for active and inactive parents.
     const becameBiological = plan.kind === 'adoption' && kind !== 'adoption';
     const becameEgg = (plan.kind === 'player_live' && kind === 'player_egg') || (plan.kind === 'spouse_live' && kind === 'spouse_egg');
@@ -271,7 +272,7 @@
   }
   function migrateFamilyPlan(plan) {
     if (!plan || plan.born || plan.awaitingChild || fam.pendingAdoption || fam.pendingBaby || checkedLegacyPlan === plan) return;
-    const you = H.playerAppearance(), them = H.npcAppearance(plan.spouseId);
+    const you = plan.biologicalPlayerAppearance || H.playerAppearance(), them = H.npcAppearance(plan.spouseId);
     if (!parentsReady(you, them)) return;
     checkedLegacyPlan = plan;
     if (correctFamilyPlanKind(plan, you, them)) H.persist();
@@ -356,11 +357,11 @@
   }
 
   function birthPending(plan, you, them, day) {
-    const baby = babyFromParents(plan.kind, you, them); // Freeze inherited identity before naming, even for an absent player.
+    const baby = babyFromParents(plan.kind, plan.biologicalPlayerAppearance || you, them); // Freeze inherited identity before naming, even for an absent player.
     plan.announced = true;
     plan.born = true;
     plan.awaitingChild = true;
-    return { ...baby, bornRawDay: day, origin: plan.kind.endsWith('egg') ? 'egg' : 'birth', otherParentId: plan.spouseId };
+    return { ...baby, bornRawDay: day, origin: plan.kind.endsWith('egg') ? 'egg' : 'birth', otherParentId: plan.spouseId, ...(plan.originalParentCharacterId ? {originalParentCharacterId:plan.originalParentCharacterId} : {}), ...(plan.adoptedByCharacterIds?.length ? {adoptedByCharacterIds:[...plan.adoptedByCharacterIds]} : {}) };
   }
 
   // ── Announcements (3 months) ──────────────────────────────────────────
@@ -505,7 +506,7 @@
     if (age < Math.max(basketDays() + toddlingDays(), num(cfg().independentAfterDays, 168))) return 'toddler';
     return 'child';
   }
-  const otherChild = id => window.FarmAccess?.otherHouseholdNpc?.(id)?.child || null; // Read-only inactive member, no local parenting commands.
+  const otherChild = id => (window.FarmAccess?.projectedChildNpc?.(id) || window.FarmAccess?.otherHouseholdNpc?.(id))?.child || null; // Read-only inactive member, no local parenting commands.
   function voiceAgePhase(npcId) {
     if (!H?.rawDay) return null; // Saved family ages are unavailable until the family system has initialized.
     const child = fam.children.find(entry => entry.id === npcId) || otherChild(npcId); // Only a recognized family child can override a generic NPC's authored age band.
@@ -610,7 +611,7 @@
       equippedCosmetics: [...(child.equippedCosmetics || [])],
       appliedDyes: { ...(child.appliedDyes || {}) },
       role: 'child',
-      homeId: (household ? household.homeId : H.householdHomeId?.()) || 'farmhouse', // The actual household; legacy owner keeps the authored farmhouse ID.
+      homeId: (household?.displaced ? H.npcRecord(household.romance.spouse.npcId)?.homeId : household ? household.homeId : H.householdHomeId?.()) || (household?.displaced ? null : 'farmhouse'), // The actual household; legacy owner keeps the authored farmhouse ID.
       tags: phaseOf(child) === 'child' ? ['child', 'family', 'villager'] : ['child', 'family'], // Join village activities only when old enough.
       childGrowthStage: stage, // Explicit phase for species/gender baked proportion lookup.
       ...phaseScaleFields(phase),
@@ -622,16 +623,16 @@
       scheduleHooks: { rules: [] },
     };
   }
-  function childSaveRecord({ name, speciesId, gender, bodyColors, cosmetics, equippedCosmetics, appliedDyes, origin, otherParentId, bornRawDay }, day) {
+  function childSaveRecord({ name, speciesId, gender, bodyColors, cosmetics, equippedCosmetics, appliedDyes, origin, otherParentId, bornRawDay, originalParentCharacterId, adoptedByCharacterIds }, day) {
     return {
       id: `child_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       name: String(name || 'Little One').slice(0, 32), speciesId, gender, bodyColors,
       cosmetics: { ...(cosmetics || {}) }, equippedCosmetics: [...(equippedCosmetics || [])], appliedDyes: { ...(appliedDyes || {}) },
-      origin, otherParentId, bornRawDay: Math.min(day, Math.max(0, num(bornRawDay, day))), basketId: null, vatId: null,
+      origin, otherParentId, ...(originalParentCharacterId ? {originalParentCharacterId} : {}), ...(adoptedByCharacterIds?.length ? {adoptedByCharacterIds:[...adoptedByCharacterIds]} : {}), bornRawDay: Math.min(day, Math.max(0, num(bornRawDay, day))), basketId: null, vatId: null,
       usefulnessLevel: Math.max(1, num(usefulnessCfg().youngStartLevel, 1)), usefulnessXp: 0,
     };
   }
-  const nurseryBasketId = childId => 'decor_basket:' + childId; // Stable derived fixture identity for retryable offline placements.
+  const nurseryBasketId = (childId, relocatedHome) => 'decor_basket:' + childId + (relocatedHome !== undefined ? ':' + (relocatedHome || 'farmhouse') : ''); // Stable derived fixture identity for retryable offline placements.
   function createChild(info) {
     // An absent resident's newborn already has a permanent child ID and may
     // have grown in the meantime. Naming changes that very record, not its age or XP.
@@ -926,7 +927,36 @@
     } else { cached.peer = null; cached.peerAt = -Infinity; }
     return target && { ...target, stationId: target.peerId ? `family_child_peer_${child.id}_${target.peerId}` : `family_child_town_${child.id}` };
   }
+  function displacedChildTarget(child,household) {
+    // Reuse Gantami's authored daytime play station; at night, each child
+    // returns to their actual NPC parent's original authored home.
+    const phase = phaseOf(child), hour = H.clockHour();
+    const parent = H.npcRecord(household.romance.spouse?.npcId);
+    const play = H.npcRecord('gantami_ginju')?.scheduleHooks?.rules?.find(rule => /playing/i.test(rule.activity || ''));
+    const rules = parent?.scheduleHooks?.rules || [];
+    const home = rules.find(rule => /sleep|home|bed/i.test(rule.activity || '') && rule.stationId)
+      || rules.find(rule => /bed/i.test(rule.stationId || ''));
+    const playing = phase === 'child' && hour >= 8 && hour < 19;
+    const rule = playing ? play : home;
+    let station = rule?.stationId && window.NpcScheduling?.resolveNpcStationTarget?.(rule.stationId,{deferUnoccupied:true});
+    if (!station && !playing && !home) {
+      // A few unfinished authored villagers have no home yet. They can be
+      // accompanied when genuinely observed, never at the placeholder origin.
+      const walker = H.findWalker(parent?.id), pos = walker?.root?.position;
+      if (walker?.area === deps().getCurrentArea?.() && Number.isFinite(pos?.x) && Number.isFinite(pos?.z) && (pos.x > 1 || pos.z > 1)) station = {area:walker.area,c:Math.floor(pos.x),r:Math.floor(pos.z)};
+    }
+    if (!station) return null; // No fallback to the owner's farmhouse.
+    const offset = H.hashInt(child.id) % 4;
+    const dx = [1,0,-1,0][offset], dz = [0,1,0,-1][offset];
+    const spot = deps().getCurrentArea?.() === station.area
+      ? H.nearestWalkable(station.area,station.c+dx,station.r+dz,3)
+      : {c:station.c+dx,r:station.r+dz};
+    if (!spot) return null;
+    return {area:station.area,...spot,activity:playing ? 'playing with the village children' : phase === 'basket' ? 'napping at home' : hour >= 8 && hour < 19 ? 'playing at home' : 'sleeping at home',
+      stationId:'displaced_child_'+child.id,wanderMode:playing ? 'radius' : 'none',wanderRadiusTiles:playing ? 4 : 0};
+  }
   function offlineChildTarget(child, household) {
+    if (household.displaced) return displacedChildTarget(child,household);
     const homeId = household.homeId, phase = phaseOf(child), hour = H.clockHour();
     const notPlaying = target => { window.FamilyKidClique?.leave?.(child.id); return target; }; // A conflicting commitment releases the temporary clique immediately.
     if (homeId && window.HousePieces?.cabinForHome?.(homeId)?.stage !== 'built') return notPlaying(null);
@@ -970,7 +1000,7 @@
     if (!rec?.isChild) return null;
     const child = fam.children.find(entry => entry.id === rec.id);
     if (child) return childTarget(child);
-    const resident = window.FarmAccess?.otherHouseholdNpc?.(rec.id);
+    const resident = window.FarmAccess?.projectedChildNpc?.(rec.id) || window.FarmAccess?.otherHouseholdNpc?.(rec.id);
     return resident?.child ? offlineChildTarget(resident.child, resident.household) : null;
   }
 
@@ -980,7 +1010,7 @@
     const area = deps().getCurrentArea?.(), player = deps().getPlayerTilePosition?.();
     if (!area || window.__hobunjiGameStarted === false || deps().isAreaSettled?.() === false) return;
     const observedHome = area === 'interior' && player ? deps().homeAtInteriorCell?.(Math.floor(player.x), Math.floor(player.z)) ?? null : null;
-    for (const household of window.FarmAccess?.otherHouseholds?.() || []) {
+    for (const household of window.FarmAccess?.childRoster?.() || window.FarmAccess?.otherHouseholds?.() || []) {
       const children = household.romance.family?.children; // Saved household roster (may be absent in legacy saves).
       if (!Array.isArray(children)) continue;
       for (const child of children) {
@@ -988,7 +1018,7 @@
         const walker = walkerFor(child); // Reuse the one NPC registry, even when a child is already walking to bed.
         if (!walker && area !== 'farm' && area !== 'interior' && area !== 'town' && !area.startsWith('map_i_')) continue; // Only observed village/home maps can allocate an absent child rig.
         const target = offlineChildTarget(child, household);
-        const observed = target?.area === area && (area !== 'interior' || household.homeId === observedHome);
+        const observed = target?.area === area && (area !== 'interior' || (!household.displaced && household.homeId === observedHome));
         if (walker) {
           const position = walker.root?.position; // Do not retain an inactive rig behind another household's walls.
           const visible = walker.area === area && (area !== 'interior' || (position && deps().homeAtInteriorCell?.(Math.floor(position.x), Math.floor(position.z)) === observedHome));
@@ -1031,7 +1061,22 @@
     return target?.vatId === child.vatId ? target : null;
   }
 
+  const nurseryRetries = new Map(); // Retry a failed new-household fixture at most once per ten real seconds.
+  function restoreRelocatedNursery(child) {
+    if (!child.needsHouseholdNursery) return;
+    if (phaseOf(child) !== 'basket') { delete child.needsHouseholdNursery; H.persist(); return; }
+    if (performance.now() < num(nurseryRetries.get(child.id),0)) return;
+    nurseryRetries.set(child.id,performance.now()+10000);
+    const homeId = H.householdHomeId?.() ?? null;
+    const id = nurseryBasketId(child.id,homeId);
+    const placed = deps().furniture?.placeInteriorFixture?.('babyBasket',{id,homeId,detached:true});
+    if (placed?.id && window.FarmEditor?.saveFarmLayout?.() !== false) {
+      child.basketId = placed.id; delete child.needsHouseholdNursery;
+      nurseryRetries.delete(child.id); H.persist();
+    }
+  }
   function updateChild(child) {
+    restoreRelocatedNursery(child);
     const walker = walkerFor(child);
     if (!walker) ensureWalker(child, walker); // One NPC lookup for already-spawned children, rather than two full roster scans.
     const phase = phaseOf(child);
@@ -1176,7 +1221,7 @@
     const relationships = window.SCRATCHBONES_CONFIG?.game?.socialRelationships?.relationships;
     if (!Array.isArray(relationships)) return;
     const friends = cfg().childTown?.friendNpcIds || DEFAULT_CHILD_FRIENDS; // Authored first friend.
-    const households = window.FarmAccess?.otherHouseholds?.() || EMPTY_HOUSEHOLDS;
+    const households = window.FarmAccess?.childRoster?.() || window.FarmAccess?.otherHouseholds?.() || EMPTY_HOUSEHOLDS;
     if (relationships === registeredSocialGraph && households === registeredOtherHouseholds
         && fam.children.length === registeredChildIds.length && friends.length === registeredFriendIds.length) {
       let unchanged = true; // Only scan the active small ID lists; inactive records already have an identity cache.
@@ -1234,7 +1279,7 @@
     window.DialogueContent?.registerTreeProvider?.(id, () => {
       const own = fam.children.find(entry => entry.id === id);
       const current = own || otherChild(id);
-      return current ? childTree(current, !!own) : null;
+      return current ? (window.FarmAccess?.reunionTreeFor?.({ id }) || childTree(current, !!own)) : null;
     });
     syncChildAmbientGreetings(child);
   }
@@ -1655,7 +1700,7 @@
       for (const child of family.children) {
         if (!child?.id) continue;
         const phase = phaseOf(child, day);
-        if (phase === 'basket' && !child.basketId) { child.basketId = nurseryBasketId(child.id); events.push('nursery'); }
+        if (phase === 'basket' && !child.basketId) { child.basketId = nurseryBasketId(child.id,child.needsHouseholdNursery ? homeId : undefined); delete child.needsHouseholdNursery; events.push('nursery'); }
         // A physical player/spouse carry slot cannot exist in an absent session.
         // The simulated resident brings their following child safely home overnight.
         if (child.carryBy || child.followPlayer || child.carryPose) {
@@ -1667,6 +1712,28 @@
         romance.family = family;
         changes.push({ characterId, events });
       }
+    }
+    // Only an established NPC pregnancy progresses in town. Unfulfilled
+    // adoption plans or player-carried pregnancies stay paused.
+    for (const household of window.FarmMembership.displacedHouseholds(world)) {
+      const {characterId,romance} = household, family = romance.family;
+      if (!family) continue;
+      const events = [], plan = family.pregnancy;
+      if (plan?.townPregnancy && plan.announced && !plan.born && !family.pendingBaby && !family.pendingAdoption
+          && simulateNight && day >= plan.dueRawDay && hasChildSlot(family,romance.spouse.npcId)) {
+        const you = plan.biologicalPlayerAppearance || H.appearanceOf(characters?.find(character => character.id === characterId));
+        const them = H.npcAppearance(romance.spouse.npcId);
+        if (parentsReady(you,them)) { family.pendingBaby = birthPending(plan,you,them,day); events.push('town-birth'); }
+      }
+      const baby = family.pendingBaby;
+      if (baby?.speciesId && baby.gender && baby.otherParentId && !(family.children || []).some(child => child.id === baby.childId)) {
+        const child = childSaveRecord({...baby,originalParentCharacterId:baby.originalParentCharacterId || characterId},day);
+        family.children ||= []; family.children.push(child); baby.childId = child.id;
+        const departure = world.members[characterId]?.departure;
+        if (departure) departure.childIds = family.children.map(entry => entry.id);
+        events.push('town-newborn-record');
+      }
+      if (events.length) changes.push({characterId,events});
     }
     return changes;
   }
@@ -1687,7 +1754,7 @@
         window.CalendarSystem?.getClockAuthority?.() === 'guest' || !info?.source || !Number.isSafeInteger(info.day)) return;
     const morning = info.isMorning || info.hour === 6;
     if (!morning && !inactiveInitialPending && !inactiveDayRetry && !inactiveNurseryDirty) return;
-    if (!window.FarmAccess?.otherHouseholds?.().length) { inactiveInitialPending = false; return; }
+    if (!window.FarmAccess?.otherHouseholds?.().length && !window.FarmAccess?.displacedHouseholds?.().length) { inactiveInitialPending = false; return; }
     try {
       if (morning || inactiveInitialPending || inactiveDayRetry) {
         const current = { day:info.day, simulateNight:!!morning };
@@ -1765,6 +1832,7 @@
     return saved;
   }
   function restore(saved) {
+    nurseryRetries.clear();
     offlineTownTargets.clear(); // Station identities never cross world/character restores.
     window.FamilyKidClique?.clear?.(); // Nor do temporary proximity groups.
     window.FamilyAgenda?.clearResidentOutings?.();
