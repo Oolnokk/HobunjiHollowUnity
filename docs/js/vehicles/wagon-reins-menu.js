@@ -82,7 +82,7 @@
           <div class="ww-banner"></div>
           <button class="mp-ctrl-btn ww-back" data-ctrl-cancel aria-label="Back">‹</button>
         </div>
-        <div class="wrm-tabs" role="tablist">
+        <div class="wrm-tabs" role="tablist" data-ctrl-tabs>
           <button class="wrm-tab" data-tab="draft" role="tab">Draft animal</button>
           <button class="wrm-tab" data-tab="livery" role="tab">Livery</button>
         </div>
@@ -99,8 +99,12 @@
     };
     root.querySelector('.ww-back').addEventListener('click', () => back());
     for (const tab of ui.tabs) tab.addEventListener('click', () => setTab(tab.dataset.tab));
+    root.tabIndex = -1; // Backdrop clicks keep keyboard focus inside the panel.
+    root.addEventListener('click', event => { if (event.target === root) root.focus(); });
     root.addEventListener('keydown', event => {
       if (!session) return;
+      event.stopPropagation(); // Game hotkeys never act behind the panel.
+      if (event.repeat) return;
       if (event.key === 'Escape' || event.key === 'Backspace') { event.preventDefault(); back(); }
       else if (event.key === 'Tab' || event.key === 'q' || event.key === 'e') {
         event.preventDefault();
@@ -121,16 +125,18 @@
 
   function render() {
     if (!session || !ensureUi()) return;
-    const data = session.data();
+    const data = session.data(session.tab);
     session.rows = session.tab === 'draft' ? buildDraftRows(data.draft) : buildLiveryRows(data.liveries);
     ui.banner.textContent = data.wagonName || 'Wagon';
-    for (const tab of ui.tabs) tab.classList.toggle('current', tab.dataset.tab === session.tab);
+    for (const tab of ui.tabs) { const on = tab.dataset.tab === session.tab; tab.classList.toggle('current', on); tab.classList.toggle('active', on); tab.setAttribute('aria-selected', String(on)); }
     ui.list.textContent = '';
+    const firstEnabled = session.rows.findIndex(row => !row.disabled);
     session.rows.forEach((row, index) => {
       const button = document.createElement('button');
       button.className = 'ww-row';
       button.disabled = !!row.disabled;
-      if (index === 0) button.dataset.ctrlDefault = '';
+      if (row.reason) button.title = row.reason; // Touch/gamepad can still read why a row is off.
+      if (index === firstEnabled) button.dataset.ctrlDefault = '';
       const swatches = (row.swatches || []).map(hex => `<i class="ww-swatch" style="background:${hex}"></i>`).join('');
       button.innerHTML = `${swatches}<span class="ww-label"></span><span class="ww-value"></span>`;
       button.querySelector('.ww-label').textContent = row.label;
@@ -143,13 +149,15 @@
     });
     ui.help.textContent = session.rows.find(row => !row.disabled)?.reason || '';
     ui.root.classList.add('open');
-    ui.list.querySelector('.ww-row:not(:disabled)')?.focus?.();
+    (ui.list.querySelector('.ww-row:not(:disabled)') || ui.root.querySelector('.ww-back'))?.focus?.();
   }
 
   function choose(row) {
     const result = session.onAction(row.action);
-    if (result?.close !== false) close();
-    else render();
+    // A refusal (false / { close:false }) keeps the panel latched with fresh
+    // gate state instead of dumping the player back to the wheel.
+    if (result === false || result?.close === false) render();
+    else close();
   }
 
   function back() {
@@ -161,6 +169,7 @@
   // data: () => ({ wagonName, draft, liveries }); onAction(action) may return
   // { close:false } to keep the panel up; onBack reopens the wagon wheel.
   function open(options) {
+    if (session) return false; // Never overwrite a live session/lock.
     if (!ensureUi()) return false;
     session = { tab: 'draft', rows: [], ...options };
     lock = window.CharacterActionLocks?.acquire?.({ owner: 'wagon-reins-menu', reason: 'Choosing draft animal or livery', participants: [{ id: 'player', channels: ['movement', 'tools', 'actions'] }] }) || null;
@@ -171,7 +180,7 @@
   function close() {
     session = null;
     lock?.release?.(); lock = null;
-    ui?.root.classList.remove('open');
+    if (ui) { ui.root.classList.remove('open'); ui.list.textContent = ''; }
   }
 
   const api = { buildDraftRows, buildLiveryRows, open, close, get isOpen() { return !!session; } };

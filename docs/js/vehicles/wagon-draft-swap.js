@@ -43,25 +43,36 @@
     };
   }
 
+  // Run-in spawn candidates in preference order: the planned quadrant, its
+  // mirror, then nearer side spots. The host validates ground occupancy so
+  // the incoming animal never materializes inside a building or cliff.
+  function spawnCandidates(pose, side = 1) {
+    return [plan(pose, side).spawn, plan(pose, -side).spawn,
+      plan(pose, side).staging, plan(pose, -side).staging];
+  }
+
   function createController(host) {
     let swap = null;        // { incoming, descriptor, phase, t, resumeCruise, side }
-    const runOffs = [];     // { entity, target, t }
+    const runOffs = [];     // { entity, id, target, t }
 
     const busy = () => !!swap;
+    // Stable ids currently embodied by a transition entity (incoming or
+    // running off): summoning/stowing any of them would duplicate the animal.
+    const busyIds = () => [swap?.descriptor?.stableId, ...runOffs.map(run => run.id)].filter(Boolean);
 
-    function startRunOff(entity, pose, side) {
+    function startRunOff(entity, pose, side, id = null) {
       if (!entity) return;
       const { runOffTarget } = plan(pose, side);
-      runOffs.push({ entity, target: runOffTarget, t: 0, from: host.positionOf(entity) });
+      runOffs.push({ entity, id, target: runOffTarget, t: 0, from: host.positionOf(entity) });
       while (runOffs.length > MAX_RUN_OFFS) host.despawn(runOffs.shift().entity);
     }
 
     // Commit a swap. The caller has already preflighted eligibility and
     // created the incoming entity at plan().spawn; from here the outgoing
     // animal is detached and the wagon coasts/brakes under host control.
-    function begin({ outgoing, incoming, descriptor, pose, resumeCruise, side = 1 }) {
+    function begin({ outgoing, outgoingId = null, incoming, descriptor, pose, resumeCruise, side = 1 }) {
       if (swap) return false;
-      startRunOff(outgoing, pose, side);
+      startRunOff(outgoing, pose, side, outgoingId);
       swap = { incoming, descriptor, phase: 'staging', t: 0, resumeCruise: !!resumeCruise, side };
       return true;
     }
@@ -81,6 +92,7 @@
     // hitch slot is asked of the host each tick so a coasting wagon is met
     // where it stops. Returns 'hitched' on the tick the shafts are taken.
     function update(dt, pose) {
+      if (!swap && !runOffs.length) return null; // Idle: no per-frame work after a swap settles.
       for (let i = runOffs.length - 1; i >= 0; i--) {
         const run = runOffs[i];
         run.t += dt;
@@ -130,13 +142,13 @@
     }
 
     return {
-      begin, update, cancel, busy,
+      begin, update, cancel, busy, busyIds,
       get state() { return swap ? { phase: swap.phase, t: swap.t, descriptor: swap.descriptor } : null; },
       get runOffCount() { return runOffs.length; },
     };
   }
 
-  const api = { RUN_OFF_DIST, RUN_OFF_SECONDS, SPAWN_DIST, TIMEOUT, HITCH_DIST, RUSH_SPEED, eligibility, plan, createController };
+  const api = { RUN_OFF_DIST, RUN_OFF_SECONDS, SPAWN_DIST, TIMEOUT, HITCH_DIST, RUSH_SPEED, eligibility, plan, spawnCandidates, createController };
   if (typeof window !== 'undefined') window.WagonDraftSwap = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

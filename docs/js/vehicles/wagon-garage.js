@@ -195,5 +195,6 @@
     init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
     setFinish, setDecal, applyLivery, preview, dye, summon, isHitched,
     canSummon: () => !!deps?.canSummon(),
+    canManage: () => !!deps?.canManage(),
   };
 })();

@@ -188,5 +188,9 @@
     return result;
   }
 
-  window.MotifStore = { saveMotif, loadMotif, deleteMotif, mirrorReferencedMotifs, supported: opfsSupported };
+  // Synchronous resident-cache read for snapshot materialization (liveries):
+  // returns the data URL only if a prior save/load already warmed it.
+  const peekMotif = id => memoryCache.get(id) || null;
+
+  window.MotifStore = { saveMotif, loadMotif, peekMotif, deleteMotif, mirrorReferencedMotifs, supported: opfsSupported };
 })();

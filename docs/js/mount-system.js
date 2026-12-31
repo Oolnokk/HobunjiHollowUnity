@@ -615,8 +615,8 @@
       return;
     }
     const activeMountId = deps.getActiveMountId();
-    if (activeMountId && window.WagonPrototype?.draftOverrideId === activeMountId) {
-      deps.showToast('Your mount is between the wagon shafts.', false);
+    if (activeMountId && window.WagonPrototype?.draftBusyIds?.includes(activeMountId)) {
+      deps.showToast('Your mount is with the wagon.', false);
       return;
     }
     const activeStabled = activeMountId ? deps.getStable().find(s => s.id === activeMountId) : null;

@@ -195,3 +195,74 @@ test('garage applyLivery writes current livery only through edit()', () => {
   assert.equal(preview.finish.sides, 'dye_pink');
   assert.equal(wagons[0].finish.sides, 'dye_green');
 });
+
+test('audit fold: busy ids cover incoming and run-off animals', () => {
+  const { WagonDraftSwap } = loadModules();
+  const entities = new Map([['out', { x: 11, z: 10 }], ['in', { x: 20, z: 5 }]]);
+  const controller = WagonDraftSwap.createController({
+    positionOf: e => entities.get(e),
+    moveEntity: (e, at) => entities.set(e, { ...at }),
+    despawn: e => entities.delete(e),
+    hitchSlot: () => ({ x: 11.2, z: 10 }),
+    onHitch() {},
+  });
+  controller.begin({
+    outgoing: 'out', outgoingId: 'm-out', incoming: 'in',
+    descriptor: { stableId: 'm-in', kind: 'uumkaoii', name: 'Pip' },
+    pose: { x: 10, z: 10, heading: 0 }, side: 1,
+  });
+  assert.equal(controller.busyIds().sort().join(','), 'm-in,m-out');
+  controller.cancel();
+  assert.equal(controller.busyIds().length, 0);
+  assert.equal(WagonDraftSwap.spawnCandidates({ x: 0, z: 0, heading: 0 }, 1).length, 4);
+});
+
+test('audit fold: deep corrupt normalization, empty slot, duplicate ids, overflow read-only', () => {
+  const { WagonLiveries } = loadModules();
+  const collection = WagonLiveries.normalizeCollection({
+    version: 1,
+    slots: [
+      {},
+      { id: 'same', name: 'A', finish: { sides: 123, bed: 'dye_x' }, paint: { sides: { patternId: 5, dyeId: 'dye_y', pattern: { motifDataUrl: 'x'.repeat(300000) } } } },
+      { id: 'same', name: 'B', finish: { sides: 'dye_z' } },
+      null, null,
+      { id: 'overflow', name: 'C' },
+    ],
+  });
+  assert.equal(collection.slots[0], null);
+  assert.equal(JSON.stringify(collection.slots[1].finish), JSON.stringify({ bed: 'dye_x' }));
+  assert.equal(collection.slots[1].paint.sides.patternId, undefined);
+  assert.equal(collection.slots[1].paint.sides.pattern, undefined); // Oversized motif dropped.
+  assert.notEqual(collection.slots[1].id, collection.slots[2].id);
+  assert.equal(collection.readOnly, true); // Six slots: never truncated by a write.
+});
+
+test('audit fold: collection reads only the profile character, never a fallback', () => {
+  const stored = { version: 1, slots: [{ id: 'l1', name: 'Theirs', finish: { sides: 'dye_red' } }, null, null, null, null] };
+  const load = profile => {
+    const window = loadModules({ __hobunjiPlayerProfile: profile });
+    const context = vm.createContext({
+      window, structuredClone, console,
+      localStorage: { getItem: () => JSON.stringify({ characters: [{ id: 'c1', wagonLiveries: stored }, { id: 'c2' }] }) },
+    });
+    vm.runInContext(read('docs/js/vehicles/wagon-liveries.js'), context);
+    return window.WagonLiveries;
+  };
+  assert.equal(load({ characterId: 'c1' }).count(), 1);
+  assert.equal(load({ characterId: 'c2' }).count(), 0);
+  assert.equal(load({}).count(), 0);
+  assert.equal(load(null).count(), 0);
+});
+
+test('audit fold: customMotifId snapshots embed the resident motif; cargo is not cloned', () => {
+  const window = loadModules({ MotifStore: { peekMotif: id => (id === 'motif1' ? 'data:image/png;base64,AAA' : null), loadMotif: async () => null } });
+  const snapshot = window.WagonLiveries.snapshotOf({
+    finish: {}, overpass: {},
+    paint: { sides: { patternId: 'custom', pattern: { customMotifId: 'motif1' } } },
+  }, null);
+  assert.equal(snapshot.paint.sides.pattern.motifDataUrl, 'data:image/png;base64,AAA');
+  const wagon = record();
+  const worn = window.WagonLiveries.applyToRecord(wagon, snapshot);
+  assert.equal(worn.cargo, wagon.cargo); // Shared by reference, not deep-cloned.
+  assert.notEqual(worn.paint, wagon.paint);
+});
