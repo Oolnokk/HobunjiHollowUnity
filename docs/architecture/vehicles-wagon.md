@@ -43,9 +43,21 @@ in `buildModel` before that; a new consumer must do the same. Painted overlays s
 `cart()`; `seat`, `passenger` and `deck` are the local player's body and only ever refer to their own wagon.
 `WagonPrototype.spawnDriven({ at, kind, record, drive, onGone })` adds a wagon steered by `drive(wagon, dt)`, which returns
 the simulation's intents (`steerToward` makes them for a point). It shares the simulation, model, solid body, shoving and
-sound, and moves with game.js's hostile pass (`tickDriven`). `record` dresses it (finish, paint). It has no seats for the player, no cargo and no crew yet, is never saved, does
-not climb cliffs or take roads out of the map, and leaves when the player changes maps (`onGone` says why). Settings →
+sound, and moves with game.js's hostile pass (`tickDriven`). `record` dresses it (finish, paint, upgrades). It has no seats or cargo for the player, is never saved, does not climb
+cliffs or take roads out of the map, and leaves when the player changes maps (`onGone` says why). Settings →
 developer → Driven Wagons adds some that follow the player.
+
+**Standing on somebody else's wagon.** The player can jump, or leap from a mount, into any wagon's bed. `deck.on` names
+the driven wagon they stand on (absent on their own), and calls about the player run there through `underPlayer`. Riding,
+walking, the camera, knockback, lunges and being thrown over the side are the same code as on their own wagon
+(`bedTurn`, `bedSettle`); seats, reins and `location` stay with their own.
+
+**Enemy wagons** (`enemy-wagons.js`). `EnemyWagons.spawn({ tier, fighters })` puts a bandit driver and fighters on a driven
+wagon with every upgrade up to that tier. Crew are boarders marked `crew`: nothing but their owner sends them off. The wagon
+waits until one of them notices the player; pulls up near a player on foot, where the fighters jump down; draws alongside a
+player's wagon, where they leap across (`considerBoarder`, two at most, shared with the barrel raiders); and keeps rolling
+while the player fights in its bed. The last one standing drops the reins to fight. Knocking the driver over the side or
+blasting the wheels to pieces stops it. Nothing in the world spawns one yet: Settings → developer → Bandit Wagon does.
 
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
@@ -386,3 +398,9 @@ snapshots (motifs materialized) in a 5-slot collection on the character save
 duplicates/deletes them and can apply one permanently as the current livery
 through `WagonGarage.applyLivery`. Stowed mounts are excluded
 (counted in a footer row), matching the stable panel's available roster.
+
+## Trade barrels and mounted boarding
+
+Raiders after a trade barrel can jump into the bed from an animal's back, and so can the player (Jump while riding beside
+the wagon). A blast close by jars the wagon and cuts its speed, on top of the damage blasts do to its health. Cargo with a `payloadId`
+is a world-saved burden. See [deliveries-and-trade-barrels.md](deliveries-and-trade-barrels.md).

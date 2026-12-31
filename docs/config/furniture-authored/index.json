@@ -476,6 +476,10 @@
     {
       "key": "fortBronzeSpit",
       "file": "config/furniture-authored/fortBronzeSpit.json"
+    },
+    {
+      "key": "tradeBarrel",
+      "file": "config/furniture-authored/tradeBarrel.json"
     }
   ]
 }

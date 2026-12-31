@@ -24,7 +24,8 @@ function setup() {
   context.WagonAudio = { create: () => { const a = { on: true, stop() { a.on = false; }, update() {}, debugSnapshot: () => null }; loops.push(a); return a; } };
   context.document = { getElementById: () => null };
   vm.runInContext(read('docs/js/area-footprint-blockers.js'), context);
-  for (const file of ['vehicle-defs', 'wagon-sim', 'wagon-deck', 'wagon-body', 'wagon-combat']) vm.runInContext(read(`docs/js/vehicles/${file}.js`), context);
+  vm.runInContext(read('docs/js/world-events.js'), context);
+  for (const file of ['vehicle-defs', 'wagon-sim', 'wagon-deck', 'wagon-body', 'wagon-combat', 'wagon-upgrades']) vm.runInContext(read(`docs/js/vehicles/${file}.js`), context);
   context.fetch = () => new Promise(() => {});
   vm.runInContext(read('docs/js/vehicles/wagon-prototype.js'), context);
   const api = context.WagonPrototype;
@@ -143,6 +144,20 @@ test('every way out frees the wagon and says why', () => {
   assert.equal(w.api.drivenWagons.length, 0);
   assert.equal(w.animals.size, 0); assert.ok(w.loops.every(l => !l.on));
   assert.equal(w.context.AreaFootprintBlockers.blocksBox('farm', 18.7, 40, 0.1), false, 'no solid ghost left behind');
+});
+
+test('a blast both damages the wagon and jars it; one out of reach does neither', () => {
+  const w = setup(), record = { id: 'a', name: 'Cart' };
+  w.api.spawn({ x: 20, z: 10, heading: 0 }, record, { id: 'ox', kind: 'uumkaoii' });
+  const van = w.api.spawnDriven({ at: { x: 20, z: 40, heading: 0 }, drive: drive(0) });
+  w.run(1);
+  const before = van.sim.speed;
+  const blast = (z, extra) => w.context.WorldEvents.emit('blast', { scope: 'farm', x: van.sim.x, z, radius: 2, damage: 30, ...extra });
+  blast(25); assert.equal(van.sim.speed, before); assert.equal(record.health, undefined);
+  blast(40, { sourceId: 'smashed-crate' }); assert.equal(van.sim.speed, before, 'smashing a crate is no blast');
+  blast(40); assert.ok(van.sim.speed < before * 0.5, 'jarred');
+  w.context.WorldEvents.emit('blast', { scope: 'farm', x: 20, z: 10, radius: 2, damage: 30 });
+  assert.ok(record.health < 100 && record.health > 0, 'damaged'); assert.equal(w.api.debugSnapshot().blastJolts, 2);
 });
 
 test('a wagon carries no drift effects until it drifts', () => {

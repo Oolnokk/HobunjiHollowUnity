@@ -147,7 +147,7 @@
     // from inside Puktuk registration. Keeping one parser-owned loader prevents
     // den setup from perturbing held-item/stance bootstrap ordering.
     ['js/den-locale-runtime.js?v=20261209nestScan1', () => Number(window.DenLocaleRuntime?.version) >= 5],
-    ['js/puktuk-den-nest-registration.js?v=20261119dairyWild1', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
+    ['js/puktuk-den-nest-registration.js?v=20261231h04a3b39', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
     ['js/dev-arena-nest-spawner.js?v=20260914a', () => Number(window.DevArenaNestSpawner?.version) >= 1],
     ['js/wildlife-territorial.js?v=20261231h4c559ba', () => !!window.HobunjiTerritorialWildlife],
     ['js/wildlife-drenkirra-grazing.js?v=20260817a', () => !!window.HobunjiDrenkirraGrazing],

@@ -79,6 +79,18 @@ test('the player rides, walks and gets down from a wagon somebody else drives', 
   assert.equal(g.W.aboard, false); g.run(0.1); assert.equal(g.last, false);
 });
 
+test('from a mount, the player can leap into a wagon that is not theirs', () => {
+  const g = setup(), w = g.W.spawnDriven({ at: { x: 20, z: 20, heading: 0 }, drive: cruise });
+  g.run(0.5);
+  const a = g.axle(w.sim); g.player.x = a.x; g.player.y = a.z + 2;
+  let state = 'mounted';
+  g.context.Mounts = { get rideState() { return state; }, forceDismount() { state = 'none'; return true; } };
+  g.context.PlayerJump = { config: { gravity: 12 }, release() { g.player._freeJump = null; }, beginFlight(f) { g.player._freeJump = { phase: 'air', feetY: f.y, vy: f.vy, vx: f.vx, vz: f.vz }; return true; } };
+  assert.equal(g.W.canLeapFromMount(), true); assert.equal(g.W.leapFromMount(), true);
+  g.run(1, () => { const f = g.player._freeJump; if (!f) return; f.vy -= 12 / 60; f.feetY += f.vy / 60; g.player.x += f.vx / 60; g.player.y += f.vz / 60; });
+  assert.equal(w.playerAboard, true); assert.equal(g.W.canLeapFromMount(), false);
+});
+
 test('a wagon that vanishes under the player leaves them on their feet', () => {
   for (const how of ['release', 'left']) {
     const g = setup(), w = g.W.spawnDriven({ at: { x: 20, z: 20, heading: 0 }, drive: cruise });

@@ -9,6 +9,19 @@ const zones = require('./wilderness-road-harness.js');
 for (const zoneId of zones.zoneIds) {
   const { merged, workspace } = zones.build(zoneId, 'road-test');
   assert.deepEqual(zones.check(merged, workspace), [], zoneId);
+  // Delivery points stand on level ground right beside the road, near the named gate.
+  const depot = zones.roads.DEPOTS[zoneId];
+  if (depot) {
+    const building = merged.buildings.find(b => b.id === depot.id), circle = merged.roads.anchors[depot.anchor];
+    assert.ok(building && circle, `${zoneId} has its depot and delivery circle`);
+    assert.ok(merged.tiles.get(`${circle.col},${circle.row}`).road, 'the circle is on the road');
+    const gapX = Math.max(building.gridX - circle.col, circle.col - (building.gridX + building.footprintW), 0);
+    const gapZ = Math.max(building.gridZ - circle.row, circle.row - (building.gridZ + building.footprintD), 0);
+    assert.ok(Math.max(gapX, gapZ) <= 5, 'the depot is right beside its circle');
+    assert.ok(Math.abs(circle.row - merged.roads.anchors[depot.near].row) <= 60, 'near its gate');
+    const ground = [...merged.tiles.values()].filter(t => t.depotGround);
+    assert.ok(ground.length && ground.every(t => !t.road && t.elevTier === building.elevTier), 'one level pad');
+  }
   if (zoneId !== 'map_northern_cliffs') continue;
   const north = merged.roads.anchors.northGate;
   assert.equal(north.row, 0, 'the north gate sits on the far northern edge');

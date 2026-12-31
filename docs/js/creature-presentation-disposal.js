@@ -22,6 +22,8 @@
       avatar.dispose?.();
     }
 
+    actor._footAvatar?.avatarRef?.dispose?.(); actor._footAvatar = null; // A rider's unused on-foot body (BanditCombat.prepareDismount).
+
     const retired = new Set(); // Deduplicate private resource identities within this teardown.
     const sharedGeometry = new Set(); // Geometry explicitly borrowed by a weapon never belongs to this actor.
     const dispose = resource => {
