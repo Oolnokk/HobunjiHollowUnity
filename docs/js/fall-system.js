@@ -65,7 +65,12 @@
     cost.source = source;
     cost.prone = false;
     if (cost.footing > 0) {
-      window.ResourceSystem?.spendFooting?.(entity, cost.footing, source);
+      const footingLost = window.ResourceSystem?.spendFooting?.(entity, cost.footing, source) || 0;
+      // An ordinary landing that actually costs Footing is fall impact, even
+      // though it bypasses the cliff-fall collision profile: report it
+      // through that owner's IMPACT!!! gate (nearby/coalesce/cap included).
+      // Safe drops cost nothing above and stay silent.
+      if (footingLost > 0) window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(entity, deps?.TILE);
       if (num(entity.footing, 1) <= 0 && !entity.prone) {
         cost.prone = deps?.enterProneIfDepleted?.(entity, dirX, dirY) === true;
       }

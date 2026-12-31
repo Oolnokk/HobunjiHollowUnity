@@ -171,7 +171,7 @@
     }
     const efficacy = Math.max(0, Number(armorStats(entity)?.dodgeEfficacy) || 1); // Outfit weight shortens travel and invulnerability together.
     const durationS = tuning.durationS * efficacy; // Remaining movement time consumed by updateActiveDodge.
-    window.ResourceSystem?.spendStamina?.(entity, tuning.staminaCost, 'enemy dodge');
+    const dodgePayment = window.ResourceSystem?.spendStamina?.(entity, tuning.staminaCost, 'enemy dodge');
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
     entity.dodgeT = durationS;
@@ -190,6 +190,7 @@
     }
     entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source, animal, heading, rotationOrder };
     window.FeyIllusions?.onDodgeStarted?.(entity); // Apply the complete panic distance multiplier before the first real NPC dodge sweep.
+    entity._conditionLease = window.ConditionVisuals?.beginAction?.(entity, 'dodge', { payment: dodgePayment, animal, durationMs: entity.dodgeT * 1000 });
     entity._enemyDodgePending = null;
     window.CombatVocalizations?.playDodge?.(entity);
     dodgeCount += 1;
@@ -202,6 +203,7 @@
 
   function finishDodge(entity) {
     window.FeyIllusions?.endDodge?.(entity); // Native completion and cancellation both release the contact ledger.
+    window.ConditionVisuals?.endLease?.(entity._conditionLease); entity._conditionLease = null;
     entity.dodging = false;
     entity.dodgeT = 0;
     entity.vx = 0;

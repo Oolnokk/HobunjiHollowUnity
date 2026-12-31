@@ -37,6 +37,17 @@
   const ACTION_PUNISHMENT_RECOVERY_GRACE_MS = 750; // Used to require a short pause after the punished action before the accelerated recovery engages.
   const punishedActionTimes = new WeakMap(); // Used to keep session-relative action timestamps off saveable entities while action-punishing afflictions decide whether avoidance recovery is active.
   const staminaRegenBlockers = new WeakMap(); // Used by held actions to compose temporary Stamina-regeneration locks without storing transient Sets on saveable entities.
+  const staminaPaymentSubscribers = new Set(); // Presentation subscribers (condition-visuals.js) notified after each spendStamina payment settles; never gameplay authorities.
+
+  // Subscribe to settled Stamina payments: fn(entity, payment, transaction).
+  // payment.conditionIds retains the condition ids the payment consumed or
+  // crossed (enhanced reserves, panic, spend-through bands, Leadbound,
+  // Demented) so visuals can still name them after the balances are gone.
+  function subscribeStaminaPayment(fn) {
+    if (typeof fn !== "function") return () => false;
+    staminaPaymentSubscribers.add(fn);
+    return () => staminaPaymentSubscribers.delete(fn);
+  }
 
   function setStaminaRegenBlocked(entity, source, blocked) {
     if (!entity) return false;
@@ -1636,10 +1647,29 @@
     // resource. Other Stamina pays for ordinary actions first. A dodge draws
     // the ENTIRE panic reserve as an additional cost, never a substitute.
     const panicSpent = dodge ? removeAffliction(entity, "panickedStamina", getAffliction(entity, "panickedStamina")) : 0;
+    let panicConsumed = panicSpent; // Non-dodge overdraw can consume panic too; retained for condition visuals.
+    let leadboundRemoved = 0; // Exertion shakes Leadbound off below; retained likewise.
+    let spentThroughIds = []; // Zero-based bands this payment crossed, filled by resolveSpentAfflictions.
     const finish = result => {
-      const payment = { ...result, panicSpent, dementedBefore }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
+      // Retain every condition this payment consumed or crossed, by id,
+      // before subscribers/renderers look: the balances themselves may
+      // already be zero (a fully spent Hyped reserve, a crossed band).
+      const conditionIds = [];
+      for (const line of result.consumed || []) if (line.rawConsumed > 0 && !conditionIds.includes(line.id)) conditionIds.push(line.id);
+      if (panicConsumed > 0) conditionIds.push("panickedStamina");
+      if (leadboundRemoved > 0) conditionIds.push("leadboundStamina");
+      if (dementedBefore > 0 && (result.spent > 0 || result.enhancedPaid > 0 || result.excess > 0)) conditionIds.push("dementedStamina");
+      for (const id of spentThroughIds) if (!conditionIds.includes(id)) conditionIds.push(id);
+      const payment = { ...result, panicSpent, dementedBefore, conditionIds }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
       if ((payment.spent>0||payment.enhancedPaid>0||payment.excess>0)&&getAffliction(entity,'woundedHealth')>0) window.StatusVfx?.trigger?.(entity,'woundedHealth');
       window.FeyIllusions?.onStaminaSpent?.(entity, payment, { ...transaction, actionKind, reason, dodge });
+      if (staminaPaymentSubscribers.size) {
+        const tx = { ...transaction, actionKind, reason, dodge };
+        for (const fn of staminaPaymentSubscribers) {
+          try { fn(entity, payment, tx); }
+          catch (error) { window.__farmLog?.(`[resource-system] stamina payment subscriber failed: ${error.message}`, 'error'); }
+        }
+      }
       return payment;
     };
     if (!(amount > 0) && !(panicSpent > 0)) return finish({ spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1 });
@@ -1662,11 +1692,11 @@
     if (!dodge && normalSpent > 0) {
       const panicReserved = Math.min(before, getAffliction(entity, "panickedStamina")); // Anchored to current Stamina until actual expenditure crosses its segment.
       const consumedPanic = Math.max(0, normalSpent - Math.max(0, before - panicReserved)); // Remaining portion after non-panic Stamina paid.
-      if (consumedPanic > 0) removeAffliction(entity, "panickedStamina", consumedPanic);
+      if (consumedPanic > 0) panicConsumed += removeAffliction(entity, "panickedStamina", consumedPanic);
     }
-    if (normalSpent > 0) removeAffliction(entity, "leadboundStamina", normalSpent); // Exertion shakes Leadbound off, one stack per ordinary point spent.
+    if (normalSpent > 0) leadboundRemoved = removeAffliction(entity, "leadboundStamina", normalSpent); // Exertion shakes Leadbound off, one stack per ordinary point spent.
     entity.stamina = after;
-    if (normalSpent > 0) resolveSpentAfflictions(entity, after, before);
+    if (normalSpent > 0) spentThroughIds = resolveSpentAfflictions(entity, after, before);
     if (excess > 0) enterExhausted(entity, excess, reason);
     enforceCaps(entity);
     return finish({ spent: normalSpent, excess, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier });
@@ -1727,6 +1757,15 @@
     if (footingLost > 0) window.StatusVfx?.trigger?.(entity,'frostbittenStamina');
     const punishedAmount = Math.max(0, woundedLoss) + Math.max(0, infectedLoss) + Math.max(0, bleedingAdded) + Math.max(0, footingLost); // One cry per expenditure even when several afflicted bands overlap.
     if (punishedAmount > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, punishedAmount, 'staminaSpend');
+    // Crossed band ids, retained on the payment for condition visuals:
+    // after this call the bands are smaller or gone, so presence alone
+    // cannot reconstruct which ones the action spent through.
+    const crossed = [];
+    if (woundedOverlap > 0) crossed.push("woundedStamina");
+    if (infectedOverlap > 0) crossed.push("infectedStamina");
+    if (shatteredOverlap > 0) crossed.push("shatteredStamina");
+    if (frostbittenOverlap > 0) crossed.push("frostbittenStamina");
+    return crossed;
   }
 
   function consumeZeroBasedSpend(entity, id, spendEnd, spendStart) {
@@ -2418,6 +2457,7 @@
     addEnhancedResource,
     convertKindlingToBurning,
     spendStamina,
+    subscribeStaminaPayment,
     spendFooting,
     applyDamage,
     combatLifeVersion: actor => lifeVersions.get(actor) || 0, // Shared life token for pending combat opportunities.

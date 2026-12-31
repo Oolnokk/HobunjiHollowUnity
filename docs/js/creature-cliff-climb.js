@@ -179,11 +179,18 @@
         const impact = Math.min(FALL_HEALTH_MAX, Math.max(0, (Number.isFinite(health) ? health : 1) - 1));
         const healthLost = impact > 0 ? window.ResourceSystem?.applyDamage?.(c, impact, { tag: 'blunt', source: 'fell from cliff' }) : 0; // Actual landing loss.
         const footingLost = window.ResourceSystem?.spendFooting?.(c, FALL_FOOTING, 'fell from cliff');
+        // Numbers stay credit-only; the IMPACT!!! callout goes through the
+        // collision owner's gate so an uncredited nearby cliff fall shows it
+        // too, under the same radius/coalesce rules as ordinary shoves.
+        let popupShown = false;
         if (climb.popupCredit === true) {
           const popup = window.WorldPopupText; // Same collision presentation path as ordinary shoves.
           const healthPopup = popup?.showCombatEffect?.(c, 'health', healthLost, true, 'impact');
           const footingPopup = popup?.showCombatEffect?.(c, 'footing', footingLost, true, 'impact');
-          if (healthPopup != null || footingPopup != null) popup?.showImpactCallout?.(c);
+          popupShown = healthPopup != null || footingPopup != null;
+        }
+        if (healthLost > 0 || footingLost > 0) {
+          window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(c, deps?.TILE, null, popupShown);
         }
       }
       c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
