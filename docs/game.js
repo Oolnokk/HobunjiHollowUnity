@@ -35465,6 +35465,7 @@
         },
         showToast,
         closeMenu,
+        inventory, clampInventoryStack,
       });
       window.MountedCameraFollow?.init({
         isGameplayCamera: () => activeCameraMode === SHOULDER_SURF_MODE && !characterViewMode.enabled && !dialogueOpen
