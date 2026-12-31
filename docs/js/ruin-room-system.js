@@ -37,8 +37,9 @@
         if(!correct||!Number.isInteger(centre)||centre-1<lo||centre+1>=hi){
           errors.push(name+': entrance not aligned with enclosed three-cell aperture');continue;
         }
-        const pit=source.challenge==='ropeChain'?pitForRoom?.(source,side):null;
-        if(source.challenge==='ropeChain'&&!pit){errors.push(name+': missing declared rope pit');continue;}
+        const pits=source.challenge==='ropeChain'||!!source.pitBank;
+        const pit=pits?pitForRoom?.(source,side):null;
+        if(pits&&!pit){errors.push(name+': missing declared rope pit');continue;}
         const blocked=[]; // The one-cell-deep entrance partition leaves exactly the authored doorway unblocked.
         for(let coord=lo;coord<hi;coord++){
           if(Math.abs(coord-centre)<=1)continue;

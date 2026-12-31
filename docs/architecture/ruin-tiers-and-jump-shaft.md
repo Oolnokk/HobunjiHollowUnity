@@ -24,17 +24,30 @@
 
 ## Optional treasure (`js/ruin-side-treasures.js`)
 
-Neither kind counts toward wing progression.
+Nothing here counts toward wing progression.
 
-- **Turning stones:** `RuinLayerPlan.addSideRooms` adds up to one 9×9 side room per story (three per ruin), opening
-  sideways off a wing's brazier chamber. It is stored as `wing.sideRooms` / `wing.sideCorridors`, not in `wing.rooms`,
-  which the challenge loop reads as "trials, then goal". The room holds the linked rotating-block pillars (the V50
-  linked-cube linkage); matching all four symbols raises a chest.
-- **Frozen chest:** at most two per ruin, iced to the ceiling of a wing's first room (the checkpoint brazier's room).
-  Any `DungeonFire` flame frees it and it drops to the floor.
+`RuinLayerPlan.addSideRooms` adds at most one side room per story (`MAX_SIDE_ROOMS`), opening sideways off a wing's
+brazier chamber. They are stored as `wing.sideRooms` / `wing.sideCorridors`, not in `wing.rooms`, which the challenge
+loop reads as "trials, then goal". Each story prefers a different `room.variant`:
+
+- **cubes:** the V50 linked rotating-block pillars; matching all four symbols raises a chest.
+- **obelisk:** the V50 stacked obelisk; three independent rings, so it is the easy one.
+- **pump:** pump a single wing rope from the doorway bank up to a ledge above head height.
+- **tower:** light the torch at the doorway bowl, swing to the far narrow pillar with it on the belt, and throw it into
+  the unlit bowl on the balcony over the doorway. A stone pillar then rises from the pit carrying the chest. The bowl
+  only accepts a flame while the player stands up on the far side (`canReach`), standing in for the balcony's lip.
+
+`pump` and `tower` rooms carry `pitBank`: everything past the doorway strip is a death pit (`RuinJumpShaft.buildDeathPit`),
+so every layer that plans pit floors must include them. Their perches are `DynamicSurfaces` footing the voxel grid does
+not know about; `dev-random-ruin-interior-map.js` reads the `ruin-side-treasures` surface scope for them on upper
+stories. Standing on a perch slowly restarts the rope so nobody is stranded there. The idle rope hangs on the line to
+the balcony, so its meshes set `userData.interactionAimIgnore`.
+
+**Hung chest:** at most two per ruin, against the ceiling of a wing's first room (the checkpoint brazier's room): a rope
+net in Hronal and Kanthic ruins, ice in Tothal. Any `DungeonFire` flame frees it and it drops to the floor.
 
 These replace the out-in-the-open chest caches: tier ruins pass `chestCaches:false` to `RuinHiddenSecrets`, which
-keeps only its Skeeri nests. Native V50 upper floors keep their own caches. Solved stones and freed ice are not saved.
+keeps only its Skeeri nests. Native V50 upper floors keep their own caches. Puzzle state is not saved.
 
 ## Wing braziers
 

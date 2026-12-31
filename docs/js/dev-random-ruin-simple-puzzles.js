@@ -2858,7 +2858,7 @@
     const active=window.DevRandomRuin?.getRuntimeContext?.(); // Prevent old sessions from claiming ropes during a fast generation reroll.
     lastExternalRopeError=null;
     if(!state||!inRuin()||state.root!==active?.root||!spec?.id
-      ||!Array.isArray(spec.anchors)||spec.anchors.length<3||!spec.bounds
+      ||!Array.isArray(spec.anchors)||spec.anchors.length<(spec.single?1:3)||!spec.bounds // single: one pumped rope (side rooms).
       ||!spec.entry||!spec.exit){
       lastExternalRopeError=!state?'puzzle state absent':!inRuin()?'not inside ruin':state.root!==active?.root?'stale puzzle scene':'invalid rope anchors or banks';
       return null;

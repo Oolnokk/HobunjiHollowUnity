@@ -11,8 +11,8 @@
   'use strict';
   const key=(x,z)=>x+','+z;
   const SIDES={N:{dx:0,dz:-1},E:{dx:1,dz:0},S:{dx:0,dz:1},W:{dx:-1,dz:0}};
-  const MAX_FROZEN_CHESTS=2; // Rare and easy to miss, not one per wing.
-  const FROZEN_CHEST_ROOMS=new Set(['pressurePlate','glyphObelisk','ceilingRailTargets','timedMelody','dungeonFire']); // Flat rooms with a clear 3.6 ceiling.
+  const MAX_HUNG_CHESTS=2; // Rare and easy to miss, not one per wing.
+  const HUNG_CHEST_ROOMS=new Set(['pressurePlate','glyphObelisk','ceilingRailTargets','timedMelody','dungeonFire']); // Flat rooms with a clear 3.6 ceiling.
   const MAX_MAP_CELLS=300000; // Guard against malformed seeds making a giant 2D occupancy allocation.
   const RoomSystem=root.RuinRoomSystem||(typeof require==='function'?require('./ruin-room-system.js'):null); // Reuse room ownership in the browser and headless fixtures.
   function rectangleTiles(r,add){
@@ -93,7 +93,7 @@
     for(const floor of plan.floors){
       // Conservative even when the X/Z footprints overlap: include every lower wing/native roof, not only rooms on the same side.
       const lowerRoof=Math.max(floor.y-plan.options.floorHeight+RoomSystem.WALL_HEIGHT,highestLowerRoof);
-      if(floor.wings.some(wing=>wing.rooms.some(room=>room.challenge==='ropeChain')))
+      if(floor.wings.some(wing=>wing.rooms.some(room=>room.challenge==='ropeChain')||wing.sideRooms?.some(room=>room.pitBank)))
         pitDepths.set(floor.floor,{depth:shaft.wingPitDepth(plan.options.floorHeight,lowerRoof-(floor.y-plan.options.floorHeight)),lowerRoof});
       const actualRoof=floor.y+Math.max(RoomSystem.WALL_HEIGHT,nativeRoofs.get(floor.floor)||0);
       highestLowerRoof=Math.max(highestLowerRoof,actualRoof,floor.floor===0?(Number(groundCeilingY)||0):-Infinity);
@@ -310,6 +310,7 @@
         activeRoot=floorRoots.get(floor.floor);
         const tiles=collect(wing),walkCells=[...tiles].map(k=>k.split(',').map(Number)); // Room/wall footprint keeps the original shape around floorless interiors.
         const ropePits=wing.rooms.filter(room=>room.challenge==='ropeChain').map(room=>Challenges.ropePitForRoom(room,wing.side));
+        for(const room of wing.sideRooms||[])if(room.pitBank)ropePits.push(Challenges.ropePitForRoom(room,room.entrySide));
         if(ropePits.some(pit=>!pit))throw new Error('Invalid authored rope-pit footprint in '+wing.id);
         const supportedCells=walkCells.filter(([x,z])=>!ropePits.some(pit=>pit.contains(x+.5,z+.5))); // Draw floor and register support only on the actual safe banks.
         const voidCells=walkCells.length-supportedCells.length; // Exposed in mobile diagnostics to prove the bottomless gap is not merely painted black.
@@ -530,16 +531,17 @@
           mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
           addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange};
         for(const room of wing.sideRooms||[]){
-          const treasure=root.RuinSideTreasures?.createTurningStones?.({...treasureOptions,room:{...room,y:floor.y}});
+          const treasure=root.RuinSideTreasures?.createSideRoom?.({...treasureOptions,room:{...room,y:floor.y},
+            pit:room.pitBank?Challenges.ropePitForRoom(room,room.entrySide):null,pitDepth:pitDepths.get(floor.floor)?.depth});
           if(treasure)treasures.push(treasure);
           roomLights.push({x:room.x+room.w/2,y:floor.y+1.4,z:room.z+room.d/2,floorY:floor.y,floorTolerance:3,
-            radius:room.w*.7+2,strength:.8,color:[220,226,235],roomBound:true,active:true}); // The stones must be readable on arrival.
+            radius:Math.max(room.w,room.d)*.7+2,strength:.8,color:[220,226,235],roomBound:true,active:true}); // The puzzle must be readable on arrival.
         }
         const first=wing.rooms[0];
-        if(treasures.filter(entry=>entry.free).length<MAX_FROZEN_CHESTS&&first&&FROZEN_CHEST_ROOMS.has(first.challenge)){
-          const frozen=root.RuinSideTreasures?.createFrozenChest?.({...treasureOptions,room:{...first,y:floor.y},
+        if(treasures.filter(entry=>entry.free).length<MAX_HUNG_CHESTS&&first&&HUNG_CHEST_ROOMS.has(first.challenge)){
+          const hung=root.RuinSideTreasures?.createHungChest?.({...treasureOptions,room:{...first,y:floor.y},
             entrySide:wing.side,ceilingY:floor.y+RoomSystem.WALL_HEIGHT});
-          if(frozen)treasures.push(frozen);
+          if(hung)treasures.push(hung);
         }
         const goal=wing.rooms[wing.rooms.length-1],bx=goal.x+goal.w/2,bz=goal.z+goal.d/2;
         broodCandidates.push({room:goal,parent:activeRoot});
