@@ -34969,6 +34969,8 @@
         companionObjects,
         npcWalkers, // Boss radial throw friendly-fire roster.
         creatureCanEnterTile, // Boss radial throw bearing-confirmation probe.
+        isCreatureSwimming, // Boss radial guard.
+        getPlayerSeat: () => sitInteraction, // Boss radial seated-victim exclusion.
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
         visualCompanionObjects,
         getCurrentArea: () => currentArea,
