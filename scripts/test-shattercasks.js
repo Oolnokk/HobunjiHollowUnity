@@ -672,9 +672,12 @@ async function arenaScenario() {
   { // A Key Statue seated in a plinth cannot be lifted by any direct pickup path.
     const record=game.Shattercasks.getBurden(first.id,currentArea),original=record.kind;
     Object.assign(record,{kind:'keyStatue',plinthAttached:true,plinthSurfaceId:'burden-top'});
+    const others=game.Shattercasks.activeBurdenRecords().filter(other=>other!==record); // Random neighbours may be in reach too.
+    others.forEach(other=>{other.hanging=true;});
     assert.equal(game.Shattercasks.toolArchAction(),null,'Tool Select ignores a seated Key Statue');
     assert.equal(game.Shattercasks.pickUp(record),false,'direct pickup refuses a seated Key Statue');
     Object.assign(record,{kind:original,plinthAttached:false,plinthSurfaceId:''});
+    others.forEach(other=>{other.hanging=false;});
   }
   // This game mode renders the player as ONE skinned avatar with two material
   // groups, not a separate npc_avatar_back_plane. A carry effect must isolate

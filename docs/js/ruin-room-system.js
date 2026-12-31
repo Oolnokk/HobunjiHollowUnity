@@ -17,7 +17,7 @@
   function planRooms(plan,pitForRoom){
     const rooms=[],doors=[],errors=[],ids=new Set(); // Used to validate all generated room/door identities once per ruin build.
     for(const floor of plan?.floors||[])for(const wing of floor.wings||[]){
-      const sources=wing.anteroom?[wing.anteroom,...wing.rooms]:wing.rooms; // Reuse the same manifest for the shaft room.
+      const sources=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...(wing.sideRooms||[])]; // Reuse the same manifest for the shaft room.
       for(let i=0;i<sources.length;i++){
         const source=sources[i],name=String(source.id||'');
         const entry=(floor.doorways||[]).find(port=>port.to===name);
@@ -25,7 +25,7 @@
         ids.add(name);
         if(![source.x,source.z,source.w,source.d,floor.y].every(Number.isFinite)
           ||source.w<DOOR_SPAN+2||source.d<DOOR_SPAN+2){errors.push(name+': invalid room rectangle');continue;}
-        const side=wing.side;
+        const side=source.entrySide||wing.side; // Treasure side rooms open sideways off their wing.
         const p=entry?.point;
         const correct=!!p&&(side==='E'?p.x===source.x
           :side==='W'?p.x===source.x+source.w-1
@@ -57,7 +57,7 @@
         rooms.push(room);
         doors.push({id:name+':entry',roomId:name,from:entry.from,to:name,floor:floor.floor,
           x:p.x+.5,z:p.z+.5,y:floor.y,axis:room.entry.axis,span:DOOR_SPAN,
-          initiallyLocked:i>(wing.anteroom?1:0)}); // Anteroom and first puzzle are unlocked; later gates retain progression.
+          initiallyLocked:source.kind!=='side-room'&&i>(wing.anteroom?1:0)}); // Anteroom and first puzzle are unlocked; later gates retain progression.
       }
     }
     return {rooms,doors,errors,ok:errors.length===0};

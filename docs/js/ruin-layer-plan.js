@@ -243,12 +243,57 @@
       }
       floors.push({floor,y,anchor:{...shaft.anchor},rooms,hallways,doorways,wings,braziers,nativePort,entry:floor===0?{kind:'external-wing',side:o.groundEntranceSide||'S'}:null});
     }
+    addSideRooms(floors,shaft,o);
     const plan={schema:'hobunji.ruin-layer-plan.v1',options:o,shaft,floorCount,floors,trialRoomId,
       totalWings:floors.reduce((n,f)=>n+f.wings.length,0),
       totalBraziers:floors.reduce((n,f)=>n+f.braziers.length,0),
       nativeFloorCount:floors.filter(f=>!!f.nativePort).length}; // Upper V50 native layouts are counted separately until their actual brazier is mounted.
     plan.checks=verify(plan);plan.ok=plan.checks.every(c=>c.ok);
     return plan;
+  }
+  // Optional treasure side rooms (js/ruin-side-treasures.js): a doorway off a
+  // brazier chamber, sideways from its wing. Chosen by hash, never the layout RNG,
+  // so adding them moves no existing room.
+  const SIDE_ROOM=9,SIDE_GAP=3,MAX_SIDE_ROOMS=3;
+  function addSideRooms(floors,shaft,o){
+    const hash=value=>{let h=2166136261;for(const ch of String(value))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;};
+    const radius=Math.floor((o.shaftSize+o.shaftWall*2)/2);
+    const shell={x:shaft.anchor.x-radius,z:shaft.anchor.z-radius,w:radius*2+1,d:radius*2+1};
+    const grow=(r,n)=>({x:r.x-n,z:r.z-n,w:r.w+n*2,d:r.d+n*2});
+    const half=Math.floor(SIDE_ROOM/2);
+    let total=0;
+    for(const floor of floors){
+      const wings=floor.wings.slice().sort((a,b)=>hash(o.seed+':'+a.id+':side')-hash(o.seed+':'+b.id+':side'));
+      for(const wing of wings){
+        if(total>=MAX_SIDE_ROOMS)return;
+        const from=wing.rooms[wing.rooms.length-1],cx=Math.floor(from.x+from.w/2),cz=Math.floor(from.z+from.d/2);
+        const sides=wing.side==='E'||wing.side==='W'?['N','S']:['W','E'];
+        if(hash(o.seed+':'+wing.id+':turn')%2)sides.reverse();
+        const used=[shell,...(floor.nativePort?[floor.nativePort.reservation]:[])];
+        for(const other of floor.wings){
+          for(const r of [other.anteroom,...other.rooms,...(other.sideRooms||[])])if(r&&r!==from)used.push(r);
+          for(const hall of [...other.corridors,...(other.sideCorridors||[])])used.push(...hall.rects);
+        }
+        let built=false;
+        for(const side of sides){
+          const hallRect=side==='S'?{x:cx-1,z:from.z+from.d,w:3,d:SIDE_GAP}:side==='N'?{x:cx-1,z:from.z-SIDE_GAP,w:3,d:SIDE_GAP}
+            :side==='E'?{x:from.x+from.w,z:cz-1,w:SIDE_GAP,d:3}:{x:from.x-SIDE_GAP,z:cz-1,w:SIDE_GAP,d:3};
+          const area=side==='S'?{x:cx-half,z:from.z+from.d+SIDE_GAP}:side==='N'?{x:cx-half,z:from.z-SIDE_GAP-SIDE_ROOM}
+            :side==='E'?{x:from.x+from.w+SIDE_GAP,z:cz-half}:{x:from.x-SIDE_GAP-SIDE_ROOM,z:cz-half};
+          area.w=area.d=SIDE_ROOM;
+          if(used.some(r=>intersects(grow(area,2),r)||intersects(grow(hallRect,1),r)))continue;
+          const id=wing.id+'-side';
+          const point={x:side==='E'?area.x:side==='W'?area.x+area.w-1:cx,z:side==='S'?area.z:side==='N'?area.z+area.d-1:cz};
+          const room={id,kind:'side-room',challenge:null,...area,y:floor.y,wingId:wing.id,entrySide:side};
+          const hall={id:wing.id+'-side-hall',floor:floor.floor,y:floor.y,from:from.id,to:id,rects:[hallRect]};
+          wing.sideRooms=[room];wing.sideCorridors=[hall];
+          floor.rooms.push(room);floor.hallways.push(hall);
+          floor.doorways.push({from:from.id,to:id,side,point,floor:floor.floor});
+          built=true;break;
+        }
+        if(built){total++;break;} // At most one side room per story.
+      }
+    }
   }
   function verify(plan){
     const checks=[],add=(name,ok)=>checks.push({name,ok:!!ok});

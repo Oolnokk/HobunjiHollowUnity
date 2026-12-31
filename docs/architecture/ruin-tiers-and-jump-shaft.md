@@ -22,6 +22,20 @@
 * The wing portal offset follows ShaftHub's small-shaft formula, and the Great Door site
   search adapts to short shaft walls (`RuinShaftConnector.sanctumDoorSite`).
 
+## Optional treasure (`js/ruin-side-treasures.js`)
+
+Neither kind counts toward wing progression.
+
+- **Turning stones:** `RuinLayerPlan.addSideRooms` adds up to one 9×9 side room per story (three per ruin), opening
+  sideways off a wing's brazier chamber. It is stored as `wing.sideRooms` / `wing.sideCorridors`, not in `wing.rooms`,
+  which the challenge loop reads as "trials, then goal". The room holds the linked rotating-block pillars (the V50
+  linked-cube linkage); matching all four symbols raises a chest.
+- **Frozen chest:** at most two per ruin, iced to the ceiling of a wing's first room (the checkpoint brazier's room).
+  Any `DungeonFire` flame frees it and it drops to the floor.
+
+These replace the out-in-the-open chest caches: tier ruins pass `chestCaches:false` to `RuinHiddenSecrets`, which
+keeps only its Skeeri nests. Native V50 upper floors keep their own caches. Solved stones and freed ice are not saved.
+
 ## Wing braziers
 
 `DevRandomRuinSanctum.buildLichBrazier` is the sanctum seal's stone-bowl brazier, scaled

@@ -11,6 +11,8 @@
   'use strict';
   const key=(x,z)=>x+','+z;
   const SIDES={N:{dx:0,dz:-1},E:{dx:1,dz:0},S:{dx:0,dz:1},W:{dx:-1,dz:0}};
+  const MAX_FROZEN_CHESTS=2; // Rare and easy to miss, not one per wing.
+  const FROZEN_CHEST_ROOMS=new Set(['pressurePlate','glyphObelisk','ceilingRailTargets','timedMelody','dungeonFire']); // Flat rooms with a clear 3.6 ceiling.
   const MAX_MAP_CELLS=300000; // Guard against malformed seeds making a giant 2D occupancy allocation.
   const RoomSystem=root.RuinRoomSystem||(typeof require==='function'?require('./ruin-room-system.js'):null); // Reuse room ownership in the browser and headless fixtures.
   function rectangleTiles(r,add){
@@ -22,6 +24,8 @@
     if(wing.anteroom)rectangleTiles(wing.anteroom,add); // Shaft-side rooms have real floors, walls and identities.
     wing.rooms.forEach(room=>rectangleTiles(room,add));
     wing.corridors.forEach(hall=>hall.rects.forEach(rect=>rectangleTiles(rect,add)));
+    wing.sideRooms?.forEach(room=>rectangleTiles(room,add));
+    wing.sideCorridors?.forEach(hall=>hall.rects.forEach(rect=>rectangleTiles(rect,add)));
     return tiles;
   }
   function selectGrid(registered,x,z,referenceY=0){
@@ -39,9 +43,9 @@
   function projectedExtent(plan){
     let maxX=0,maxZ=0,minX=Infinity,minZ=Infinity;
     for(const floor of plan.floors)for(const wing of floor.wings){
-      for(const room of wing.rooms){minX=Math.min(minX,room.x);minZ=Math.min(minZ,room.z);
+      for(const room of [...wing.rooms,...(wing.sideRooms||[])]){minX=Math.min(minX,room.x);minZ=Math.min(minZ,room.z);
         maxX=Math.max(maxX,room.x+room.w);maxZ=Math.max(maxZ,room.z+room.d);}
-      for(const hall of wing.corridors)for(const rect of hall.rects){
+      for(const hall of [...wing.corridors,...(wing.sideCorridors||[])])for(const rect of hall.rects){
         minX=Math.min(minX,rect.x);minZ=Math.min(minZ,rect.z);
         maxX=Math.max(maxX,rect.x+rect.w);maxZ=Math.max(maxZ,rect.z+rect.d);}
     }
@@ -155,6 +159,7 @@
     const states=[],gridScopes=[],added=new Set(),surfaces=[]; // Runtime gate/puzzle records, registered voxel scopes, map floor keys and terrain rectangles.
     const ownedControls=new Set(); // Every wing brazier, fire-source and authored puzzle control is released on reroll or failed setup.
     const secrets=[]; // Optional per-room caches and Skeeri shelves; never count toward mandatory wing progression.
+    const treasures=[]; // Side-room and ceiling chests; also outside wing progression.
     const broodCandidates=[]; // Grounded wing rooms retained only during generation for the mandatory fallback.
     function addControl(control){ruin.controls.push(control);ownedControls.add(control);}
     function removeControl(control){
@@ -183,6 +188,7 @@
       roomSession?.dispose?.(); // Wake sleepers before an exit/reroll tears down the shared scene.
       if(owner.disposed)return;owner.disposed=true;
       for(const state of states)for(const challenge of state.challenges)challenge.dispose?.();
+      for(const treasure of treasures)treasure.dispose();
       for(const secret of secrets)secret.dispose?.(); // Unregister floor-gated fire, music and ranged contacts before removing stone.
       for(const flame of wingFlameVisuals)flame.dispose?.(); // No stale authored GPU particles after a dungeon reroll.
       for(const control of [...ownedControls])removeControl(control);
@@ -351,7 +357,7 @@
           instance(wingName+'-wall-ew',new THREE.BoxGeometry(.14,2.3,1),wallsZ,material,([x,z])=>({x,y:floor.y+1.15,z}));
         }
         const supportedSet=new Set(supportedCells.map(([x,z])=>key(x,z))); // One floor-support authority for per-room audits, including intentional rope pits.
-        const roomSources=wing.anteroom?[wing.anteroom,...wing.rooms]:wing.rooms; // Shared enclosure and ceiling footprint.
+        const roomSources=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...(wing.sideRooms||[])]; // Shared enclosure and ceiling footprint.
         const partitionRoot=kanthic&&root.RuinWallFaces?new THREE.Group():null; // Existing style owner engraves only these vertical faces.
         if(partitionRoot){partitionRoot.name='ruin-wing-partition-walls';partitionRoot.userData.ruinFeatureWalls=true;activeRoot.add(partitionRoot);}
         for(const source of roomSources){
@@ -514,10 +520,26 @@
               theme:ruin.theme,skeeriPalette:options.skeeriPalette,ruinTier:ruin.tier??plan.options?.tier,THREE,parent:activeRoot,DynamicSurfaces:DS,
               mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
               slotReservations:challenge.slotLayout?.reservations,
+              chestCaches:false, // Optional chests now live in side rooms and on ceilings (ruin-side-treasures.js); nests stay.
               allowBrood:secrets.filter(entry=>entry.babies>0).length<2, // At most two independent hatchling shelves in the entire layered ruin.
               addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange});
             if(secret)secrets.push(secret); // No existing challenge or objective ownership is changed.
           }
+        }
+        const treasureOptions={THREE,parent:activeRoot,theme:ruin.theme,seed:ruin.seed??plan.options?.seed??0,DynamicSurfaces:DS,
+          mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
+          addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange};
+        for(const room of wing.sideRooms||[]){
+          const treasure=root.RuinSideTreasures?.createTurningStones?.({...treasureOptions,room:{...room,y:floor.y}});
+          if(treasure)treasures.push(treasure);
+          roomLights.push({x:room.x+room.w/2,y:floor.y+1.4,z:room.z+room.d/2,floorY:floor.y,floorTolerance:3,
+            radius:room.w*.7+2,strength:.8,color:[220,226,235],roomBound:true,active:true}); // The stones must be readable on arrival.
+        }
+        const first=wing.rooms[0];
+        if(treasures.filter(entry=>entry.free).length<MAX_FROZEN_CHESTS&&first&&FROZEN_CHEST_ROOMS.has(first.challenge)){
+          const frozen=root.RuinSideTreasures?.createFrozenChest?.({...treasureOptions,room:{...first,y:floor.y},
+            entrySide:wing.side,ceilingY:floor.y+RoomSystem.WALL_HEIGHT});
+          if(frozen)treasures.push(frozen);
         }
         const goal=wing.rooms[wing.rooms.length-1],bx=goal.x+goal.w/2,bz=goal.z+goal.d/2;
         broodCandidates.push({room:goal,parent:activeRoot});
@@ -589,7 +611,7 @@
       // Generated ruins guarantee a supported brood corner. The fixed story vault
       // keeps its authored layout and must not fail entry if no wing can host one.
       if(!ruin.storyVault&&root.RuinHiddenSecrets?.ensureBrood&&!root.RuinHiddenSecrets.ensureBrood(secrets,broodCandidates,{
-        seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,skeeriPalette:options.skeeriPalette,
+        chestCaches:false,seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,skeeriPalette:options.skeeriPalette,
         ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
         mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
         addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange
@@ -637,6 +659,7 @@
       for(const flame of wingFlameVisuals)
         if(roomSession.isRoomActive(flame.roomId))flame.update?.(Math.max(0,Math.min(.05,dt))); // Particle work sleeps in every closed room.
       for(const secret of secrets)if(roomSession.isRoomActive(secret.roomId))secret.tick?.(dt);
+      for(const treasure of treasures)treasure.tick(dt);
       for(const record of states){
         const current=record.challenges[record.solved];
         if(current&&roomSession.isRoomActive(current.id))current.tick?.(dt); // Inactive rooms do not advance puzzles or their input clocks.
@@ -672,6 +695,7 @@
       challengeKinds:states.flatMap(r=>r.challenges.map(c=>c.kind)),
       skeeriBroods:secrets.filter(secret=>secret.babies>0).length, // Zero identifies a failed mandatory placement in mobile diagnostics.
       hiddenDiscoveries:secrets.map(secret=>secret.snapshot()), // Mobile debug includes each secret's activation and chest state.
+      sideTreasures:treasures.map(treasure=>treasure.snapshot()),
       projectileTargetsLinked:states.reduce((n,r)=>n+r.challenges.filter(c=>c.linked).length,0),
       floorlessCells:states.reduce((n,r)=>n+r.voidCells,0),
       ropeChainsLinked:states.reduce((n,r)=>n+r.challenges.filter(c=>c.ropeLinked).length,0),
