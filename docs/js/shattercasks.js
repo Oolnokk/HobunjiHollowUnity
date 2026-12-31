@@ -46,6 +46,7 @@
   const BURDEN_IMPACT_HANDLERS = new Map(); // Future Burden types register their own impact result without changing hanging-net/icicle logic.
   const BURDEN_FACTORIES = new Map(); // Future Burden types provide their own authored model/group factory once; both nets and icicles consume it.
   const FRUIT_RADIUS = 2.6; // Soursap impact AOE, smaller than a Shattercask's destructive blast.
+  const MOUNTED_BLAST_FOOTING = 2.5; // A saddle is easy to be blown out of: a near miss does what a direct hit does to someone on foot.
   const FRUIT_DAMAGE = 12; // Raw blunt icicle-style impact damage before defensive mitigation.
   let held = null; // The one intact Burden held in front of the local player.
   let backCarried = null; // The one back-mounted physical Burden, shared by the tool arch and damage reactions.
@@ -1144,6 +1145,9 @@
       emitters:null,exploded:false,carried:false,hanging:options.hanging!==false,flying:false,
       impactHandler:typeof options.onImpact==='function'?options.onImpact:null,
       invulnerable:options.invulnerable===true, // Family babies never inherit pottery damage or destruction.
+      payloadId:options.payloadId||null, // World-saved identity (js/persistent-burdens.js): survives cargo ids, map changes and rebuilt models.
+      travels:options.travels===true, // Held burdens normally fall at a map change; these stay in the arms.
+      primaryInteraction:options.primaryInteraction||null, // {icon,label,run}: replaces plain pickup on the Interact action.
       noHang:options.noHang===true, // Living carryables cannot be hung from puzzle ropes.
       onThrow:typeof options.onThrow==='function'?options.onThrow:null,
       onPickup:typeof options.onPickup==='function'?options.onPickup:null,
@@ -1207,8 +1211,9 @@
       group.position.set(Number(options.x)||0,Number(options.y)||0,Number(options.z)||0);
     }
     group.updateWorldMatrix?.(true,true);
-    return registerHangingBurden({
-      id,mapId,scene:targetScene,group,data,kind,
+    const created=registerHangingBurden({
+      id,mapId,scene:targetScene,group,data,kind,payloadId:options.payloadId||built?.payloadId,
+      travels:options.travels??built?.travels,primaryInteraction:options.primaryInteraction||built?.primaryInteraction,
       displayName:built?.displayName||options.displayName||kind,
       mechanismId:options.mechanismId,
       onImpact:built?.onImpact||options.onImpact,
@@ -1222,6 +1227,8 @@
       fuseSeconds:options.fuseSeconds??built?.fuseSeconds,
       fallGroundY:options.fallGroundY||built?.fallGroundY,
     });
+    if(created)try{built?.onCreated?.(created);}catch(error){console.warn('[burden] creation callback failed',error);}
+    return created;
   }
   async function createHangingShattercask(options={}) {
     return createHangingBurden({...options,kind:'shattercask',furnitureKey:options.furnitureKey||'shattercaskBlasting',displayName:options.displayName||'Shattercask'});
@@ -1493,7 +1500,7 @@
   }
   function backCarriedInfo(){
     return backCarried&&!backCarried.exploded
-      ?{id:backCarried.id,kind:backCarried.kind,displayName:backCarried.displayName}:null;
+      ?{id:backCarried.id,kind:backCarried.kind,displayName:backCarried.displayName,payloadId:backCarried.payloadId}:null;
   }
   function backCarrierPosition(burden){
     if(!burden||backCarried!==burden)return null;
@@ -1646,6 +1653,7 @@
   }
   function snapshotWagonBurden(burden) {
     const snapshot = {id:burden.id,kind:burden.kind,displayName:burden.displayName,localY:burden.group.position.y};
+    if (burden.payloadId) snapshot.payloadId = burden.payloadId;
     if (Number.isFinite(burden.fuseSeconds))
       snapshot.fuseSeconds = Math.max(.5, burden.fuseSeconds-(performance.now()-burden.spawnedAtMs)/1000);
     return snapshot;
@@ -1739,9 +1747,51 @@
     lastEvent = 'released ' + burden.id + ' from the hands';
     return burden;
   }
+  // Takes a burden off the local player (hands or back) for another carrier, who positions the group from here on.
+  function claimFromPlayer(burden) {
+    if(!burden||burden.exploded||(burden!==held&&burden!==backCarried))return false;
+    if(burden===held)cancelShatterAim();
+    setHeldRearXray(null);
+    if(burden===held)held=null;else backCarried=null;
+    if(held||backCarried)setHeldRearXray(held||backCarried);
+    prompt();syncToolArchPickup();deps()?.refreshActionBar?.();
+    return true;
+  }
+  // Gives a burden to a character other than the player: out of its anchor or the ground, into the scene, not pickable.
+  function handToCarrier(burden,carrier) {
+    const rec=records.get(burden?.mapId);
+    if(!rec||burden.exploded||burden.flying)return false;
+    if(burden===held||burden===backCarried)claimFromPlayer(burden);
+    rec.scene.add(burden.group);
+    burden.group.quaternion?.identity?.();burden.group.scale?.setScalar?.(1);
+    burden.carried=true;burden.enemyCarrier=carrier||null;
+    burden.plinthAttached=false;burden.plinthAnchor=null;burden.plinthSurfaceId='';
+    prompt();
+    return true;
+  }
+  // Sets any burden down on open ground nearest (x, z) and makes it an ordinary loose burden again.
+  function setDownAt(burden,x,z) {
+    const rec=records.get(burden?.mapId);
+    if(!rec||burden.exploded)return false;
+    if(burden===held||burden===backCarried)claimFromPlayer(burden);
+    const origin=nearestOpen(grid(),Math.floor(x),Math.floor(z),4)||{col:Math.floor(x),row:Math.floor(z)};
+    downwardFalls.delete(burden.id);
+    burden.col=origin.col;burden.row=origin.row;
+    rec.scene.add(burden.group);
+    burden.group.quaternion?.identity?.();burden.group.scale?.setScalar?.(1);
+    burden.group.position.set(burden.col+.5,baseHeight(burden.col,burden.row),burden.row+.5);
+    burden.carried=false;burden.flying=false;burden.hanging=false;burden.enemyCarrier=null;
+    burden.plinthAttached=false;burden.plinthAnchor=null;burden.plinthSurfaceId='';
+    refreshMeshBounds(burden);
+    prompt();
+    return true;
+  }
+  // Is this scene group a burden in someone's arms or on their back (any carrier)?
+  const isCarriedGroup=group=>!!records.get(group?.userData?.shattercaskMap)?.vases.get(group.userData.shattercaskId)?.carried;
+  const isPlayerCarried=burden=>!!burden&&(burden===held||burden===backCarried);
   function refreshBurdenBounds(burden) { refreshMeshBounds(burden); } // For systems that move a burden each frame (a swinging rope).
   function heldBurdenInfo() {
-    return held && !held.exploded ? { id:held.id, kind:held.kind, displayName:held.displayName } : null;
+    return held && !held.exploded ? { id:held.id, kind:held.kind, displayName:held.displayName, payloadId:held.payloadId } : null;
   }
   function placeHeldBurdenOnSurface(anchor, surfaceId, persistent = false) {
     if (!held || held.exploded || held.flying || !anchor || typeof anchor.add !== 'function' || held.mapId !== area()) return null;
@@ -2145,12 +2195,23 @@
   const CARRIED_HANG_ACTION_BUTTONS=Object.freeze([CARRIED_ACTION_BUTTONS[0],HANG_ACTION_BUTTON]);
   const CARRIED_FRUIT_HANG_ACTION_BUTTONS=Object.freeze([CARRIED_FRUIT_ACTION_BUTTONS[0],HANG_ACTION_BUTTON]);
   const CARRIED_CRATE_HANG_ACTION_BUTTONS=Object.freeze([CARRIED_CRATE_ACTION_BUTTONS[0],HANG_ACTION_BUTTON]);
+  // Every other kind says its own name. Cached on the burden: this runs every frame.
+  function namedActionButtons(burden,canHang){
+    const key=burden.displayName+(canHang?':hang':'');
+    if(burden.actionButtonsKey!==key){
+      burden.actionButtonsKey=key;
+      burden.actionButtons=Object.freeze([Object.freeze({...CARRIED_ACTION_BUTTONS[0],label:'Throw '+burden.displayName}),
+        canHang?HANG_ACTION_BUTTON:Object.freeze({...CARRIED_ACTION_BUTTONS[1],label:'Drop '+burden.displayName})]);
+    }
+    return burden.actionButtons;
+  }
   function actionButtons(){
     if(!held)return null;
     const canHang=!held.noHang&&window.HangingRopes?.findHook?.(held); // Living burdens never become hanging puzzle payloads.
     if(held.kind==='familyBaby')return CARRIED_BABY_ACTION_BUTTONS;
     if(held.kind==='soursap')return canHang?CARRIED_FRUIT_HANG_ACTION_BUTTONS:CARRIED_FRUIT_ACTION_BUTTONS;
     if(held.kind==='looseCrate')return canHang?CARRIED_CRATE_HANG_ACTION_BUTTONS:CARRIED_CRATE_ACTION_BUTTONS;
+    if(held.kind!=='shattercask'&&held.kind!=='flameShattercask')return namedActionButtons(held,canHang);
     return canHang?CARRIED_HANG_ACTION_BUTTONS:CARRIED_ACTION_BUTTONS;
   }
   function grantLoot(items) {
@@ -2219,7 +2280,7 @@
   function contextButtons(reticle) {
     const pile=aimedPile(reticle);
     offeredPileId=pile?.id||null;
-    if(!pile)return null;
+    if(!pile)return primaryButtons();
     if(!pile.contextButtons){
       const anchor=pile.promptAnchor||(pile.promptAnchor=new THREE.Object3D());
       anchor.position.set(pile.x??pile.col+.5,pile.y+.25,pile.z??pile.row+.5);
@@ -2233,14 +2294,23 @@
     }
     return pile.contextButtons;
   }
+  // A burden with something better to do than being lifted also offers it on the action arch, for touch.
+  function primaryButtons() {
+    const burden=held?null:facedShattercask();
+    if(!burden?.primaryInteraction)return null;
+    return burden.primaryButtons||=Object.freeze([Object.freeze({icon:burden.primaryInteraction.icon,label:burden.primaryInteraction.label,
+      action:'shattercask_collect',style:'primary',allowed:true,worldInteraction:true,inputAction:'interact',promptRoot:burden.group})]);
+  }
   function collectAimedPile(reticle) {
     const pile=aimedPile(reticle);
-    return pile?collectPile(pile):false;
+    if(pile)return collectPile(pile);
+    const burden=held?null:facedShattercask();
+    return burden?.primaryInteraction?burden.primaryInteraction.run(burden)!==false:false;
   }
   function interact() {
     if(held)return (!held.noHang&&window.HangingRopes?.tryHang?.(held)===true)||drop(); // Near a rope with a free hook, the carry-release action hangs the burden on it.
     const target=nearInteraction();
-    if(target?.type==='vase')return pickUp(target.obj);
+    if(target?.type==='vase')return target.obj.primaryInteraction?target.obj.primaryInteraction.run(target.obj)!==false:pickUp(target.obj);
     if(target?.type==='cratePile')return !!window.CratePiles?.takeCrate?.(target.obj);
     if(target?.type==='pile')return collectPile(target.obj);
     return false;
@@ -2316,7 +2386,7 @@
         {actionId:'action2',label:hang?'Hang on Rope':'Drop ' + held.displayName,priority:810,onPress:interact},
       ]);
       else if(vase)window.WorldActionInputClaims?.setClaims?.('shattercask',
-        [{actionId:'interact',label:'Pick up ' + vase.displayName,priority:410,onPress:interact}]);
+        [{actionId:'interact',label:vase.primaryInteraction?.label||'Pick up ' + vase.displayName,priority:410,onPress:interact}]);
       else if(crate)window.WorldActionInputClaims?.setClaims?.('shattercask',
         [{actionId:'interact',label:'Take Wooden Crate',priority:410,onPress:interact}]);
       else window.WorldActionInputClaims?.clearClaims?.('shattercask');
@@ -2326,7 +2396,7 @@
         worldInteraction:true,inputAction:'interact',promptRoot:crate.group,
       })]);
       if(vase&&!vase.promptButtons)vase.promptButtons=Object.freeze([Object.freeze({
-        icon:'✋',label:'Pick up ' + vase.displayName,action:'shattercask_pickup_prompt',allowed:true,
+        icon:vase.primaryInteraction?.icon||'✋',label:vase.primaryInteraction?.label||'Pick up ' + vase.displayName,action:'shattercask_pickup_prompt',allowed:true,
         worldInteraction:true,inputAction:'interact',promptRoot:vase.group,
       })]);
     }
@@ -2349,7 +2419,7 @@
     if(device==='controller'&&!window.ActionPromptUI.controllerActionAvailable('toolSelect',true))return null; // Require real Tool Select dispatch, not just a labeled controller binding.
     if(facedShattercask()!==vase)return null; // The tool selector only picks up the faced target, not any nearby vase.
     if(!vase.toolSelectPromptButtons)vase.toolSelectPromptButtons=Object.freeze([Object.freeze({
-      ...vase.promptButtons[0],inputAction:'toolSelect',touchInputLabel:'Tool Select',
+      ...vase.promptButtons[0],icon:'✋',label:'Pick up ' + vase.displayName,inputAction:'toolSelect',touchInputLabel:'Tool Select',
     })]); // Cached real pickup hint for touch and for controllers whose Interact is reserved by Jump.
     return vase.toolSelectPromptButtons;
   }
@@ -2677,7 +2747,10 @@
         ?Math.max(0,Number(options.footingDamage)*(1-dist/radius))
         :Math.max(8,24*(1-dist/radius)); // Preserve Shattercask's original minimum Footing loss unless a new blast explicitly overrides it.
       const footingScale=Math.max(0,Number(options.footingDamageScale)||1); // Flaskmaster boosts combat Footing impacts, never terrain destruction.
-      const footingLost=window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale,reason); // Actual extra blast Footing loss after mitigation.
+      const mounted=(!!actor.avatarRef?.riderMount||!!window.Mounts?.isMountedActor?.(actor))
+        &&!(actor.isBandit&&opts.responsibleActor?.isBandit); // A gang does not blow its own riders out of the saddle.
+      const footingLost=window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale*(mounted?MOUNTED_BLAST_FOOTING:1),reason); // Actual extra blast Footing loss after mitigation.
+      if(mounted&&!(actor.footing>0))window.HobunjiKnockdown?.ifDepleted?.(actor,x*t,z*t); // Out of the saddle on this blast, not on the next hit.
       if(options.flaskBlast&&footingLost>0){
         const popup=window.WorldPopupText; // Reuse local combat ownership and target anchor; direct Health and attack afflictions already report themselves.
         if(popup?.isLocalCombatSource?.(opts.attacker))popup.showCombatEffect?.(actor,'footing',footingLost,true,'flask');
@@ -3058,7 +3131,7 @@
       }
     }
     if(held && held.mapId!==mapId){
-      if(held.kind==='familyBaby')transferBackToArea(mapId,held); // Allow farm ↔ town ↔ farmhouse without dropping the child.
+      if(held.kind==='familyBaby'||held.travels)transferBackToArea(mapId,held); // Allow farm ↔ town ↔ farmhouse without dropping the child.
       else drop();
     }
     if(backCarried&&backCarried.mapId!==mapId)transferBackToArea(mapId);
@@ -3286,6 +3359,7 @@
     hasBackBurden:()=>!!backCarried&&!backCarried.exploded, // Allocation-free per-frame form of backCarriedInfo.
     stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
+    claimFromPlayer,handToCarrier,setDownAt,isPlayerCarried,isCarriedGroup,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
     prepareWagonBurden,commitWagonBurden,snapshotWagonBurden,restoreWagonBurden,suspendWagonBurden,rehomeWagonBurden,
     // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.

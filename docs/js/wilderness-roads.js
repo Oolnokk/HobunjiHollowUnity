@@ -28,6 +28,12 @@
   const EDGE_MARGIN = 4;      // Routes keep this far from the map border except at their gates.
   const NORTH_GATE_ZONES = ['map_northern_cliffs'];
   const WATER = new Set(['river', 'stream', 'waterfall']);
+  // Delivery buildings that stand beside a road (js/burden-deliveries.js). `w`/`d` are the piece's own footprint,
+  // door side = +d. Each gets level ground with a one-tile apron, and marks the road tile in front as `anchor`.
+  const DEPOTS = {
+    map_northern_cliffs: { near: 'northGate', anchor: 'ikmcDepotA', id: 'bldg_ikmc_depot_a', label: 'IKMC Harugasirri Depot A', pieceFile: 'config/pieces/ikmc-outpost.json', w: 11, d: 7 },
+    map_southern_cloud_forest: { near: 'tradeExit', anchor: 'slagothimPost', id: 'bldg_slagothim_post', label: 'Slagothim Trading Post', pieceFile: 'config/pieces/slagothim-trading-post.json', w: 10, d: 5 },
+  };
   const SQRT2 = Math.SQRT2;
   const STEPS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2]];
 
@@ -307,6 +313,84 @@
     }
   }
 
+  // ── Depots ───────────────────────────────────────────────────────────
+  // The best level spot beside a road, searched back from its far end: near the end, little earth to move, and a
+  // straight, flat stretch of road in front. Returns { x, y, w, d, height, front, tiles, rotationDeg } or null.
+  function findDepotSite(field, path, depot) {
+    const { cols, rows, road, natural, blocked, pad, tiles } = field;
+    const along = depot.w + 2, deep = depot.d + 2, half = along >> 1; // One spare tile all round.
+    const at = k => ({ c: path[k] % cols, r: (path[k] / cols) | 0 });
+    let best = null;
+    for (let back = half; back < Math.min(path.length - half, 90); back++) {
+      const k = path.length - 1 - back, mid = at(k);
+      const height = Math.round(road[path[k]]);
+      for (const vertical of [true, false]) {
+        let lo = Infinity, hi = -Infinity, bend = 0, low = Infinity, high = -Infinity;
+        for (let j = k - half; j <= k + half; j++) {
+          const p = at(j), side = vertical ? p.c : p.r, run = vertical ? p.r : p.c;
+          lo = Math.min(lo, side); hi = Math.max(hi, side); low = Math.min(low, run); high = Math.max(high, run);
+          bend += Math.abs(road[path[j]] - height);
+        }
+        if (hi - lo > 2 || high - low < along - 2) continue; // Not a straight stretch in this direction.
+        for (const sign of [1, -1]) {
+          const front = sign > 0 ? hi + HALF_WIDTH + 1 : lo - HALF_WIDTH - 1; // First row of tiles clear of the road.
+          const near = sign > 0 ? front : front - deep + 1, start = (vertical ? mid.r : mid.c) - half;
+          const site = vertical ? { x: near, y: start, w: deep, d: along } : { x: start, y: near, w: along, d: deep };
+          if (site.x < 2 || site.y < 2 || site.x + site.w > cols - 2 || site.y + site.d > rows - 2) continue;
+          let cost = back * 5 + bend * 8 + (hi - lo) * 6, open = true;
+          for (let r = site.y; r < site.y + site.d && open; r++) for (let c = site.x; c < site.x + site.w; c++) {
+            const i = r * cols + c;
+            if (!tiles[i] || blocked[i] || pad[i] || !Number.isNaN(road[i])) { open = false; break; }
+            cost += Math.abs(natural[i] - height) * 0.9 + (WATER.has(tiles[i].type) ? 3 : 0) + (tiles[i].mapBoundary ? 1.5 : 0);
+          }
+          if (!open || (best && cost >= best.cost)) continue;
+          best = { ...site, cost, height, front: { col: mid.c, row: mid.r }, stretch: [k - half, k + half],
+            fill: vertical ? { x0: Math.min(lo, near), x1: Math.max(hi, near + deep - 1), y0: site.y, y1: site.y + site.d - 1 }
+              : { x0: site.x, x1: site.x + site.w - 1, y0: Math.min(lo, near), y1: Math.max(hi, near + deep - 1) },
+            rotationDeg: vertical ? (sign > 0 ? 270 : 90) : (sign > 0 ? 180 : 0) }; // Door turned to the road.
+        }
+      }
+    }
+    return best;
+  }
+
+  // Levels the site and the road in front of it. The ground is carried as road until carve() has cut its walls.
+  function layDepot(field, path, depot, fixed) {
+    const site = findDepotSite(field, path, depot);
+    if (!site) return null;
+    const { cols, road } = field, ground = [];
+    for (let j = site.stretch[0]; j <= site.stretch[1]; j++) {
+      const c = path[j] % cols, r = (path[j] / cols) | 0;
+      for (let dr = -HALF_WIDTH; dr <= HALF_WIDTH; dr++) for (let dc = -HALF_WIDTH; dc <= HALF_WIDTH; dc++) {
+        const i = (r + dr) * cols + c + dc;
+        if (!Number.isNaN(road[i])) { road[i] = site.height; fixed.add(i); }
+      }
+    }
+    const { x0, x1, y0, y1 } = site.fill;
+    for (let r = y0; r <= y1; r++) for (let c = x0; c <= x1; c++) {
+      const i = r * cols + c;
+      if (!Number.isNaN(road[i]) || !field.tiles[i]) continue;
+      road[i] = site.height; fixed.add(i); ground.push(i);
+    }
+    return { ...site, ground };
+  }
+
+  // Depot ground is plain level earth, not road, and carries the building.
+  function finishDepot(field, merged, depot, site) {
+    for (const i of site.ground) {
+      const t = field.tiles[i];
+      t.road = false; t.depotGround = depot.id;
+      if (t.type === 'path') t.type = 'grass';
+      merged.visualHeights?.delete?.(t.c + ',' + t.r); // No rolling ground under the foundations.
+    }
+    const turned = site.rotationDeg % 180 !== 0;
+    (merged.buildings ||= []).push({
+      id: depot.id, label: depot.label, pieceFile: depot.pieceFile, gridX: site.x + 1, gridZ: site.y + 1,
+      footprintW: turned ? depot.d : depot.w, footprintD: turned ? depot.w : depot.d,
+      rotationDeg: site.rotationDeg, elevTier: site.height, noEntrance: true,
+    });
+  }
+
   // ── Anchors ──────────────────────────────────────────────────────────
   function gateTile(field, gate) {
     if (!gate) return null;
@@ -320,7 +404,7 @@
     if (merged.roads) return { applied: false, reason: 'already-applied', ...merged.roads };
     const field = buildField(merged, workspace);
     const { cols, rows, road, natural } = field;
-    const anchors = {}, warnings = [];
+    const anchors = {}, warnings = [], paths = {};
 
     const clearing = (workspace.runtimeClearings || []).find(c => c.use === 'big');
     if (clearing) for (let r = clearing.y; r < clearing.y + clearing.h; r++) for (let c = clearing.x; c < clearing.x + clearing.w; c++) field.pad[r * cols + c] = 1;
@@ -342,6 +426,7 @@
       const heights = grade(field, path, road[path[0]], endHeight ?? natural[end]);
       lay(field, path, heights);
       anchors[name] = end;
+      paths[name] = path;
     };
 
     if (workspace.tradeExit) {
@@ -350,7 +435,7 @@
     }
     if (NORTH_GATE_ZONES.includes(zoneId)) {
       // Arrive a little inside the border, then run straight out to the edge.
-      const inset = EDGE_MARGIN + 2, goals = new Set();
+      const inset = DEPOTS[zoneId]?.near === 'northGate' ? DEPOTS[zoneId].w + 8 : EDGE_MARGIN + 2, goals = new Set(); // The run stays straight and level long enough for the depot beside it.
       for (let c = Math.floor(cols * 0.3); c < cols * 0.7; c++) if (!field.blocked[inset * cols + c]) goals.add(inset * cols + c);
       connect('northGate', goals);
       const arrived = anchors.northGate;
@@ -358,6 +443,7 @@
         const run = [];
         for (let r = (arrived / cols) | 0; r >= 0; r--) run.push(r * cols + arrived % cols);
         lay(field, run, run.map(() => road[arrived]));
+        paths.northGate = [...paths.northGate, ...run.slice(1)];
         anchors.northGate = run[run.length - 1];
         workspace.northGate = { col: arrived % cols, row: 0, side: 'north' };
       }
@@ -376,8 +462,12 @@
 
     const fixed = new Set();
     for (const i of Object.values(anchors)) for (const step of [0, -1, 1, -cols, cols]) if (!Number.isNaN(road[i + step])) fixed.add(i + step);
+    const depot = DEPOTS[zoneId], site = depot && paths[depot.near] ? layDepot(field, paths[depot.near], depot, fixed) : null;
+    if (site) anchors[depot.anchor] = site.front.row * cols + site.front.col;
+    else if (depot) warnings.push(`no room for ${depot.label}`);
     smooth(field, fixed);
     const roadKeys = carve(field, merged, workspace);
+    if (site) finishDepot(field, merged, depot, site);
     if (clearing) openClearingSide(field, merged, clearing);
     const named = {};
     for (const [name, i] of Object.entries(anchors)) {
@@ -442,5 +532,5 @@
     return null;
   }
 
-  return { MAX_GRADE, NORTH_GATE_ZONES, planCorridor, applyMergedTiles, anchors, route };
+  return { MAX_GRADE, NORTH_GATE_ZONES, DEPOTS, planCorridor, applyMergedTiles, anchors, route };
 });

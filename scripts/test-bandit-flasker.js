@@ -46,7 +46,7 @@ const vm = require('node:vm'); // Executes the Flasker decision and normal visua
 let flaskStarts = 0; // Counts actual staged-action requests.
 const aiContext = {window:{AlchemyFlasks:{throwFromEntity(){}},HeldActionAnimations:{throwFlask:{poses:{},durationS:1}},Combat:{beginStagedAction(spec){flaskStarts++;return {spec};}}},deps:{TILE:64},finishBanditAction(){}}; // Runtime seams for the isolated owner function.
 vm.createContext(aiContext);
-vm.runInContext(bandits.slice(bandits.indexOf('  function updateBanditFlaskAI('),bandits.indexOf('  function makeBanditDef(')),aiContext);
+vm.runInContext(bandits.slice(bandits.indexOf('  function tickFlaskCharges('),bandits.indexOf('  function makeBanditDef(')),aiContext);
 const flasker = {banditRank:'flasker',x:0,y:0,_banditFlaskIndex:0,def:{banditFlaskLoadout:['venom'],banditFlaskerTuning:{minThrowRangeTiles:2.25,maxThrowRangeTiles:10,throwCooldownSeconds:2}}}; // Player has backed away into throwing range.
 const meleeAction = {name:'active-melee'}; // The existing action must remain owned by its original staged callback.
 flasker._banditAction=meleeAction;
@@ -59,6 +59,18 @@ assert.equal(aiContext.updateBanditFlaskAI(flasker,.016,{x:192,y:0},192),null);
 flasker._banditLunging=false;
 assert(aiContext.updateBanditFlaskAI(flasker,.016,{x:192,y:0},192).handled);
 assert.equal(flaskStarts,1,'finished melee can hand off to a flask throw');
+// Charges: a flasker empties its hand, falls back to other attacks, then gets one flask back at a time.
+const at=(who,dt)=>{who._banditAction=null;who._banditFlaskActionActive=false;who._banditFlaskCooldownT=0;return aiContext.updateBanditFlaskAI(who,dt,{x:192,y:0},192);};
+const charging=rank=>({banditRank:rank,x:0,y:0,_banditFlaskIndex:0,def:{banditFlaskLoadout:['blastingFlask'],banditFlaskerTuning:{minThrowRangeTiles:2.25,maxThrowRangeTiles:10,throwCooldownSeconds:2,maxCharges:3,chargeRecoverySeconds:8}}});
+const full=charging('flasker');
+for(let i=0;i<3;i++)assert(at(full,.016).handled,'flask '+i+' thrown');
+assert.equal(at(full,.016),null,'out of flasks: other attacks take over');
+assert.equal(at(full,7),null);
+assert(at(full,1.1).handled,'one flask back after the recovery time');
+const grunt=charging('grunt');
+assert(at(grunt,.016).handled,'anyone handed a flask can throw it');
+assert.equal(at(grunt,.016),null,'but only holds one');
+assert.equal(aiContext.updateBanditFlaskAI({...charging('grunt'),def:{banditFlaskLoadout:[]}},.016,{x:192,y:0},192),null,'ordinary grunts never throw');
 
 const game = read('docs/game.js'); // Normal despawn, which the fallback cleanup delegates to.
 const cleanupEvents = []; // Check removal and GPU resource disposal exactly once.

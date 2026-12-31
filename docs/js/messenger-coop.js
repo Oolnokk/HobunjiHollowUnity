@@ -203,6 +203,11 @@
 
   function act(action, value) {
     if (action === 'list') { view = 'list'; recipient = null; }
+    else if (action === 'order') {
+      const result = window.TradeBarrels.accept(value);
+      if (result.ok) close(); // The barrel is on its way: let them see it land.
+      return report(result);
+    }
     else if (action === 'person') expanded = expanded === value ? null : value;
     else if (action === 'option') {
       const entry = RECIPIENTS.find(item => item.id === expanded);
@@ -244,8 +249,9 @@
 
   function listHtml() {
     const people = RECIPIENTS.filter(entry => entry.available());
-    if (!people.length) return '<p class="mc-muted">There is nobody to send word to yet.</p>';
-    return people.map(entry => {
+    const orders = window.TradeBarrels?.coopHtml?.() || ''; // Barrels asked for by letter can only be accepted from here.
+    if (!people.length) return orders || '<p class="mc-muted">There is nobody to send word to yet.</p>';
+    return orders + people.map(entry => {
       const open = expanded === entry.id;
       return `<button class="mc-person" data-coop="person:${entry.id}" aria-expanded="${open}">${faceHtml(entry.id)}<b>${esc(entry.name())}</b><small>${esc(entry.note())}</small><small>${open ? '▾' : '▸'}</small></button>`
         + (open ? `<div class="mc-options">${entry.options().map(option => `<button data-coop="option:${option.id}">${esc(option.label)}</button>`).join('')}</div>` : '');

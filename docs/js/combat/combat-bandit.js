@@ -1032,13 +1032,41 @@
       minThrowRangeTiles: Math.max(0.5, Number(authored.minThrowRangeTiles) || 2.25),
       maxThrowRangeTiles: Math.max(2, Number(authored.maxThrowRangeTiles) || 10),
       throwCooldownSeconds: Math.max(0.25, Number(authored.throwCooldownSeconds) || 2.35),
+      maxCharges: Math.max(1, Math.floor(Number(authored.maxCharges) || 3)), // Flasks in hand, like the player's flask charges.
+      chargeRecoverySeconds: Math.max(1, Number(authored.chargeRecoverySeconds) || 8), // Per charge, one at a time.
       lootMinPerType: Math.max(1, Math.floor(Number(authored.lootMinPerType) || 2)),
       lootMaxPerType: Math.max(1, Math.floor(Number(authored.lootMaxPerType) || 4)),
     };
   }
 
+  // Flask charges come back one at a time. A flasker holds several; anyone else handed a flask holds one.
+  function tickFlaskCharges(c, dt, tuning) {
+    const flasker = c.banditRank === 'flasker', max = flasker ? tuning.maxCharges : 1;
+    const recovery = tuning.chargeRecoverySeconds * (flasker ? 1 : 1.75); // Others have to dig for another one.
+    if (!Number.isFinite(c._banditFlaskCharges)) { c._banditFlaskCharges = max; c._banditFlaskRechargeT = 0; }
+    if (c._banditFlaskCharges >= max) { c._banditFlaskRechargeT = 0; return c._banditFlaskCharges; }
+    c._banditFlaskRechargeT += dt;
+    while (c._banditFlaskCharges < max && c._banditFlaskRechargeT >= recovery) {
+      c._banditFlaskCharges++;
+      c._banditFlaskRechargeT -= recovery;
+    }
+    return c._banditFlaskCharges;
+  }
+
+  // A fellow bandit close ahead of the throw; for barrel raiders also one beside the target (js/barrel-raiders.js sends some aboard).
+  function friendInFlaskPath(c, target) {
+    const tile = deps.TILE, dx = target.x - c.x, dy = target.y - c.y, length = Math.hypot(dx, dy) || 1;
+    for (const other of deps.hostileObjects || []) {
+      if (other === c || !other.isBandit || !(other.health > 0) || other.areaId !== c.areaId) continue;
+      const ox = other.x - c.x, oy = other.y - c.y, along = (ox * dx + oy * dy) / length, across = Math.abs(ox * dy - oy * dx) / length;
+      if (along > 0 && along < Math.min(length, 3 * tile) && across < 0.55 * tile) return true;
+      if (c.isBarrelRaider && Math.hypot(other.x - target.x, other.y - target.y) < 1.4 * tile) return true;
+    }
+    return false;
+  }
+
   function updateBanditFlaskAI(c, dt, targetPlayer, distToPlayer) {
-    if (c?.banditRank !== 'flasker') return null;
+    if (c?.banditRank !== 'flasker' && !c?.def?.banditFlaskLoadout?.length) return null;
     const loadout = c.def?.banditFlaskLoadout || []; // Two recipe ids rolled once for this Flasker and never consumed by AI use.
     if (!loadout.length || !window.AlchemyFlasks?.throwFromEntity) return null;
     const tuning = c.def?.banditFlaskerTuning || banditFlaskerTuning(null); // Spawn-authored tuning survives config reloads consistently with other bandit defs.
@@ -1046,6 +1074,7 @@
     const minRangePx = tuning.minThrowRangeTiles * deps.TILE; // Inside this range Flaskers fall back to their normal melee weapon.
     const maxRangePx = tuning.maxThrowRangeTiles * deps.TILE; // Outside this range ordinary bandit approach logic closes distance first.
     c._banditFlaskCooldownT = Math.max(0, (c._banditFlaskCooldownT || 0) - dt);
+    const charges = tickFlaskCharges(c, dt, tuning);
 
     if (c._banditFlaskActionActive) {
       c.facing = towardAngle;
@@ -1054,11 +1083,14 @@
 
     if (c._banditAction || c._banditLunging || c.retreatT > 0) return null; // Existing melee/recovery owns the actor until it finishes.
     if (distToPlayer < minRangePx || distToPlayer > maxRangePx) return null;
+    if (charges <= 0 && !c._banditFlaskActionActive) return null; // Out of flasks: shoot or close in until one is ready again.
+    if (friendInFlaskPath(c, targetPlayer)) return null; // It would go off in a friend's face.
     if (c._banditFlaskCooldownT > 0) {
       c.facing = towardAngle;
       return { handled: true, aimAngle: towardAngle, moving: false, flasker: true };
     }
 
+    c._banditFlaskCharges--; // Spent at the wind-up; an interrupted throw drops the flask, as it does for the player.
     const recipeId = loadout[c._banditFlaskIndex % loadout.length]; // Alternates the two persistent loadout types instead of randomly starving one.
     c._banditFlaskIndex = (c._banditFlaskIndex + 1) % Math.max(1, loadout.length);
     const throwAnimation = window.HeldActionAnimations?.throwFlask || window.HeldActionAnimations?.weaponThrowSpin; // Exact player/Attack-Editor hatchet throw is both pose and timing authority.
@@ -3059,9 +3091,10 @@
       const witchResult = window.GhoulWyrmWitches?.update?.(c, dt, targetPlayer, distToPlayer, witchApi); // Dedicated spells run before normal ranged/melee.
       if (witchResult?.handled) { releaseBanditApproach(c); return witchResult; }
     }
+    const closing = c._raidBoarder === true && !c._wagonAboard && !(c._banditFlaskCharges > 0); // Flasks gone: ride up beside the wagon instead of shooting (js/barrel-raiders.js).
     const flaskResult = c._wagonAboard || c._banditPreparedCharge || c._banditAction ? null : updateBanditFlaskAI(c, dt, targetPlayer, distToPlayer); // Aboard the wagon bed it is melee only. // Do not let a flask throw interrupt a held or committed melee windup.
     if (flaskResult?.handled) { releaseBanditApproach(c); return flaskResult; }
-    const rangedResult = c._wagonAboard || c._banditPreparedCharge || c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
+    const rangedResult = c._wagonAboard || (closing && !c._rangedAction) || c._banditPreparedCharge || c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
     if (rangedResult?.handled) { releaseBanditApproach(c); return rangedResult; }
     if (c._banditHold1CdT > 0) c._banditHold1CdT = Math.max(0, c._banditHold1CdT - dt);
     if (c._banditChargeDecisionCdS > 0) c._banditChargeDecisionCdS = Math.max(0, c._banditChargeDecisionCdS - dt); // One random charge decision per short interval, never every frame.
@@ -3913,6 +3946,96 @@
     return true;
   }
 
+  // Patterns are baked into the portrait before the rig stretches it, so the final body scale must be known up front (rider mounts are exempt from rig scaling).
+  function setPatternBodyScale(roster, loadoutKind, rigScale = null) {
+    const loadoutRules = window.EnemyLoadoutRules;
+    const earlyScale = { ...(rigScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}), ...(loadoutRules?.rigScaleFor?.(loadoutKind) || {}) };
+    const multiplied = applyRigScaleMultiplier(earlyScale, loadoutRules?.rigScaleMultiplierFor?.(loadoutKind)); // Rank multipliers (e.g. captains 15% wider and taller) on top of the species/override scale.
+    earlyScale.x = multiplied.x; earlyScale.y = multiplied.y; earlyScale.head = multiplied.head;
+    roster.patternBodyScale = { x: Number(earlyScale.x) > 0 ? Number(earlyScale.x) : 1, y: Number(earlyScale.y) > 0 ? Number(earlyScale.y) : 1, head: Number(earlyScale.head) > 0 ? Number(earlyScale.head) : 1 };
+  }
+  function applySpawnRigScale(avatarRef, roster, loadoutKind, rigScale = null) {
+    const loadoutRules = window.EnemyLoadoutRules;
+    let characterScale = rigScale || (!avatarRef.riderMount && window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance));
+    const rigOverride = !avatarRef.riderMount ? loadoutRules?.rigScaleFor?.(loadoutKind) : null; // Workshop-authored body proportions (x/y/head/offsetY, any subset) win over the troop/species values, in game too.
+    if (rigOverride) characterScale = { ...(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}), ...rigOverride };
+    const rigMultiplier = !avatarRef.riderMount ? loadoutRules?.rigScaleMultiplierFor?.(loadoutKind) : null; // Multipliers apply last, on top of the species-derived scale and any absolute override.
+    if (rigMultiplier) characterScale = applyRigScaleMultiplier(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}, rigMultiplier);
+    if (avatarRef.spine?.neckDrop > 0 && !avatarRef.riderMount) { // The spine bone carries the head down by the shoulders' share; the head bone supplies the rest so the total matches an aged NPC (HobunjiCharacterRigScale.ageHunchFraction).
+      characterScale = { ...(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}) };
+      characterScale.offsetY = (Number(characterScale.offsetY) || 0) - avatarRef.spine.neckDrop;
+    }
+    if (characterScale) applyAuthoredHostileRigScale(avatarRef, characterScale); // Scale wood puppets before stats, hitboxes, ground offset and weapon mounts are constructed.
+  }
+  // Points the character's hands and held items at this avatar.
+  function bindBanditHands(avatarRef, def, holders) {
+    for (const holder of holders) {
+      if (!holder) continue;
+      holder.userData ||= {};
+      holder.userData.hobunjiHeldPortraitOwner = avatarRef.group; // Scene-sibling hostile weapons match this character's front PNG mask, never another actor's.
+    }
+    const handDriverRoot = avatarRef.handRigAvatarRoot; // Original PNGPlaneAvatar root retained solely as the shared procedural-hand driver's identity/ownership record.
+    if (!handDriverRoot?.userData) return;
+    handDriverRoot.userData.proceduralHandToolHolder = holders[0] || null;
+    handDriverRoot.userData.proceduralHandToolKey = def.weaponKey || null;
+    handDriverRoot.userData.proceduralHandGripContext = 'melee';
+    handDriverRoot.userData.proceduralHandRigScaleY = Number(avatarRef.rigScale?.y) || null; // Hand grip targets size the weapon from the same body height the visual does.
+    handDriverRoot.userData.poseFrameYawOffsetRad = Number(def.aimAngleOffset) || 0; // The hostile group is turned aimAngleOffset away from the pose frame (+X lateral); dual-wield mirrors the offhand across THAT frame's midline.
+  }
+
+  // ── Coming off a mount ────────────────────────────────────────────
+  // A rider and its animal are one compound avatar (js/omgurku-species-runtime.js MOUNTS). A rider that can be
+  // parted from its animal has its on-foot avatar built ahead of time, so the swap itself is instant.
+  async function prepareDismount(c) {
+    if (!c?.avatarRef?.riderMount || c._footAvatar || c._footAvatarPending) return false;
+    c._footAvatarPending = true;
+    const roster = { ...c.rosterRecord, mountSpecies: null, mountGenotype: null };
+    try {
+      setPatternBodyScale(roster, c.enemyLoadoutKind);
+      const avatarRef = await buildQueuedBanditAvatar(roster, c.areaId);
+      if (!avatarRef) return false;
+      if (c._banditDisposed || !(c.health > 0) || !c.avatarRef?.riderMount || c.areaId !== deps.getCurrentArea()) { avatarRef.dispose(); return false; }
+      applySpawnRigScale(avatarRef, roster, c.enemyLoadoutKind);
+      c._footAvatar = { avatarRef, roster };
+      return true;
+    } catch (error) {
+      window.__farmLog?.(`[bandits] on-foot avatar failed for a rider: ${error?.message || error}`, 'warn');
+      return false;
+    } finally { c._footAvatarPending = false; }
+  }
+  const canDismount = c => !!(c?.avatarRef?.riderMount && c._footAvatar);
+  // How far the rider's own floor is above the ground the animal stands on.
+  function saddleHeight(c) {
+    const frame = c?.avatarRef?.riderMount?.riderFrame, group = c?.avatarRef?.group;
+    if (!frame || !group) return 0;
+    const y = frame.getWorldPosition(new THREE.Vector3()).y - (group.position.y - (c.halfHeight || 0));
+    return Number.isFinite(y) ? Math.max(0, Math.min(1.5, y)) : 0;
+  }
+  // Swaps the compound avatar for the rider alone. `c.onDismount` (if any) deals with the riderless animal.
+  function dismount(c, reason = 'dismounted') {
+    if (!canDismount(c)) return false;
+    const old = c.avatarRef, { avatarRef, roster } = c._footAvatar;
+    const mount = { species: c.rosterRecord.mountSpecies, genotype: c.rosterRecord.mountGenotype || null };
+    c._footAvatar = null;
+    const parent = old.group.parent || c.scene, floorY = old.group.position.y - (c.halfHeight || 0);
+    old.group.parent?.remove(old.group);
+    c.avatarRef = avatarRef; c.rosterRecord = roster;
+    c.halfHeight = avatarRef.modelHeight / 2;
+    c.visualScaleX = avatarRef.rigScale?.x ?? 1; c.visualScaleY = avatarRef.rigScale?.y ?? 1; c.visualScaleZ = c.visualScaleX;
+    c.def.modelWidth = avatarRef.modelWidth;
+    if (c._footSpeeds) Object.assign(c.def, c._footSpeeds);
+    avatarRef.group.position.set(old.group.position.x, floorY + c.halfHeight, old.group.position.z);
+    deps.markPngPlane(avatarRef.group);
+    parent.add(avatarRef.group);
+    for (const holder of [c._banditToolHolder, c._banditRangedToolHolder, c._banditFlaskToolHolder]) holder?.scale?.setScalar?.(1);
+    bindBanditHands(avatarRef, c.def, [c._banditToolHolder, c._banditRangedToolHolder, c._banditFlaskToolHolder]);
+    if (old.combatExpressionActive) setCombatExpression(c, true);
+    old.dispose();
+    c._dismountedAt = performance.now(); c._dismountReason = reason;
+    try { c.onDismount?.(c, mount, reason); } catch (error) { console.warn('[bandits] dismount callback failed', error); }
+    return true;
+  }
+
   async function makeBanditEntity(cfg, rank, tier, x, y, opts = {}) {
     const mineEnemy = opts.extra?.isMineGhoul === true; // True only for the independently balanced ten-floor Ghoul hierarchy.
     tier = mineEnemy ? Math.max(1, Math.min(10, Math.floor(Number(tier) || 1))) : (window.EnemyTierProgression?.clampTier(tier) ?? Math.max(0, Math.min(7, Math.floor(Number(tier) || 0)))); // Validate before combat uses the tier.
@@ -3968,12 +4091,7 @@
     const spineRule = loadoutRules?.spineFor?.(loadoutKind);
     if (spineRule && !roster.spine) roster = { ...roster, spine: { hunch: spineRule.hunch, ...(spineRule.sway ? { sway: spineRule.sway } : {}), ...(spineRule.kyphosis != null ? { kyphosis: spineRule.kyphosis } : {}) } }; // Authored hunchback (old, skeletal, Maskbound): read by the portrait's legs, shoulders, neck and weapon orbit.
     if(roster.specialLichId)window.SpecialHarlyaoLiches?.applyBodyColor3ToRoster?.(roster,roster.lichType); // Deterministic body C after Workshop rules, so eyes and generated wall emissions cannot diverge.
-    if (!roster?.mountSpecies) { // Patterns are baked into the portrait before the rig stretches it, so the final body scale must be known up front (rider mounts are exempt from rig scaling).
-      const earlyScale = { ...(opts.avatarRigScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}), ...(loadoutRules?.rigScaleFor?.(loadoutKind) || {}) };
-      const multiplied = applyRigScaleMultiplier(earlyScale, loadoutRules?.rigScaleMultiplierFor?.(loadoutKind)); // Rank multipliers (e.g. captains 15% wider and taller) on top of the species/override scale.
-      earlyScale.x = multiplied.x; earlyScale.y = multiplied.y; earlyScale.head = multiplied.head;
-      roster.patternBodyScale = { x: Number(earlyScale.x) > 0 ? Number(earlyScale.x) : 1, y: Number(earlyScale.y) > 0 ? Number(earlyScale.y) : 1, head: Number(earlyScale.head) > 0 ? Number(earlyScale.head) : 1 };
-    }
+    if (!roster?.mountSpecies) setPatternBodyScale(roster, loadoutKind, opts.avatarRigScale);
     let avatarRef;
     if (opts.prepareCampSpawn) {
       const baked = await buildQueuedBanditAvatar(roster, opts.zoneId, () => buildBanditAvatar(roster, true)); // Releases the global queue before waiting for ignition.
@@ -3988,16 +4106,7 @@
     } else {
       avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId);
     }
-    let characterScale = opts.avatarRigScale || (!avatarRef?.riderMount && window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance));
-    const rigOverride = !avatarRef?.riderMount ? loadoutRules?.rigScaleFor?.(loadoutKind) : null; // Workshop-authored body proportions (x/y/head/offsetY, any subset) win over the troop/species values, in game too.
-    if (rigOverride) characterScale = { ...(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}), ...rigOverride };
-    const rigMultiplier = !avatarRef?.riderMount ? loadoutRules?.rigScaleMultiplierFor?.(loadoutKind) : null; // Multipliers apply last, on top of the species-derived scale and any absolute override.
-    if (rigMultiplier) characterScale = applyRigScaleMultiplier(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}, rigMultiplier);
-    if (avatarRef?.spine?.neckDrop > 0 && !avatarRef.riderMount) { // The spine bone carries the head down by the shoulders' share; the head bone supplies the rest so the total matches an aged NPC (HobunjiCharacterRigScale.ageHunchFraction).
-      characterScale = { ...(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}) };
-      characterScale.offsetY = (Number(characterScale.offsetY) || 0) - avatarRef.spine.neckDrop;
-    }
-    if (avatarRef && characterScale) applyAuthoredHostileRigScale(avatarRef, characterScale); // Scale wood puppets before stats, hitboxes, ground offset and weapon mounts are constructed.
+    if (avatarRef) applySpawnRigScale(avatarRef, roster, loadoutKind, opts.avatarRigScale);
     // Ghouls retain the shared unlit portrait and garment materials; the cave overlay supplies their lighting.
     if (!avatarRef) {
       window.__farmLog?.(`[bandits] portrait avatar build failed for a ${rank} (${roster.appearance.speciesId}/${roster.appearance.gender}) -- skipping this gang member.`, 'wildlife');
@@ -4064,20 +4173,8 @@
     if (!banditToolHolder) window.__farmLog?.(`[bandits] tool holder failed to build for "${def.weaponKey}" -- toolTextures entry missing? (fallback: bandit renders unarmed)`, 'wildlife');
     const banditRangedToolHolder = def.rangedWeaponKey ? makeBanditToolHolder(targetScene, def.rangedWeaponKey, def) : null;
     if (banditRangedToolHolder) banditRangedToolHolder.visible = false;
-    const banditFlaskToolHolder = rank === 'flasker' ? makeBanditFlaskToolHolder(targetScene) : null; // Separate inventory-flask visual uses the same authored grip as the Attack Editor.
-    for (const holder of [banditToolHolder, banditRangedToolHolder, banditFlaskToolHolder]) {
-      if (!holder) continue;
-      holder.userData ||= {};
-      holder.userData.hobunjiHeldPortraitOwner = avatarRef.group; // Scene-sibling hostile weapons match this character's front PNG mask, never another actor's.
-    }
-    const handDriverRoot = avatarRef.handRigAvatarRoot; // Original PNGPlaneAvatar root retained solely as the shared procedural-hand driver's identity/ownership record.
-    if (handDriverRoot?.userData) {
-      handDriverRoot.userData.proceduralHandToolHolder = banditToolHolder || null;
-      handDriverRoot.userData.proceduralHandToolKey = def.weaponKey || null;
-      handDriverRoot.userData.proceduralHandGripContext = 'melee';
-      handDriverRoot.userData.proceduralHandRigScaleY = Number(avatarRef.rigScale?.y) || null; // Hand grip targets size the weapon from the same body height the visual does.
-      handDriverRoot.userData.poseFrameYawOffsetRad = Number(def.aimAngleOffset) || 0; // The hostile group is turned aimAngleOffset away from the pose frame (+X lateral); dual-wield mirrors the offhand across THAT frame's midline.
-    }
+    const banditFlaskToolHolder = rank === 'flasker' || def.banditFlaskLoadout?.length ? makeBanditFlaskToolHolder(targetScene) : null; // Separate inventory-flask visual uses the same authored grip as the Attack Editor.
+    bindBanditHands(avatarRef, def, [banditToolHolder, banditRangedToolHolder, banditFlaskToolHolder]);
 
     const groundShadow = deps.makeCharacterGroundShadow('bandit_ground_shadow');
     const shadowRadii = deps.creatureGroundShadowRadii(def);
@@ -4208,6 +4305,7 @@
     loadCampLocaleDefs: loadBanditCampLocaleDefs,
     async prepareAppearanceSources(){await Promise.all([window.NpcAvatarPreview?.ensurePortraitCosmetics?.({assetBase:'./assets/',configBase:'./config/'}),window.ProceduralMaskPatterns?.ready]);},
     makeEntity: makeBanditEntity,
+    prepareDismount, canDismount, saddleHeight, dismount, // Riders that can be parted from their animals.
     supportsPreparedCampSpawn: true, // Camp adapter may pre-bake canvases without constructing any live rig.
     hasPendingCharacterBuild: () => characterBuildPending > 0, // Scalar queue-pressure check; no diagnostic snapshot allocation.
     applyRiderMount, // Shared by the ranged visual so thrown/held ranged weapons follow a mounted compound rider too.
