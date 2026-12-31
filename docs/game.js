@@ -35389,6 +35389,7 @@
         loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
         saveParked: value => window.WorldMetaStore.saveParkedWagon(_tothalWorldId(), value),
         canSummon: () => hasFarmPermission('wagon'),
+        stableEntries: () => stable, // Reins draft swap reads the character stable; overrides never write it.
         travelTo: (areaId, col, row) => startSceneTransition(() => areaId === 'farm' || areaId === 'town'
           ? performTravel({ target: areaId, targetCol: col, targetRow: row }) : enterZone(areaId, col, row)),
         snapCamera: () => _snapCameraTarget(),
