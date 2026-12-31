@@ -18,6 +18,74 @@
   let lastCreditedImpact = null; // Unrelated NPC impacts must not overwrite the last player/pet collision report.
   const creditedMotion = { begun: 0, cancelled: 0, resolved: 0 }; // Event-only counts expose shoves that never hit an obstacle.
 
+  // IMPACT!!! presentation for every resolved collision, not only hits the
+  // local player/pet is credited for: panicked rolls, rebound-trinket aerial
+  // lunges, cliff/ledge falls, a missed descending attack, traps, hooks and
+  // ordinary shoves all funnel through applyResolvedImpact below, so the
+  // callout decision lives here once instead of at each source. Numeric
+  // popups stay credit-only; the callout shows for any nearby actor (friendly
+  // NPC, animal, companion, hostile, or the local player) that actually took
+  // an applied effect. Radius/coalesce/cap bound the extra popups: this runs
+  // only on resolved impact events, never per frame.
+  const IMPACT_CALLOUT = Object.freeze({
+    radiusTiles: 16, // Generous on-screen neighborhood around the local player.
+    coalesceMs: 650, // Same actor: one callout per short window, however many impacts land.
+    maxPerWindow: 12, // Herd/brawl cap across actors...
+    windowMs: 1000, // ...per rolling second.
+    minStrengthTiles: 0.08, // Below this deficit it is a graze, not IMPACT!!!
+    minApplied: 2, // ...or below this total applied effect magnitude.
+    priorityReserve: 3, // Cap slots reserved for local/credited impacts.
+  });
+  const lastImpactCalloutAt = new WeakMap(); // Actor -> performance.now() of its last shown callout.
+  let impactCalloutWindow = []; // Shown-callout timestamps inside the rolling window; pruned on impact events only.
+
+  function impactCalloutNearby(entity, x, y, tilePx) {
+    const local = window.ActorRegistry?.getLocalPlayer?.() || window.Combat?.deps?.player || null;
+    if (!local) return false; // No local viewpoint (headless fixtures): nearby cannot be established.
+    if (entity === local) return true; // Self-impacts (rebound, panicked roll, missed dive) are always on screen.
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(local.x) || !Number.isFinite(local.y)) return false;
+    const entityArea = window.ActorRegistry?.areaOf?.(entity) ?? entity.areaId ?? entity.area ?? null;
+    const localArea = window.ActorRegistry?.areaOf?.(local) ?? local.areaId ?? local.area ?? null;
+    if (entityArea && localArea && entityArea !== localArea) return false; // Same coordinates on another map are not nearby.
+    const tile = Math.max(0.001, finite(tilePx, finite(window.Combat?.deps?.TILE, 64)));
+    const radiusPx = IMPACT_CALLOUT.radiusTiles * tile;
+    const dx = x - local.x, dy = y - local.y;
+    return dx * dx + dy * dy <= radiusPx * radiusPx;
+  }
+
+  // The one callout gate. `position` is the pre-impact spot (a lethal impact
+  // may synchronously move/respawn the victim); `forceNearby` preserves the
+  // pre-existing credited-hit callout when its numbers already spawned, while
+  // coalescing and the rolling cap still apply to it.
+  // opts: { strengthTiles, appliedTotal, priority } — direct callers that
+  // know the magnitude pass it so the minimum threshold applies to them
+  // too; priority (local player / credited hit) may use the reserved cap
+  // slots so a herd cannot starve the player's own IMPACT!!!.
+  function showImpactCalloutIfNearby(entity, tilePx, position = null, forceNearby = false, opts = {}) {
+    if (!entity || typeof window.WorldPopupText?.showImpactCallout !== 'function') return false;
+    const x = position ? position.x : entity.x, y = position ? position.y : entity.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false; // Cliff NaN guard.
+    if (Number.isFinite(opts.strengthTiles) && opts.strengthTiles < IMPACT_CALLOUT.minStrengthTiles) return false;
+    if (Number.isFinite(opts.appliedTotal) && opts.appliedTotal < IMPACT_CALLOUT.minApplied
+        && !(opts.strengthTiles >= 0.5)) return false;
+    const local = window.ActorRegistry?.getLocalPlayer?.() || window.Combat?.deps?.player || null;
+    const priority = opts.priority === true || forceNearby === true || entity === local;
+    if (!forceNearby && !impactCalloutNearby(entity, x, y, tilePx)) return false;
+    const now = performance.now();
+    const last = lastImpactCalloutAt.get(entity);
+    if (Number.isFinite(last) && now - last < IMPACT_CALLOUT.coalesceMs
+        && !(priority && opts.strengthTiles >= 1)) return false;
+    impactCalloutWindow = impactCalloutWindow.filter(at => now - at < IMPACT_CALLOUT.windowMs);
+    const cap = priority ? IMPACT_CALLOUT.maxPerWindow
+      : IMPACT_CALLOUT.maxPerWindow - IMPACT_CALLOUT.priorityReserve;
+    if (impactCalloutWindow.length >= cap) return false;
+    const shown = window.WorldPopupText.showImpactCallout(entity); // Scene/anchor rejection returns null.
+    if (shown === null || shown === false) return false; // A rejected popup consumes neither coalesce nor cap.
+    lastImpactCalloutAt.set(entity, now);
+    impactCalloutWindow.push(now);
+    return true;
+  }
+
   function finite(value, fallback = 0) {
     const number = Number(value);
     return Number.isFinite(number) ? number : fallback;
@@ -44,8 +112,8 @@
     const duration = Math.max(0, finite(durationS));
     if (entity._knockbackCollisionImpact?.popupCredit && !entity._knockbackCollisionImpact.resolved) creditedMotion.cancelled++; // A replacement ends the earlier shove.
     entity._knockbackCollisionImpact = { // Used only while this knockback is in flight to measure the actual lost travel at first collision.
-      startX: finite(entity.x),
-      startY: finite(entity.y),
+      startX: Number.isFinite(entity.x) ? entity.x : NaN, // NaN start resolves to no deficit, never a phantom impact at the origin.
+      startY: Number.isFinite(entity.y) ? entity.y : NaN,
       intendedPx: speed * duration,
       resolved: false,
       popupCredit: popupCredit === true, // Captured at shove creation; never inherited by unrelated movement.
@@ -63,7 +131,11 @@
     const state = entity?._knockbackCollisionImpact;
     const tile = Math.max(0.001, finite(tilePx, 1));
     if (!state || state.resolved || !(state.intendedPx > 0)) return { deficitTiles: 0, traveledPx: 0, intendedPx: 0 };
-    const traveledPx = Math.hypot(finite(entity.x) - state.startX, finite(entity.y) - state.startY);
+    if (!Number.isFinite(entity.x) || !Number.isFinite(entity.y)
+        || !Number.isFinite(state.startX) || !Number.isFinite(state.startY)) {
+      return { deficitTiles: 0, traveledPx: 0, intendedPx: state.intendedPx };
+    }
+    const traveledPx = Math.hypot(entity.x - state.startX, entity.y - state.startY);
     const deficitTiles = Math.max(0, (state.intendedPx - traveledPx) / tile);
     return { deficitTiles, traveledPx, intendedPx: state.intendedPx };
   }
@@ -126,6 +198,7 @@
     } // Only statuses already present in the stopping surface profile receive bonuses.
     const appliedEffects = {}; // Pixel Probe reports what actually landed after resource caps/lethality, separate from the full scaled profile.
     const resource = window.ResourceSystem;
+    const impactPosition = { x: entity.x, y: entity.y }; // Captured before lethal hooks can move/respawn the victim; the callout radius reads this.
     const soundSource = impactSoundSource(entity, descriptor, meta.popupCredit); // One potential cue for the whole resolved collision.
     let lethal = false;
 
@@ -166,8 +239,16 @@
       for (const [id, amount] of Object.entries(appliedEffects)) {
         if (window.WorldPopupText?.showCombatEffect?.(entity, id, amount, true, 'impact') != null) popupCount++;
       }
-      if (popupCount > 0) window.WorldPopupText?.showImpactCallout?.(entity); // One callout for the complete applied collision payload.
     }
+    // One callout for the complete applied collision payload, whatever the
+    // source: credited hits keep theirs, and any other nearby actor that
+    // actually took an effect (friendly or not, animal or NPC, or the local
+    // player) now shows it too. No applied effect, no callout.
+    const appliedTotal = Object.values(appliedEffects).reduce((sum, v) => sum + Math.max(0, finite(v)), 0);
+    const impactCallout = appliedTotal > 0
+      && showImpactCalloutIfNearby(entity, tilePx, impactPosition,
+        meta.popupCredit === true && popupCount > 0,
+        { strengthTiles: strength, appliedTotal, priority: meta.popupCredit === true });
 
     const tile = Math.max(0.001, finite(tilePx, 1));
     lastImpact = {
@@ -175,6 +256,7 @@
       mode: meta.mode || 'horizontal',
       popupCredit: meta.popupCredit === true, // Existing mobile impact diagnostics.
       popupCount,
+      impactCallout, // Whether the IMPACT!!! callout actually spawned for this collision.
       impactSfx,
       target: String(entity.name || entity.id || entity.def?.label || 'actor'),
       label: descriptor?.label || descriptor?.kind || 'unspecified collision',
@@ -277,6 +359,8 @@
     resolve,
     resolveStrength,
     resolveAerialLunge,
+    showImpactCalloutIfNearby, // For impact-like transfers that apply their effect outside this resolver (panicked-roll ally contact, ordinary fall landings): same radius/coalesce/cap gate, no second presentation path.
+    IMPACT_CALLOUT,
     coolBurningOnDodge,
     extinguishInWater,
     debugSnapshot,

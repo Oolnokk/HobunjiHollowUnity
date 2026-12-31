@@ -310,6 +310,7 @@
       const baseLungePx = cachedReach ? lerp(cachedReach.minBaseLungePx,cachedReach.baseLungePx,poseCharge) : deps.TILE
         * lerp(LUNGE_TILE_MUL_MIN, LUNGE_TILE_MUL_MAX, poseCharge)
         * (1 + (effects.stats.lungeMul || 0));
+      window.ConditionVisuals?.beginAction?.(deps.player, 'held', { durationMs: 900 }); // Held conditions glow the released swing; lease expiry releases.
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, 'chargedBreaker') || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const attackContext = window.CombatAttackEvents?.prepare?.({
         attacker: deps.player,

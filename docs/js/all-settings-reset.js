@@ -12,7 +12,7 @@
     'hobunji.qolHotkeys.v1', 'hobunji.lyreNoteKeys.v1', 'musicSystemDemoSettingsV13',
     'hobunji.kurrayaPuzzleSettings.v1', 'hobunjiMobileAutoTargetEnabled',
     'hobunjiScreenShake', 'hobunji.reinsCamera.v1', 'hobunjiRuinTracker', 'hobunjiVitalsAnimations',
-    'hobunjiVitalsNames', 'hobunjiCombatAfterimages', 'hobunji.dungeonMist.enabled',
+    'hobunjiVitalsNames', 'hobunjiCombatAfterimages', 'hobunji-condition-streaks', 'hobunji.dungeonMist.enabled',
     // Audio.
     'hobunji.audioMix.v1', 'hobunjiMusicTrackGains.v2', 'hobunjiMusicTrackGains.v1',
     'hobunjiMusicTrackGainSelected.v1',

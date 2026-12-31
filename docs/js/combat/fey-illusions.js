@@ -273,6 +273,11 @@
       roll.hitAllies.add(ally);
       rs()?.spendFooting?.(ally,roll.spent,'panicked roll collision');
       deps?.applyKnockback?.(ally,bx,by,roll.spent*8,{source:'fey-panicked-roll',attacker:entity});
+      // The ally transfer applies Footing + shove directly instead of through
+      // the collision resolver, so report it through that owner's callout
+      // gate (same nearby/coalesce rules as a wall impact). If the shove then
+      // slams the ally into something, that resolver callout coalesces.
+      window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(ally, Math.max(1, finite(deps?.TILE,64)));
       lastEffect={id:'panicAllyCollision',ally:ally.name||ally.id||'companion',panicSpent:roll.spent};
     }
     return true;

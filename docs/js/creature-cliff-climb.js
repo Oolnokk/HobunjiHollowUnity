@@ -40,6 +40,7 @@
 
   const debug = { started: 0, completed: 0, knockedOff: 0, intentionalDrops: 0, lastEvent: null };
 
+  const nowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   function grid() { return deps?.getActiveGrid?.() || null; }
   function tileAtPx(g, x, y) { return g?.[Math.floor(y / deps.TILE)]?.[Math.floor(x / deps.TILE)] || null; }
   function isBoundary(tile) { return !!window.MapBoundaryGuard?.isBoundaryTile?.(tile); }
@@ -110,10 +111,15 @@
     const descending = wall.landTier < wall.startTier;
     const surfaceStartY = deps.tileSurfaceYInArea(wall.startTile, area);
     const surfaceEndY = deps.tileSurfaceYInArea(wall.landTile, area);
+    const hops = descending ? 1 : Math.max(2, wall.wallTiles + 1);
+    // Legacy authored-wall hops must not bypass the wall budget: each hop
+    // is one budget leg, so a face whose per-hop rise exceeds the budget
+    // needs a real route (handholds) instead of an unrestricted hop chain.
+    if (!descending && surfaceEndY - surfaceStartY > WALL_BUDGET * hops + 1e-9) return false;
     c._cliffClimb = {
       phase: 'climb',
       t: 0,
-      hops: descending ? 1 : Math.max(2, wall.wallTiles + 1),
+      hops,
       activeS: descending ? DESCEND_ACTIVE_S : HOP_ACTIVE_S,
       pauseS: descending ? 0 : HOP_PAUSE_S,
       startX: c.x, startY: c.y,
@@ -130,6 +136,7 @@
     if (intentionalDrop) debug.intentionalDrops++;
     debug.lastEvent = `${c.id || c.creatureKey} ${descending ? 'leaping down' : 'climbing'} toward tier ${wall.landTier}`;
     window.__farmLog?.(`[climb] ${c.creatureKey || 'hostile'} ${descending ? 'leaps down' : 'climbs'} a cliff after its target`, 'wildlife');
+    return true;
   }
 
   function advance(c, dt) {
@@ -163,13 +170,17 @@
 
   function land(c, fell) {
     const climb = c._cliffClimb;
-    c.x = climb.endX; c.y = climb.endY;
+    // Last-resort finite guard: a malformed record must never write
+    // undefined/NaN into the actor's position.
+    c.x = Number.isFinite(climb.endX) ? climb.endX : c.x;
+    c.y = Number.isFinite(climb.endY) ? climb.endY : c.y;
     c._cliffClimb = null;
     c.vx = 0; c.vy = 0;
     c.knockbackT = 0; c.knockbackVX = 0; c.knockbackVY = 0;
     window.KnockbackCollisionImpact?.cancel?.(c);
     if (fell) {
-      const dropWorld = Math.max(0, climb.surfaceStartY - climb.surfaceEndY);
+      const dropWorld = Math.max(0, (Number(climb.surfaceStartY) || 0) - (Number(climb.surfaceEndY) || 0));
+      if (climb.noImpact) { c._cliffClimbCooldownT = RETRY_COOLDOWN_S; return; } // Corpse/captured falls land without charging impact.
       const resolved = c.prone ? window.HobunjiCliffFallImpact?.resolve?.(c, {
         dropWorld, dropTiers: window.FallSystem?.dropTiers?.(dropWorld) ?? dropWorld / 2.5,
         dirX: 0, dirY: 0, popupCredit: climb.popupCredit === true,
@@ -179,17 +190,24 @@
         const impact = Math.min(FALL_HEALTH_MAX, Math.max(0, (Number.isFinite(health) ? health : 1) - 1));
         const healthLost = impact > 0 ? window.ResourceSystem?.applyDamage?.(c, impact, { tag: 'blunt', source: 'fell from cliff' }) : 0; // Actual landing loss.
         const footingLost = window.ResourceSystem?.spendFooting?.(c, FALL_FOOTING, 'fell from cliff');
+        // Numbers stay credit-only; the IMPACT!!! callout goes through the
+        // collision owner's gate so an uncredited nearby cliff fall shows it
+        // too, under the same radius/coalesce rules as ordinary shoves.
+        let popupShown = false;
         if (climb.popupCredit === true) {
           const popup = window.WorldPopupText; // Same collision presentation path as ordinary shoves.
           const healthPopup = popup?.showCombatEffect?.(c, 'health', healthLost, true, 'impact');
           const footingPopup = popup?.showCombatEffect?.(c, 'footing', footingLost, true, 'impact');
-          if (healthPopup != null || footingPopup != null) popup?.showImpactCallout?.(c);
+          popupShown = healthPopup != null || footingPopup != null;
+        }
+        if (healthLost > 0 || footingLost > 0) {
+          window.KnockbackCollisionImpact?.showImpactCalloutIfNearby?.(c, deps?.TILE, null, popupShown);
         }
       }
       c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
     } else {
       if (climb.intentionalDrop) window.FallSystem?.land?.(c, {
-        dropWorld: Math.max(0, climb.surfaceStartY - climb.surfaceEndY),
+        dropWorld: Math.max(0, (Number(climb.surfaceStartY) || 0) - (Number(climb.surfaceEndY) || 0)),
         deliberate: true, source: 'intentional cliff descent',
       }); // Valid voluntary landings use FallSystem; an interrupted drop uses only the prone/fall-impact branch above.
       debug.completed++;
@@ -197,85 +215,171 @@
     }
   }
 
-  // Projectile hit while on the face: let go and fall back to the foot.
-  function knockOff(c, reason = 'shot while climbing', popupCredit = false) {
-    if (c?._cliffWall) { c._cliffWall = null; c._cliffRouteTravel = null; }
+  // Convert any climb (wall session, legacy hop, route descent) into a
+  // fall to its lower destination. Prone, death and capture use this too:
+  // clearing the record instead would drop the mesh straight to the tile
+  // surface under the wall (a foot-drop) while the body is mid-face.
+  // opts: noImpact (corpse/captured), capturedHold (carrier owns movement;
+  // the record only preserves height until release hands ownership back).
+  function beginFall(c, reason, popupCredit = false, opts = {}) {
     const climb = c?._cliffClimb;
-    if (!climb || climb.phase !== 'climb') return false;
-    if (climb.obstacleHop) {
-      settleObstacleHop(c); // Low hops do not use cliff-face fall interpolation through solid cover.
-      c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
-      debug.knockedOff++;
-      debug.lastEvent = `${c.id || c.creatureKey} interrupted obstacle hop (${reason})`;
-      return true;
-    }
-    // A descending crossing was previously immune to knock-off, so prone
-    // victims kept completing an upright hop. Preserve its lower destination
-    // while converting the remaining height into an actual damaging fall.
-    const droppingTowardLowerEnd = climb.descending === true;
-    c._cliffRouteTravel = null; // Knocked-off enemies must not resume a discarded hop from thin air.
+    if (!climb || climb.phase !== 'climb' || climb.obstacleHop) return false;
+    // A descending crossing preserves its lower destination while the
+    // remaining height becomes an actual fall; an ascending one falls
+    // back to its origin. Either way the destination is resolved to
+    // finite coordinates here, never left undefined for land().
+    const droppingTowardLowerEnd = climb.descending === true &&
+      Number.isFinite(climb.endX) && Number.isFinite(climb.endY) &&
+      Number.isFinite(climb.surfaceEndY);
+    c._cliffWall = null;
+    c._cliffRouteTravel = null; // Interrupted enemies must not resume a discarded climb from thin air.
     c._cliffEntryPath = null;
     climb.phase = 'fall';
     climb.popupCredit = popupCredit === true; // The hit that actually started the descent owns its landing.
+    climb.noImpact = opts.noImpact === true;
+    climb.capturedHold = opts.capturedHold === true;
     climb.t = 0;
     climb.startX = c.x; climb.startY = c.y;
     if (!droppingTowardLowerEnd) {
-      climb.endX = climb.originX; climb.endY = climb.originY;
+      climb.endX = Number.isFinite(climb.originX) ? climb.originX : c.x;
+      climb.endY = Number.isFinite(climb.originY) ? climb.originY : c.y;
+      climb.surfaceEndY = Number.isFinite(climb.originSurfaceY)
+        ? climb.originSurfaceY : (Number(climb.surfaceY) || 0);
     }
-    climb.surfaceStartY = climb.surfaceY;
-    if (!droppingTowardLowerEnd) climb.surfaceEndY = climb.originSurfaceY;
+    climb.surfaceStartY = Number.isFinite(climb.surfaceY)
+      ? climb.surfaceY : (Number(climb.surfaceEndY) || 0);
     debug.knockedOff++;
     debug.lastEvent = `${c.id || c.creatureKey} knocked off (${reason})`;
     window.__farmLog?.(`[climb] ${c.creatureKey || 'hostile'} ${reason} — falls`, 'wildlife');
     return true;
   }
 
+  // Projectile hit while on the face: let go and fall back to the foot.
+  function knockOff(c, reason = 'shot while climbing', popupCredit = false) {
+    const climb = c?._cliffClimb;
+    if (!climb || climb.phase !== 'climb') {
+      if (c?._cliffWall) { c._cliffWall = null; c._cliffRouteTravel = null; }
+      return false;
+    }
+    if (climb.obstacleHop) {
+      c._cliffWall = null; c._cliffRouteTravel = null;
+      settleObstacleHop(c); // Low hops do not use cliff-face fall interpolation through solid cover.
+      c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
+      debug.knockedOff++;
+      debug.lastEvent = `${c.id || c.creatureKey} interrupted obstacle hop (${reason})`;
+      return true;
+    }
+    return beginFall(c, reason, popupCredit);
+  }
+
   // Continuous wall travel along a selected route: handhold nodes reset
   // the height budget, sliding catches a node or reaches the base.
   // Attempts are capped per route so a failed climb cannot loop forever.
   const WALL_BUDGET = 1.1, WALL_MAX_ATTEMPTS = 2, WALL_EXCLUDE_MS = 30000;
+  const WALL_OFFSET = 0.24; // Body distance off the rock face, matching the baked holds.
   function wallExcluded(c, route) {
     const ex = c._cliffWallExclude;
-    return !!(ex && ex.routeId === route?.id && performance.now() < ex.until);
+    return !!(ex && ex.routeId === route?.id && nowMs() < ex.until);
+  }
+  function excludeWallRoute(c, route) {
+    c._cliffWallExclude = { routeId: route?.id, until: nowMs() + WALL_EXCLUDE_MS };
+    c._cliffWallAttempts = 0;
   }
   function beginWallTravel(c, travel) {
     const api = window.CliffWallTravel;
     if (!api?.createSession) return false;
     if (window.CliffRouteNetwork?.feasibleForBudget &&
         !window.CliffRouteNetwork.feasibleForBudget(travel.route, WALL_BUDGET)) return false;
+    const route = travel.route;
+    const baseNode = route.nodes[0];
+    const exitNode = route.nodes[travel.exit];
+    const startNode = route.nodes[travel.node];
+    if (!baseNode || !exitNode || !startNode ||
+        ![baseNode.x, baseNode.y, baseNode.z, exitNode.x, exitNode.y, exitNode.z].every(Number.isFinite))
+      return false;
+    // The actor must actually be at the entry/start node; blending in
+    // from somewhere else would drag it across the map onto the face.
+    if (Math.hypot(c.x / deps.TILE - startNode.x, c.y / deps.TILE - startNode.z) > 1)
+      return false;
     const descending = travel.exit === 0;
-    const session = api.createSession(travel.route, {
-      budget: WALL_BUDGET, lateralPad: 0.6, fromTop: descending,
-      lateral: 0,
+    const resumed = travel.node !== travel.entry;
+    // Entry geometry: keep the creature's exact lateral line and entry
+    // point so mounting the face blends in instead of snapping to the
+    // entry node's centerline.
+    const geometry = api.entryGeometry?.(route, c.x / deps.TILE, c.y / deps.TILE,
+      { budget: WALL_BUDGET, radius: 1e9 });
+    const session = api.createSession(route, {
+      budget: WALL_BUDGET, lateralPad: 0.6, wallOffset: WALL_OFFSET,
+      fromTop: descending && !resumed,
+      startS: resumed ? startNode.y - baseNode.y : undefined,
+      anchorY: resumed ? startNode.y : undefined,
+      lateral: Number.isFinite(geometry?.lateral) ? geometry.lateral : 0,
+      entryX: c.x / deps.TILE, entryZ: c.y / deps.TILE,
     });
     if (!session) return false;
-    c._cliffWall = { session, travel, descending, attempts: c._cliffWallAttempts || 0 };
-    c._cliffClimb = { phase: 'climb', wall: true, surfaceY: session.baseY + session.s,
-      originX: c.x, originY: c.y, originSurfaceY: session.baseY, descending };
+    c._cliffWall = { session, travel, descending, abandoned: false,
+      attempts: c._cliffWallAttempts || 0, cycleAttempts: 0,
+      bestAnchorY: session.anchorY, _pos: {} };
+    // Full climb record, including the fall destination: descending, the
+    // base node is where a knock-off lands. (This record previously had
+    // no endX/endY/surfaceEndY, so a descending knock-off preserved
+    // undefined and land() wrote it into the actor's position.)
+    c._cliffClimb = { phase: 'climb', wall: true, t: 0, hops: 1,
+      activeS: 0, pauseS: 0,
+      startX: c.x, startY: c.y,
+      endX: exitNode.x * deps.TILE, endY: exitNode.z * deps.TILE,
+      surfaceStartY: session.baseY + session.s, surfaceEndY: exitNode.y,
+      surfaceY: session.baseY + session.s,
+      // Ascending knock-offs fall to the base node; descending ones keep
+      // the base-node end above. Origin is the entry point only when
+      // descending (where it is never the fall destination).
+      originX: descending ? c.x : baseNode.x * deps.TILE,
+      originY: descending ? c.y : baseNode.z * deps.TILE,
+      originSurfaceY: descending ? session.baseY + session.s : session.baseY,
+      descending };
     return true;
   }
   function advanceWallTravel(c, dt) {
     const wall = c._cliffWall, session = wall.session;
     const events = window.CliffWallTravel.step(session,
-      wall.descending ? { back: 1 } : { forward: 1 }, dt);
+      wall.descending || wall.abandoned ? { back: 1 } : { forward: 1 }, dt);
     const pos = window.CliffWallTravel.position(session, wall._pos ||= {});
+    // Continuous position: the face profile already ends on the plateau /
+    // foot line, so exits keep this position instead of teleporting
+    // across the wall tiles to the exit node.
     c.x = pos.x * deps.TILE; c.y = pos.z * deps.TILE;
     c.vx = 0; c.vy = 0;
     c.facing = Math.atan2(-session.plane.normal.z, -session.plane.normal.x);
-    if (c._cliffClimb) c._cliffClimb.surfaceY = pos.y;
+    if (c._cliffClimb) { c._cliffClimb.surfaceY = pos.y; c._cliffClimb.pitchBlend = session.pitchBlend; }
     for (const e of events) {
-      if (e.type === 'exitTop' || (wall.descending && e.type === 'exitBase')) {
-        const node = wall.travel.route.nodes[wall.travel.exit];
-        if (node) { c.x = node.x * deps.TILE; c.y = node.z * deps.TILE; }
+      if (e.type === 'reset' || e.type === 'catch') {
+        if (e.anchorY > wall.bestAnchorY + 1e-9) {
+          wall.bestAnchorY = e.anchorY; // Progress breaks any slide-catch cycle.
+          wall.cycleAttempts = 0;
+        } else if (e.type === 'catch' && !wall.descending && !wall.abandoned) {
+          // Slide -> catch at/below the best anchor reached, with no
+          // progress: count the cycle. At the cap, give up on this route:
+          // exclude it and climb back down to the base continuously
+          // instead of looping slide-catch forever.
+          wall.cycleAttempts++;
+          if (wall.cycleAttempts >= WALL_MAX_ATTEMPTS) {
+            wall.abandoned = true;
+            excludeWallRoute(c, wall.travel.route);
+            debug.lastEvent = `${c.id || c.creatureKey} abandons cliff route after repeated slide-catch cycles`;
+          }
+        }
+        continue;
+      }
+      if (e.type === 'exitTop' || (wall.descending && !wall.abandoned && e.type === 'exitBase')) {
         c._cliffWall = null; c._cliffClimb = null; c._cliffRouteTravel = null;
         c._cliffWallAttempts = 0; c._cliffClimbCooldownT = 0.6; debug.completed++;
         return true;
       }
-      if (e.type === 'exitBase') { // Slid to the bottom: count, exclude, replan.
-        c._cliffWallAttempts = (c._cliffWallAttempts || 0) + 1;
-        if (c._cliffWallAttempts >= WALL_MAX_ATTEMPTS) {
-          c._cliffWallExclude = { routeId: wall.travel.route.id, until: performance.now() + WALL_EXCLUDE_MS };
-          c._cliffWallAttempts = 0;
+      if (e.type === 'exitBase') { // Slid (or climbed back) to the bottom: count, exclude, replan.
+        if (wall.abandoned) excludeWallRoute(c, wall.travel.route);
+        else {
+          c._cliffWallAttempts = (c._cliffWallAttempts || 0) + 1;
+          if (c._cliffWallAttempts >= WALL_MAX_ATTEMPTS) excludeWallRoute(c, wall.travel.route);
         }
         c._cliffWall = null; c._cliffClimb = null; c._cliffRouteTravel = null;
         c._cliffEntryPath = null; c._cliffEntryKey = null;
@@ -287,40 +391,78 @@
   }
   function update(c, dt, target) {
     if (!deps || !c) return false;
+    const stepDt = Math.max(0, Number(dt) || 0);
     if (c._cliffWall) {
-      if (c.health <= 0 || c.areaId !== deps.getCurrentArea() || c.tzatzulCapturedBy || c.prone) {
+      if (c.areaId !== deps.getCurrentArea()) {
         c._cliffWall = null; c._cliffClimb = null; c._cliffRouteTravel = null; return false;
       }
-      advanceWallTravel(c, Math.max(0, Number(dt) || 0));
+      // Prone/death/capture on the face fall (or hold for the carrier)
+      // instead of clearing the record and foot-dropping to the tile below.
+      if (c.tzatzulCapturedBy) { beginFall(c, 'captured on cliff', false, { noImpact: true, capturedHold: true }); return true; }
+      if (c.prone || c.health <= 0) {
+        beginFall(c, c.health <= 0 ? 'died on cliff' : 'knocked prone on cliff', false,
+          { noImpact: c.health <= 0 });
+        advance(c, stepDt);
+        return true;
+      }
+      advanceWallTravel(c, stepDt);
       return true;
     }
     if (c._cliffClimb) {
-      if (c.health <= 0 || c.areaId !== deps.getCurrentArea() || (c._cliffClimb.obstacleHop && c.tzatzulCapturedBy)) {
-        if (c._cliffClimb.obstacleHop) {
-          if (c.tzatzulCapturedBy) c._cliffClimb = null; // Carrier owns the new coordinates, never pull it back to takeoff.
-          else settleObstacleHop(c);
-        } else c._cliffClimb = null;
+      const climb = c._cliffClimb;
+      if (climb.capturedHold) {
+        if (c.tzatzulCapturedBy) return true; // Carrier owns movement; record preserves height.
+        // Released: the carrier's native drop/return owns placement now.
+        c._cliffClimb = null; c._cliffRouteTravel = null; return false;
+      }
+      if (c.areaId !== deps.getCurrentArea()) {
+        if (climb.obstacleHop && !c.tzatzulCapturedBy) settleObstacleHop(c);
+        else c._cliffClimb = null;
         c._cliffRouteTravel = null; return false;
       }
-      if (c._cliffClimb.obstacleHop && (c.prone || c.knockbackT > 0)) { knockOff(c, 'interrupted by combat'); return false; }
-      advance(c, Math.max(0, Number(dt) || 0));
+      if (c.tzatzulCapturedBy && !climb.obstacleHop) {
+        if (climb.phase === 'climb') beginFall(c, 'captured on cliff', false, { noImpact: true, capturedHold: true });
+        else { climb.capturedHold = true; climb.noImpact = true; }
+        return true;
+      }
+      if (climb.obstacleHop) {
+        if (c.tzatzulCapturedBy) { c._cliffClimb = null; c._cliffRouteTravel = null; return false; } // Carrier owns the new coordinates.
+        if (c.health <= 0) { settleObstacleHop(c); c._cliffRouteTravel = null; return false; }
+        if (c.prone || c.knockbackT > 0) { knockOff(c, 'interrupted by combat'); return false; }
+        advance(c, stepDt);
+        return true;
+      }
+      if (climb.phase === 'climb' && (c.prone || c.health <= 0)) {
+        beginFall(c, c.health <= 0 ? 'died on cliff' : 'knocked prone on cliff', false,
+          { noImpact: c.health <= 0 });
+        advance(c, stepDt);
+        return true;
+      }
+      advance(c, stepDt); // Falls advance even when prone/dead: the body still lands.
       return true;
     }
     if (c._cliffRouteTravel) {
-      // Ownership persists between hops: main wildlife AI must never move
-      // vertically through the cliff or select another destination halfway.
-      if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) { c._cliffRouteTravel = null; return false; }
+      // Ownership persists until the wall session starts: main wildlife AI
+      // must never move vertically through the cliff or select another
+      // destination halfway.
+      if (c.health <= 0 || c.prone || c.tzatzulCapturedBy || c.areaId !== deps.getCurrentArea()) {
+        // Still grounded at the entry node: just drop the travel plan.
+        c._cliffRouteTravel = null; c._cliffEntryPath = null; c._cliffEntryKey = null;
+        return false;
+      }
       const travel = c._cliffRouteTravel, route = travel.route;
       if (travel.node === travel.exit) {
         c._cliffRouteTravel = null; c._cliffClimbCooldownT = 0; return false;
       }
       if (beginWallTravel(c, travel)) { advanceWallTravel(c, 0); return true; }
-      const next = travel.node + Math.sign(travel.exit - travel.node);
-      const fromNode = route.nodes[travel.node], toNode = route.nodes[next];
-      if (!fromNode || !toNode || !fromNode.links.includes(next)) { c._cliffRouteTravel = null; return false; }
-      beginRouteHop(c, fromNode, toNode, travel);
-      advance(c, 0);
-      return true;
+      // No legacy node-hop fallback: hopping node to node would bypass
+      // the height budget, grace and slide entirely. Exclude the route
+      // and let ground navigation replan instead of looping on it.
+      excludeWallRoute(c, route);
+      c._cliffRouteTravel = null;
+      c._cliffEntryPath = null; c._cliffEntryKey = null;
+      c._cliffClimbCooldownT = RETRY_COOLDOWN_S;
+      return false;
     }
     if (c._cliffClimbCooldownT > 0) { c._cliffClimbCooldownT = Math.max(0, c._cliffClimbCooldownT - dt); return false; }
     if (c.isCompanion || c.health <= 0 || c.state !== 'chase' || c.onBranch || c._branchDefense || c.prone) return false;
@@ -335,7 +477,7 @@
     if (window.Combat?.animalAttacks?.isBusy?.(c) || c.knockbackT > 0) return false;
     const wall = findClimbToward(c, target);
     if (!wall) return false;
-    beginClimb(c, wall);
+    if (!beginClimb(c, wall)) return false; // Per-hop rise over budget: no legacy bypass.
     advance(c, 0);
     return true;
   }
@@ -352,26 +494,6 @@
       tileY: tile => deps.tileSurfaceYInArea(tile, deps.getCurrentArea()),
     });
   }
-  function beginRouteHop(c, start, end, travel) {
-    const startY = Number(start.y), endY = Number(end.y);
-    c._cliffClimb = {
-      phase: 'climb', t: 0, hops: 1,
-      activeS: endY < startY ? DESCEND_ACTIVE_S : HOP_ACTIVE_S,
-      pauseS: endY < startY ? 0 : HOP_PAUSE_S, // Downhill route hops use the same one-leap timing as direct drops.
-      startX: c.x, startY: c.y,
-      endX: end.x * deps.TILE, endY: end.z * deps.TILE,
-      surfaceStartY: startY, surfaceEndY: endY, surfaceY: startY,
-      originX: travel.route.nodes[travel.entry].x * deps.TILE,
-      originY: travel.route.nodes[travel.entry].z * deps.TILE,
-      originSurfaceY: travel.route.nodes[travel.entry].y,
-      descending: endY < startY,
-    };
-    c.facing = Math.atan2(c._cliffClimb.endY - c.y, c._cliffClimb.endX - c.x);
-    travel.node = end.id; // Only the scripted hop owns c.x/y until it finishes.
-    c.vx = 0; c.vy = 0;
-    entryDebug.hops++;
-  }
-
   // Records a failed entry search. The same entry failing from the same tile again waits twice as long; anything else starts over.
   function failEntry(c, route, entry, col, row, now) {
     const last = c._cliffEntryFailure;
@@ -399,7 +521,7 @@
       const startCol = Math.floor(c.x / deps.TILE), startRow = Math.floor(c.y / deps.TILE);
       const endCol = Math.floor(targetX / deps.TILE), endRow = Math.floor(targetY / deps.TILE);
       const failure = c._cliffEntryFailure; // Only an unchanged entry and start tile can reuse the failure.
-      const now = performance.now(); // Monotonic time bounds the retry delay.
+      const now = nowMs(); // Monotonic time bounds the retry delay.
       if (failure?.route === route && failure.entry === entry &&
           failure.col === startCol && failure.row === startRow && now < failure.retryAt) {
         entryDebug.retriesSkipped++;
@@ -438,7 +560,7 @@
     const x = c.x + dx / length * step, y = c.y + dy / length * step;
     if (!deps.creatureCanEnterTile(c.def, x, y, c.x, c.y, c)) {
       c._cliffEntryPath = null;
-      failEntry(c, route, entry, Math.floor(c.x / deps.TILE), Math.floor(c.y / deps.TILE), performance.now()); // A route that fails during execution gets the same retry lease as an unreachable entry.
+      failEntry(c, route, entry, Math.floor(c.x / deps.TILE), Math.floor(c.y / deps.TILE), nowMs()); // A route that fails during execution gets the same retry lease as an unreachable entry.
       c.vx = 0; c.vy = 0;
       return false;
     }
@@ -466,7 +588,7 @@
 
   function startLedgeDrop(c, drop) {
     c._cliffEntryPath = null; c._cliffEntryKey = null; c._cliffEntryFailure = null; // Replan from the lower shelf on landing.
-    beginClimb(c, drop, true); // Existing animated cliff descent owns position and surface height.
+    if (!beginClimb(c, drop, true)) return false; // Existing animated cliff descent owns position and surface height.
     advance(c, 0);
     return true;
   }
@@ -731,7 +853,7 @@
     const isRock=String(tile.type).toLowerCase()==='rock';
     if (isRock && smallRockTop(tile,hit.col,hit.row,startY)==null) return false;
     if (mounted && !isRock) return false;
-    const now=performance.now(), failure=c._obstacleHopRetry;
+    const now=nowMs(), failure=c._obstacleHopRetry;
     if (now < (mounted ? nextMountedObstaclePlanAt : nextObstaclePlanAt) ||
         (failure && failure.area===c.areaId && now<failure.until)) return false;
     if (!mounted && deps.creatureCanEnterTile(c.def,px*T,pz*T,c.x,c.y,c)) return false;
@@ -954,6 +1076,7 @@
     navigate,
     knockOff,
     isClimbing: c => !!(c?._cliffClimb || c?._cliffWall),
+    isOnWall: c => window.CliffWallTravel?.isOnWall?.(c) ?? !!(c?._cliffWall && c?._cliffClimb?.wall),
     wallSession: c => c?._cliffWall?.session || null,
     wallExcluded,
     tryCompanionLedgeDrop, // Exposed for deterministic regression tests and mobile diagnostics.

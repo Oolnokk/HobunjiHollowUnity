@@ -77,6 +77,14 @@
         dementedStamina: '#d977ff', // Purple vertigo segment: every spent Stamina point affects navigation.
         panickedStamina: '#ff557b' // Panic reserve segment: surged dodge draws this buildup as additional cost.
       }),
+      // Timed debuffs have no resource-ring segment; this is their glow
+      // palette for movement streaks, weapon glow and buff-bar icons
+      // (js/combat/condition-visuals.js is the registry that reads it).
+      timedDebuffColors: Object.freeze({
+        heavy: '#b08968', disoriented: '#64dfdf', tarred: '#7f5539',
+        trembling: '#ffd166', falseBearing: '#80ed99',
+        sluggish: '#a3d653', enfeebled: '#ef476f', startled: '#ffe74c', taxed: '#e76f51'
+      }),
       neon: Object.freeze({
         minSourceSaturation: 0.12,
         minSourceLightness: 0.08,

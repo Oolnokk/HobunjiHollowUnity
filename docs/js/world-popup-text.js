@@ -874,15 +874,21 @@
   }
 
   // One prominent callout per resolved hit, not one suffix per damage number.
-  function showCombatCallout(entity, text) {
-    if (window.ActorRegistry?.isPlayer(entity)) return null;
-    const root = entity?.avatarRef?.group || entity?.root; // Same target anchor as the applied numbers.
+  // IMPACT!!! is the one callout that may land on a player: self-impacts
+  // (rebound trinket, panicked roll, missed descending attack, falls) are
+  // exactly the sources it now reports, and the local player's anchor is the
+  // shared playerRoot rather than an avatarRef. Headshots stay NPC-only.
+  function showCombatCallout(entity, text, allowPlayer = false) {
+    const isPlayer = window.ActorRegistry?.isPlayer(entity) === true;
+    if (isPlayer && !allowPlayer) return null;
+    const root = entity?.avatarRef?.group || entity?.root // Same target anchor as the applied numbers.
+      || (isPlayer && window.ActorRegistry?.isLocalPlayer?.(entity) ? state.deps?.playerRoot : null);
     const scene = state.deps?.getActiveScene?.();
     if (!root || !scene || iconAnchorScene(root) !== scene) return null;
     return spawn({ kind: 'damage', text, root, scene, scatter: true, emphasis: true, color: '#ffe181' });
   }
 
-  function showImpactCallout(entity) { return showCombatCallout(entity, 'IMPACT!!!'); }
+  function showImpactCallout(entity) { return showCombatCallout(entity, 'IMPACT!!!', true); }
   function showHeadshotCallout(entity, attacker) {
     return isLocalCombatSource(attacker) ? showCombatCallout(entity, 'HEADSHOT!!!') : null;
   }
