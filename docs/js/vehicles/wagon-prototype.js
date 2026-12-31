@@ -46,7 +46,20 @@
 
   const defs = () => window.VehicleDefs;
   const def = () => defs().wagon;
-  const draftFor = kind => defs().draftFor(kind, deps.creatureLabel(kind));
+  const draftFor = kind => ({ label: deps.creatureLabel(kind), speed: 1, accel: 1, stamina: 1, turn: 1 }); // Draft animal is cosmetic; upgrades own stats.
+  const upgradeStats = record => window.WagonUpgrades?.deriveStats(record) || null;
+  const wagonBroken = () => !!rig?.record && window.WagonUpgrades?.broken(rig.record);
+  function applyUpgradeStats() {
+    if (!rig) return;
+    const stats = upgradeStats(rig.record); if (!stats) return;
+    rig.stats = stats;
+    rig.sim.def = { ...def(), accel: def().accel * stats.accel, brake: def().brake * stats.brake,
+      turnRateStill: def().turnRateStill * stats.turn, turnRateFast: def().turnRateFast * stats.turn,
+      offRoadSpeed: Math.min(1, stats.offRoad), maxStep: stats.maxStep, wheatMax: stats.wheatMax,
+      jump: { ...def().jump, speed: def().jump.speed * Math.sqrt(stats.jumpMul) } };
+    if (wagonBroken()) { rig.sim.speed = 0; rig.sim.cruising = false; }
+    for (const wheel of rig.parts?.wheels || []) wheel.visible = !wagonBroken(); // Shattered wheels.
+  }
   const riding = () => seat !== null && !!rig;            // At the reins.
   const seated = () => riding() || (passenger !== null && !!rig);
   const seatIndex = () => seat ?? passenger;
@@ -597,7 +610,7 @@
       cargoRestoring: new Set(), cargoRetryAt: 0, cargoDirty: false, draftOverride: null, tempLivery: null, swapLead: null,
       cargoRegistryDirty: false, pendingUnhitch: false,
     };
-    mountAnchors();
+    mountAnchors(); applyUpgradeStats();
     load?.forEach((burden, i) => {
       if (!burden?.group || i >= rig.cargo.length) return;
       rig.anchors[i].add(burden.group);
@@ -694,7 +707,7 @@
       rig.animal = makeAnimal(rig.sim, owned);
     }
     rig.livestock = owned;
-    rebuildModel();
+    rebuildModel(); applyUpgradeStats();
     pose(0);
     if (clearedWall) savePark();
     refreshHud();
@@ -1148,8 +1161,41 @@
     }
     return best;
   }
+  function repairStage() {
+    if (!rig?.record || !wagonBroken()) return { ok: false, message: 'The wagon is not broken.' };
+    const inv = deps.inventory;
+    const key = (Number(inv?.pineLog) || 0) > 0 ? 'pineLog' : (Number(inv?.shadewoodLog) || 0) > 0 ? 'shadewoodLog' : null;
+    if (!key) return { ok: false, message: 'Repair needs wood in your inventory.' };
+    const stage = window.WagonUpgrades.repairStage(rig.record);
+    if (!stage) return { ok: false, message: 'The wagon is not broken.' };
+    inv[key] -= 1; deps.clampInventoryStack?.(key);
+    Object.assign(rig.record, { health: stage.health, repairWood: stage.repairWood });
+    window.WagonGarage?.setHealth?.(rig.record.id, { health: stage.health, repairWood: stage.repairWood });
+    applyUpgradeStats(); refreshHud();
+    return { ok: true, message: stage.done ? 'The wagon is repaired.' : `Repair ${stage.wood}/10 wood.` };
+  }
+  // Blast damage only: every blast source emits WorldEvents 'blast' with damage.
+  function onBlast(event) {
+    if (!rig?.record || event?.scope !== rig.area) return;
+    const dist = Math.hypot(rig.sim.x - event.x, rig.sim.z - event.z);
+    const result = window.WagonUpgrades?.applyBlast(rig.record, Number(event.damage) || 0, dist, Number(event.radius) || 0);
+    if (!result) return;
+    Object.assign(rig.record, { health: result.health, repairWood: result.repairWood });
+    window.WagonGarage?.setHealth?.(rig.record.id, { health: result.health, repairWood: result.repairWood });
+    applyUpgradeStats();
+    deps.showToast(result.broke ? `${rig.record.name} breaks down — its wheels shatter! Hold interact with wood to repair (0/10).`
+      : `${rig.record.name} takes blast damage (${Math.ceil(result.health)}/${result.max}).`, !result.broke);
+  }
   // The world interactable for the seat being looked at, in the shape furniture seats use.
   function seatInteraction() {
+    if (rig?.record && wagonBroken() && rig.area === deps.getCurrentArea() && !seated()) {
+      const dx = deps.player.x / deps.TILE - rig.sim.x, dz = deps.player.y / deps.TILE - rig.sim.z;
+      if (Math.hypot(dx, dz) > 3.2) return null; // Anywhere on the chassis counts.
+      const wood = Math.min(10, Number(rig.record.repairWood) || 0);
+      return { id: 'wagon-repair', promptRoot: rig.parts?.wagon,
+        getButtons: () => [{ icon: '🪵', label: `Hold to Repair Wagon (${wood}/10 wood)`, action: 'obj_interact', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdSeconds: 1.2, holdTargetId: 'wagon-repair:' + rig.record.id, promptRoot: rig.parts?.wagon }],
+        onAction: () => repairStage() };
+    }
     if (!rig || wallTravel || rig.area !== deps.getCurrentArea() || seated()) return null; // No boarding mid-wall, reins included.
     if (deps.player._freeJump?.phase === 'air' || (window.Mounts?.rideState || 'none') !== 'none') return null;
     const index = aimedSeat();
@@ -1821,7 +1867,7 @@
   // then reverses.
   function driverInput(dt) {
     const sim = rig.sim;
-    const out = { steer: 0, tip: tipped, cruiseSpeed: (window.Mounts?.mountedTopSpeedPxS?.() || 0) / deps.TILE, ...presses };
+    const out = { steer: 0, tip: tipped, cruiseSpeed: wagonBroken() ? 0 : (rig.stats?.cruiseSpeed ?? def().cruiseSpeed), ...presses }; if (wagonBroken()) { out.brake = true; return out; }
     presses = {};
     const keys = deps.getKeyboardVector();
     let ix = 0, iy = 0;
@@ -2784,7 +2830,14 @@
       ? { brake: rig.sim.speed > 0.05, course: rig.sim.heading, hands: false } // Auto-brake while animals change; steering/jump/tip ignored.
       : driving() ? driverInput(dt) : course === null ? {} : { course, hands: false };
     const drifts = rig.sim.drifts;
+    const travelledBefore = rig.sim.travelled;
     window.WagonSim.step(rig.sim, input, env, dt);
+    // Cosmetic draft mount still earns mount XP at the riding rate (1 XP / 6 tiles).
+    if (rig.draftOverride?.stableId || rig.livestock?.stableId) {
+      rig._xpTiles = (rig._xpTiles || 0) + Math.max(0, rig.sim.travelled - travelledBefore);
+      const xp = Math.floor(rig._xpTiles / 6);
+      if (xp > 0) { rig._xpTiles -= xp * 6; window.StableAnimalXpEvents?.awardRole?.('mount', xp, 'wagon draft travel'); }
+    }
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
     if (swapController?.busy() || swapController?.runOffCount) swapController.update(dt, { x: rig.sim.x, z: rig.sim.z, heading: rig.sim.heading });
@@ -2865,6 +2918,7 @@
 
   function init(injected) {
     deps = injected;
+    window.WorldEvents?.on('blast', onBlast);
     window.AreaFootprintBlockers?.register('farm-wagon', solid);
     loadChassis();
     document.getElementById('devWagonBtn')?.addEventListener('click', () => {

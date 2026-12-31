@@ -207,8 +207,22 @@
           { label: 'Liveries', value: `${window.WagonLiveries.count()} / ${window.WagonLiveries.MAX_SLOTS}`, to: 'liveries', help: 'Saved finish-and-paint presets from your own collection. The wagon’s manually edited look is its current livery.' },
           ...garage().PARTS.map(part => ({ label: part.label, to: `part:${part.id}`, view: part.id, help: 'Varnish or paint it, or add a painted pattern.' })),
           { label: 'Overpass Patterns', to: 'sides', view: 'right', help: 'Patterns painted on the four outer sides.' },
+          { label: 'Upgrades', value: `${window.WagonUpgrades?.appliedIds(record).length || 0} installed`, to: 'upgrades', view: 'wagon', help: 'Blueprint upgrades: cargo, handling, speed, jump, plating.' },
         ],
       };
+    }
+    if (kind === 'upgrades') {
+      const U = window.WagonUpgrades, known = garage().knownBlueprints(), applied = new Set(U.appliedIds(record));
+      return { title: 'Upgrades', view: 'wagon', rows: U.CATALOG.map(entry => {
+        const cost = U.costFor(entry.id, record);
+        const costText = Object.entries(cost).map(([k, v]) => `${v} ${k === 'gold' ? 'ganang' : k.replace(/^(bar|ore)_/, '')}`).join(', ');
+        return { label: `${entry.label} (Tier ${entry.tier + 1})`, installed: applied.has(entry.id),
+          value: applied.has(entry.id) ? 'Installed' : known.has(entry.id) ? costText : 'Blueprint not learned',
+          help: applied.has(entry.id) ? 'Already on this wagon.' : known.has(entry.id) ? `Install for ${costText}.` : 'Find its blueprint in bandit chests, then read it here.',
+          apply: () => applied.has(entry.id) ? { ok: false, message: 'Already installed.' }
+            : known.has(entry.id) ? garage().applyUpgrade(wagonId, entry.id)
+            : garage().learnBlueprint(entry.id) ? { ok: true, message: `${entry.label} blueprint learned.` } : { ok: false, message: 'You do not carry that blueprint.' } };
+      }) };
     }
     if (kind === 'wagons') {
       return {

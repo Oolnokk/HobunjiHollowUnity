@@ -1823,6 +1823,10 @@
       if (!addBarricadeLayer(mapData, rng, allTiles, blockedKeys, plan)) addBanditLayer(mapData, rng, reachable, blockedKeys, plan);
     }
 
+    // Bandit hideouts get a unique end chest if the cave rolled no cache: it carries the
+    // wagon blueprint for the hideout's tier (see grantCacheLoot).
+    if (profile.inhabitant === TYPES.BANDIT_HIDEOUT && !plan.cache)
+      addCacheLayer(mapData, makeRng(`${profile.signature}:hideout-chest`), awayFromEntrance, blockedKeys, plan, true);
     addSecondaryPocket(mapData, profile, awayFromEntrance, blockedKeys, plan); // After all existing objectives/inhabitants so spare rooms are the only candidates.
 
     if (contents === TYPES.PUZZLE_CAVE) {
@@ -2269,6 +2273,10 @@
       if (itemKey && devSpawnerDeps?.grantLoot) parts.push(...(devSpawnerDeps.grantLoot({ [itemKey]: 1 }) || []));
     }
 
+    if (profile.inhabitant === TYPES.BANDIT_HIDEOUT) { // Guaranteed wagon blueprint, hideout tier.
+      const item = window.WagonGarage?.rollBlueprintItem?.(state.hideoutGang?.tier ?? 0, rng);
+      if (item && devSpawnerDeps?.grantLoot) parts.push(...(devSpawnerDeps.grantLoot(item) || []));
+    }
     persistState();
     wildlifeDeps?.showToast?.(parts.length ? `Hidden cache: ${parts.join(', ')}` : 'You open the hidden cache.', true);
     window.__farmLog?.(`[cave-sites] opened cache ${plan.cache.id}: ${JSON.stringify(gained)}`, 'world');

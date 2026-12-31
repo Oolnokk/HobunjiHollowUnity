@@ -589,7 +589,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261227h28397c1"></script>
+  <script src="js/bandit-camps.js?v=20261231h1164b9c"></script>
   <script src="js/ruined-fort-damage.js?v=20261227h720a11c"></script>
   <script src="js/ruined-fort-interior.js?v=20261227hf47ccda"></script>
   <script src="js/ruined-fort-banners.js?v=1"></script>
@@ -600,7 +600,7 @@
   <script src="js/ruined-fort-locks.js?v=20261227h31fb0ee"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261228h53b01a3"></script>
-  <script src="js/ruined-forts.js?v=20261230hab3da90"></script>
+  <script src="js/ruined-forts.js?v=20261231h1d6c56c"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -967,11 +967,12 @@
   <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231hd37677d"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
+  <script src="js/vehicles/wagon-upgrades.js?v=1"></script> <!-- Upgrade catalog, blast health, repair rules. -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231h12ecc50"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=20261231hc511c6d"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
-  <script src="js/vehicles/wagon-workshop.js?v=20261231hea052da"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
+  <script src="js/vehicles/wagon-workshop.js?v=20261231hf303146"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
@@ -1163,7 +1164,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261231ha8f0acf"></script>
+  <script src="js/shattercasks.js?v=20261231h52c19db"></script>
   <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
   <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -3492,7 +3493,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h11f7013"></script>
+  <script src="game.js?v=20261231h3fb2617"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

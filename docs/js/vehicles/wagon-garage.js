@@ -189,12 +189,63 @@
   // True while this farm animal is out pulling a wagon, so the farm does not show it twice.
   const isHitched = livestockId => !!livestockId && window.WagonPrototype?.hitchedLivestockId === livestockId;
 
+  // ── Upgrades + health (js/vehicles/wagon-upgrades.js owns the rules) ──
+  const upgrades = () => window.WagonUpgrades;
+  function knownBlueprints() {
+    try {
+      const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
+      const id = window.__hobunjiPlayerProfile?.characterId;
+      const character = (meta?.characters || []).find(entry => entry.id === id);
+      return new Set(Array.isArray(character?.wagonBlueprints) ? character.wagonBlueprints : []);
+    } catch { return new Set(); }
+  }
+  function learnBlueprint(id) {
+    if (!upgrades()?.BY_ID[id]) return false;
+    const known = knownBlueprints();
+    if (known.has(id)) return false;
+    const key = upgrades().blueprintKey(id);
+    if (!(Number(deps?.inventory?.[key]) > 0)) return false; // Must carry the physical blueprint.
+    deps.inventory[key] -= 1; deps.clampInventoryStack?.(key);
+    known.add(id);
+    return !!window.CharacterMetaSave?.update?.(character => { character.wagonBlueprints = [...known]; });
+  }
+  // Blueprint from a chest: prefer unowned/unread of the tier; grant the physical blueprint
+  // item (read in the workshop to learn; duplicates are tradable/sellable).
+  function rollBlueprintItem(tier, random) {
+    const entry = upgrades()?.rollBlueprint(tier, knownBlueprints(), deps?.inventory || {}, random);
+    return entry ? { [upgrades().blueprintKey(entry.id)]: 1 } : null;
+  }
+  function rollJumpBlueprintItem(buriedTier, random) {
+    const entry = upgrades()?.rollJumpBlueprint(buriedTier, knownBlueprints(), deps?.inventory || {}, random);
+    return entry ? { [upgrades().blueprintKey(entry.id)]: 1 } : null;
+  }
+  function applyUpgrade(id, upgradeId) {
+    const entry = upgrades()?.BY_ID[upgradeId];
+    if (!entry) return fail('Unknown upgrade.');
+    if (!knownBlueprints().has(upgradeId)) return fail(`You haven't learned the ${entry.label} blueprint.`);
+    const record = get(id);
+    if (!record) return fail('That wagon is gone.');
+    if (upgrades().appliedIds(record).includes(upgradeId)) return fail('Already installed.');
+    const cost = upgrades().costFor(upgradeId, record);
+    for (const [key, amount] of Object.entries(cost)) {
+      if ((Number(deps.inventory[key]) || 0) < amount) return fail(`Not enough ${key === 'gold' ? 'ganang' : deps.itemLabel(key)}: need ${amount}.`);
+    }
+    const result = edit(id, wagon => { wagon.upgrades = [...upgrades().appliedIds(wagon), upgradeId]; });
+    if (!result.ok) return result; // Nothing spent unless the upgrade is on the wagon.
+    for (const [key, amount] of Object.entries(cost)) spend(key, amount);
+    deps.buildInventoryGrid(); deps.saveMemberWorldData();
+    return { ok: true, message: `${entry.label} installed.` };
+  }
+  // Blast health/repair write through the garage record; refresh repaints broken wheels.
+  function setHealth(id, fields) {
+    return edit(id, wagon => { Object.assign(wagon, fields); });
+  }
   function init(injected) { deps = injected; }
 
   window.WagonGarage = {
     init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
     setFinish, setDecal, applyLivery, preview, dye, summon, isHitched,
-    canSummon: () => !!deps?.canSummon(),
+    canSummon: () => !!deps?.canSummon(), knownBlueprints, learnBlueprint, rollBlueprintItem, rollJumpBlueprintItem, applyUpgrade, setHealth,
     canManage: () => !!deps?.canManage(),
   };
 })();
