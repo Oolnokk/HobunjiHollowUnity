@@ -4261,7 +4261,7 @@
         const eased = 1 - Math.pow(1 - t, 3); // Fast ease-out reads as a fall/landing rather than a slow scripted elevator.
         entity.x = fall.startX + (fall.endX - fall.startX) * eased;
         entity.y = fall.startY + (fall.endY - fall.startY) * eased;
-        fall.visualSurfaceY = fall.startSurfaceY + (fall.endSurfaceY - fall.startSurfaceY) * eased;
+        fall.visualSurfaceY = fall.startSurfaceY + (fall.endSurfaceY - fall.startSurfaceY) * eased + Math.sin(Math.PI * t) * (fall.arcHeight || 0); // arcHeight: prone launch over a wagon side.
         entity.vx = 0; entity.vy = 0;
         if (t < 1) return true;
         entity.x = fall.endX; entity.y = fall.endY;
@@ -7776,6 +7776,14 @@
           if (via) { tx = via.x; ty = via.y; }
         }
         if (c._knockbackLedgeFall || c._battleTrapHeld || c._enemyDodge?.source==='beast-trap') return false; // Exclusive motion owners must not be overwritten by ordinary locomotion.
+        if (c._wagonAboard) { // In the wagon bed: step directly; WagonPrototype.pinBoarders clamps to the bed and rides the cart.
+          const dx = tx - c.x, dy = ty - c.y, dist = Math.hypot(dx, dy);
+          if (dist < 1) { c.vx = 0; c.vy = 0; return false; }
+          const step = Math.min(dist, speed * dt);
+          c.x += dx / dist * step; c.y += dy / dist * step;
+          c.vx = dx / dist * speed; c.vy = dy / dist * speed;
+          return true;
+        }
         // One central navigation entry for herds, prey, companions and
         // returning wildlife. The route graph prevents shortcutting vertically.
         const heavyMoveMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'moveSpeed') ?? 1; // Heavy affects both cliff-route approaches and ground motion.
@@ -8813,6 +8821,12 @@
           // damage can find them, but companionObjects owns their movement
           // and attacks so they can follow their bandit master.
           if (c.banditCompanion) continue;
+          if (window.WagonPrototype?.ownsEnemy?.(c)) { // Boarding jump into the wagon bed: the wagon owns the arc.
+            if (!tickCreatureResources(c, dt, false)) continue;
+            window.WagonPrototype.advanceOwnedEnemy(c, dt);
+            updateCreatureMesh(c, dt, c.facing); updateCreatureAnimFrame(c, dt, true);
+            continue;
+          }
           // The canonical wildlife tick already moved this Tzatzul's body
           // before updateHostiles. Keep live vitals/LOD/portrait animation,
           // but do not let the ordinary ground AI move it a second time.
@@ -9075,6 +9089,10 @@
             }
           }
 
+          if (window.WagonPrototype?.considerBoarder?.(c, targetPlayer)) { // Committed to jumping into the wagon bed.
+            updateCreatureMesh(c, entityDt, c.facing); updateCreatureAnimFrame(c, entityDt, true);
+            continue;
+          }
           const windStartX = c.x, windStartY = c.y; // Idle fallback is eligible only if no other motion owner moved this actor.
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
@@ -9091,6 +9109,8 @@
           } else if (c._knockbackLedgeFall) {
             advanceKnockbackLedgeFall(c, entityDt);
             if (c._deathTransitionStarted) continue; // Corpse playback owns the rest of this frame.
+          } else if (c._wagonAboard && (c.prone || c.knockbackT > 0)) {
+            if (c.knockbackT > 0) c.knockbackT = Math.max(0, c.knockbackT - entityDt); // WagonPrototype.pinBoarders slides it to a board / launches a prone body over the side.
           } else if (c.prone) {
             // The dedicated throw channel survives the general prone-motion
             // cleanup adapters and moves through the same swept terrain test
@@ -9636,6 +9656,7 @@
           if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, entityDt, c.x !== windStartX || c.y !== windStartY); // Running Guard Charge owns motion, but uses the native distance-driven run frames.
           else if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c, entityDt, moving);
         }
+        if (_areaScopeDepth === 0) window.WagonPrototype?.pinBoarders?.(dt); // Bed clamp/ride/knockback boards/prone launch after ordinary AI.
         if(_areaScopeDepth>0)currentHostilesFrame.length=0; // Remote simulation does not retain unloaded creatures between coarse ticks.
       }
 
@@ -12036,13 +12057,17 @@
         }
       }
 
-      // The wagon places its riders, so a hit cannot move them, but it must still wear off. Without this a shove or
-      // knockdown taken aboard never expires, and Dodge and Jump stay refused for as long as they stay on the bed.
+      // The wagon places its riders and resolves aboard knockback against its boards; the impulse must still
+      // wear off here, or Dodge and Jump stay refused for as long as they stay on the bed.
       function updatePlayerAboard(dt) {
-        if (player.knockbackT > 0 || player.proneThrowT > 0) window.KnockbackCollisionImpact?.cancel?.(player);
+        // WagonPrototype.playerCombatTick already slid the knockback to a board (or absorbed it
+        // seated) and launched a prone rider over the side; here the impulse only wears off.
         player.knockbackT = Math.max(0, player.knockbackT - dt);
-        player.knockbackVX = 0; player.knockbackVY = 0;
-        player.proneThrowT = 0; player.proneThrowVX = 0; player.proneThrowVY = 0;
+        if (player.knockbackT <= 0) {
+          player.knockbackVX = 0; player.knockbackVY = 0;
+          window.KnockbackCollisionImpact?.cancel?.(player);
+        }
+        if (!player.prone) { player.proneThrowT = 0; player.proneThrowVX = 0; player.proneThrowVY = 0; }
         clearKnockbackLedgeMotion(player);
         if (player.prone) updateProneState(dt);
       }
@@ -35246,6 +35271,13 @@
         hipHeight: () => (Number(playerLegs?.standingPosteriorY) || playerAttachmentAnchorY('posterior') || 0) * (Number(playerMesh?.scale?.y) || 1),
         findWalker: npcId => findNpcWalker(npcId), // Follower seating resolves NPC walkers by id.
         isCombatActive: isPlayerInCombat, // Seated followers alight to cover only once the wagon stops.
+        sideImpact: (entity, deficitTiles, dirX, dirY) => { // A body stopped by a wagon board: the existing wood collision profile.
+          const descriptor = { kind: 'wood', label: 'Wagon side' };
+          const len = Math.hypot(dirX, dirY) || 1;
+          return window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, deficitTiles, TILE,
+            knockbackImpactHooks(entity, descriptor, dirX / len, dirY / len),
+            { mode: 'wagon-side', popupCredit: entity._knockbackCollisionImpact?.popupCredit === true, clearState: false });
+        },
         showToast,
         closeMenu,
       });
