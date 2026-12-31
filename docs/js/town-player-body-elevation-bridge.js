@@ -507,6 +507,34 @@
     return false;
   }
 
+  // Does a fence cross the line between two points, for a fight at height `y`? The gaps between its beams do not count:
+  // only its top does. A railing on another storey is not in the way.
+  function railBetween(from, to, y) {
+    if (!railCollisionCells.size) return false;
+    const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz);
+    if (!(length > 0.01) || length > 8) return false; // Nobody swings that far.
+    const steps = Math.ceil(length / 0.05);
+    let col = NaN, row = NaN, cell = null;
+    for (let i = 1; i < steps; i++) {
+      const x = from.x + dx * i / steps, z = from.z + dz * i / steps, c = Math.floor(x), r = Math.floor(z);
+      if (c !== col || r !== row) { col = c; row = r; cell = railCollisionCells.get(cellKey(c, r)); }
+      if (!cell) continue;
+      for (const collider of cell) {
+        if (y >= collider.bounds.maxY || collider.bounds.minY > y + 0.6) continue;
+        if (railTouchesBox(collider, x, z, 0.03) && objectInActiveScene(collider.owner)) return true;
+      }
+    }
+    return false;
+  }
+  // Is any fence near enough to matter to a fight between these two?
+  function railNear(from, to) {
+    if (!railCollisionCells.size) return false;
+    for (let r = Math.floor(Math.min(from.z, to.z) - 0.6); r <= Math.floor(Math.max(from.z, to.z) + 0.6); r++) {
+      for (let c = Math.floor(Math.min(from.x, to.x) - 0.6); c <= Math.floor(Math.max(from.x, to.x) + 0.6); c++) if (railCollisionCells.has(cellKey(c, r))) return true;
+    }
+    return false;
+  }
+
   function ensureRailCollisionProvider() {
     if (railCollisionProviderInstalled || !window.AreaFootprintBlockers?.register) return;
     window.AreaFootprintBlockers.register('hobunji-porch-railing-faces', {
@@ -935,6 +963,8 @@
     roofHatchAt, // Lets the native upstairs/exit arrival transfer onto the actual roof support.
     registerFurnitureRails, // Authored town bridge reuses the existing railing collision grid.
     unregisterFurnitureRails, // Remove bridge blockers before town mesh teardown.
+    railNear, railBetween, // Melee across a fence: js/combat/melee-cover.js.
+    hasRails: () => railCollisionCells.size > 0,
     railBlocksBox, // Mobile diagnostics can compare a failed move with the visual railing geometry.
     unregister,
     clearKind,

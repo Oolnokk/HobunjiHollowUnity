@@ -2567,6 +2567,34 @@
     if (p.lungeT <= 0) { p.lunging = false; p.lungeHopCurrent = 0; lungeLift = 0; }
   }
 
+  // Is a side of a wagon between these two bodies? `from` and `to` are where they are, `y` how high they reach (js/combat/melee-cover.js). Blows never go through
+  // the boards or, from the floor of the bed, over them: whoever stands in it has to be up at the top of the peek on that
+  // side (or lunging clear above it), and is then in reach from there too. Those seated already sit above the sides, and
+  // someone mounted or in the air reaches over them. Everyone inside the same wagon is on the same side.
+  function stopsSwing(attacker, target, from, to) {
+    const a = bedUnder(attacker), b = bedUnder(target);
+    if (a === b) return false; // Neither in a wagon, or both in this one.
+    return (a ? withWagon(a, () => sideCovers(attacker, to)) : false) || (b ? withWagon(b, () => sideCovers(target, from)) : false);
+  }
+  function bedUnder(actor) {
+    if (actor === deps.player) return playerAboard() ? ridden() || ownWagon() : null;
+    if (!actor._wagonAboard) return null;
+    for (const w of driven) if (w.cart.boarders.some(entry => entry.c === actor)) return w;
+    return ownWagon();
+  }
+  // Someone in the wagon being worked on, and where someone outside it is.
+  function sideCovers(inside, other) {
+    if (!rig?.parts) return false;
+    const pose = bodyPose(), { top, inner } = sideBoards();
+    if (other.y > pose.y + top) return false;
+    if (inside !== deps.player) return true;
+    if (seated()) return false;
+    const rise = pose.y + top - bedY();
+    if (lungeLift > rise) return false;
+    const across = window.WagonBody.local(pose, other.x, other.z).w, side = Math.sign(deck?.w || 0);
+    return !((sideClimb()?.share || 0) >= combat().PEEK_MAX_SHARE && across * side > inner);
+  }
+
   function playerCombatTick(dt) {
     const p = deps.player;
     if (!aboard() || !(p.health > 0) || p.tzatzulCapturedBy) return;
@@ -3342,6 +3370,8 @@
     get seatOccupants() { return def().seats.map((_, i) => cart().occupants[i] ? { id: cart().occupants[i].id, kind: cart().occupants[i].kind, phase: cart().occupants[i].phase, queued: cart().occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standingNow(); },
+    get anyOut() { return !!ownWagon() || driven.size > 0; },
+    stopsSwing,
     get standingFloorY() { return standingNow() ? floorNow() : null; }, // The planks under the player, or null.
     restPlayerWeapon: underPlayer(restWeapon),
     get draftOverrideId() { return rig?.draftOverride?.stableId || null; },

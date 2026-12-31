@@ -416,3 +416,8 @@ is a world-saved burden. See [deliveries-and-trade-barrels.md](deliveries-and-tr
 player (from the stance hook in `weapon-tool-stances.js`) and for anyone else riding in a bed (from `pinBoarder`). Swings
 keep their authored path and may still cross a board. `PlayerJump.heldPoseGroundY` is the planks, not the road, while the
 player stands in a bed.
+
+**Blows and the sides.** Melee never registers through the side boards, or over them from the floor of the bed: whoever
+stands in it must be at the top of the peek on that side (or lunging above it), and can then be hit from there too.
+Enemies do not peek. Seated riders sit above the sides; anyone mounted or in the air reaches over. `stopsSwing` in
+`wagon-prototype.js` decides, asked by `js/combat/melee-cover.js`, which also cuts a swing short at a fence.

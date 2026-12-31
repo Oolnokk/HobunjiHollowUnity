@@ -185,3 +185,27 @@ test('no crew is built when there is no room for the wagon', async () => {
   g.context.WagonPrototype.roomNear([9]); g.context.AreaFootprintBlockers.register('full', { area: 'farm', blocksBox: () => true });
   assert.equal(await g.E.startEncounter(4), null); assert.equal(built, 0);
 });
+
+test('blows cross the side of a wagon only from the top of the peek', async () => {
+  const g = setup(), w = await g.bandits(), W = g.W;
+  const [rider] = w.crew, mid = (x, z, y = 0.4) => ({ x, y, z });
+  const local = (u, v) => { const h = w.sim.wagonHeading, at = w.sim; const o = g.axle(at); return { x: o.x + u * Math.cos(h) - v * Math.sin(h), z: o.z + u * Math.sin(h) + v * Math.cos(h) }; };
+  const beside = local(0, 1.1), other = local(0, -1.1), behind = local(-2, 0), foe = { x: beside.x, y: beside.z, health: 10 }, far = { x: other.x, y: other.z, health: 10 };
+  const inBed = () => mid(g.player.x, g.player.y, 1), at = (p, y) => mid(p.x, p.z, y);
+  // From the road, neither side reaches the other; from an animal or a jump they do.
+  assert.equal(W.stopsSwing(g.player, rider, at(beside), at(beside, 1)), true);
+  assert.equal(W.stopsSwing(rider, g.player, at(beside, 1), at(beside)), true);
+  assert.equal(W.stopsSwing(g.player, rider, at(beside, 1.6), at(beside, 1)), false);
+  assert.equal(W.stopsSwing(foe, g.player, at(beside), at(other)), false, 'nobody in the wagon');
+  g.jumpInto(w.sim); g.run(0.1);
+  assert.equal(W.stopsSwing(g.player, rider, inBed(), inBed()), false, 'inside it they fight freely');
+  assert.equal(W.stopsSwing(g.player, foe, inBed(), at(beside)), true, 'mid-bed');
+  assert.equal(W.stopsSwing(foe, g.player, at(beside), inBed()), true);
+  g.walk({ x: 0, y: 1, strength: 1 }); g.run(1.2);
+  const deck = W.debugSnapshot().deck; assert.ok(Math.abs(deck.w) > 0.41, `up against a side (${deck.w})`);
+  const [near, across, nearFoe, acrossFoe] = deck.w > 0 ? [local(0, 1.1), local(0, -1.1), foe, far] : [local(0, -1.1), local(0, 1.1), far, foe];
+  assert.equal(W.stopsSwing(g.player, nearFoe, inBed(), at(near)), false, 'over the side they lean on');
+  assert.equal(W.stopsSwing(nearFoe, g.player, at(near), inBed()), false, 'and it is mutual');
+  assert.equal(W.stopsSwing(g.player, acrossFoe, inBed(), at(across)), true, 'not over the other');
+  assert.equal(W.stopsSwing(g.player, foe, inBed(), at(behind)), true, 'nor off the end');
+});

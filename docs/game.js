@@ -9974,7 +9974,7 @@
           windupS: BITE_TELEGRAPH_WINDUP_S,
           strikeS: BITE_TELEGRAPH_STRIKE_S,
           onStrike: () => {
-            if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
+            if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true) && !window.MeleeCover?.between(c, target)) {
               const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
               if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
               else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
@@ -35391,7 +35391,7 @@
           if(c.areaId!==currentArea)continue;
           const dx=c.x-player.x,dy=c.y-player.y,distSq=dx*dx+dy*dy,dot=dx*ax+dy*az;
           if(!Number.isFinite(distSq)||distSq>bestDistSq||dot<0||dot*dot<distSq*.45*.45||!eligible(c))continue; // Reject distant actors before genotype, trap and line-of-sight work.
-          if(window.RangedWeapons?.canMeleeReach?.(player,c,.4)===false||window.RangedWeapons?.hasLineOfSight?.(player,c,true)===false)continue;
+          if(window.RangedWeapons?.canMeleeReach?.(player,c,.4)===false||window.RangedWeapons?.hasLineOfSight?.(player,c,true)===false||window.MeleeCover?.between(player,c))continue;
           best=c;bestDistSq=distSq;
         }
         return best;
