@@ -357,7 +357,7 @@
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
   <link rel="stylesheet" href="gameplay-ui-theme.css?v=20261025fontpolicy2">
-  <link rel="stylesheet" href="wagon-workshop.css?v=1">
+  <link rel="stylesheet" href="wagon-workshop.css?v=2">
   <!-- Portrait system (ScratchbonesGame) -->
   <script>
     /* scratchbones-config uses repo-root paths; fix them for docs/ serving */
@@ -963,11 +963,14 @@
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
   <script src="js/vehicles/wagon-combat.js?v=1"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231h9bcdcc3"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=20261230h0b8a286"></script>
+  <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
+  <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
+  <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231hd37677d"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
-  <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
+  <script src="js/vehicles/wagon-workshop.js?v=20261231hea052da"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
@@ -3488,7 +3491,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h9e37ebf"></script>
+  <script src="game.js?v=20261231h58a4408"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

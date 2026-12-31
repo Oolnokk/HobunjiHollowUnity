@@ -615,6 +615,10 @@
       return;
     }
     const activeMountId = deps.getActiveMountId();
+    if (activeMountId && window.WagonPrototype?.draftOverrideId === activeMountId) {
+      deps.showToast('Your mount is between the wagon shafts.', false);
+      return;
+    }
     const activeStabled = activeMountId ? deps.getStable().find(s => s.id === activeMountId) : null;
     if (!activeStabled || !deps.CREATURE_DB[activeStabled.kind]) {
       deps.showToast('No mount set in your stable.', false);
