@@ -223,6 +223,14 @@ E.copyDebug.onclick=async()=>{try{await navigator.clipboard.writeText(E.debug.te
 // Commit-pinned raw.githack previews must also load cosmetic JSON and game runtime from that commit,
 // not silently fall back to the main-branch repository value saved by an older visit.
 const pinnedPreviewSha=location.pathname.match(/^\/Oolnokk\/HobunjiHollowUnity\/([a-f0-9]{40})\/docs\/tools\/clothing-species-fit\/index\.html$/i)?.[1]||null;
+// Shareable deep link: ?item=<cosmetic id>&species=&gender=&source=&sourceGender=&region=headwear|body
+// preselects the editor over whatever this browser saved last.
+const deepLink=new URLSearchParams(location.search);
+const linkRegion=deepLink.get('region')==='body'?'body':deepLink.get('item')?'headwear':null;
+const linked={region:linkRegion,species:deepLink.get('species'),gender:deepLink.get('gender'),
+  sourceSpecies:deepLink.get('source'),sourceGender:deepLink.get('sourceGender'),
+  [linkRegion==='body'?'garment':'headGarment']:deepLink.get('item')};
+for(const [key,value] of Object.entries(linked))if(value)(A.settings||={})[key]=value;
 const savedRepo=String(A.settings?.repo||'');
 if(pinnedPreviewSha&&(!savedRepo||/^https:\/\/raw\.githubusercontent\.com\/Oolnokk\/HobunjiHollowUnity\/(?:main|[a-f0-9]{40})\/docs\/?$/i.test(savedRepo))){
   E.repo.value=`https://raw.githubusercontent.com/Oolnokk/HobunjiHollowUnity/${pinnedPreviewSha}/docs/`;

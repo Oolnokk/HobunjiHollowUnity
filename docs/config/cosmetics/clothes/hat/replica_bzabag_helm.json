@@ -72,6 +72,924 @@
           }
         }
       }
+    },
+    "mao-ao_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tletingan_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tletingan_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "nuhongan_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "nuhongan_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "longoran_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "longoran_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "engh-sho_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "engh-sho_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "mashtzarr_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "mashtzarr_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "kenkari_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "kenkari_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "rakakoan_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "rakakoan_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_kenkari_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "mammakhbuur_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+              }
+            }
+          }
+        }
+      }
+    },
+    "mammakhbuur_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front_cap": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "materialKind": "cloth",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+              }
+            },
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
