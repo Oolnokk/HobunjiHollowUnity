@@ -159,7 +159,7 @@
   // created. Roof/feature-only rebuilds hit controller.sync() too, but its
   // footprint fingerprint makes those terrain passes no-ops.
   const wrappedOperations = [
-    'spawnEntry', 'seedStarter', 'placeDeed', 'build', 'demolish',
+    'spawnEntry', 'seedStarter', 'placeCabin', 'moveCabin', 'demolishVacantCabin', 'placeDeed', 'build', 'demolish',
     'moveHouse', 'movePiece', 'rotatePiece', 'rotateRoofAxis',
     'placeFeature', 'removeFeatureAt', 'rebuildStructureMeshes', 'clearAll',
   ];

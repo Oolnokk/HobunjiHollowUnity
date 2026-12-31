@@ -185,7 +185,7 @@ assert.match(wallPlacement, /onPlayerPlacementChanged/, 'wall bridge must expose
 assert.match(wallPlacement, /onPlayerPlacementRemoved/, 'wall bridge must expose placement-removal listeners');
 assert.match(wallPlacement, /async function setPlayerPlacement/, 'linked systems must be able to apply an exact logical wall placement without faking pointer input');
 assert.match(wallPlacement, /finishPlayerAdjustment\(false\)/, 'Unmount must not immediately re-save the placement it just deleted');
-assert.match(wallPlacement, /const VERSION = 5/, 'player wall placement runtime must use the normal-yaw-persisting v5 contract');
+assert.match(wallPlacement, /beginLayoutPlacementEdit/, 'player wall placement owns structural edit staging');
 assert.match(wallPlacement, /rootYaw = normalizeDegrees\([\s\S]{0,120}yawOf\(wallNormal\)/, 'mounted yaw must be independently derived from each half\'s own wall normal');
 assert.match(wallPlacement, /object\.rotYDeg = derived\.rotY/, 'normal-derived yaw must be copied back onto each ordinary furniture record');
 assert.match(wallPlacement, /PLAYER_STORE_SCHEMA_VERSION = 1/, 'wall placement storage schema must be stable across runtime version bumps');
@@ -225,12 +225,12 @@ assert.match(linkage, /const BODY_TOP_SCALE = 0\.85/, 'outside counterpart mappi
 assert.match(linkage, /function exteriorWindowSilhouette/, 'exterior frame and brick opening must share one scaled silhouette calculation');
 assert.match(linkage, /const EXTERIOR_SLOT_TILES = 2/, 'window placement density must be exactly one fixed slot per two exterior wall tiles');
 assert.match(linkage, /const EXTERIOR_SLOT_V01 = 0\.5/, 'all player window slots must use one fixed mid-wall height');
-assert.match(linkage, /const count = Math\.floor\(length \/ EXTERIOR_SLOT_TILES\)/, 'slot count must be floor(wall length / 2)');
-assert.match(linkage, /const unused = length - count \* EXTERIOR_SLOT_TILES/, 'odd leftover wall length must be centered around the fixed slot grid');
+assert.match(linkage, /const count = Math\.floor\(length \/ spacing\)/, 'slot count must be floor(wall length / 2)');
+assert.match(linkage, /const unused = length - count \* spacing/, 'odd leftover wall length must be centered around the fixed slot grid');
 assert.match(linkage, /slotIndex = Math\.max\(0, Math\.min\(layout\.count - 1, rawIndex\)\)/, 'reticle aiming must snap horizontally to the nearest fixed slot');
 assert.match(linkage, /v01: EXTERIOR_SLOT_V01/, 'slot snapping must discard free vertical placement');
 assert.match(linkage, /function exteriorSlotOccupied\(binding, excludePrimaryId = null\)/, 'slot authority must reject a second window in the same two-tile segment');
-assert.match(linkage, /function snapExteriorPlayerPlacement\(key, rawPlacement, excludePrimaryId = null\)/, 'generic wall targeting must have one farmhouse-specific fixed-slot snap entry point');
+assert.match(linkage, /function snapExteriorPlayerPlacement\(key, rawPlacement, excludePrimaryId = null, hitPieceId = null\)/, 'generic wall targeting must have one farmhouse-specific fixed-slot snap entry point');
 assert.match(linkage, /farmDeps\?\.getCurrentArea\?\.\(\) !== 'farm'/, 'fixed window placement must reject non-exterior player areas');
 assert.match(linkage, /object\.area !== 'farm'/, 'only an exterior primary may drive the derived window pair');
 assert.match(linkage, /createSyntheticPeer\(object, peerId, 'interior', provisional\)/, 'the inside window must always be a synthetic copy generated from the exterior slot');
@@ -241,7 +241,7 @@ assert.match(linkage, /visualRoot\.position\.set\(-anchor\[0\], -anchor\[1\], -a
 assert.doesNotMatch(linkage, /calculatedWindowGroupCentroid|editorSelectAllScaleDelta|inverseRootWorld|pivotWorld/, 'cross-space Select All matrix machinery must stay removed from the simplified duplication path');
 assert.match(linkage, /houseWindowExteriorVerticalShift = 0/, 'exterior window visual must have no hidden vertical translation');
 assert.match(linkage, /houseWindowExteriorNormalShift = 0/, 'exterior window visual must have no hidden depth compensation');
-assert.match(linkage, /const silhouette = exteriorWindowSilhouette\(record\.key\)/, 'exterior opening and visible farm window must still share one scaled silhouette');
+assert.match(linkage, /const silhouette = exteriorWindowSilhouette\(record\.key, run\)/, 'exterior opening and visible farm window must still share one scaled silhouette');
 assert.match(linkage, /vCenter: binding\.v01,[\s\S]{0,180}vHeight: silhouette\.height \/ EXTERIOR_WALL_HEIGHT/, 'the exterior hole must use the exact fixed slot center and height');
 assert.match(linkage, /derivedLinkedWindow: true/, 'opposite-side peer must be explicitly marked synthetic for save/refund protection');
 assert.match(linkage, /getInteriorWallOpenings/, 'linkage must expose interior brick apertures');
@@ -513,6 +513,84 @@ async function runLinkedWindowReloadRegression() {
   roundTripPlacements.clear();
   assert.equal(farmRoundTripContext.FarmEditor.saveFarmLayout(), true, 'intentional linked-window removal must save successfully');
   assert.equal(farmStorage.has(linkedWindowBackupKey), false, 'intentional linked-window removal must clear the recovery sidecar');
+
+  // The actual linkage and persistence bridge now serves independent compact cabins.
+  const cabin = { id:'cabin_a_room', homeId:'home:a', stage:'built', col:20, row:10, w:2, h:2, authoredW:3, authoredH:4,
+    features:[{ type:'entrance', side:'south', lx:1, ly:1 }] };
+  const other = { ...cabin, id:'cabin_b_room', homeId:'home:b', col:24, features:[] };
+  roundTripHousePieces.push(cabin, other);
+  const cabinRect = { col:44, row:100, w:6, h:8 }; // Odd authored width; compact outside is still two farm cells.
+  farmRoundTripContext.FarmhouseRoomPlanner = { roomRect:id => id===cabin.id ? cabinRect : id===other.id ? {...cabinRect,col:80} : null };
+  deps.furnitureOwnerFields = (col,row) => col>=44 && col<50 && row>=100 && row<108
+    ? { ownerPieceId:cabin.id, localCol:col-44, localRow:row-100 } : {};
+  let activeHome = 'home:a', granted = true;
+  farmRoundTripContext.FarmAccess = { ownsHome:home => home===activeHome, hasFarmPermission:()=>granted };
+  const api = farmRoundTripContext.HouseWindowLinkage;
+  const run = api.__test.buildBoundaryRuns().find(r=>r.pieceId===cabin.id && r.side==='south');
+  assert.equal(api.__test.exteriorSlotLayout(run).count, 2, 'two compact wall cells expose two slots');
+  const resolved = api.__test.resolveRun({ pieceId:cabin.id, side:'south', localStart:0, localEnd:2 });
+  const local = api.__test.toIndoorPoint(resolved,20.5,12,0.875);
+  assert.deepEqual(Array.from(local),[45.5,0.875,108],'south edge maps to exact full-size odd-width room');
+  assert.deepEqual(Array.from(api.__test.fromIndoorPoint(resolved,local)),[20.5,12]);
+  const raw = {wallPoint:api.__test.farmWallPoint(resolved,0.25,0.5), wallNormal:[0,0,1], normalOffset:0.01};
+  assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',{...raw,wallPoint:api.__test.farmWallPoint(resolved,0.75,0.5)}), null, 'door owns its compact window slot');
+  const snapped = api.snapExteriorPlayerPlacement('simpleWindow',raw);
+  assert(snapped,'accepted farmhand can mount a window on their own cabin');
+  assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',raw,null,other.id),null,'a hit on another piece must never snap onto this cabin');
+  assert(!JSON.stringify(snapped).includes('previewBinding'),'reticle-only binding must not enter serialized placements');
+  const previewContext = vm.createContext({console});
+  previewContext.window = previewContext;
+  vm.runInContext(read('docs/vendor/three/three.global.min.js'),previewContext);
+  farmRoundTripContext.THREE = previewContext.THREE;
+  farmRoundTripContext.location = { search:'' };
+  farmRoundTripContext.URLSearchParams = URLSearchParams;
+  const previewMesh = new previewContext.THREE.Group();
+  previewMesh.userData.daylightWindowVisualRoot = new previewContext.THREE.Group();
+  previewMesh.add(previewMesh.userData.daylightWindowVisualRoot);
+  const previewObj = {key:'simpleWindow',area:'farm',mesh:previewMesh};
+  api.applyNewWindowPreview(previewObj,snapped,{anchor:[0,1.12,0]});
+  const previewAperture = previewMesh.userData.houseWindowAperture;
+  assert(Math.abs(previewAperture.width - 0.96 * 0.5 * 0.925)<1e-8,'real Three aperture root compresses only the horizontal frame width');
+  assert(Math.abs(previewAperture.height - 0.58)<1e-8,'real Three aperture root preserves farmhouse vertical scale');
+  api.applyNewWindowPreview(previewObj,snapped,{anchor:[0,1.12,0]});
+  assert.equal(previewMesh.userData.houseWindowAperture,previewAperture,'same aimed slot does not rebuild the visual assembly');
+
+  activeHome = 'home:b';
+  assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',raw),null,'other farmhands cannot mount into this home');
+  activeHome = null;
+  assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',raw),null,'farm owner cannot edit another household window');
+  activeHome = 'home:a'; granted = false;
+  assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',raw),null,'ownership alone does not bypass grants');
+  granted = true;
+  const cabinPrimary = {id:'cabin_window_a',key:'simpleWindow',col:20,row:11,area:'farm',mesh:makeNode('cabin-window')};
+  roundTripObjects.push(cabinPrimary); farmScene.add(cabinPrimary.mesh);
+  await wallApi.setPlayerPlacement(cabinPrimary.id,snapped,{notify:false});
+  await api.restorePairs({rebuildAfter:false});
+  const cabinPeer = roundTripObjects.find(o=>o.linkedWindowPrimaryId===cabinPrimary.id);
+  assert(cabinPeer?.derivedLinkedWindow,'a cabin window must have a single derived indoor peer');
+  assert.equal(cabinPeer.ownerPieceId,cabin.id,'south boundary peer must belong to the actual room, not the void');
+  assert.equal(cabinPeer.row,107,'south boundary tile anchors inward');
+  assert(api.hasWindowForHome('home:a')); assert(!api.hasWindowForHome('home:b'));
+  assert(api.featureOverlapsWindow(cabin,{side:'south',lx:0,ly:1}));
+  assert(!api.featureOverlapsWindow(cabin,{side:'south',lx:1,ly:1}));
+  const farmCuts = api.getExteriorWindowCuts(cabin,cabin.id);
+  assert.equal(farmCuts.length,1); assert.equal(farmCuts[0].side,'south');
+  assert(Math.abs(farmCuts[0].uWidth*2 - 0.48)<1e-8,'exterior cut is half authored width in farm coordinates');
+  assert(Math.abs(farmCuts[0].vHeight*1.4 - 0.58)<1e-8,'exterior cut height matches the ordinary farmhouse');
+  assert.equal(api.getExteriorWindowCuts(cabin,other.id).length,0,'a separate household render cannot inherit this cut');
+  const cabinOpening = api.getInteriorWallOpenings().find(o=>o.id===cabinPrimary.id);
+  assert.deepEqual(Array.from(cabinOpening.center),[45.5,0.875,108]);
+  assert.equal(cabinOpening.width,0.96); assert.equal(cabinOpening.height,1.16);
+  assert.equal(api.snapExteriorPlayerPlacement('simpleWindow',raw),null,'already owned slot cannot acquire a second window');
+  assert.equal((await api.shiftInteriorWindow(cabinPrimary.id,1)).ok,false,'a cabin offset requires the canonical interior layout and wall panels');
+  assert.equal(api.canEditWindow(cabinPrimary),true);
+  activeHome = 'home:b';
+  assert.equal(api.canEditWindow(cabinPrimary),false);
+  await api.restorePairs({rebuildAfter:false});
+  assert(roundTripObjects.some(o=>o.linkedWindowPrimaryId===cabinPrimary.id),'switching active character must not remove another household’s window');
+  assert.equal(farmRoundTripContext.FarmEditor.saveFarmLayout(),true);
+  assert.equal(JSON.parse(farmStorage.get(roundTripKey)).decor.filter(o=>o.id.startsWith('cabin_window_a')).length,1,'only one owned cabin window serializes');
+
 }
 
 // Behavioral hierarchy regression: every Wide Window authored part remains under
@@ -564,7 +642,7 @@ assert.match(houseCore, /onHouseGeometryRebuilt/, 'house-piece movement must not
 const houseEntry = read('docs/js/house-pieces.js'); // Dynamic core loader needs a cache-busted URL for the new opening integration.
 assert.match(houseEntry, /house-pieces-core\.js\?v=[A-Za-z0-9_-]+/, 'house-pieces entrypoint must load the shared rendered-wall footprint');
 assert.match(houseCore, /entry\._exteriorRenderRect = \{ col: entry\.col, row: entry\.row, w: entry\.w, h: entry\.h \}/, 'linked windows must target the actual exterior wall footprint, not a roof-only overhang');
-assert.match(houseCore, /const roofRect = _renderRectFor\(entry, exts\)/, 'only roof surfaces may use the joined render footprint');
+assert.match(houseCore, /roofRect: _renderRectFor\(room, exts\)/, 'only roof surfaces may use the joined render footprint');
 
 assert.match(wallPlacement, /ControllerInput\.subscribe\('wall-ornament-placement'/, 'wall preview may reuse the shared controller frame cadence without private gamepad polling');
 assert.match(wallPlacement, /sharedControllerFrame\(\)[\s\S]{0,180}updatePlayerReticlePreview\(\)/, 'shared controller cadence must update only the reticle preview and leave movement/look channels untouched');
@@ -578,7 +656,7 @@ assert.doesNotMatch(linkage, /function patchInteriorSceneBuilder\(api\)/, 'farmh
 assert.match(gameSource, /const houseWindowOpenings = window\.HouseWindowLinkage\?\.getInteriorWallOpenings\?\.\(\) \|\| \[\]/, 'farmhouse interior rebuild must fetch window openings directly every time it rebuilds');
 assert.match(gameSource, /wallOpenings: houseWindowOpenings/, 'farmhouse brick generation must receive those openings even when the rebuild was triggered from outside');
 assert.match(linkage, /function exteriorTaperScale\(v01\)/, 'exterior visual conformance must know the Highland wall taper at window height');
-assert.match(linkage, /const widthScale = farmSide \? exteriorTaperScale\(EXTERIOR_SLOT_V01\) : 1/, 'farm-side window width must use the taper at the one fixed slot height');
+assert.match(linkage, /const widthScale = farmSide \? exteriorTaperScale\(EXTERIOR_SLOT_V01\) \* horizontalScale : 1/, 'farm-side window width must use the taper at the one fixed slot height');
 assert.match(linkage, /const pivotY = \(finite\(silhouette\.minY\) \+ finite\(silhouette\.maxY\)\) \* 0\.5/, 'simplified exterior visual must scale around the authored window center that corresponds to the hole center');
 assert.match(linkage, /function exteriorCutCenterForRender\(render, run, binding\)/, 'exterior frame and cut need one explicit projection bridge when owning-piece and generated-render taper centers differ');
 assert.match(linkage, /const slotPoint = exteriorSlotSurface\(run, binding\)\?\.center/, 'cut projection must begin from the same rendered wall surface used to mount the frame');

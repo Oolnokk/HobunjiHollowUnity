@@ -464,7 +464,8 @@
         layerLabel.appendChild(layerInput);
         row.appendChild(layerLabel);
       }
-      if (obj.area === 'farm' && window.HouseWindowLinkage?.isWindowKey?.(obj.key) && !obj.derivedLinkedWindow) {
+      if (obj.area === 'farm' && window.HouseWindowLinkage?.isWindowKey?.(obj.key) && !obj.derivedLinkedWindow
+          && window.HouseWindowLinkage?.canShiftInteriorWindow?.(obj)) {
         const alignment = document.createElement('span');
         alignment.className = 'farm-note';
         alignment.textContent = 'Interior only';

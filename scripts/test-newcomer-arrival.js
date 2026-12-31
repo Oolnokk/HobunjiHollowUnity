@@ -50,6 +50,11 @@ delete done.newcomers_introduced;
 win.DialogueContent = { npcDlgState: new Map([['takua_ao_hakaru', { memory: ['x'] }]]) };
 assert.equal(arrival.isAbsent('takua_ao_hakaru'), false);
 
+// A different local character already introduced the twins in this world.
+win.DialogueContent = { npcDlgState:new Map() };
+win.FarmAccess = {worldNewcomersIntroduced:()=>true};
+assert.equal(arrival.isAbsent('namui_u_hakaru'),false);
+assert.equal(intro.next(),null);
 // Data: Namu'i works the watchhouse desk, and both still sleep in their temple rooms.
 const npcs = JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json', 'utf8')).npcs;
 for (const id of ['takua_ao_hakaru', 'namui_u_hakaru']) {

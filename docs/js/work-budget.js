@@ -24,6 +24,9 @@
   let purse = 0; // Taku'a's prepaid wages in gold.
   let mining = null; // { floor, perDay } or null
   let minedToday = 0;
+  let lastInactivePlotHour = -1; // Durable crop-work clock receipt survives character switching.
+  let lastInactiveLivestockHour = -1; // Preserve the detached chore receipt across active-character save cycles.
+  let lastInactiveTask = null; // Latest natural-hour paid chore, retained on character switches for read-only schedule presentation.
   let log = {}; // day -> worker id -> what they did -> { count, points }; the Household tab's last-week list.
   const LOG_DAYS = 7;
   const JOB_NAME = { till: 'Tilled soil', dig: 'Dug a trench', seed: 'Sowed seeds', harvest: 'Harvested a crop', livestockFeed: 'Fed livestock', livestockPet: 'Petted livestock', livestockCollect: 'Collected livestock goods', processingLoad: 'Loaded a processor', processingCollect: 'Collected processed goods', mine: 'Mined ore' };
@@ -37,26 +40,61 @@
     if (today === day) return;
     day = today; minedToday = 0;
   }
-  const isHired = id => id === HIRED_ID && window.RomanceSystem?.getSpouse?.()?.npcId !== HIRED_ID; // Married to him, he is family and works for points.
+  const isOtherHousehold = id => !!window.FarmAccess?.otherHouseholdNpc?.(id); // An inactive family cannot spend the active member's budget.
+  const isHired = id => id === HIRED_ID && !isOtherHousehold(id) && window.RomanceSystem?.getSpouse?.()?.npcId !== HIRED_ID; // Married to him, he is family and works for points.
   const costOf = job => COSTS[job] ?? 2;
-  function capacity(id) { return BASE_POINTS + POINTS_PER_LEVEL * Math.max(1, Math.floor(num(window.RomanceFamily?.usefulnessInfo?.(id)?.level, 1))); }
-  const remaining = id => isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, Math.min(capacity(id), num(energy[id])));
+  const capacityForLevel = level => BASE_POINTS + POINTS_PER_LEVEL * Math.max(1, Math.floor(num(level, 1))); // Shared by the live and detached member ledgers.
+  function capacity(id) { return capacityForLevel(window.RomanceFamily?.usefulnessInfo?.(id)?.level); }
+  const fedPoints = (before, points, limit) => Math.min(limit, Math.max(0, Math.min(limit, num(before))) + Math.max(0, Math.round(num(points))));
+  // Stage credit into the detached member from the same save as the consumed dish.
+  function feedSaved(member, id, points, level) {
+    if (!member || !id || !(num(points) > 0)) return 0;
+    const plots = member.npcFarmPlotState ||= { version: 1, states: {}, rainedToday: false };
+    const work = plots.work ||= { day: 0, energy: {}, purse: 0, mining: null, minedToday: 0, log: {} };
+    const energy = work.energy ||= {}; // Keep all other work history and prepaid wages untouched.
+    const limit = capacityForLevel(level), before = Math.max(0, Math.min(limit, num(energy[id])));
+    energy[id] = fedPoints(before, points, limit);
+    return energy[id] - before;
+  }
+  const remaining = id => isOtherHousehold(id) ? 0 : isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, Math.min(capacity(id), num(energy[id])));
   // A meal gives its potluck score in points; they carry over, but never past a full pool.
   function feed(id, points) {
     const before = remaining(id);
-    if (!id || isHired(id)) return 0;
-    energy[id] = Math.min(capacity(id), before + Math.max(0, Math.round(num(points))));
+    if (!id || isOtherHousehold(id) || isHired(id)) return 0;
+    energy[id] = fedPoints(before, points, capacity(id));
     changed();
     return energy[id] - before;
   }
+  // Detached ledger operations for world transactions; do not call the live ledger's change callbacks.
+  function savedRemaining(member, id, level) { return Math.max(0, Math.min(capacityForLevel(level), num(member?.npcFarmPlotState?.work?.energy?.[id]))); }
+  function chargeSaved(member, id, level, job, detail, day) {
+    const work = member?.npcFarmPlotState?.work, cost = costOf(job), before = savedRemaining(member, id, level);
+    if (!work || !id || before < cost || !Number.isSafeInteger(day)) return false;
+    if (work.day !== day) { work.day = day; work.minedToday = 0; }
+    work.energy[id] = before - cost;
+    recordToLog(work.log ||= {}, day, id, detail?.label || JOB_NAME[job] || job, cost, detail?.count || 1);
+    return true;
+  }
+  // Dedicated child work is free but still belongs in the saved household's activity ledger.
+  function recordSaved(member, id, what, day) {
+    if (!member || !id || !what || !Number.isSafeInteger(day)) return false;
+    const plots = member.npcFarmPlotState ||= { version: 1, states: {}, rainedToday: false };
+    const work = plots.work ||= { day, energy: {}, purse: 0, mining: null, minedToday: 0, log: {} };
+    recordToLog(work.log ||= {}, day, id, what, 0, 1);
+    return true;
+  }
   const canAfford = (id, job) => remaining(id) >= costOf(job);
-  const trimLog = () => { for (const key of Object.keys(log)) if (Number(key) <= day - LOG_DAYS) delete log[key]; };
+  const pruneLog = (ledger, today) => { for (const key of Object.keys(ledger)) if (Number(key) <= today - LOG_DAYS) delete ledger[key]; };
+  const trimLog = () => pruneLog(log, day);
+  function recordToLog(ledger, today, id, what, points, count) {
+    pruneLog(ledger, today);
+    const entry = (((ledger[today] ||= {})[id] ||= {})[what] ||= { count: 0, points: 0 });
+    entry.count += count; entry.points += points;
+  }
   // Family only: the hired hand is paid wages, not household work points.
   function record(id, what, points = 0, count = 1) {
-    if (!id || !what || isHired(id)) return;
-    rollDay(); trimLog();
-    const entry = (((log[day] ||= {})[id] ||= {})[what] ||= { count: 0, points: 0 });
-    entry.count += count; entry.points += points;
+    if (!id || !what || isOtherHousehold(id) || isHired(id)) return;
+    rollDay(); recordToLog(log, day, id, what, points, count);
   }
   // Newest day first: [{ day, members: { id: [{ what, count, points }] } }].
   function activity() {
@@ -66,7 +104,7 @@
   }
   const itemName = key => deps?.itemLabel?.(key) || key;
   function charge(id, job, detail = null) {
-    if (!id) return false;
+    if (!id || isOtherHousehold(id)) return false;
     rollDay();
     const cost = costOf(job);
     if (isHired(id)) purse = Math.max(0, purse - cost * GOLD_PER_POINT);
@@ -83,6 +121,7 @@
   function deposit(amount) {
     const gold = Math.floor(num(amount));
     const bag = deps?.inventory;
+    if (isOtherHousehold(HIRED_ID)) return { ok: false, message: 'This worker belongs to another household.' };
     if (!bag || gold < 1) return { ok: false, message: 'Nothing to deposit.' };
     if (num(bag.gold) < gold) return { ok: false, message: `Not enough gold. Need ${gold}g.` };
     bag.gold = num(bag.gold) - gold; purse += gold;
@@ -102,7 +141,7 @@
   function setMining(floor, perDay = mining?.perDay || MINE_PER_DAY[1]) {
     if (!floor) mining = null;
     else {
-      if (!mineFloors().includes(Number(floor))) return false;
+      if (isOtherHousehold(HIRED_ID) || !mineFloors().includes(Number(floor))) return false;
       mining = { floor: Number(floor), perDay: MINE_PER_DAY.includes(Number(perDay)) ? Number(perDay) : MINE_PER_DAY[1] };
     }
     deps?.saveNow?.();
@@ -142,21 +181,57 @@
     return debug.lastMine;
   }
 
-  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, log: JSON.parse(JSON.stringify(log)) }; }
+  // The transaction records only the site identity, never a live claim, resource
+  // or executable action. Validate on restore and when projecting the task.
+  function savedTask(value) {
+    if (!value || typeof value.worker !== 'string' || !value.worker || !Number.isSafeInteger(value.stamp)) return null;
+    const task = { worker: value.worker, job: value.job, stamp: value.stamp };
+    const id = key => typeof value[key] === 'string' && !!value[key];
+    if (['till', 'dig', 'seed', 'harvest'].includes(task.job)) {
+      if (!id('plot') || !Number.isInteger(value.c) || !Number.isInteger(value.r)) return null;
+      return { ...task, plot:value.plot, c:value.c, r:value.r, crop:id('crop') ? value.crop : null };
+    }
+    if (['livestockCollect', 'livestockPet', 'livestockFeed'].includes(task.job)) {
+      if (!id('livestockId') || !id('barnId')) return null;
+      if (task.job === 'livestockFeed' && (!Number.isInteger(value.troughIndex) || value.troughIndex < 0)) return null;
+      return { ...task, livestockId:value.livestockId, barnId:value.barnId, troughIndex:value.troughIndex ?? null };
+    }
+    if (['processingCollect', 'processingLoad'].includes(task.job) && id('stationId')) return { ...task, stationId:value.stationId };
+    return null; // Dedicated vat batches already own their own ongoing schedule.
+  }
+  function paidSavedTask(work) {
+    const task = savedTask(work?.lastInactiveTask);
+    if (!task) return null;
+    const paidHour = task.job.startsWith('livestock') ? work.lastInactiveLivestockHour : work.lastInactivePlotHour;
+    return paidHour === task.stamp ? task : null;
+  }
+  function rememberSavedTask(member, job, info) {
+    const work = member?.npcFarmPlotState?.work;
+    if (!work) return;
+    const task = savedTask({ ...job, stamp:Number(info?.day) * 24 + Number(info?.hour) });
+    if (!task) return;
+    // Skipped hours settle their economy but do not pretend to have live animation time.
+    work.lastInactiveTask = info.source === 'natural' ? task : null;
+  }
+
+  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, lastInactiveLivestockHour, lastInactivePlotHour, lastInactiveTask: savedTask(lastInactiveTask), log: JSON.parse(JSON.stringify(log)) }; }
   function restore(saved) {
     day = num(saved?.day);
     energy = saved?.energy && typeof saved.energy === 'object' ? { ...saved.energy } : {};
     purse = Math.max(0, Math.floor(num(saved?.purse)));
     mining = saved?.mining?.floor ? { floor: Number(saved.mining.floor), perDay: Number(saved.mining.perDay) || MINE_PER_DAY[1] } : null;
     minedToday = Math.max(0, num(saved?.minedToday));
+    lastInactiveLivestockHour = num(saved?.lastInactiveLivestockHour, -1);
+    lastInactivePlotHour = num(saved?.lastInactivePlotHour, -1);
+    lastInactiveTask = paidSavedTask(saved);
     log = saved?.log && typeof saved.log === 'object' ? JSON.parse(JSON.stringify(saved.log)) : {};
   }
 
   window.WorkBudget = {
     HIRED_ID, HIRED_NAME, HIRED_QUALITY_LEVEL, GOLD_PER_POINT, COSTS, MINE_PER_DAY, WORK_DAY,
-    init, isHired, costOf, capacity, remaining, feed, canAfford, charge, inWorkDay,
+    init, isHired, costOf, capacity, remaining, feed, feedSaved, savedRemaining, chargeSaved, recordSaved, canAfford, charge, inWorkDay,
     deposit, withdraw, purse: () => purse, record, activity, itemName,
     mining: () => mining && { ...mining }, mineFloors, setMining, miningActive, onClockHour,
-    serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),
+    paidSavedTask, rememberSavedTask, serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),
   };
 })();

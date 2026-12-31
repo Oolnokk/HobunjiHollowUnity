@@ -286,3 +286,12 @@ test('the map edge is never crossed, jumping, squeezing or walking out included'
     assert.ok(head.x + head.r <= 6 + 1e-6, `crossed to ${head.x + head.r}`);
   }
 });
+
+// The workshop is a separate main-branch module; both assets must be loaded by the real game entry point.
+test('wagon workshop startup assets survive feature-branch integration', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname,'../docs/index.html'),'utf8');
+  assert.match(html, /href="wagon-workshop\.css\?v=[^"]+"/);
+  const workshop = html.search(/src="js\/vehicles\/wagon-workshop\.js\?v=[^"]+"/);
+  const game = html.search(/src="game\.js\?v=[^"]+"/);
+  assert.ok(workshop >= 0 && game > workshop, 'workshop runtime is loaded before game initialization');
+});

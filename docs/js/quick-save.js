@@ -672,7 +672,9 @@
     const col = Math.floor(Number(exact.x) / tile);
     const row = Math.floor(Number(exact.y) / tile);
     if (!Number.isFinite(col) || !Number.isFinite(row)) throw new Error('Saved position is invalid.');
-    if (area === 'interior') d.placeInFarmhouse();
+    if (area === 'interior') {
+      if (d.placeInFarmhouse(col, row) === false) throw new Error('The saved household is unavailable.');
+    }
     else if (area === 'farm') { /* Boot already stands on the farm. */ }
     else if (area === 'town') d.enterTown(col, row);
     else if (d.isZoneArea(area)) await d.enterZone(area, col, row);

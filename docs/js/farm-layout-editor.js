@@ -29,9 +29,19 @@
   }
 
   function housePiece() {
-    const rooms = deps.getHousePieces() || [];
+    const rooms = (deps.getHousePieces() || []).filter(room => !room.homeId);
     if (!rooms.length) return null;
     return { id: 'farm_house', kind: 'house', ...boundsOf(rooms), rooms: rooms.length, foundation: rooms.some(room => room.stage === 'foundation') };
+  }
+
+  function cabinPieces() {
+    const rooms = deps.getHousePieces() || []; // One draggable structure per household, including all its rooms.
+    return rooms.filter(room => room.homeId && room.id === 'cabin:' + room.homeId)
+      .map(starter => {
+        const parts = rooms.filter(room => room.homeId === starter.homeId);
+        return { id: starter.id, homeId: starter.homeId, kind: 'cabin', ...boundsOf(parts), rooms: parts.length,
+          rects: parts.map(({id,col,row,w,h}) => ({id,col,row,w,h})) };
+      });
   }
 
   function barnPieces() {
@@ -60,6 +70,7 @@
   }
 
   function label(piece) {
+    if (piece.kind === 'cabin') return 'Farmhand Cabin';
     if (piece.kind === 'house') return 'House' + (piece.rooms > 1 ? ` (${piece.rooms} rooms)` : '') + (piece.foundation ? ' · unbuilt rooms' : '');
     if (piece.kind === 'barn') {
       const room = deps.getFarmBuildings().find(entry => entry.id === piece.anchorId);
@@ -71,7 +82,7 @@
   }
 
   function icon(piece) {
-    if (piece.kind === 'house') return '🏠';
+    if (piece.kind === 'house' || piece.kind === 'cabin') return '🏠';
     if (piece.kind === 'barn') return '🏚';
     if (piece.kind === 'production') return productionDefs()[piece.key]?.icon || '🏗';
     return piece.kind === 'coop' ? '🕊️' : '📦';
@@ -79,7 +90,8 @@
 
   function canMove(piece, col, row) {
     if (!canAlter() || !Number.isInteger(col) || !Number.isInteger(row)) return false;
-    if (piece.kind === 'house') return null; // HousePieces.moveHouse validates every room on release.
+    if (piece.kind === 'cabin') return window.FarmAccess?.isFarmOwner?.() ? null : false; // Validate the actual footprint on release.
+    if (piece.kind === 'house') return window.FarmAccess?.isFarmOwner?.() === false ? false : null; // HousePieces.moveHouse validates every room on release.
     if (piece.kind === 'barn') {
       const dCol = col - piece.col, dRow = row - piece.row;
       const travelling = new Set(piece.rects.map(rect => rect.id)); // The barn never collides with its own current tiles.
@@ -92,6 +104,10 @@
   function move(piece, col, row) {
     if (!canAlter()) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can rearrange the farm." };
     if (col === piece.col && row === piece.row) return { ok: false, message: 'Already there.' };
+    if (piece.kind === 'cabin') {
+      const starter = window.HousePieces.cabinForHome(piece.homeId); // Move from the displayed cluster bounds, not just the starter's corner.
+      return starter ? window.HousePieces.moveCabin(piece.id, starter.col + col - piece.col, starter.row + row - piece.row) : { ok: false, message: 'Cabin not found.' };
+    }
     if (piece.kind === 'house') {
       const starter = deps.getHousePieces().find(room => room.id === 'house_starter');
       return starter ? window.HousePieces.moveHouse(starter.col + col - piece.col, starter.row + row - piece.row) : { ok: false, message: 'House not found.' };
@@ -115,15 +131,16 @@
 
   function previewPlacement(world, mode) {
     if (mode?.type !== 'placeFarmPlan') return null;
-    const size = mode.kind === 'barn' ? window.FarmBuildings.pieceDefForTier(mode.key) : productionDefs()[mode.key];
+    const size = mode.kind === 'cabin' ? { w: window.HousePieces.CABIN_SIZE, h: window.HousePieces.CABIN_SIZE } : mode.kind === 'barn' ? window.FarmBuildings.pieceDefForTier(mode.key) : productionDefs()[mode.key];
     if (!size) return null;
     const col = Math.round(world.x - size.w / 2), row = Math.round(world.z - size.h / 2);
-    return { col, row, w: size.w, h: size.h, valid: canAlter() && window.FarmBuildings.canPlaceAt(col, row, size.w, size.h) };
+    const valid = mode.kind === 'cabin' ? window.HousePieces.canPlaceCabinAt(col, row) : window.FarmBuildings.canPlaceAt(col, row, size.w, size.h);
+    return { col, row, w: size.w, h: size.h, valid: canAlter() && valid };
   }
 
   function createAdapter(selectedId = null, initialPlacement = null) {
     let cached = null;
-    const pieces = () => cached || (cached = [housePiece(), ...barnPieces(), ...productionPieces(), shippingPiece(), window.MessengerCoop?.piece?.()].filter(Boolean));
+    const pieces = () => cached || (cached = [housePiece(), ...cabinPieces(), ...barnPieces(), ...productionPieces(), shippingPiece(), window.MessengerCoop?.piece?.()].filter(Boolean));
     const find = id => pieces().find(piece => piece.id === id) || null;
     return {
       kind: 'farm', title: 'Farm Layout', listTitle: 'Structures', selectedId, initialPlacement, previewPlacement,
@@ -135,13 +152,14 @@
         return [{ col: minCol, row: 0, w: cols - minCol, h: rows }]; // Frame the whole farm.
       },
       label, icon,
-      canDrag: () => canAlter(),
+      canDrag: piece => canAlter() && (!['cabin','house'].includes(piece?.kind) || window.FarmAccess?.isFarmOwner?.()),
       resolveMove: (piece, col, row) => ({ col, row, w: piece.w, h: piece.h }),
       canMove, move, rotate,
       place(world, mode) {
         if (mode?.type === 'placeFarmPlan') {
           const spot = previewPlacement(world, mode);
           if (!spot?.valid) return { ok: false, message: 'Choose clear ground for the entire footprint.' };
+          if (mode.kind === 'cabin') return window.HousePieces.placeCabin(mode.key, spot.col, spot.row);
           return mode.kind === 'barn' ? window.FarmBuildings.placePlan(mode.key, spot.col, spot.row) : window.FarmProduction.placePlan(mode.key, spot.col, spot.row);
         }
         const piece = mode?.type === 'moveStructure' ? find(mode.id) : null; // Tap-to-move fallback for controller and keyboard users.
@@ -169,9 +187,9 @@
         };
         const report = result => { deps.showToast(result.message, result.ok); ui.refresh(); window.FarmPanel?.render?.(); };
         const moving = ui.mode?.type === 'moveStructure' && ui.mode.id === piece.id;
-        button(moving ? 'Cancel Move' : 'Move (tap)', () => ui.arm(moving ? null : { type: 'moveStructure', id: piece.id }), !canAlter());
+        button(moving ? 'Cancel Move' : 'Move (tap)', () => ui.arm(moving ? null : { type: 'moveStructure', id: piece.id }), !canAlter() || (['cabin','house'].includes(piece.kind) && !window.FarmAccess?.isFarmOwner?.()));
         if (piece.kind === 'production' || piece.kind === 'barn') button('Rotate 90°', () => report(rotate(piece)), !canAlter());
-        if (piece.kind === 'house') button('Edit Rooms', () => window.FarmPanel.openLayoutEditor());
+        if ((piece.kind === 'house' && window.FarmAccess?.ownsHome?.(null)) || (piece.kind === 'cabin' && window.FarmAccess?.householdHomeId?.() === piece.homeId && window.FarmAccess?.ownsHome?.(piece.homeId))) button('Edit Rooms', () => window.FarmPanel.openLayoutEditor());
         if (piece.kind === 'barn' && !piece.foundation) button('Edit Barn', () => window.BarnIncubator?.openBarnEditor?.(piece.anchorId));
         if (piece.kind === 'house' || piece.kind === 'barn') {
           const note = document.createElement('div');
@@ -192,6 +210,7 @@
 
   function openPlan(kind, key) {
     if (!canAlter() || !window.FarmPanel?.openLayoutEditor) return { ok: false, message: 'Building permission required.' };
+    if (kind === 'cabin' && !window.FarmAccess?.cabinEntitlement?.(key)) return { ok: false, message: 'An accepted farmhand is required.' };
     window.FarmProduction?.cancelPlacement?.(); window.FarmPanel.cancelBarnPlacement?.();
     window.FarmPanel.openLayoutEditor(createAdapter(null, { type: 'placeFarmPlan', kind, key }));
     return { ok: true };

@@ -327,3 +327,38 @@ assert.deepEqual(farmStock.grades.crossbredHarvest, { 1: 1 },
   'crossbred goods preserve the toddler worker’s quality');
 
 console.log('ok - actual game.js family harvest and processing quality');
+
+// Detached planning is side-effect-free, preserves frozen yields, and cannot
+// overwrite a busy/escrowed station or bypass a vat's dedicated worker.
+const detached = factory(8,8,'pestle');
+const detachedBefore = JSON.stringify(shared);
+allowLayout=false;
+const planned = detached.planInactiveFamilyJob('fruit',1,true);
+assert.equal(planned.inputStars,1);
+assert.equal(planned.readyAtGameHour,gameHour+1);
+assert.equal(detached.getJob(),null);
+assert.equal(JSON.stringify(shared),detachedBefore);
+assert.equal(detached.canApplyInactiveFamilyJob(planned),true);
+detached.applyInactiveFamilyJob(planned);
+assert.equal(detached.canApplyInactiveFamilyJob(planned),false);
+assert.equal(detached.planInactiveFamilyCollection(),null);
+gameHour+=2;
+const priorRolls=manualRolls;
+assert.deepEqual(JSON.parse(JSON.stringify(detached.planInactiveFamilyCollection())),[{key:'juice',label:'Juice',stars:1,count:1}]);
+assert.equal(manualRolls,priorRolls);
+assert.equal(JSON.stringify(shared),detachedBefore);
+assert.equal(detached.canApplyInactiveFamilyJob(null),true);
+detached.applyInactiveFamilyJob(null);
+assert.equal(detached.getJob(),null);
+const frozen=factory(9,9,'barrel',{kind:'aging',outputs:[{key:'juice',label:'Juice'}],inputStars:2,readyAtGameHour:gameHour-1,collectionPlan:{stars:4,units:3}});
+assert.equal(frozen.planInactiveFamilyCollection()[0].stars,4);
+assert.equal(frozen.planInactiveFamilyCollection()[0].count,3);
+const escrow=factory(9,10,'barrel',{kind:'aging',outputs:[{key:'juice',label:'Juice'}],inputStars:2,readyAtGameHour:gameHour-1,sharedDelivery:{id:'existing'}});
+assert.equal(escrow.inactiveFamilyJobKind(),null);
+assert.equal(escrow.canApplyInactiveFamilyJob(null),false);
+const idleVat=factory(9,11,'vat');
+assert.equal(idleVat.planInactiveFamilyJob('fruit',2,false),null);
+assert.equal(idleVat.planInactiveFamilyJob('fruit',2,true).inputStars,2);
+assert.equal(factory(9,12,'tea').planInactiveFamilyJob('fruit',2,true),null);
+allowLayout=true;
+console.log('Detached small processor plans: no active perks, escrow, eligibility, clock, and no planning-side writes passed.');

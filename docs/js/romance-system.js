@@ -121,7 +121,14 @@
     return { speciesId: ap.speciesId || null, gender: ap.gender || null, bodyColors: ap.bodyColors || null, name: profile.nickname || profile.name || 'you' };
   }
   function likesFor(npcId) { return Array.isArray(cfg().likes?.[npcId]) ? cfg().likes[npcId] : []; }
+  // Command-wheel previews use cached reservations; actual interactions read
+  // the latest save so repeated eligibility checks never parse storage.
+  const canRomance = () => window.FarmAccess?.canRomance?.() !== false;
+  const canStartMarriage = () => window.FarmAccess?.canStartMarriage?.() !== false;
+  const reservedByOther = (npcId, fresh = false) => window.FarmAccess?.npcReservedByOther?.(npcId, fresh) === true;
+
   function isRomanceable(npcId) {
+    if (!canRomance()) return false;
     const rec = npcRecord(npcId);
     if (!rec || rec._doorstepVisitor || rec.isChild) return false;
     return rec.relationship?.canDate === true || likesFor(npcId).length > 0;
@@ -189,10 +196,12 @@
   // ── Dates ─────────────────────────────────────────────────────────────
   function activeDate() { return state.date; }
   function isOnDateWith(npcId) { return state.date?.npcId === npcId; }
-  function dateHoursLeft() { return state.date ? Math.max(0, state.date.endHour - hourStamp()) : 0; }
+  function dateHoursLeft() { return state.date ? Math.max(0, state.date.endHour - outingHourStamp()) : 0; }
 
-  function askEligibility(npcId) {
+  function askEligibility(npcId, fresh = false) {
+    if (!canRomance()) return { ok: false, reason: 'visitor', line: 'You must become a farmhand before courting anyone.' };
     if (!isRomanceable(npcId)) return { ok: false, reason: 'not-romanceable', line: null };
+    if (reservedByOther(npcId, fresh)) return { ok: false, reason: 'npc-committed', line: "I'm already committed to someone else." };
     if (state.date) return { ok: false, reason: 'busy', line: state.date.npcId === npcId ? "We're already out together, silly." : "Aren't you already out with someone today?" };
     const partner = state.spouse?.npcId || state.engagement?.npcId;
     if (partner && partner !== npcId) return { ok: false, reason: 'committed', line: `You're spoken for — ${npcName(partner)} would have something to say about this.` };
@@ -207,7 +216,7 @@
   function askOnDate(walker) {
     const npcId = walker?.rec?.id;
     if (!npcId) return false;
-    const check = askEligibility(npcId);
+    const check = askEligibility(npcId, true);
     if (!check.ok) {
       if (check.line) say(walker, check.line, false);
       return false;
@@ -222,9 +231,13 @@
   }
 
   function startDate(npcId) {
+    const partner = state.spouse?.npcId || state.engagement?.npcId;
+    if (partner && partner !== npcId) return false;
+    if (!canRomance() || reservedByOther(npcId, true)) return false; // Recheck after a dialogue choice or direct action.
     window.NpcFollowing?.clearRetreat?.(npcId); // New dates must not inherit a previous companion's hiding place.
-    const start = hourStamp();
+    const start = outingHourStamp();
     state.date = {
+      clock: 'absolute', // New date deadlines span civil midnight without resetting.
       npcId,
       mode: 'follow',
       startHour: start,
@@ -267,7 +280,7 @@
   function dismissDate() {
     const date = state.date;
     if (!date) return false;
-    const elapsed = hourStamp() - date.startHour;
+    const elapsed = outingHourStamp() - date.startHour;
     const early = elapsed < (date.endHour - date.startHour) / 2;
     if (early) applyLoss(date.npcId, 'date_dismissed_early');
     endDate(early ? 'dismissed-early' : 'dismissed');
@@ -299,6 +312,7 @@
 
   // ── Romance scoring ───────────────────────────────────────────────────
   function awardRomance(npcId, amount, reason) {
+    if (!canRomance()) return 0;
     const applied = num(window.NpcRapport?.adjustRomance?.(npcId, amount, reason), 0);
     if (state.date?.npcId === npcId) state.date.romanceGained = num(state.date.romanceGained, 0) + applied;
     if (applied) showRomancePopup(npcId, applied);
@@ -346,7 +360,7 @@
   }
 
   function scoreLike(date, likeId, walker) {
-    const now = hourStamp();
+    const now = outingHourStamp();
     const cooldownHours = num(cfg().likeCooldownGameMinutes, 6) / 60;
     if (now - num(date.likeLastHour[likeId], -Infinity) < cooldownHours) return 0;
     const count = num(date.likeCounts[likeId], 0);
@@ -375,7 +389,10 @@
   }
 
   // ── Marriage ──────────────────────────────────────────────────────────
-  function proposalEligibility(npcId) {
+  function proposalEligibility(npcId, fresh = false) {
+    if (!canRomance()) return { ok: false, line: 'You must become a farmhand before courting anyone.' };
+    if (!canStartMarriage()) return { ok: false, line: 'Your household needs its own cabin before we can marry.' };
+    if (reservedByOther(npcId, fresh)) return { ok: false, line: "I'm already committed to someone else." };
     const rec = npcRecord(npcId);
     if (!isRomanceable(npcId) || rec?.relationship?.canMarry === false) return { ok: false, line: null };
     if (state.spouse || state.engagement) return { ok: false, line: null };
@@ -388,7 +405,7 @@
 
   function propose(walker) {
     const npcId = walker?.rec?.id;
-    const check = proposalEligibility(npcId);
+    const check = proposalEligibility(npcId, true);
     if (!check.ok) {
       if (check.line) converse(walker, [{ text: check.line }]);
       return false;
@@ -413,10 +430,13 @@
   }
 
   function engage(npcId) {
+    if (state.spouse || (state.engagement && state.engagement.npcId !== npcId)) return false;
+    if (!canRomance() || !canStartMarriage() || reservedByOther(npcId, true)) return false;
     state.engagement = { npcId, proposedRawDay: rawDay(), weddingFromRawDay: rawDay() + weddingDelayDays() };
     if (state.date?.npcId === npcId) endDate('dismissed');
     toast(`💍 You're engaged to ${npcName(npcId)}! Meet at the Life Temple ${weddingDelayPhrase()}.`, true);
     persist();
+    return true;
   }
 
   // Calling off an engagement: asks first, costs Romance (config loss
@@ -461,11 +481,12 @@
     const temple = cfg().templeAreaId || 'map_i_temple';
     const inTemple = deps?.getCurrentArea?.() === temple;
     if (!inTemple) { weddingSnoozed = false; return; }
-    if (weddingInProgress || weddingSnoozed || !weddingWindowOpen()) return;
+    if (weddingInProgress || weddingSnoozed || !canRomance() || !canStartMarriage() || !weddingWindowOpen()) return;
     if (deps?.isDialogueOpen?.() || window.AuthoredCutsceneRuntime?.isActive?.() || !window.RomanceWedding?.play) return;
     if (deps?.isAreaSettled && !deps.isAreaSettled()) return; // Let the door's iris and the hall's build finish before the ceremony takes over.
     if (window.CharacterActionLocks?.isLocked?.('player', 'actions')) return; // Mid-interaction (sitting down, a minigame…): wait for it to end.
     const eng = state.engagement;
+    if (reservedByOther(eng.npcId, true)) { weddingSnoozed = true; toast('This NPC is already committed to another resident.', false); return; }
     weddingInProgress = true;
     weddingSnoozed = true;
     try {
@@ -479,16 +500,39 @@
   }
 
   function completeWedding(npcId) {
+    if (state.spouse || (state.engagement && state.engagement.npcId !== npcId)) return false;
+    if (!canRomance() || !canStartMarriage() || reservedByOther(npcId, true)) return false;
     weddingInProgress = false;
+    const previous = { engagement:state.engagement, spouse:state.spouse, kissBuff:state.kissBuff, outing:state.outing };
     state.engagement = null;
     state.spouse = { npcId, marriedRawDay: rawDay(), marriedHourStamp: hourStamp() };
-    state.kissBuff = null; // A new marriage never inherits another spouse's timed bonus.
-    state.outing = null; // New weddings cannot inherit the prior partner's invitations.
+    state.kissBuff = null;
+    state.outing = null;
+    // The canonical save commits the newly married player and displaced
+    // household together. A failed write leaves both partners untouched.
+    if (deps?.commitWeddingFamily) {
+      let result;
+      try { result = deps.commitWeddingFamily(npcId); } catch (_) {}
+      if (!result?.ok) {
+        Object.assign(state,previous);
+        toast(result?.message || 'Could not save the wedding. No marriage was changed.',false);
+        return false;
+      }
+      window.FarmAccess?.invalidateOtherHouseholds?.(true);
+      if (result.changed) {
+        state.family = result.family;
+        window.RomanceFamily?.restore?.(result.family);
+      }
+    } else if (window.FarmAccess?.displacedHouseholdNpc?.(npcId)) {
+      Object.assign(state,previous); // Never allow a fallback that duplicates custody.
+      return false;
+    }
     debug.lastWedding = { npcId, rawDay: rawDay(), at: Date.now() };
     window.DialogueContent?.recordNpcMemory?.(npcId, 'married');
-    toast(`💒 You married ${npcName(npcId)}! They'll move into the farmhouse.`, true);
+    toast(`💒 You married ${npcName(npcId)}! They'll move into your ${householdHomeId() ? 'cabin' : 'farmhouse'}.`, true);
     window.HobunjiActivityEvents?.emit('married', { npcId });
     persist();
+    return true;
   }
 
   function getLastDatedNpcId() {
@@ -554,9 +598,11 @@
     }
     return null;
   }
-  function farmhouseDoorAnchor() {
+  const householdHomeId = () => window.FarmAccess?.householdHomeId?.() ?? null; // Selected resident's stable home namespace.
+  function farmhouseDoorAnchor(homeId = householdHomeId()) {
     const groups = window.HousePieces?.debugPieceFeatures?.() || [];
     for (const group of groups) {
+      if ((group.homeId || null) !== homeId) continue;
       for (const feature of (group.features || [])) {
         if (feature.type !== 'entrance' || feature.invalid || !feature.doorTile) continue;
         const [c, r] = String(feature.doorTile).split(',').map(Number);
@@ -569,20 +615,22 @@
     }
     return null;
   }
-  function bedSpot() {
-    const beds = (deps?.getInteriorFurniture?.() || []).filter(obj => obj?.area === 'interior' && /bed/i.test(String(obj.key || '')));
+  function bedSpot(homeId = householdHomeId()) {
+    const beds = (deps?.getInteriorFurniture?.(homeId) || []).filter(obj => obj?.area === 'interior' && /bed/i.test(String(obj.key || '')));
     const bed = beds.find(obj => obj.key === 'doubleBed') || beds[0];
     if (!bed) return null;
     const spot = nearestWalkable('interior', bed.col, bed.row, 2);
+    if (spot && deps?.homeAtInteriorCell && deps.homeAtInteriorCell(spot.c, spot.r) !== homeId) return null;
     return spot ? {
       area: 'interior', c: spot.c, r: spot.r, rotY: bed.rotYDeg || 0, bed,
       pose: 'lie', furnitureId: bed.id || '', bedCol: bed.col, bedRow: bed.row,
     } : null; // Navigate to a walkable tile, then lie in one free slot of the referenced bed.
   }
-  function seatStations() {
+  function seatStations(homeId = householdHomeId()) {
     const find = window.NpcScheduling?.findStationsByRole;
     if (!find) return [];
-    return [...find('sit', { area: 'interior' }), ...find('sit', { area: 'farm' })];
+    const indoor = find('sit', { area: 'interior' }).filter(seat => !deps?.homeAtInteriorCell || deps.homeAtInteriorCell(seat.c, seat.r) === homeId);
+    return homeId ? indoor : [...indoor, ...find('sit', { area: 'farm' })];
   }
 
   // Shared ordinary-work gate for marriage and family/town farm-plot claims. Active household jobs
@@ -597,6 +645,9 @@
     if (window.FamilyAgenda?.busy?.(npcId)) return false; // Meals and weekly events come before any work.
     // Family harvesting/tilling wins; when free, an ordinary occupation may resume.
     if (window.NpcFarmPlots?.targetFor?.({ id: npcId }, { familyOnly: true })) return false;
+    return ordinarySpouseWorkWindow(npcId, hour);
+  }
+  function ordinarySpouseWorkWindow(npcId, hour) {
     if (npcId === 'jubmir') {
       const weekday = window.CalendarSystem?.currentWeekdayName?.(); // His authored visitor schedule is not a daily town residence.
       return ((weekday === 'Hronu' || weekday === 'Tothu') && inHourWindow(hour, 11, 17))
@@ -636,17 +687,20 @@
     const chore = window.NpcFarmPlots?.targetFor?.(rec, { familyOnly: true }); // Assigned household work comes before their old routine.
     if (chore) return chore;
     if (spouseTownVisitNow(rec.id)) return null; // The original NPC agenda owns work and its real visitor windows.
+    return spouseHomeRoutine(rec, householdHomeId(), scfg);
+  }
+  function spouseHomeRoutine(rec, homeId, scfg) {
     const blockMinutes = Math.max(15, num(scfg.seatBlockMinutes, 90));
     const block = Math.floor(hourStamp() * 60 / blockMinutes);
     const roll = hashInt(`${rec.id}:${block}`);
-    const seats = seatStations();
+    const seats = seatStations(homeId);
     if (seats.length && roll % 3 !== 2) {
       const seat = seats[roll % seats.length];
       return { ...seat, activity: 'relaxing at home' };
     }
-    const anchor = farmhouseDoorAnchor();
+    const anchor = farmhouseDoorAnchor(homeId);
     if (anchor) return { area: 'farm', c: anchor.c, r: anchor.r, activity: 'pottering around the farm', stationId: 'spouse_farm_wander', wanderMode: 'radius', wanderRadiusTiles: num(scfg.farmWanderRadiusTiles, 6) };
-    const bed = bedSpot();
+    const bed = bedSpot(homeId);
     return bed ? { area: bed.area, c: bed.c, r: bed.r, activity: 'at home' } : null;
   }
 
@@ -670,17 +724,47 @@
     return window.NpcFollowing.target(rec,date,num(cfg().followDistanceTiles,1.7));
   }
 
+  function offlineSpouseTarget(rec) {
+    if (!rec?.id || state.spouse?.npcId === rec.id || state.engagement?.npcId === rec.id) return null;
+    const resident = window.FarmAccess?.otherHouseholdNpc?.(rec.id);
+    if (!resident || resident.child) return null;
+    const { homeId, romance } = resident.household;
+    if (homeId && window.HousePieces?.cabinForHome?.(homeId)?.stage !== 'built') return null;
+    const hour = clockHour(), scfg = cfg().spouse || {};
+    const sleep = scfg.sleepHours || { start: 22, end: 7 };
+    const pregnancy = romance.family?.pregnancy;
+    const egg = pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '');
+    const eggBed = egg ? bedSpot(homeId) : null;
+    const meal = eggBed ? null : window.FamilyMeals?.inactiveTargetFor?.(rec, resident.household);
+    const event = eggBed || meal ? null : window.FamilyAgenda?.weeklyEvent?.(rec, resident.household);
+    const nursery = window.FamilyBabyCare?.offlineSpouseTarget?.(rec, resident.household, hour, !!(eggBed || meal || event)); // A carried infant must get home before a conflicting commitment.
+    if (nursery) return nursery;
+    if (eggBed) return { ...eggBed, activity: 'keeping the egg warm in bed', stationId: 'spouse_bed' };
+    if (meal) return meal;
+    if (event?.festival) return rec.id === 'jubmir' ? window.SpouseSocialLife?.destinationFor?.('festival', resident.household) || null : null;
+    if (event) return event;
+    if (inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
+      const bed = bedSpot(homeId);
+      if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };
+    }
+    const chore = window.NpcFarmPlots?.inactiveTargetFor?.(rec, resident.household);
+    if (chore) return chore; // Paid resident jobs precede ordinary town shifts, not meals, nursery care or sleep.
+    if (ordinarySpouseWorkWindow(rec.id, hour)) return null;
+    const outing = window.FamilyAgenda?.residentOuting?.(resident.household);
+    return outing || spouseHomeRoutine(rec, homeId, scfg);
+  }
   function scheduleOverride(rec) {
     if (window.RomanceWedding?.holds?.(rec?.id)) return null; // Seated guest / spouse at the reception: the wedding's own override places them.
-    return dateTarget(rec) || engagedTarget(rec) || spouseTarget(rec);
+    return dateTarget(rec) || engagedTarget(rec) || spouseTarget(rec) || offlineSpouseTarget(rec);
   }
 
   function tick() {
     if (!deps) return;
+    window.FarmAccess?.expireInactiveDates?.(); // No inactive avatar or date behavior, just settlement of the saved timer.
     const date = state.date;
     if (date) {
       const walker = findWalker(date.npcId);
-      if (hourStamp() >= num(date.endHour, Infinity)) { endDate('expired'); return; }
+      if (outingHourStamp() >= num(date.endHour, Infinity)) { endDate('expired'); return; }
       if (walker && date.mode === 'follow') {
         const area = currentNpcArea();
         if (area && walker.area !== area && deps.canHostNpc?.(area)) {
@@ -790,6 +874,7 @@
 
   // ── Command wheel options (consumed by js/npc-command-wheel.js) ───────
   function commandOptionsFor(walker) {
+    if (!canRomance()) return [];
     const npcId = walker?.rec?.id;
     if (!npcId || walker._doorstepVisitor) return [];
     const options = [];
@@ -837,7 +922,11 @@
     if (state.outing && (!state.spouse || state.outing.npcId !== state.spouse.npcId || !state.outing.target?.area || !Number.isFinite(Number(state.outing.endHour)))) state.outing = null;
     if (state.kissBuff && (!state.spouse || state.kissBuff.npcId !== state.spouse.npcId ||
       !Number.isFinite(Number(state.kissBuff.expiresAtHour)))) state.kissBuff = null;
-    if (state.date && !Number.isFinite(Number(state.date.endHour))) state.date = null;
+    if (state.date && window.FarmMembership) {
+      if (!window.FarmMembership.migrateDateClock(state.date)) state.date = null;
+      else window.FarmMembership.settleExpiredDate(state, outingHourStamp());
+    }
+    if (state.date && (!canRomance() || reservedByOther(state.date.npcId, true) || !Number.isFinite(Number(state.date.endHour)))) state.date = null;
     if (state.date) {
       state.date.likeCounts = { ...(state.date.likeCounts || {}) };
       state.date.likeLastHour = { ...(state.date.likeLastHour || {}) };
@@ -864,6 +953,7 @@
     return {
       date: state.date ? { ...state.date, hoursLeft: Math.round(dateHoursLeft() * 100) / 100 } : null,
       dateCounts: { ...state.dateCounts },
+      inactiveDates: window.FarmAccess?.inactiveDateDiagnostics?.() || null, // Existing mobile romance diagnostic shows saved time holds and retries.
       lastDatedNpcId: getLastDatedNpcId(), // Mobile diagnostic: last romantic form of address follows this NPC after the date.
       engagement: state.engagement ? { ...state.engagement } : null,
       spouse: state.spouse ? { ...state.spouse } : null,
@@ -876,7 +966,7 @@
         motion: window.SpouseKissMotion?.diagnostics?.() || null,
         statProviderRegistered: kissBuffStatsRegistered, hudProviderRegistered: kissBuffHudRegistered,
       },
-      family: window.RomanceFamily?.snapshot?.() || null,
+      family: window.RomanceFamily?.snapshot?.({ includeSocial:true }) || null,
       debug: { ...debug },
       followerSafety: window.NpcFollowing?.snapshot?.() || null, // Mobile-friendly combat cover and follower diagnostics.
     };
@@ -920,10 +1010,10 @@
     // Shared helpers for js/romance-family.js
     helpers: {
       cfg, rawDay, hourStamp, clockHour, findWalker, npcRecord, npcName, npcAppearance, playerAppearance,
-      appearanceOf, say, toast, converse, persist, nearestWalkable, bedSpot, farmhouseDoorAnchor, hashInt,
+      appearanceOf, say, toast, converse, persist, nearestWalkable, bedSpot, farmhouseDoorAnchor, householdHomeId, hashInt,
       deps: () => deps,
     },
-    _test: { LIKE_RULES, LOSS_RULES, scheduleOverride, tick, dateTarget, spouseTarget, getState: () => state },
+    _test: { LIKE_RULES, LOSS_RULES, scheduleOverride, tick, dateTarget, spouseTarget, offlineSpouseTarget, getState: () => state },
   };
   window.RomanceSystem = api;
 })();

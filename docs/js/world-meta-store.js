@@ -277,7 +277,94 @@
     } catch { return false; }
   }
 
+  // Atomic detached household updates: the existing world and member records
+  // remain authoritative. Never substitute another member's live singleton.
+  function commitInactiveWorldUpdate(worldId, activeId, stage) {
+    const profile = window.__hobunjiPlayerProfile;
+    if (!worldId || !activeId || profile?.worldId !== worldId || profile.characterId !== activeId
+        || window.CalendarSystem?.getClockAuthority?.() === 'guest' || !stage) return { ok: false, changes: [] };
+    try {
+      const { meta, world } = readWorld(worldId);
+      if (!world?.members?.[activeId]) return { ok: false, changes: [] };
+      const changes = stage(world, meta);
+      if (changes.length) localStorage.setItem(META_KEY, JSON.stringify(meta));
+      return { ok: true, changes };
+    } catch { return { ok: false, changes: [] }; } // Failed write leaves every staged side unchanged.
+  }
+
+  // All layout-dependent work uses the same durable payment receipt and
+  // single pending slot. Never pay for a patch without a recovery baseline.
+  function stageInactiveLayoutPatch(world, fields) {
+    if (world.pendingInactivePlotJob) return false;
+    world.inactivePlotSequence = (Number.isSafeInteger(world.inactivePlotSequence) ? world.inactivePlotSequence : 0) + 1;
+    world.pendingInactivePlotJob = { id: 'work:' + world.inactivePlotSequence + ':' + Date.now().toString(36), ...fields };
+    return true;
+  }
+  function runInactiveLayoutJobs(worldId, activeId, info, stage) {
+    const result = commitInactiveWorldUpdate(worldId, activeId, stage && (world => {
+      if (world.pendingInactivePlotJob) return [];
+      const jobs = stage(world, activeId, info);
+      if (jobs.length && world.pendingInactivePlotJob) {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null');
+        if (!window.FarmEditor?.validateInactiveLayoutPatch?.(layout, world.pendingInactivePlotJob)) throw new Error('Inactive work has no recoverable layout baseline.'); // Discard the entire detached transaction.
+      }
+      // Record the physical representation in the very same paid transaction.
+      for (const job of jobs) window.WorkBudget?.rememberSavedTask?.(world.members[job.characterId], job, info);
+      return jobs;
+    }));
+    if (result.ok && result.changes.length) window.FarmAccess?.invalidateOtherHouseholds?.();
+    return { ok: result.ok, jobs: result.changes };
+  }
+
   window.WorldMetaStore = Object.freeze({
+    stageInactiveLayoutPatch,
+    serveInactiveHouseholdMeals(worldId, activeId, meal, day, onlyCharacterId) {
+      let receipt = null; // Exposed only after a successful targeted transaction, including an already-paid replay.
+      const result = commitInactiveWorldUpdate(worldId, activeId, window.FamilyMeals?.stageInactiveMeals && (world => {
+        const changes = window.FamilyMeals.stageInactiveMeals(world, activeId, meal, day, onlyCharacterId);
+        if (onlyCharacterId !== undefined) receipt = window.FamilyMeals.inactiveMealReceipt(world, activeId, meal, day, onlyCharacterId);
+        return changes;
+      }));
+      return { ok: result.ok, served: result.changes, ...(onlyCharacterId !== undefined ? { receipt: result.ok ? receipt : null } : {}) };
+    },
+    expireInactiveDates(worldId, activeId, now) {
+      return commitInactiveWorldUpdate(worldId, activeId, window.FarmMembership?.stageInactiveDates && (world =>
+        window.FarmMembership.stageInactiveDates(world, activeId, now)));
+    },
+    runInactiveFamilyLifecycle(worldId, activeId, day, simulateNight) {
+      return commitInactiveWorldUpdate(worldId, activeId, window.RomanceFamily?.stageInactiveFamilyLifecycle && ((world, meta) =>
+        window.RomanceFamily.stageInactiveFamilyLifecycle(world, activeId, day, meta.characters || [], simulateNight)));
+    },
+    runInactiveLivestockJobs(worldId, activeId, info) {
+      return runInactiveLayoutJobs(worldId, activeId, info, window.FarmAnimals?.stageInactiveLivestockJobs);
+    },
+    runInactivePlotJobs(worldId, activeId, info) {
+      return runInactiveLayoutJobs(worldId, activeId, info, window.NpcFarmPlots?.stageInactivePlotJobs);
+    },
+    runInactiveVatJobs(worldId, activeId, info) {
+      return runInactiveLayoutJobs(worldId, activeId, info, window.DewVats?.stageInactiveVatJobs);
+    },
+    runInactiveProcessingJobs(worldId, activeId, info) {
+      return runInactiveLayoutJobs(worldId, activeId, info, window.FarmProduction?.stageInactiveProcessingJobs);
+    },
+    loadPendingInactivePlotJob(worldId) {
+      return worldId ? readWorldField(worldId, 'pendingInactivePlotJob') || null : null;
+    },
+    acknowledgeInactivePlotJob(worldId, id) {
+      if (!worldId || !id) return false;
+      try {
+        const { meta, world } = readWorld(worldId);
+        if (!world) return false;
+        if (!world.pendingInactivePlotJob) return true;
+        if (world.pendingInactivePlotJob.id !== id) return false;
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null');
+        if (layout?.inactivePlotReceipt !== id) return false; // Never retire an unapplied patch.
+        delete world.pendingInactivePlotJob;
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        window.FarmAccess?.invalidateOtherHouseholds?.(); // The projected work site is safe only after its layout receipt is acknowledged.
+        return true;
+      } catch { return false; }
+    },
     loadLivestock,
     saveLivestock: (worldId, list) => writeField(worldId, 'livestock', list),
     saveLivestockAndStorage(worldId, list, stock) {

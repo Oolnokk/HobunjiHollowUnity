@@ -18,6 +18,7 @@ const context = {
   },
 };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/farm-membership.js', 'utf8'), context);
 vm.runInContext(fs.readFileSync('docs/js/farm-access.js', 'utf8'), context);
 const access = context.window.FarmAccess;
 const meta = () => JSON.parse(store.get('hobunjiSaveMeta'));
@@ -33,7 +34,7 @@ assert.equal(access.hasFarmPermission('plant'), true);
 
 store.set('hobunjiSaveMeta', JSON.stringify({
   worlds: [{ id: 'w1', label: 'Mossy Acre', ownerCharacterId: 'c-owner' }],
-  characters: [{ id: 'c-owner', nickname: 'Ringo' }],
+  characters: [{ id: 'c-owner', nickname: 'Ringo' }, { id: 'c-hand', nickname: 'Hand' }],
 }));
 worldId = 'w1';
 playerData = { worldId: 'w1', isWorldOwner: false, farmhandPermissions: { plant: true } };
@@ -50,15 +51,35 @@ assert.equal(playerData.worldLabel, 'x'.repeat(40), 'session copy follows the sa
 access.setFarmName('   ');
 assert.equal(meta().worlds[0].label, 'x'.repeat(40), 'blank labels are ignored');
 
-context.window.__hobunjiAddFarmhand('c-hand', { storage: true });
+// Visiting the world does not grant membership, and a non-owner cannot promote themselves.
+const visitorMeta = meta(); // Saved state before a character switches to the owner.
+context.window.FarmMembership.joinVisitor(visitorMeta.worlds[0], 'c-hand', access.defaultWorldMemberState);
+visitorMeta.worlds[0].members['c-hand'].npcRelationships.friend = { favor: 25 };
+store.set('hobunjiSaveMeta', JSON.stringify(visitorMeta));
+playerData = { worldId: 'w1', characterId: 'c-hand', isWorldOwner: false, membershipRole: 'visitor', farmhandPermissions: { plant: true } };
+assert.equal(access.membershipRole(), 'visitor');
+assert.equal(access.canRomance(), false);
+assert.equal(access.hasFarmPermission('plant'), false, 'visitor cannot use a stale permission flag');
+assert.equal(context.window.__hobunjiAddFarmhand('c-hand', { storage: true }).ok, false);
+assert.equal(meta().worlds[0].members['c-hand'].residence, undefined);
+playerData = { worldId: 'w1', characterId: 'c-owner', isWorldOwner: true, membershipRole: 'owner' };
+assert.equal(context.window.__hobunjiAddFarmhand('c-hand', { storage: true }).ok, true);
 const hand = meta().worlds[0].farmhands[0];
 assert.equal(hand.characterId, 'c-hand');
 assert.deepEqual({ ...hand.permissions }, { ...access.defaultFarmhandPermissions(), storage: true });
 assert.equal(meta().worlds[0].members['c-hand'].npcFavorRescaleApplied, true, 'new members start already migrated');
-context.window.__hobunjiAddFarmhand('c-owner', { storage: true });
+assert.equal(meta().worlds[0].members['c-hand'].npcRelationships.friend.favor, 25, 'acceptance preserves friendship');
+const home = meta().worlds[0].members['c-hand'].residence;
+assert.equal(home.kind, 'cabin');
+assert.equal(home.placement, 'pending');
+assert.equal(context.window.__hobunjiAddFarmhand('c-hand', { plant: true }).ok, true);
+assert.deepEqual(meta().worlds[0].members['c-hand'].residence, home, 'permission changes cannot duplicate a starter cabin');
+assert.equal(context.window.__hobunjiAddFarmhand('c-owner', { storage: true }).ok, false);
 assert.equal(meta().worlds[0].farmhands.length, 1, 'the owner is never added as a farmhand');
-context.window.__hobunjiRemoveFarmhand('c-hand');
+assert.equal(context.window.__hobunjiRemoveFarmhand('c-hand').ok, true);
 assert.equal(meta().worlds[0].farmhands.length, 0);
+assert.equal(meta().worlds[0].members['c-hand'].visiting, true);
+assert.equal(meta().worlds[0].members['c-hand'].npcRelationships.friend.favor, 25);
 
 playerData.isWorldOwner = true;
 context.window.__hobunjiSetFarmRole('farmhand', { harvest: true });

@@ -16,6 +16,7 @@ let saves = 0; // Existing per-character save callback invoked only after succes
 let activeArea = 'map_i_test'; // Active room for validity checks.
 let targetX = 2.5; // Camera ray's intended piece in the focus stub.
 let playerX = 2.5; // Reach check must pass for the aimed piece.
+let ownsWardrobe = true; // Switch household permission while an action is still targeted.
 let frame = 1; // Invalidates cached ray selection between test targets.
 const room = (area, record) => record.npcWardrobeFor
   ? { npcId: record.npcWardrobeFor, furnitureId: record.id, source: area === 'interior' ? 'family' : 'authored' }
@@ -35,6 +36,7 @@ vm.runInNewContext(load('furniture-table-system.js'), context, { filename: 'furn
 const furniture = world.FurnitureTableSystem;
 furniture.init({
   getArea: () => activeArea,
+  canUseWardrobe: () => ownsWardrobe,
   getPlayerPosition: () => ({ x: playerX, z: 2.5 }),
   getWalkers: () => [],
   frameId: () => frame,
@@ -116,6 +118,11 @@ interaction = targeted();
 assert.doesNotMatch(interaction.getButtons()[0].label, /Pick/, 'child wardrobes always bypass lockpicking');
 assert.equal(interaction.onAction('obj_open_wardrobe').ok, true);
 assert.equal(games.length, 3, 'neither family member starts a new minigame');
+const beforeVisit=opened.length;
+ownsWardrobe=false;
+assert.equal(interaction.onAction('obj_open_wardrobe').ok,false,'stale own-home prompt cannot open private storage after switching');
+assert.equal(targeted(),null,'foreign household wardrobe offers no access');
+assert.equal(opened.length,beforeVisit);
 
 activeArea = 'map_i_test';
 const outsiderWardrobe = { id: 'four-ring-wardrobe', key: 'wardrobe', npcWardrobeFor: 'outsider', lockpickTier: 4, col: 10, row: 2 };

@@ -16,9 +16,9 @@
   }
 
   // The starter piece's first valid entrance with a registered farm-side door.
-  function frontDoor() {
+  function frontDoor(homeId = null) {
     for (const piece of (global.HousePieces?.debugPieceFeatures?.() || [])) {
-      if (piece.stage && piece.stage !== 'built') continue;
+      if ((piece.homeId || null) !== homeId || (piece.stage && piece.stage !== 'built')) continue;
       for (const feature of (piece.features || [])) {
         if (feature.type !== 'entrance' || feature.invalid || !feature.hasDoorObj) continue;
         const door = parseTileKey(feature.doorTile);
@@ -29,25 +29,28 @@
     return null;
   }
 
+  // Positions a visitor outside without treating the owner's house as theirs.
+  function placeAtDoorstep(deps) {
+    const { player, TILE } = deps || {};
+    const front = frontDoor(deps?.homeId || null); // Existing entrance and approach-tile authority.
+    if (!front || !player) return null;
+    const tile = Number(TILE) || 1;
+    player.x = (front.approach.c + 0.5) * tile;
+    player.y = (front.approach.r + 0.5) * tile;
+    const angle = Math.atan2(front.door.r - front.approach.r, front.door.c - front.approach.c);
+    player.angle = angle;
+    deps.setFacingAngle?.(angle);
+    return front;
+  }
+
   // deps: { player, TILE, enterInterior(pieceId), setFacingAngle(angle) }
   function placeInFarmhouse(deps) {
-    const { player, TILE } = deps || {};
+    const { player } = deps || {};
     if (!player || typeof deps.enterInterior !== 'function') return false;
-    const front = frontDoor();
-    if (front) {
-      const tile = Number(TILE) || 1;
-      player.x = (front.approach.c + 0.5) * tile;
-      player.y = (front.approach.r + 0.5) * tile;
-      // Face the door, exactly as if the player had walked in last session:
-      // the chase camera then sits out in the yard on the way back out
-      // instead of inside the house wall.
-      const angle = Math.atan2(front.door.r - front.approach.r, front.door.c - front.approach.c);
-      player.angle = angle;
-      deps.setFacingAngle?.(angle);
-    }
+    const front = placeAtDoorstep(deps);
+    if (!front && deps.homeId) return false; // No automatic fallback into the owner's house.
     if (front) global.HousePieces?.recordEnteredEntrance?.(front.pieceId, front.featureId);
-    deps.enterInterior(front?.pieceId);
-    return true;
+    return deps.enterInterior(front?.pieceId, front?.featureId) !== false;
   }
 
   // Stands a player who is already indoors next to their bed, facing it. The
@@ -94,5 +97,5 @@
     return false;
   }
 
-  global.FarmhouseLoginSpawn = Object.freeze({ placeInFarmhouse, frontDoor, standBesideBed });
+  global.FarmhouseLoginSpawn = Object.freeze({ placeInFarmhouse, placeAtDoorstep, frontDoor, standBesideBed });
 })(window);

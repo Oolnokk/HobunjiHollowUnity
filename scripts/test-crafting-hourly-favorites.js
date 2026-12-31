@@ -159,12 +159,12 @@ assert.equal(migration.job.readyAtGameHour,7*24+6,'legacy aging stays collectibl
 const onboarding=fs.readFileSync('docs/onboarding-core.js','utf8');
 const playSave=onboarding.slice(onboarding.indexOf('  function _playSaveSelect()'),onboarding.indexOf('  // ── HTML renderers'));
 const member={alchemyFavoriteRecipes:window.AlchemySystem.serializeFavorites()}; // Read the saved favorite through the real returning-player handoff.
-const savedWorld={id:'farm'};
+const savedWorld={id:'farm',ownerCharacterId:'member'};
 const startup={window:{},_selCharId:'member',_selWorldId:'farm',_saveMeta:{characters:[{id:'member',playerId:'player',stats:{},gearInventory:{},skillLevels:{}}]},
   _el:{classList:{add(){}}},worldsForCharacter:()=>[savedWorld],ensureWorldMember:()=>member,
-  ensureCharacterStarterFlute(){},saveSaveMeta(){},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({}),
+  ensureCharacterStarterFlute(){},saveSaveMeta(){return true;},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({}),
   document,CustomEvent:context.CustomEvent,setTimeout(){},removeOnboardingOverlay(){}};
-vm.runInNewContext(playSave+'\n_playSaveSelect();',startup);
+vm.runInNewContext(fs.readFileSync('docs/js/farm-membership.js','utf8')+'\n'+playSave+'\n_playSaveSelect();',startup);
 assert.deepEqual([...startup.window.__hobunjiPlayerProfile.alchemyFavoriteRecipes],member.alchemyFavoriteRecipes);
 delete member.alchemyFavoriteRecipes;
 vm.runInNewContext('_playSaveSelect();',startup);

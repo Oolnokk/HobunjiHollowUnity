@@ -41,7 +41,7 @@
 
   function anchorFor(npcId) {
     if (!window.FamilyBabyBurdens?.carrying?.(npcId)) return null;
-    const burden = window.Shattercasks?.getBurden?.('family_baby_' + npcId); // Existing burden registry owns the current-area mesh; no additional method on FamilyBabyBurdens.
+    const burden = window.FamilyBabyBurdens?.residentVisual?.(npcId) || window.Shattercasks?.getBurden?.('family_baby_' + npcId); // Resident arms are visible without entering the player pickup registry.
     return burden?.group?.visible && !burden.flying ? burden : null; // Hidden/airborne proxies must not produce speech from the distant basket walker.
   }
 

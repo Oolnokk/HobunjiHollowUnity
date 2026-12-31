@@ -1456,6 +1456,23 @@
     return { ok: true, message: `${rec.name} moved to stasis.` };
   }
 
+  const resourceHearts = rec => Number.isFinite(rec.heartLevel) ? rec.heartLevel : HEART_DEFAULT;
+  const familyResourceQuality = (rec, baseStars) => Math.max(1, Math.min(5, baseStars + Math.round((resourceHearts(rec) - 2.5) / (HEART_MAX / 2))));
+  const resourceCooldown = (rec, def) => Math.max(1, Math.round(def.cooldownDays * (1 - resourceHearts(rec) * 0.08)));
+  // The same ready-resource transition is used by live and detached household collections.
+  function stageFamilyResource(rec, itemKey, stars, stock) {
+    const primary = deps.LIVESTOCK_RESOURCE_DEFS[rec.kind];
+    const extra = itemKey !== primary?.itemKey && additionalResourceDefs(rec.kind).find(def => def.itemKey === itemKey);
+    const def = extra || primary;
+    const extraState = extra && rec.additionalResources?.[itemKey];
+    if (!def || def.itemKey !== itemKey || !(extra ? extraState?.ready : rec.resourceReady)) return null;
+    if (!window.CookingSystem?.stageStorageOutput?.(stock, itemKey, stars, 1)) return null;
+    const updated = { ...rec }, nextDays = resourceCooldown(rec, def);
+    if (extra) updated.additionalResources = { ...rec.additionalResources, [itemKey]: { ...extraState, ready: false, daysUntilResource: nextDays } };
+    else { updated.resourceReady = false; updated.daysUntilResource = nextDays; }
+    return updated;
+  }
+
   // Gives the ready resource item and resets the cooldown — called from
   // the animal's own "Collect" action button (see _farmAnimalOnAction).
   function collectResource(livestockId, itemKey = null, workerId = null) {
@@ -1470,7 +1487,7 @@
     const extraState = extra ? rec.additionalResources?.[extra.itemKey] : null;
     if (!resDef || !(extra ? extraState?.ready : rec.resourceReady)) return { ok: false, message: 'Nothing to collect yet.' };
     if (!workerId && (deps.inventory[resDef.itemKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Your bag is full.' };
-    const hearts = Number.isFinite(rec.heartLevel) ? rec.heartLevel : HEART_DEFAULT;
+    const hearts = resourceHearts(rec);
     // A well-cared-for (well-fed, high-heart) animal nudges its own
     // product quality up on top of whatever Farming rolls — every full
     // heart above 2.5 (the "content" midpoint) is one extra guaranteed
@@ -1480,19 +1497,17 @@
     const husbandryRank = window.PerkSystem?.rank('farming', 'husbandry') || 0; // 0-5
     const heartStars = Math.round((hearts - 2.5) / (HEART_MAX / 2) * (1 + husbandryRank * 0.15));
     const baseStars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : (deps.rollItemStars?.('farming') || 3);
-    const stars = Math.max(1, Math.min(5, baseStars + (workerId ? Math.round((hearts - 2.5) / (HEART_MAX / 2)) : heartStars))); // Family quality excludes player perks.
+    const stars = workerId ? familyResourceQuality(rec, baseStars) : Math.max(1, Math.min(5, baseStars + heartStars)); // Family quality excludes player perks.
     // Family usefulness is awarded only by the chore scheduler; manual collection retains personal Farming XP.
     // Higher hearts also shorten the regen cooldown — up to 40% faster at
     // a full 5 hearts, never below 1 day.
-    const nextDays = Math.max(1, Math.round(resDef.cooldownDays * (1 - hearts * 0.08))); // Shared husbandry timing for both resource channels.
+    const nextDays = resourceCooldown(rec, resDef); // Shared husbandry timing for both resource channels.
     if (workerId) {
       const storage = window.FarmProduction?.familyStorageAccess?.(); // Requires the same world storage permission as processor loads.
       if (!storage || !deps.hasFarmPermission?.('livestock')) return { ok: false, message: 'Storage or livestock permission required.' };
       const stock = { ...storage.load() }; // Stage the exact grade in shared storage, independent of the player's Pack.
-      if (!window.CookingSystem?.stageStorageOutput?.(stock, resDef.itemKey, stars, 1)) return { ok: false, message: 'Could not stage livestock goods.' };
-      const updated = { ...rec }; // Do not mutate cached/live readiness until the combined persistence succeeds.
-      if (extraState) updated.additionalResources = { ...rec.additionalResources, [extra.itemKey]: { ...extraState, ready: false, daysUntilResource: nextDays } };
-      else { updated.resourceReady = false; updated.daysUntilResource = nextDays; }
+      const updated = stageFamilyResource(rec, resDef.itemKey, stars, stock); // Do not mutate cached/live readiness until persistence succeeds.
+      if (!updated) return { ok: false, message: 'Could not stage livestock goods.' };
       const nextList = list.map(entry => entry === rec ? updated : entry); // Only the collected animal changes.
       if (!deps.saveLivestockAndStorage?.(nextList, stock)) return { ok: false, message: 'Could not deliver livestock goods to Farm Storage.' };
       window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
@@ -1509,14 +1524,14 @@
   }
 
   // Enumerate actionable jobs only on the existing half-second family planner, never the animal frame loop.
-  function familyJobs() {
-    if (!deps?.hasFarmPermission?.('livestock')) return [];
-    const jobs = [], list = deps.loadWorldLivestock();
-    const barns = new Map((deps.getFarmBuildings() || []).filter(b => b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery').map(b => [b.id, b]));
+  function familyJobs(detached = null) {
+    if (!deps || !(detached ? detached.permissions.livestock : deps.hasFarmPermission?.('livestock'))) return [];
+    const jobs = [], list = detached ? detached.list : deps.loadWorldLivestock();
+    const barns = detached?.barns || new Map((deps.getFarmBuildings() || []).filter(b => b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery').map(b => [b.id, b]));
     const live = new Map(); // Avoid temporary arrays while reading the live herd.
     for (const animal of deps.animalObjects || []) if (animal?.livestockId) live.set(animal.livestockId, animal);
-    const storage = window.FarmProduction?.familyStorageAccess?.(); // Shared stock is available only to workers with permission.
-    const stock = storage?.load() || {};
+    const storage = detached ? detached.permissions.storage : window.FarmProduction?.familyStorageAccess?.(); // Explicit resident grant, never the currently loaded player's permission.
+    const stock = detached ? detached.stock : storage?.load() || {};
     const farmVisible = deps.getCurrentArea?.() === 'farm'; // Visible work must target an actual spawned animal.
     const seenTroughs = new Set(); // A shared trough receives a single claim regardless of herd size.
     for (const rec of list) {
@@ -1536,7 +1551,7 @@
       }
       if (canHandle && Number.isFinite(deps.calendar?.day) && rec.lastPettedDay !== deps.calendar.day)
         jobs.push({ ...common, key: 'livestock:' + rec.id + ':pet', job: 'livestockPet', activity: 'petting livestock' });
-      if (barn && rec.troughIndex != null) {
+      if (storage && barn && rec.troughIndex != null && (!detached || detached.barns)) { // Detached barn snapshots permit safe trough staging.
         const key = 'trough:' + barn.id + ':' + rec.troughIndex;
         const trough = _ensureBarnTroughs(barn)[rec.troughIndex];
         const itemKey = feedKeysForDiet(dietFor(rec.kind)).find(item => stock[item] > 0);
@@ -1548,6 +1563,24 @@
     }
     return jobs;
   }
+  // A paid chore identifies the real barn/animal. This does not read stock,
+  // check readiness, pet, feed or collect again.
+  function inactiveWorkSite(task) {
+    const barn = (deps?.getFarmBuildings?.() || []).find(b => b.id === task.barnId && b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery');
+    if (!barn) return null;
+    const front = { c:barn.col + Math.floor((barn.w || 1) / 2), r:barn.row + (barn.h || 1) - 1 };
+    if (task.job === 'livestockFeed') return barn.troughs?.[task.troughIndex] ? front : null;
+    for (const animal of deps.animalObjects || []) {
+      if (animal?.livestockId !== task.livestockId) continue;
+      if (animal._harvestFrozen || animal._vatWorkPose) return null;
+      const c = Math.floor(animal.col), r = Math.floor(animal.row);
+      return Number.isFinite(c) && Number.isFinite(r) ? { c, r } : null;
+    }
+    // Route an off-area resident toward the farm, but never animate petting
+    // a non-existent animal in an observed farm scene.
+    return deps.getCurrentArea?.() === 'farm' ? null : front;
+  }
+
   function applyFamilyJob(job, workerId) {
     if (!workerId) return false;
     const current = familyJobs().find(candidate => candidate.key === job.key && candidate.job === job.job && candidate.itemKey === job.itemKey);
@@ -1559,6 +1592,89 @@
     if (!rec || rec.lastPettedDay === deps.calendar.day) return false;
     rec.lastPettedDay = deps.calendar.day; deps.saveWorldLivestock(list); return true;
   }
+
+  // One bounded chore per inactive household per represented work hour.
+  // Resource collection and petting commit metadata directly; feeding carries
+  // a durable layout patch alongside the stock debit and worker ledger.
+  function stageInactiveLivestockJobs(world, activeId, info) {
+    const budget = window.WorkBudget, family = window.RomanceFamily;
+    const day = Number(info?.day), hour = Number(info?.hour);
+    if (!deps || !budget?.inWorkDay?.(hour) || !Number.isSafeInteger(day) || !Number.isSafeInteger(hour) || !Array.isArray(world.livestock)) return [];
+    if (window.FamilyMeals?.MEALS?.some(meal => meal.hour === hour)) return []; // Meals outrank chores.
+    const completed = [], stamp = day * 24 + hour; // Per-member receipt prevents another chore if a saved clock edge repeats.
+    // Copy the barn data once, only when a real layout adapter is available.
+    const barns = deps.getBarnTiers && window.FarmEditor?.validateInactiveLayoutPatch && !world.pendingInactivePlotJob
+      ? new Map((deps.getFarmBuildings() || []).filter(b => b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery')
+        .map(b => [b.id, { id:b.id, kind:b.kind, tier:b.tier, stage:b.stage, col:b.col, row:b.row, w:b.w, h:b.h, troughs: JSON.parse(JSON.stringify(b.troughs || [])) }])) : null;
+    const changedBarns = new Map(); // Final absolute trough state per touched barn.
+    for (const household of window.FarmMembership.otherHouseholds(world, activeId)) {
+      const { characterId, homeId, romance } = household;
+      const member = world.members[characterId], worker = romance.family?.farmChores?.livestock;
+      const permissions = window.FarmMembership.permissions(world, characterId);
+      if (!worker || !permissions.livestock || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
+      if (!romance.spouse?.npcId || window.NpcFollowing?.isCompanion?.(worker) || window.FamilyAgenda?.savedEventBusy?.(household, worker)) continue;
+      const pregnancy = romance.family?.pregnancy;
+      if (worker === romance.spouse.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '')) continue;
+      if (romance.family?.children?.some?.(child => child?.id === worker && child.vatId)) continue;
+      const eater = family?.savedMealEaters?.(romance, day)?.find(entry => entry.id === worker);
+      if (!eater) continue; // Only the household's spouse and sufficiently old children may work.
+      const work = member.npcFarmPlotState?.work;
+      if (!work || Number(work.lastInactiveLivestockHour ?? -1) >= stamp || Number(work.lastInactivePlotHour ?? -1) >= stamp) continue;
+      const stock = { ...world.storage }, list = world.livestock; // Copy-on-write; quality staging clones the affected grade ledger.
+      const points = budget.savedRemaining(member, worker, eater.level); // One budget snapshot for this hourly job search.
+      if (points < budget.costOf('livestockPet')) continue;
+      const jobs = familyJobs({ list, stock, permissions, barns }).filter(job => points >= budget.costOf(job.job) && !window.NpcFarmPlots?.hasFamilyChoreClaim?.(job.key));
+      const job = jobs.find(entry => entry.job === 'livestockCollect') || jobs.find(entry => entry.job === 'livestockFeed') || jobs.find(entry => entry.job === 'livestockPet');
+      if (!job) continue;
+      const rec = list.find(entry => entry.id === job.livestockId);
+      if (!rec) continue;
+      const stars = job.job === 'livestockCollect' ? familyResourceQuality(rec, family.rollWorkQualityForLevel(eater.level)) : null;
+      let updated = rec; // Refill changes the barn, not the animal's own cooldown or feeding day.
+      if (job.job === 'livestockFeed') {
+        const barn = barns?.get(job.barnId), trough = barn?.troughs?.[job.troughIndex];
+        const slot = trough?.slots?.findIndex(value => value == null), held = Number(stock[job.itemKey]);
+        if (!(slot >= 0) || !Number.isSafeInteger(held) || held < 1) continue;
+        if (held === 1) delete stock[job.itemKey]; else stock[job.itemKey] = held - 1;
+        trough.slots[slot] = job.itemKey;
+        changedBarns.set(barn.id, { id:barn.id, tier:barn.tier, after:barn.troughs });
+      } else updated = job.job === 'livestockCollect' ? stageFamilyResource(rec, job.itemKey, stars, stock) : { ...rec, lastPettedDay: day };
+      if (!updated) continue;
+      const detail = job.itemKey ? { label: `${job.job === 'livestockFeed' ? 'Refilled' : 'Collected'} ${budget.itemName(job.itemKey)}` } : null;
+      if (!budget.chargeSaved(member, worker, eater.level, job.job, detail, day)) return []; // Abort the detached transaction, including staged trough slots.
+      work.lastInactiveLivestockHour = stamp;
+      family.awardSavedWork(romance, worker, job.job, day);
+      if (updated !== rec) world.livestock = list.map(entry => entry === rec ? updated : entry);
+      world.storage = stock;
+      completed.push({ characterId, worker, job: job.job, livestockId: rec.id, barnId: rec.barnId, troughIndex: job.troughIndex ?? null, itemKey: job.itemKey || null, stars });
+    }
+    if (changedBarns.size && !window.WorldMetaStore?.stageInactiveLayoutPatch?.(world, { troughs:[...changedBarns.values()] })) return [];
+    return completed;
+  }
+
+  function applyInactiveTroughChanges(changes) {
+    const barns = deps?.getFarmBuildings?.() || [];
+    const pairs = changes.map(patch => [barns.find(b => b.id === patch.id && b.kind === 'barn' && b.stage === 'built' && b.tier === patch.tier), patch]);
+    if (pairs.some(([barn, patch]) => !barn || !Array.isArray(patch.after))) return false;
+    for (const [barn, patch] of pairs) barn.troughs = JSON.parse(JSON.stringify(patch.after));
+    for (const [barn] of pairs) try {
+      for (let i = 0; i < barn.troughs.length; i++) deps.refreshTroughVisual?.(barn.id, i);
+    } catch (error) { console.warn('Inactive trough visual refresh failed', error); }
+    return true;
+  }
+
+  function onInactiveHouseholdHour(info) {
+    const profile = window.__hobunjiPlayerProfile;
+    if (window.__hobunjiGameStarted !== true || !profile?.worldId || !profile.characterId || !window.WorkBudget?.inWorkDay?.(Number(info?.hour))) return;
+    if (window.FamilyMeals?.MEALS?.some(meal => meal.hour === Number(info?.hour))) return;
+    if (!window.FarmAccess?.otherHouseholds?.().some(household => !!household.romance.family?.farmChores?.livestock)) return;
+    const result = window.WorldMetaStore?.runInactiveLivestockJobs?.(profile.worldId, profile.characterId, info);
+    lastInactiveLivestock = result || { ok: false, jobs: [] };
+    if (result?.ok && result.jobs.length) {
+      window.NpcFarmPlots?.invalidateFamilyChoreJobs?.(); // Revalidate any current worker's cached availability.
+      window.FarmPanel?.refreshProductionViews?.();
+    }
+  }
+  let lastInactiveLivestock = null; // Latest hourly result for the mobile farm diagnostics.
 
   // Advances every housed animal's resource cooldown by one day — called
   // from game.js's advanceDay()/sleepInBed() alongside tickCropDay().
@@ -2239,7 +2355,7 @@
     feedKeysForDiet,
     tickResources,
     tickHearts,
-    livestockStatus, familyJobs, applyFamilyJob,
+    livestockStatus, familyJobs, inactiveWorkSite, applyFamilyJob, stageInactiveLivestockJobs, applyInactiveTroughChanges, onInactiveHouseholdHour, inactiveLivestockDebug: () => lastInactiveLivestock,
     isHarvesting,
     updateHarvestInteraction,
     addToStable,

@@ -496,3 +496,524 @@ process per player). What a client needs beyond simulating its own player:
    `syncCompanionFromWhistle(theirOwnPlayerObject)`; an NPC-owned companion
    just needs an NPC-shaped master adapter and a call site, whenever that
    feature is wanted.
+
+## Offline residency and independent households (implementation in stages)
+
+The same save-select flow must work without a network: choose character B,
+visit character A's existing world, reopen it as A to accept B, then reopen
+as B. A visitor may adventure and make ordinary friends but cannot start a
+date, accrue Romance, propose or marry. Acceptance is independent of work
+permissions. `FarmMembership` owns the pure transitions and `FarmAccess`
+owns the live owner-authorized write. Save members store their own stable
+`residence` ID; the owner has the farmhouse and accepted farmhands reserve
+one cabin each (maximum three). A visitor never creates a cabin entitlement.
+Legacy farmhand grants remain accepted to avoid deleting existing family saves.
+Leaving/revoking a resident with a spouse, engagement or established home
+requires a future explicit household resolution rather than silently deleting
+the family. Existing other-member engagements/spouses block romantic actions
+in the same world, including when their character is offline. No per-frame
+save scans are needed.
+
+**Stage 1 (implemented):** save-select visitor status, owner acceptance,
+permission changes, persistent pending cabin entitlement, visitor romance
+gates and cross-member reservation checks. Non-owner ordinary logins spawn
+on the exterior farmhouse doorstep. Existing marriages are preserved. New
+farmhand weddings are intentionally blocked while cabin interiors are pending:
+the current spouse resolver, child home and meal service all still point to
+the one farmhouse. Stage 2 below adds the physical starter cabin but does not yet make the family runtime household-scoped.
+
+**Stage 2 (implemented; draft):** Owner selects an accepted farmhand's
+"Place Cabin" action and chooses an empty 2×2 farm footprint in Farm Layout.
+The starter is a 4×4 authored Highland room rendered by the existing house
+generator, with x/z scale 0.5 and y unchanged, retaining an 8×8 interior
+floor (the ordinary 2× indoor resolution). A south-facing entrance reserves
+a separate approach tile. Cabins never join farmhouse roofs or interior
+corridors. The world-scoped layout serializes the stable home ID, cabin
+slot, exterior position, and furnishings. The fixed indoor slot is unchanged
+by relocating a cabin. The resident enters and logs in at their own cabin
+and receives a starter bed; the owner can move each cabin independently.
+Resident furnishings and partitions are editable without shared farm
+furniture permission; access to shared storage is unchanged. Household
+removal or character deletion is blocked while a cabin exists.
+
+This interim implementation allocates three disconnected, full-size cabin
+room slots in a reserved strip of the existing interior grid (not three
+additional per-frame simulation loops). The area ID is still the shared
+legacy interior scene, not a real independent NPC simulation area. Private
+door entry is restricted to the resident pending visit/access rules. Sleep
+passages carry the cabin home ID. At the end of stage 2, main-house family routines still ignored cabin furniture
+and new farmhand marriages were blocked. Partial restore or failed placement
+cannot silently discard an established cabin.
+
+**Stage 3 (implemented; draft):** Accepted residents with a built cabin can
+propose and marry. The same selected-member family runtime addresses beds,
+chairs, child baskets, child home IDs, meal pots, pantry, birth/adoption
+passages and adoption doorstep visits by the resident's housing ID. Owner
+pantry/meal keys remain unchanged; cabins have their own namespaced meal
+metadata in Farm Storage. Shared farm stock is still shared. Farmhouse and
+cabin NPC travel use the actual generated door approaches and full-size
+interior landing cells, including exiting one disconnected home before
+entering another. Furniture/partition edits stay in the active resident's
+home. Returning-character onboarding now restores the existing
+`npcFarmPlotState.work` ledger instead of silently dropping work points/wages.
+
+Inactive households are indexed from the existing world-member saves once
+per local session; no new persistent family registry or repeated save scans.
+Inactive spouses retain their own night/egg-bed, ordinary town work and
+farm-wandering schedules. Inactive children age against the shared clock,
+sleep in their own home and play outside during the day; their ordinary
+NPC avatar is only created where observed and discarded once unobserved.
+These are deliberately reduced routines, not equivalent to the active
+family simulation. Inactive family workers cannot debit the active player's
+work budget. Stage 5 enables owner-assigned shared crop plots.
+
+**Stage 4 (implemented in part; draft):** Inactive spouses and non-infant
+children eat at represented shared-clock meal boundaries (including skipped
+time). Their own saved cooking favorites and recipe unlocks determine food;
+shared ingredients can supplement a requested favorite only with that member's
+storage grant. One detached world-meta transaction commits the private meal
+state, ingredients/grades and that member's work points, without restoring
+any other character into live cooking/family/work singletons. Meal stamps
+prevent a replay of the same or earlier meal after a crash or character switch.
+Assigned inactive livestock workers can collect ready adult animal resources
+into shared Farm Storage and pet eligible animals, at most one chore per
+represented working hour; the actual animal cooldown, goods/grade, work
+points, activity log, usefulness XP and per-hour receipt commit together.
+The same job discovery, quality, age and budget rules are reused, with that
+resident's own permissions. Receipts remain intact when their character is
+loaded and saved again. No per-frame work or new background timers are added.
+These chores are logical, not animated service.
+
+**Stage 5 (implemented in part; draft):** The owner can assign spouses and
+non-infant children from other established households to shared farm plots.
+Inactive workers use the existing job priority, worker lineup, seed blocks,
+crop validation, quality and work-point rules. Their own plant, harvest,
+storage and terrain permissions govern which jobs are possible. One logical
+crop plot job per household per represented working hour (after livestock
+chores, outside meal hours) tills, sows, harvests or digs real farm tiles.
+Stock, work points, usefulness and an absolute tile patch commit together
+in world metadata; the saved farm layout carries a matching receipt.
+Recovery replays only unacknowledged patches absent from the durable layout,
+so failed layout or acknowledgement writes cannot duplicate payments or
+overwrite later saved tile edits. Only clock edges schedule these jobs.
+Active family plot work uses the same tile validation and grant rules.
+**Stage 6 (implemented in part; draft):** Reconciled the draft with main at
+b3282c9db (including the seated camera, meal admission and 30-minute extension,
+wagon and combat changes). Inactive livestock workers can refill one compatible
+fodder slot in an assigned animal's built barn, requiring both livestock and
+shared storage permission; collect, refill and pet retain their usual priority.
+Inactive workers assigned to full-sized processing buildings can load an eligible
+input from shared storage and collect ready outputs, using their own ordered
+ingredients, recipe favorites, pantry and usefulness. Queued batches progress
+on the existing world clock and retain actual output grades and yield. The same
+durable patch/receipt mechanism used for crops covers both barn troughs and
+production queues. An existing active delivery escrow or live claim is never
+stolen. Livestock work outranks processing, which outranks crop work; at most
+one logical job per inactive household per represented hour, with meals first.
+**Stage 7 (implemented in part; draft):** Reconciled main at fbabc34,
+including the new livestock breeding and combat changes. Inactive household
+assignments now cover ordinary timed processing furniture and aging vessels
+using the same recipe resolver, game-hour deadlines, input quality and work
+budget as the active station. Mixed furniture/building patches are recovered
+together from a single paid receipt; collection removes only the saved job,
+not the placement or rotation. Squeezing starts require a housed Small
+livestock worker or an available, non-infant saved child assigned to the vat.
+Existing collection plans retain their exact amount and grade; otherwise a
+detached worker uses the input grade/yield without another character's perks.
+Existing delivery escrow is not taken over; multi-input tea remains manual.
+**Stage 8 (implemented in part; draft):** The authoritative represented
+morning now progresses absent residents' own marriages and family plans,
+using their saved character appearance and the actual spouse, never the
+loaded player's identity. A biological birth or egg hatch requires a built
+resident home with a bed; a qualifying simulated morning commits the exact
+birth day and frozen child identity in that member's metadata. The active
+player still requires their own real sleep passage. Inactive born children
+exist immediately with a provisional name; the original naming prompt
+renames the same child on returning to that character (no duplicate birth
+or reset of age/usefulness). Adoption letters wait in the recipient's
+outbox; dreams, consent, appearance selection and doorstep arrival remain
+player-driven. Existing accepted adoptions that are interrupted before
+naming can likewise retain the child's identity. Nursery baskets reconcile
+from saved child IDs, with exact home ownership, no displacement of inactive
+residents' decor, retryable separate layout checkpoints, and age-based
+retirement. The inactive spouse follows existing morning/evening nursery
+hours; no cross-household carry handles or chores are fabricated.
+Dedicated inactive child dew-pile gathering, fuller child carry/social
+schedules, cabin expansion, and interactive offline playtesting remain
+pending.
+
+**Stage 9 (implemented in part; draft):** Accepted residents can visit any
+built cabin; entering does not transfer household authority. The original
+farmhouse visit access remains, including for non-resident visitors, but
+only the actual household owner may edit its rooms/furniture, use its own
+beds or access private wardrobe contents. Shared farm permissions and the
+existing household-specific romance, meal and parenting systems remain
+distinct. Normal door entry and exact-placement restore use the same visit
+gate, while normal login still prefers the active character's own home.
+Inactive children use the ordinary observed-area NPC registry and neutral
+dialogue, with current saved identity, not parent-only lines. NPC child
+friendship/parent/sibling edges are generated for all established families
+in the existing social graph; cached roster identity avoids repeated
+inactive scans, and no new persistent kinship state is introduced. Authored
+NPC kinship and active spouse in-law labels remain intact. Current main's
+wagon-workshop changes are integrated.
+**Stages 10–11 (implemented; draft):** Accepted farmhands with the owner's
+construction grant can consume the existing room deeds in their own home.
+Each cabin uses a compact integral exterior rectangle but keeps the deed's
+full indoor room size. Built passages, room-local furniture and private wall
+partitions follow room relocation and rotation. Invalid edits, occupied or
+wall-decorated rooms, disconnected passages and failed saves are rejected or
+rolled back. Empty additions may be demolished; unbuilt foundation cancellation
+returns its deed. The farm owner may move an entire cabin without changing
+its indoor coordinates. The fixed starter door remains protected.
+
+**Stage 12 (implemented; draft):** Exterior roof voting, same-ridge overlap,
+partial bridges and cross-gables reuse the farmhouse's single roof planner
+inside each separate household. The common authored exterior lattice uses
+half-scale X/Z and unchanged vertical dimensions, with exact deed sizes still
+used for the interior. Authorized residents can pin the roof direction and
+place or remove a chimney on an exposed compact wall cell if the derived
+two-cell hearth fits; recovered chimneys are stored per home and both fixture
+and roof edits roll back on a failed layout write. The fixed starter door
+remains the only cabin entrance. Built-room layout work requires removing
+cabins' existing chimneys first (whole-cabin relocation does not change
+their indoor positions). Cabin linked windows and wall-mounted decoration
+relocation remain pending.
+
+**Stage 13 (implemented; draft):** Linked windows now use the same primary/
+derived-peer system for every built household. Each compressed cabin cell
+provides one two-authored-tile window slot, preserving exterior vertical height
+and full-size indoor frames even for odd-sized deeds. The exterior wall cut is
+scoped to its physical room; the indoor cut maps through the private room
+planner. Window ownership, construction/furniture grants, occupied slots,
+door/chimney conflicts and foreign wall hits are checked before placement.
+Switching active characters restores other households' display-only peers
+without granting editing rights. Ordinary indoor wall mounts must also target
+the selected character's own floor. Cabin window interior offsets, generic
+exterior cabin ornaments, whole-cabin relocation with linked windows, and
+topology edits with mounted décor remain guarded until their transformations
+and save rollback are implemented. No new continuous simulation loop.
+
+**Stage 14 (implemented; draft):** The owner can relocate a whole cabin with
+linked windows, preserving its room-local interior, stable pair identities,
+chimneys, hearths, furniture and other households. A move that would cover an
+existing exposed window is refused. Ordinary interior wall mounts now follow
+their room's full-size translation and quarter-turn; all affected mounting
+points are checked against the canonical indoor wall panels before saving.
+An occupied/furnished room still cannot be demolished. Wall placement changes
+are staged with the authoritative farmhouse layout and only published to the
+optional sidecar after the layout save succeeds; a cache failure after a
+successful layout save retains the committed metadata. Tests exercise the real
+layout serializer, planner, wall bridge, and room-edit adapter, including
+rejected saves. No new per-frame work. Building an addition with mounts,
+individual room changes with linked windows or chimneys, cabin window offsets,
+and generic exterior cabin mounts remain guarded.
+
+**Stage 15 (implemented; draft):** Individual cabin room translations and
+quarter-turns now preserve linked exterior windows, their full-size interior
+peers and wall cutouts, chimneys, their two-cell hearths, and ordinary indoor
+wall mounts. The transaction preserves compact wall-slot identity, rotates
+the chimney side and exact derived hearth center, and checks canonical indoor
+wall support, floor occupancy, connected passages and exposed foreign
+household fixtures. Additions and empty-room demolition are allowed with
+existing mounts and hearths when those supports remain valid. The layout,
+furnishings and wall placements roll back together when an edit or save
+fails. Tests exercise combined real-geometry moves/turns, obstructed and
+successful additions, empty-room demolition, save failure and reload.
+Preview still checks ground and connectivity; exact fixture validation runs
+on committing the edit, with no new per-frame work.
+
+**Stage 16 (implemented; draft):** Window interior alignment now supports
+cabins through the existing furniture menu. A one-tile shift either way
+leaves the exterior frame and cut unchanged; the full indoor aperture must
+fit the room's canonical wall without crossing an edge, doorway, adjacent
+window, fireplace or another wall-mount contact. Confirmation of a new cabin
+window checks those same constraints before inventory consumption. The
+primary link, derived peer and layout save commit together; failed layout
+writes retain the original window. Ordinary authored exterior wall mounts
+use the same piece-local compact wall-slot reservation, retain their aimed
+height, and are editable only by the authorized household resident. They
+follow room and whole-cabin edits without creating a second furnishing or
+brick opening. Covered slots and conflicting architectural fixtures are
+rejected; a failed structural save rolls back all affected mounts. Existing
+ordinary-wall free aiming is unchanged. Exact cabin mounting checks run
+during aiming/confirmation or structural edits, with no new idle frame loop.
+Interactive visual checks remain pending.
+
+**Stage 17 (implemented; draft):** A saved non-infant child assigned to a
+squeezing vat can work that assignment while a different local character
+plays the world, including a visitor. The owning household must have
+storage access and a placed home; a carried/following child cannot work.
+Each successful workday consumes one actual dew pile and starts the
+authored timed milk-and-curds recipe using that child's usefulness and
+configured yield. Its day stamp, free work log, usefulness XP and paired
+dew/processor after-states share the detached metadata and layout recovery
+receipt. Ready batches from inactive households deliver through the same
+shared storage transaction without charging a second chore. Successful
+daily work is remembered across character switches; an idle/busy/empty
+vat may be retried at later represented work hours, with no new frame
+polling. The inactive child has an ordinary schedule target at their
+unfinished batch; the full inactive stomping pose remains unverified.
+Another household cannot silently take, move or remove a reserved vat;
+its resident can stop the assignment first. Existing active vat jobs
+now identify their owning household for detached collection. The existing
+active start still uses its original layout-save sequence; the new paired
+receipt is for detached work. Verified metadata/layout/ack interruption,
+receipt recovery, permissions, repeated hours, XP/log, both outputs,
+and schedule handoff in isolated integration tests.
+
+**Stage 18 (implemented; draft):** Absent spouses and older children
+now share their own household's meal-table destinations during the ordinary
+meal hour, using the same selected-table/available-chair logic and food
+preview as the active household. The preview uses a read-only snapshot of
+the resident's kitchen, recipe unlocks and storage grant; existing
+clock-edge receipts remain the only detached meal consumption/work-point
+authority. A meal forecast is cached per meal/roster, chairs are reserved
+individually and moved/occupied seats are revalidated. These are schedule
+targets, not a second bowl-serving animation or an invitation for visitors
+to eat from someone else's pantry.
+
+Offline spouses share the active home-relaxation routine, with their own
+home, nursery, sleep and authored village work hours. Household traditions
+use the saved resident's species and their spouse's appearance. Community
+service, festivals and Spirit Communion can override ordinary sleep and
+work; non-infant children follow the household's event destination. The
+four detached farmwork domains also suspend new work during those events,
+while already-started timed batches may finish and be delivered. Older
+unassigned children can visit the village under the existing daily roll
+and visit window. They select stable authored play/social stations, cached
+by time block and schedule revision; assigned workers remain near the farm.
+Inactive child rigs are still allocated only on an observed home/village
+map after the area is settled. Full inactive spouse farm-chore walking,
+newborn pickup/carry poses, live meal-pot/bowl service, and dynamic inactive
+sibling cliques remain follow-up work. Tests cover meal privacy, chair
+selection/movement/contention, no repeated storage reads, empty pantries,
+separate traditions, schedule priority/visibility, and detached event
+work suspension.
+
+**Stage 19 (implemented; draft):** Visible newborn care for inactive
+residents now uses the active infant portrait, limbs, torso carry mount,
+hand targets, and rear-view rendering path. The inactive spouse walks to
+their own nursery during care hours, picks the newborn up only when both
+are close in the observed home, and returns the infant to the actual
+basket during a holding break, sleep, meal, egg-care or weekly event.
+Only one live visual proxy represents the held infant. It is never
+registered as a player-pickable burden, never mutates the saved household
+record, and cannot be handed to the visiting character. Ambient speech
+follows that visible proxy. Transient handles are scoped to child, parent,
+home and member; they are released on visibility/area loss, roster changes,
+growth, scene replacement and world restore. The existing family lifecycle
+tick owns care, including visitor sessions; no added interval, frame scan,
+storage read or save-on-carry. Dev Companion family diagnostics mark
+resident-only proxies and their home. Tests exercise active/resident
+isolation, repeated ticks, real shared carry mesh/grip lifecycle, roster
+refresh, pickup distance, schedule interruption and cleanup. This stage
+covers observed nursery pickups/returns, not cross-map inactive baby
+transport or back-stow while doing farm chores; live in-game visual
+verification, inactive farmwork walking and actual meal service remain.
+
+**Stage 20 (implemented; draft):** A successful natural-clock inactive
+crop, trench, livestock or processing job now records one validated
+presentation receipt in the same member work ledger transaction. The
+receipt is retained through character switches, rejected if its paid
+hour does not match, and hidden until any paired layout patch is
+acknowledged. Skipped hours still settle real work, not live animation.
+Absent spouses and non-infant children use their own paid job's farm
+destination before ordinary shifts/play, while meals, events, egg care,
+nursery care and dedicated vat batches retain their existing priorities.
+The ordinary stand-slot/rotation solver and native hoe/dig tool targets
+are reused; livestock and processor chores use their existing standing
+work activity (including real moving animals, barn troughs and both
+building/furniture processors). No new rig, timer, frame callback,
+inventory read or write is performed by presentation. The existing
+half-second farmwork tick advances a short work action only after the
+observed NPC actually arrives and chooses the target. Completion releases
+the resident for their own schedule without charging, granting XP,
+mutating the tile, or paying output again. A route is invalidated by
+expiration, removed assignment/permissions, replaced field state,
+missing animal/station, or changed home membership. There is at most
+one presentation per resident worker, and the previous town field
+claim cannot compete with that hour's paid household duty. Dev Companion
+farmwork diagnostics expose paid tasks, target and presentation progress.
+The transaction still settles at the represented clock edge; visible
+work is a bounded representation of paid work, not a second economy
+or a requirement that the player watch the worker finish. Live visual
+verification (especially animals and processor gestures), cross-area
+newborn transport/back-stow and meal service remain follow-ups.
+
+**Stage 21 (implemented; draft):** A paid farm-chore receipt assigned to an
+inactive spouse can create a bounded nursery-to-farm childcare trip.
+The same resident care policy first directs the parent to their own
+actual basket, then releases the paid work route after a nearby observed
+pickup or a logical arrival at an unobserved nursery. An infant never
+appears in a parent's arms merely because the parent is already on the
+farm. The existing torso mount stows the infant on the back while the
+paid work remains unfinished and frees the hands for normal tools.
+Completion, expiry, a conflicting meal/event, or a revoked task returns
+the parent to their own cup; the existing arms pose is used on the way
+back. The baby follows the carrier's actual tile and area, not the
+active player or job destination. Ordinary village shifts are not
+childcare trips. A missing or removed nursery prevents a new trip.
+
+Only the observed, settled map may instantiate the infant source rig and
+resident-only carry proxy. The original NPC map transfer is used when the
+source follows a carrier into view; if observation moves away the grip
+is cleared before the invisible rig is retired. An unobserved parent
+retains only the lightweight trip identity, and a later observed map
+reconstructs the disposable proxy. Native NPC movement and off-area
+schedule relocation are suppressed for the attached source; its existing
+portrait and limb renderer remains shared. No extra frame loop, authored
+pose, burden-registration slot, inventory effect or saved custody write.
+Membership, changed home, growth, or world restore release the grip and
+logical trip. The active household's physical burden ownership stays
+independent; ordinary safe nursery restore remains the reload fallback.
+Dev Companion family care reports the pose, map and logical farm trip.
+Arbitrary village outings and full live visual and offline save-switch
+playtesting remain pending.
+
+**Stage 22 (implemented; draft):** The observed resident household can
+serve breakfast, lunch and dinner in its own settled farmhouse/cabin
+interior. Its existing floor pot or shared authored hearth pot is visible;
+the spouse follows separate pot/table stops, delivers individual bowls
+to actual seated children and their own reserved place, and diners use
+the existing autonomous eating animation. The first successful pot stop
+settles that household only, via the same detached world transaction
+used by offscreen meals. The saved dish/fed receipt gates presentation;
+failed writes cannot fabricate food or points, and revisiting a paid
+meal cannot charge again. Other homes and blocked paths retain the
+clock-edge settlement. Leaving, changes of furniture, or the end of the
+meal clear resident bowls and service props, independently of the local
+player's active family. Only the observed household creates visual props;
+no per-frame loop or offscreen simulation rig is added. Dev Companion
+meal snapshots report resident orders, paid receipt and delivered bowls.
+Owner outdoor tables continue using the logical fallback; real-device
+visual and cross-character save-switch playtesting remain outstanding.
+
+**Stage 23 (implemented; draft):** Inactive walking children use the same
+temporary proximity-group owner as active siblings. A group is scoped to
+the saved household; only currently observed resident children with a
+free-play target on that map participate. Older children lead younger
+siblings near their own cabin; paid work, meals, sleep, events, observed
+map changes and restores release membership. Each eligible older child
+retains the authored daily visit roll, but siblings use one cached
+household rendezvous per visit block. Only in the observed village may
+they redirect toward real authored peers, using the existing reciprocal
+child play planner. Toddlers never join independent town visits.
+The actual Spirit Communion/festival destination resolver now accepts
+the resident's identity rather than relying on the loaded player's
+traditions. Optional evening inn visits or visits to the Khibu relatives
+use a deterministic, configurable 35% daily chance, 19:00–20:00 after
+dinner/work and before children sleep. Actual paid work, weekly events,
+weather emergencies, newborn/egg care and weddings take precedence.
+These are family destinations, not player dates, and create no new saved
+romance, food or payment. Walking children use separated family stops;
+physical side-by-side escort between maps and newborn leisure outings
+are not implemented. Off-area families use stable logical schedules
+without peer scans or new rigs. The existing lifecycle prunes groups;
+the Dev Companion resident-family social panel and explicit romance
+snapshot expose group membership, observed targets and cached village visits. No added frame loop or separate social registry.
+
+**Stage 24 (implemented; draft):** A failed canonical working-copy write
+during Join or Play no longer publishes the attempted change in the
+save-selection menu. The selected character/world mutations are prepared
+in a detached candidate; only a successful metadata write publishes
+them, or emits the playable profile. The existing storage/quota and
+primary-folder staging policy is unchanged. A visible retry message
+appears on failure. A failed new-world Play also preserves the typed name
+and cannot leave a phantom world or duplicate it on retry. No extra
+save reads or frame work. The real join/play handlers are tested with
+injected storage failures, retries, and owner acceptance failure before
+the existing two-character, two-world marriage regression. Full
+rendered-world testing remains unverified: this checkout lacks art
+assets and the installed Playwright package has no runnable Chromium.
+Do not treat the module-level reload fixtures as a live game playtest.
+
+**Stages 25–26 (implemented; draft):** A logged-out player is beyond the
+playable map, not a simulated NPC. Dates end at the saved four-hour
+deadline even while the player is absent. An NPC spouse has at most six
+child slots, including children adopted by a new spouse (legacy existing
+children are not deleted). The world owner may evict or report a farmhand
+missing through Spearhead before the twins arrive, or Namu'i in the
+watchhouse afterward. Both transitions revoke the grant, preserve the
+physical cabin as vacant, and detach the spouse and children to town
+schedules. An evicted spouse remains married and unavailable; a missing
+spouse may court and remarry. Successful Play ends a missing report
+without restoring the grant; an unremarried spouse becomes reserved
+again. The NPC spouse and children acknowledge the return; remarriage
+and adoption transfer custody in the same metadata transaction as the
+wedding. Original child and biological-parent identities survive. NPC
+pregnancies progress in town, while player pregnancies and pending
+adoptions pause. A new grant and built home are required to rehouse a
+displaced family. Pending player-origin plans after remarriage remain
+preserved but paused; their eventual resumption is not defined.
+
+**Stage 27 (implemented; draft):** Under Farmhands, the owner may explicitly
+reassign an intact vacant cabin or confirm whole-cabin demolition. The
+owner can retrieve furnishings from a vacant home using the existing
+furniture tools, but cannot edit another resident's assigned home. Whole
+demolition requires all furniture and wall mounts (including unresolved
+saved records and linked-window backups) to have been cleared and saved,
+and the relevant interior to be empty of players and NPCs. All cabin
+rooms, foundations, partitions, doors and footprints are removed together;
+architectural fixtures are recovered into the owner's fixture inventory.
+Structural deeds are not refunded. The existing layout capture barrier
+allows this only with the one-use preflight plan; a rejected layout write
+restores the original cluster. The committed layout records
+`demolishedCabins` receipts; metadata moves the matching unassigned IDs
+to `retiredCabinIds` and never reuses them. Play and owner membership
+actions reconcile receipts after an interrupted metadata write. The
+physical slot can immediately be reused without reusing its old home
+identity. Save Diagnostics exposes receipts; a former household and
+its reunion status are independent of physical demolition. No new frame
+callback, furniture renderer, or off-area rig is introduced.
+
+**Stage 28 (implemented; draft):** Farm Plans & Layout already lets the
+world owner drag or tap-move any cabin as a single cluster, whether assigned
+or vacant. A regression now exercises the actual layout adapter against a
+vacant cabin with a furnished starter, finished expansion, unfinished
+foundation and exterior chimney. The built rooms keep their interior
+coordinates and the saved vacancy remains unchanged. Only the owner may
+relocate the cluster, from outside and onto valid ground.
+
+Displaced children use the actual authored Gantami schedule and resolve
+their own NPC parent's bedroom, including raw schedule-editor position
+redirects. Younger children stay at home, and the existing floor-rest pose
+handles napping/sleeping without assigning the adult's bed to every child.
+During an observed schedule transition, an absent child can materialize at
+the destination entrance along the existing door graph; otherwise it spawns
+at the scheduled destination when observed. The half-hour arrival window is
+transient and never builds unseen rooms or avatars. Existing walkers retain
+native travel and change household metadata when custody changes. In-flight
+child portrait builds from a restored world or superseded custody are retired.
+Family diagnostics includes transient displaced destinations. Bird Bone and
+Khazud still lack authored homes; no permanent home or unsupported bedroom
+is invented for them. Physical travel, floor rest and social interaction
+remain subject to rendered-game verification.
+
+**Stage 29 (implemented; draft):** The existing occasional, non-romantic
+resident family visits now admit one newborn when their NPC parent can
+retrieve them from their own reconciled basket. The same nursery trip
+planner as paid farmwork fetches the infant before the visit, uses the
+shared arms pose through the farm, town, inn or Khibu household, and returns
+them before competing obligations or at the end of the visit. Missing
+nurseries, multiple newborns, and emergencies prevent leisure trips.
+Observed rigs use the existing area-transfer and detached carry path only;
+logical custody survives unobserved transitions without creating another
+child, exposing player pickup, or writing household state. The debug
+snapshot distinguishes farm and outing trips. Live movement/carry rendering
+and physical escort of older siblings still need playtesting.
+
+Keep this PR in draft until the remaining behavior is tested.
+
+**Next stages (required before the offline feature is complete):**
+- Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
+- Validate displaced child/parent home routing and actual reunion/watchhouse
+  dialogue, vacant cabin clearing and demolition in a rendered game. Several
+  NPC home locations still lack complete authored stations. Broader physical
+  family outings and inter-map escort, newborn leisure rendering and remaining inactive
+  work parity need verification. Preserve the existing member-scoped
+  authority, world clock and shared agricultural infrastructure/storage.
+- Playtest the full sequence in two actual local characters, including dates,
+  proposals, cabins/expansions, meals, children, jobs, save/reload, and
+  switching back to the owner. Later networking should use these same
+  world-member and household operations rather than a different game mode.

@@ -592,6 +592,39 @@
     heldRuleSeats.set(key, seat.stationId);
     return seat;
   }
+  // A household can use a parent's authored home even outside that parent's
+  // own sleeping window. Raw redirects must preserve the same station metadata.
+  function resolveNpcRulePosition(rec, rule) {
+    const hooks = rec?.scheduleHooks || {}; // Supplies the authored default map.
+    const c = rule.c ?? rule.position?.c;
+    const r = rule.r ?? rule.position?.r;
+    const area = deps.normalizeNpcArea(rule.area ?? rule.mapId ?? hooks.defaultMapId ?? 'town');
+    if (Number.isFinite(c) && Number.isFinite(r)) {
+      // A positionRedirect (see local-db-overrides.js's _applyPositionRedirect)
+      // moves a station-backed rule to a raw c/r without rewriting the map file —
+      // it deletes rule.stationId, so this branch runs instead of the stationId
+      // one above, and a bare {area,c,r} target carries none of the original
+      // station's label/toolKey/pose/etc. That's fine for plain wandering rules,
+      // but for a redirected rule it silently drops everything that made the
+      // station meaningful (an NPC still walks to the right tile but never picks
+      // up their toolKey item or matches any label-based on-duty check, e.g.
+      // isNpcOnDutyAtStation/listInstrumentPerformers). The redirect preserves
+      // sourceStationId exactly so it can be re-attached here.
+      const sourceStation = rule.sourceStationId ? npcStationsById.get(rule.sourceStationId) : null;
+      if (sourceStation) {
+        const { id: _id, c: _sc, r: _sr, area: _sarea, ...stationMetadata } = sourceStation;
+        return { ...stationMetadata, area, c, r, routeId: rule.routeId || null, activity: rule.activity || '' };
+      }
+      return { area, c, r, routeId: rule.routeId || null, activity: rule.activity || '' };
+    }
+    return null;
+  }
+  function resolveNpcRuleLocation(rec, rule, options = {}) {
+    if (!rule || rule.contentIncomplete) return null;
+    const station = rule.stationId && resolveNpcStationTarget(rule.stationId, options);
+    return station ? { ...station, routeId: rule.routeId || null, activity: rule.activity || '' }
+      : resolveNpcRulePosition(rec, rule);
+  }
   function resolveLegacyNpcScheduleTarget(rec, options = {}) {
     const hooks = rec?.scheduleHooks || {};
     const now = currentGameMinutes();
@@ -620,26 +653,9 @@
           window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${wanted}" not found (${deferredCavern ? 'cave scene deferred until player entry' : deferScene ? 'unoccupied scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
         }
       }
-      const c = rule.c ?? rule.position?.c;
-      const r = rule.r ?? rule.position?.r;
-      const area = deps.normalizeNpcArea(rule.area ?? rule.mapId ?? hooks.defaultMapId ?? 'town');
-      if (ruleActive && Number.isFinite(c) && Number.isFinite(r)) {
-        // A positionRedirect (see local-db-overrides.js's _applyPositionRedirect)
-        // moves a station-backed rule to a raw c/r without rewriting the map file —
-        // it deletes rule.stationId, so this branch runs instead of the stationId
-        // one above, and a bare {area,c,r} target carries none of the original
-        // station's label/toolKey/pose/etc. That's fine for plain wandering rules,
-        // but for a redirected rule it silently drops everything that made the
-        // station meaningful (an NPC still walks to the right tile but never picks
-        // up their toolKey item or matches any label-based on-duty check, e.g.
-        // isNpcOnDutyAtStation/listInstrumentPerformers). The redirect preserves
-        // sourceStationId exactly so it can be re-attached here.
-        const sourceStation = rule.sourceStationId ? npcStationsById.get(rule.sourceStationId) : null;
-        if (sourceStation) {
-          const { id: _id, c: _sc, r: _sr, area: _sarea, ...stationMetadata } = sourceStation;
-          return { ...stationMetadata, area, c, r, routeId: rule.routeId || null, activity: rule.activity || '' };
-        }
-        return { area, c, r, routeId: rule.routeId || null, activity: rule.activity || '' };
+      if (ruleActive) {
+        const positionTarget = resolveNpcRulePosition(rec, rule);
+        if (positionTarget) return positionTarget;
       }
     }
     for (const shared of deps.getSharedSchedules()) {
@@ -948,6 +964,7 @@
     registerNpcStations,
     replaceMapNpcStations,
     resolveNpcStationTarget,
+    resolveNpcRuleLocation, // Authored home-rule destinations independent of the adult clock.
     findStationsByRole,
     getVisitorPresence,
     registerPresenceProvider,
