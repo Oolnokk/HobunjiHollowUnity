@@ -1631,6 +1631,7 @@
     if (!R || !H) return;
     registerDoorstep();
     updateOfflineChildren();
+    window.FamilyBabyCare?.tickInactive?.(); // Visitors also observe the other residents' nursery care.
     if (window.FarmAccess?.hasHousehold?.() === false) return;
     const day = H.rawDay();
     if (lastRawDay !== null && day !== lastRawDay) onNewDay();

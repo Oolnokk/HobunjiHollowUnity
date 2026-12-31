@@ -256,6 +256,59 @@ assert.equal(child.carryBy, null, 'pickup cannot mutate an obsolete family recor
 carry.clear(); assert.equal(carry.snapshot().babies.length, 0);
 assert(persistCount > 0);
 
+// Inactive care uses the same real mesh/grip owner, but never registers a
+// pickable burden, touches the active child's slots or persists a roster copy.
+currentArea = 'interior';
+babyWalker.area = 'interior'; spouseWalker.area = 'interior';
+babyRoot.position.set(6.5, 0, 6.5);
+spouseRoot.position.set(6.7, 0, 6.5);
+const activeRecord = { ...child, carryBy:null, carryPose:null };
+assert(carry.sync(activeRecord, babyWalker, 'basket', persist));
+assert(carry.takeIntoArms(activeRecord, babyWalker, persist));
+const heldBeforeResident = held, countBeforeResident = registered, persistBeforeResident = persistCount;
+const rapportBeforeResident = rapportResets.length;
+const residentRoot = new Group(), residentParentRoot = new Group(), residentPortrait = new Group();
+scene.add(residentRoot); scene.add(residentParentRoot); residentParentRoot.add(residentPortrait);
+residentRoot.position.set(16.5, 0, 16.5); residentParentRoot.position.set(16.7, 0, 16.5);
+const residentSaved = Object.freeze({ id:'resident-baby', name:'Fern', otherParentId:'resident-parent', carryBy:null });
+const residentChild = { ...residentSaved };
+const residentBaby = { rec:{id:residentChild.id}, area:'interior', root:residentRoot, avatarGroup:babyAvatar };
+const residentParent = { rec:{id:residentChild.otherParentId}, area:'interior', root:residentParentRoot, avatarGroup:residentPortrait };
+assert(carry.spouseCarry(residentChild, residentBaby, residentParent, 'arms', null, true));
+const residentProxy = residentPortrait.userData.proceduralHeldItemTarget.holder;
+assert.equal(residentProxy.parent, residentParentRoot);
+assert.equal(residentRoot.visible, false, 'resident child is visible only once, held in parent arms');
+assert.equal(registered, countBeforeResident, 'resident-only proxy is absent from the player registry');
+assert(!areaRecords.has('family_baby_resident-baby'));
+assert.equal(carry.residentVisual(residentChild.id).group, residentProxy, 'resident voice anchor is the actual held mesh');
+assert.equal(carry.takeIntoArms(residentChild, residentBaby, persist), false, 'even direct player pickup cannot take a resident proxy');
+assert.equal(carry.returnToBasket(residentChild, {col:1,row:1}), false, 'active basket entry point cannot move a resident proxy');
+assert(carry.spouseCarry(residentChild, residentBaby, residentParent, 'arms', null, true));
+assert.equal(residentPortrait.userData.proceduralHeldItemTarget.holder, residentProxy, 'repeat care reuses the attached child');
+assert.equal(carry.isProxyActive(residentChild.id), true);
+assert.equal(carry.spouseCarry(activeRecord, babyWalker, residentParent, 'arms', null, true), false, 'resident path cannot replace active carry');
+assert.equal(residentSaved.carryBy, null);
+assert.equal(held, heldBeforeResident);
+assert(carry.returnToBasket(residentChild, {col:17,row:18}, true));
+assert.equal(residentRoot.position.x, 17.5); assert.equal(residentRoot.position.z, 18.5);
+assert.equal(residentRoot.visible, true);
+assert.equal(residentProxy.parent, null);
+assert.equal(carry.residentVisual(residentChild.id), null);
+assert.equal(residentPortrait.userData.proceduralHeldItemTarget, null);
+assert.equal(carry.isProxyActive(residentChild.id), false);
+assert.equal(carry.snapshot().babies.length, 1, 'resting baby needs no proxy');
+assert.equal(held, heldBeforeResident);
+assert.equal(persistCount, persistBeforeResident);
+assert.equal(rapportResets.length, rapportBeforeResident);
+assert(carry.spouseCarry(residentChild, residentBaby, residentParent, 'arms', null, true));
+carry.discardResident(activeRecord.id);
+assert.equal(held, heldBeforeResident, 'unscoped stale cleanup cannot release the active family');
+carry.discardResident(residentChild.id);
+assert.equal(residentRoot.visible, true);
+assert.equal(residentPortrait.userData.proceduralHeldItemTarget, null);
+assert.equal(carry.heldNpcVisuals(), null, 'retired resident grip no longer enters rear-view rendering');
+carry.clear();
+
 // Execute the REAL Shattercasks registry as well. A rebuilt farmhouse scene previously orphaned
 // the live child Burden even though it still existed in family state.
 let activeArea = 'interior', activeScene = new Group();

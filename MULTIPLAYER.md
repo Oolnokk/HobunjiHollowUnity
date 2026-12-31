@@ -791,6 +791,27 @@ selection/movement/contention, no repeated storage reads, empty pantries,
 separate traditions, schedule priority/visibility, and detached event
 work suspension.
 
+**Stage 19 (implemented; draft):** Visible newborn care for inactive
+residents now uses the active infant portrait, limbs, torso carry mount,
+hand targets, and rear-view rendering path. The inactive spouse walks to
+their own nursery during care hours, picks the newborn up only when both
+are close in the observed home, and returns the infant to the actual
+basket during a holding break, sleep, meal, egg-care or weekly event.
+Only one live visual proxy represents the held infant. It is never
+registered as a player-pickable burden, never mutates the saved household
+record, and cannot be handed to the visiting character. Ambient speech
+follows that visible proxy. Transient handles are scoped to child, parent,
+home and member; they are released on visibility/area loss, roster changes,
+growth, scene replacement and world restore. The existing family lifecycle
+tick owns care, including visitor sessions; no added interval, frame scan,
+storage read or save-on-carry. Dev Companion family diagnostics mark
+resident-only proxies and their home. Tests exercise active/resident
+isolation, repeated ticks, real shared carry mesh/grip lifecycle, roster
+refresh, pickup distance, schedule interruption and cleanup. This stage
+covers observed nursery pickups/returns, not cross-map inactive baby
+transport or back-stow while doing farm chores; live in-game visual
+verification, inactive farmwork walking and actual meal service remain.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
