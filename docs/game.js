@@ -4633,23 +4633,31 @@
         disposeDecorativeFurniture(fixture, false); // Retire only this child's actual basket, not other decor or inventory.
         return true;
       }
+      // A new cabin has no hearth or window, so its starter bed comes with a
+      // lamp; without one the room is nearly black even at midday.
       function seedCabinBed(entry) {
         const rect = interiorRoomRect(entry);
         if (!rect) return false;
-        const col = rect.col + 1, row = rect.row + 1;
-        if (!canPlaceDecorativeFurnitureAt(col, row, null, 'basicBed', 0, 'interior')) return false;
-        const bed = makeDecorativeFurnitureMesh(col, row, 'basicBed', interiorScene, 'interior');
-        if (!bed) return false;
-        const record = { id: 'decor_starter_bed:' + entry.homeId, key: 'basicBed', col, row,
-          mesh: bed.mesh, light: bed.light, sfxSource: bed.sfxSource, area: 'interior', rotYDeg: 0,
-          ...furnitureOwnerFields(col, row) };
-        interiorFurnitureObjects.push(record);
-        window.FurnitureTableSystem?.registerPlacement('interior', record, bed.mesh, DECORATIVE_FURNITURE_DEFS.basicBed);
+        const seed = (key, id, col, row) => {
+          if (!canPlaceDecorativeFurnitureAt(col, row, null, key, 0, 'interior')) return false;
+          const placed = makeDecorativeFurnitureMesh(col, row, key, interiorScene, 'interior');
+          if (!placed) return false;
+          const record = { id: id + ':' + entry.homeId, key, col, row,
+            mesh: placed.mesh, light: placed.light, sfxSource: placed.sfxSource, area: 'interior', rotYDeg: 0,
+            ...furnitureOwnerFields(col, row) };
+          interiorFurnitureObjects.push(record);
+          window.FurnitureTableSystem?.registerPlacement('interior', record, placed.mesh, DECORATIVE_FURNITURE_DEFS[key]);
+          return true;
+        };
+        if (!seed('basicBed', 'decor_starter_bed', rect.col + 1, rect.row + 1)) return false;
+        seed('standingLamp', 'decor_starter_lamp', rect.col + 3, rect.row + 1);
         return true;
       }
       function removeCabinBed(entry) {
-        const bed = interiorFurnitureObjects.find(obj => obj.id === 'decor_starter_bed:' + entry.homeId);
-        if (bed) disposeDecorativeFurniture(bed, false);
+        for (const id of ['decor_starter_bed:', 'decor_starter_lamp:']) {
+          const seeded = interiorFurnitureObjects.find(obj => obj.id === id + entry.homeId);
+          if (seeded) disposeDecorativeFurniture(seeded, false);
+        }
       }
       function removeInteriorFurnitureById(id) {
         const obj = interiorFurnitureObjects.find(o => o.id === id);
@@ -16488,12 +16496,14 @@
                 this._exitRouteFrom = this.area; this._exitRouteTarget = targetArea;
                 this._exitRouteFromHome = homes.fromHomeId; this._exitRouteToHome = homes.toHomeId;
               }
-              // When a wilderness scene has not been rendered, its NPC grid
-              // is unavailable. Offscreen residents must still reach the inn,
-              // home and festivals; advance one logical area-graph hop instead
-              // of leaving them forever unable to walk on an unloaded grid.
-              if (_isZoneArea(this.area) && !npcGridForArea(this.area)) {
+              // When a wilderness scene or a building interior has not been
+              // built, its NPC grid is unavailable. Offscreen residents must
+              // still reach the inn, home and festivals (a spouse has to leave
+              // a workplace nobody has visited); advance one logical area-graph
+              // hop instead of leaving them forever unable to walk there.
+              if ((_isZoneArea(this.area) || (_isBuildingArea(this.area) && this.area !== currentArea)) && !npcGridForArea(this.area)) {
                 const hop = findNpcAreaLink(this.area, targetArea, { ...homes, warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) }); // Reuses real exterior and building entrances, not a fabricated position.
+                if (!hop && (homes.fromHomeId || homes.toHomeId)) return; // Same rule as below: never teleport past a missing cabin route.
                 const nextArea = hop?.toArea || targetArea; // Retains the existing missing-link fallback for genuinely disconnected destinations.
                 const landing = hop?.spawn || target; // The next walkable destination is checked by transferToArea.
                 if (nextArea !== this.area) {

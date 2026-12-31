@@ -289,12 +289,12 @@ function testWildernessHomeRoutes() {
 
 function testUnloadedWildernessTravel() {
   const game = read('docs/game.js'); // Uses the exact walker update branch that handles missing offscreen zone grids.
-  const start = game.indexOf('              if (_isZoneArea(this.area) && !npcGridForArea(this.area)) {');
+  const start = game.indexOf('              if ((_isZoneArea(this.area) || (_isBuildingArea(this.area)');
   const end = game.indexOf('              if (!this._exitSpot) {', start);
   assert(start >= 0 && end > start, 'unloaded zone transfers are handled before ordinary tile pathfinding');
   const code = game.slice(start, end); // Evaluates the production branch using a minimal real walker interface.
   const advance = new Function(
-    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target', 'window', 'homes',
+    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target', 'window', 'homes', '_isBuildingArea', 'currentArea',
     code + '\nreturn false;'
   );
   const hops = []; // Captures offscreen walker transfers.
@@ -303,12 +303,25 @@ function testUnloadedWildernessTravel() {
     transferToArea(area, spawn) {hops.push({area, spawn}); this.area = area;},
   };
   const zone = area => area === 'map_eastern_mire';
+  const isBuilding = area => area.startsWith('map_i_');
   const nextHop = () => ({toArea: 'town', spawn: {c: 58, r: 25}});
-  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11}, {}, {});
+  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11}, {}, {}, isBuilding, 'farm');
   assert.deepEqual(hops, [{area: 'town', spawn: {c: 58, r: 25}}], 'an unloaded Mire scene advances its NPC toward the town gate');
   assert.equal(walker._exitSpot, null, 'old local paths are discarded after the virtual offscreen hop');
+  // A resident spouse at a workplace nobody has visited: its room was never built either.
+  const trips = [];
+  const home = {area: 'interior', c: 8, r: 102}, toCabin = {fromHomeId: null, toHomeId: 'home:a'};
+  const worker = area => ({area, transferToArea(next, spawn) {trips.push({area: next, spawn}); this.area = next;}});
+  advance.call(worker('map_i_smithy'), 'interior', zone, () => null, nextHop, home, {}, toCabin, isBuilding, 'farm');
+  assert.deepEqual(trips, [{area: 'town', spawn: {c: 58, r: 25}}], 'an unbuilt workplace advances its NPC to the street door');
+  trips.length = 0;
+  advance.call(worker('map_i_smithy'), 'interior', zone, () => null, () => null, home, {}, toCabin, isBuilding, 'farm');
+  assert.equal(trips.length, 0, 'a missing cabin route never teleports a resident');
+  assert.equal(advance.call(worker('map_i_smithy'), 'interior', zone, () => [], nextHop, home, {}, toCabin, isBuilding, 'farm'), false, 'a built room is still walked');
+  assert.equal(advance.call(worker('map_i_smithy'), 'interior', zone, () => null, nextHop, home, {}, toCabin, isBuilding, 'map_i_smithy'), false, 'the room the player is entering is never skipped');
+  assert.equal(trips.length, 0);
   walker.area = 'map_eastern_mire';
-  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11}, {}, {});
+  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11}, {}, {}, isBuilding, 'farm');
   assert.equal(hops.length, 1, 'loaded wilderness keeps normal physical walking rather than using a virtual hop');
 }
 

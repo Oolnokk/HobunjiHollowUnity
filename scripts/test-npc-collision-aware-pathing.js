@@ -234,6 +234,7 @@ const exitTick = vm.runInNewContext('(function(dt) {' + exitBranchSource + '})',
   npcHomeRouteOptions: () => ({ fromHomeId: null, toHomeId: null }),
   findNpcAreaLink: () => ({ exit: { c: 3, r: 1 }, spawn: { c: 0, r: 0 }, toArea: 'upstairs' }),
   npcMovementConfig: deps.npcMovementConfig, canNpcBeeline: window.NpcPathfinding.canNpcBeeline,
+  _isBuildingArea: deps.isBuildingArea || (() => false), currentArea: 'farm', // Unbuilt interiors share that branch.
   _isZoneArea: deps.isZoneArea, npcGridForArea: deps.npcGridForArea, // The production offscreen-zone branch reads these helpers before trying its ordinary exit route.
   rec: exitWalker.rec, window, currentArea: 'interior', Math,
 });
