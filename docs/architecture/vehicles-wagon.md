@@ -327,8 +327,21 @@ barricade's back ramp — the body rises until the hips are just over the boards
 Speed does not gate it: getting up from a seat and walking to the board while the cart rolls still peeks
 (only a tipped, braced cart suppresses the climb). The
 outside of the boards is plain solid wagon: no climb or peek from the ground. Walking and dodging never cross the
-side; a knockback or melee lunge that would carry past it throws the player out of the bed over it (`thrownOut`
-in `wagon-prototype.js`, launching through `js/wall-tumble.js`), and an intentional jump clears it.
+side, and an intentional jump clears it.
+
+**Wagon combat** (`js/vehicles/wagon-combat.js` rules, rig state in `wagon-prototype.js`). Chasing bandits and
+ground wildlife with a bite/pounce attempt to jump into the bed (decision tick, at most two boarders, only onto a
+spot clear of cargo/seats/bodies and only when the cart is slow enough to catch; flyers, swimmers, swarms,
+oversized and scripted-post enemies never board). Aboard, their ordinary AI melees whoever is on the wagon —
+seated and reins occupants included — with movement clamped bed-relative by `pinBoarders`; ranged/flask/dodge
+actions are suppressed in the bed. The player must stand unseated in the bed to melee back: seated weapon input
+is refused with a "Stand to fight back" prompt, never an auto-stand. A grounded lunge is contained by the boards;
+it leaves only from a max-height peek or when its arc is already above the board top at the side. Knockback
+treats every board as collision (slide, stop, existing wood collision profile on the lost travel) for player and
+enemies, bed or seated. A prone knockdown aboard — any seat or the bed — instead launches the body over the side
+with added vertical movement (player through `js/wall-tumble.js`, enemies through the ledge-fall owner), keeping
+wagon momentum and normal prone recovery outside. Boarders hop off when nobody is aboard and the cart settles,
+come to rest beside it on death/unload, and are left behind by road crossings and zone changes.
 
 **Camera collision in the bed.** While the local player stands unseated in the bed, the chassis sides and
 bottom (bed group plus the hull underside, cached on the model at build time) join the shoulder/aim camera

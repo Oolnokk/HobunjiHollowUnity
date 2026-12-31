@@ -483,7 +483,7 @@
     const K = window.CharacterVisuals?.KINDS;
     if (!K) return;
     window.CharacterVisuals.forEachCharacter(rig.area, (kind, root, entity) => {
-      if (entity === rig.animal || entity?._wagonSeatIndex != null) return; // Seated followers ride inside the body boxes.
+      if (entity === rig.animal || entity?._wagonSeatIndex != null || entity?._wagonAboard || entity?._wagonBoarding) return; // Seated followers and boarders ride inside the body boxes.
       if (kind === K.NPC) step(root.position.x, root.position.z, 0.22, (x, z) => { root.position.x = x; root.position.z = z; });
       else if (Number.isFinite(entity?.x) && Number.isFinite(entity?.y)) step(entity.x / T, entity.y / T, 0.3, (x, z) => { entity.x = x * T; entity.y = z * T; });
     }, K && [K.NPC, K.ENEMY, K.CREATURE, K.COMPANION]);
@@ -658,6 +658,7 @@
   }
   // Take the wagon out of the scene, without forgetting where the farm's wagon is parked.
   function unload() {
+    clearBoarders(true); // Boarders step down beside the wagon before it leaves the world.
     clearOccupants(true); // Followers step down beside the wagon before it leaves the world.
     if (aboard() && !leave()) { seat = null; passenger = null; deck = null; syncClaims(); }
     if (rig) {
@@ -1338,7 +1339,7 @@
   function placeRider() {
     const at = riderWorld(), p = deps.player;
     p.x = at.x * deps.TILE; p.y = at.z * deps.TILE;
-    p.vx = 0; p.vy = 0; p.dodging = false; p.dodgeT = 0; p.lunging = false; // No lunging off the wagon; strikes still land.
+    p.vx = 0; p.vy = 0; p.dodging = false; p.dodgeT = 0; // Lunges are ticked by playerLunge: contained by the boards, strikes still land.
   }
 
   // ── Unstuck ──────────────────────────────────────────────────────
@@ -1579,7 +1580,7 @@
   // From inside the bed, walking to a side board climbs it the way a barricade's back ramp does: the nearer the
   // edge, the higher the body rises, until the hips are just over the boards, and the camera pulls in to see past
   // them. The outside of the boards is plain solid wagon: no climb and no peek from the ground. Walking and
-  // dodging never cross a side; thrownOut below sends a knockback or lunge over it, and an ordinary jump clears it.
+  // dodging never cross a side; wagon combat below contains lunges/knockback at the boards, and an ordinary jump clears it.
   const SIDE_RAMP = 0.14;                  // Tiles of bed width the climb rises over, ending at the side boards. Narrower than the seat-exit offset (|w| ~0.27 of halfW 0.42), so standing up from a seat never triggers the peek; only walking to the board does.
   const SIDE_RISE = 0.6, SIDE_ZOOM = 0.42;  // Highest climb, and the share of camera distance given up at the top.
   const HIPS_OVER = 0.06;
@@ -1635,22 +1636,295 @@
     for (const mesh of rig.parts.cameraObstacles || []) meshes.push(mesh);
     return meshes;
   }
-  // Up in the bed, a knockback or a melee lunge that would carry past a side throws the player over it.
-  function thrownOut() {
-    const p = deps.player, push = window.WallTumble?.impulse(p, deps.TILE);
-    if (!push || !deck) return false;
-    const h = rig.sim.wagonHeading, w = -push.x * Math.sin(h) + push.y * Math.cos(h); // Sideways share of the push.
-    if (Math.abs(deck.w + w * push.distance) <= window.WagonDeck.BED.halfW + 0.12) return false;
-    const pose = bodyPose(), { face, top } = sideBoards(), sign = Math.sign(w);
-    const past = face + 0.5 - sign * deck.w; // Sideways tiles from here to open ground.
-    const across = past / Math.max(0.5, Math.abs(w));
-    const wall = {
-      dirX: push.x, dirZ: push.y, topY: pose.y + top, across, clear: across,
-      landY: deps.surfaceY(p.x / deps.TILE + push.x * across, p.y / deps.TILE + push.y * across),
+  // ── Wagon combat ─────────────────────────────────────────────────
+  // Rules live in js/vehicles/wagon-combat.js; this section owns the rig-side state. Enemies jump
+  // into the bed and melee whoever is aboard (seated occupants included); the player must stand in
+  // the bed to melee back (combat-input blocks weapon input while seated, with a Stand prompt).
+  // A grounded lunge is contained by the boards, knockback treats a board as a wall with the
+  // existing collision profile, and a prone knockdown aboard launches the body over the side.
+  // This supersedes the old thrownOut: ordinary knockback/lunges no longer eject anyone.
+  const boarders = []; // { c, phase: 'boarding'|'aboard', t, dur, from, spot } — session state, never saved.
+  let seatedMeleeToastAt = 0;
+  let lungeSerialSeen = 0, lungeLift = 0;
+  const arcScratch = { x: 0, y: 0, z: 0 };
+  const combat = () => window.WagonCombat;
+  const bedY = () => rig.parts.wagon.position.y + window.WagonDeck.TOP;
+  const localDir = (x, z) => { const h = rig.sim.wagonHeading; return { u: x * Math.cos(h) + z * Math.sin(h), w: -x * Math.sin(h) + z * Math.cos(h) }; };
+  const worldDir = (u, w) => { const h = rig.sim.wagonHeading; return { x: u * Math.cos(h) - w * Math.sin(h), z: u * Math.sin(h) + w * Math.cos(h) }; };
+  function worldOf(u, w) { const pose = bodyPose(), d = worldDir(u, w); return { x: pose.x + d.x, z: pose.z + d.z }; }
+  const localOf = (x, z) => window.WagonBody.local(bodyPose(), x, z);
+
+  function bedBlockers(except = null) {
+    const out = [];
+    CARGO.forEach((spot, i) => { if (rig.cargo[i] || rig.cargoData?.[i]) out.push({ u: spot.u, w: spot.w, r: 0.2, cargo: true }); });
+    def().seats.forEach((s, i) => { if (seatOccupied(i)) out.push({ u: s.fwd, w: s.right, r: 0.22 }); });
+    if (standing()) out.push({ u: deck.u, w: deck.w, r: 0.22 });
+    for (const entry of boarders) if (entry !== except) out.push({ u: entry.spot.u, w: entry.spot.w, r: 0.24 });
+    return out;
+  }
+  function releaseBoarder(entry, beside) {
+    const index = boarders.indexOf(entry);
+    if (index >= 0) boarders.splice(index, 1);
+    const c = entry.c;
+    c._wagonAboard = false; c._wagonBoarding = false;
+    if (c.shaftSupportY != null && !c.isRuinSkeeri) c.shaftSupportY = null; // Bed height no longer owns the mesh.
+    if (beside && rig && rig.area === deps.getCurrentArea() && c.areaId === rig.area) {
+      const at = besideWagon(entry.spot.w < 0 ? -1 : 1, [1.5, 2.2, 3]);
+      if (at) { c.x = at.x * deps.TILE; c.y = at.z * deps.TILE; }
+    }
+  }
+  function clearBoarders(beside) { while (boarders.length) releaseBoarder(boarders[0], beside); }
+
+  // Decision tick, called from game.js's hostile loop for a chasing enemy whose target is the
+  // local player (the only aboard occupant today; follower seats block spots but are not targeted).
+  // Returns true when the jump commits and the wagon owns the enemy's movement until it lands.
+  function considerBoarder(c, target) {
+    if (!rig || !aboard() || crossing || rig.area !== deps.getCurrentArea() || target !== deps.player) return false;
+    if (c.state !== 'chase' || Math.abs(rig.sim.roll) > 0.3 || rig.sim.air) return false;
+    if (c.knockbackT > 0 || c.retreatT > 0 || c._enemyDodge || c._banditAction || c._animalAttack || c._banditLunging) return false; // A committed action finishes first.
+    const now = performance.now();
+    if (now < (c._wagonBoardDecisionAt || 0)) return false;
+    c._wagonBoardDecisionAt = now + combat().DECISION_S * 1000;
+    if (!combat().eligible(c) || boarders.length >= combat().MAX_BOARDERS) return false;
+    const fromLocal = localOf(c.x / deps.TILE, c.y / deps.TILE);
+    const spot = combat().freeSpot(window.WagonDeck.BED, bedBlockers(), fromLocal.w);
+    if (!spot) return false;
+    const at = worldOf(spot.u, spot.w);
+    const dist = Math.hypot(at.x - c.x / deps.TILE, at.z - c.y / deps.TILE);
+    const chaseTiles = (c.def?.chaseSpeed || c.def?.moveSpeed || 0) / deps.TILE;
+    if (!combat().canAttempt({ boarders: boarders.length, spot, dist, wagonSpeed: rig.sim.speed, chaseTiles })) return false;
+    const entry = {
+      c, phase: 'boarding', t: 0, dur: clamp(dist / Math.max(2.2, chaseTiles), 0.32, 0.7),
+      from: { x: c.x / deps.TILE, y: deps.surfaceY(c.x / deps.TILE, c.y / deps.TILE), z: c.y / deps.TILE }, spot,
     };
-    if (!window.WallTumble.launch(wall, push.cause, carry.x, carry.z)) return false;
-    deck = null; duckT = Infinity;
+    boarders.push(entry);
+    c._wagonBoarding = true;
+    c.vx = 0; c.vy = 0;
+    return true;
+  }
+  const ownsEnemy = c => !!c?._wagonBoarding;
+  // The boarding jump: an arc onto the reserved spot, tracking the live wagon pose so a rolling
+  // cart is landed on, not where it was. A hit mid-jump hands the body back to ordinary AI.
+  function advanceOwnedEnemy(c, dt) {
+    const entry = boarders.find(e => e.c === c);
+    if (!entry) { c._wagonBoarding = false; return; }
+    if (!rig || rig.area !== deps.getCurrentArea() || c.areaId !== rig.area || !(c.health > 0) || c.prone || c.knockbackT > 0) {
+      releaseBoarder(entry, false);
+      return;
+    }
+    entry.t += dt / entry.dur;
+    const at = worldOf(entry.spot.u, entry.spot.w);
+    const to = { x: at.x, y: bedY(), z: at.z };
+    const peakY = bodyPose().y + sideBoards().top + 0.25; // Clear the boards, then drop into the bed.
+    const point = combat().arcPoint(entry.from, to, Math.min(1, entry.t), peakY, arcScratch);
+    c.x = point.x * deps.TILE; c.y = point.z * deps.TILE;
+    c.shaftSupportY = point.y;
+    c.facing = Math.atan2(deps.player.y - c.y, deps.player.x - c.x);
+    if (entry.t >= 1) {
+      entry.phase = 'aboard';
+      c._wagonBoarding = false; c._wagonAboard = true;
+      pinBoarder(entry, 0);
+    }
+  }
+  // Keep one boarder in the bed after its ordinary AI moved it: clamp to the bed, step round
+  // cargo, ride the wagon's motion. Knockback slides to a board and impacts there; prone launches
+  // over the side (below). Enemy lunges are contained the same way — enemies do not peek, and a
+  // lunge aimed at an occupant never clears the far board, so there is no enemy exit exception.
+  function pinBoarder(entry, dt) {
+    const c = entry.c, bed = window.WagonDeck.BED;
+    if (c.prone && c.health > 0) { launchProneBoarder(entry); return; }
+    let at = localOf(c.x / deps.TILE, c.y / deps.TILE);
+    if (c.knockbackT > 0 && dt > 0) {
+      const push = localDir(c.knockbackVX, c.knockbackVY);
+      const remaining = Math.hypot(c.knockbackVX, c.knockbackVY) * c.knockbackT / deps.TILE;
+      const len = Math.hypot(push.u, push.w) || 1;
+      const full = combat().slide(bed, at, push.u / len * remaining, push.w / len * remaining);
+      const step = combat().slide(bed, at, push.u / deps.TILE * dt, push.w / deps.TILE * dt);
+      at = { u: step.u, w: step.w };
+      if (step.hit) {
+        deps.sideImpact?.(c, full.deficit, c.knockbackVX, c.knockbackVY);
+        c.knockbackT = 0; c.knockbackVX = 0; c.knockbackVY = 0;
+        window.KnockbackCollisionImpact?.cancel?.(c);
+        if (c.prone && c.health > 0) { entry.spot = at; launchProneBoarder(entry); return; } // Impact broke Footing: rule 5 takes over.
+      }
+    }
+    at.u = clamp(at.u, bed.minU, bed.maxU);
+    at.w = clamp(at.w, -bed.halfW, bed.halfW);
+    CARGO.forEach((load, i) => { // Step round cargo; bodies and seats may be jostled.
+      if (!rig.cargo[i] && !rig.cargoData?.[i]) return;
+      const du = at.u - load.u, dw = at.w - load.w, d = Math.hypot(du, dw), room = 0.38;
+      if (d < room && d > 1e-5) { at.u = clamp(load.u + du / d * room, bed.minU, bed.maxU); at.w = clamp(load.w + dw / d * room, -bed.halfW, bed.halfW); }
+    });
+    entry.spot = at;
+    const world = worldOf(at.u, at.w);
+    c.x = world.x * deps.TILE; c.y = world.z * deps.TILE;
+    c.shaftSupportY = bedY();
+    deps.updateCreatureMesh?.(c, dt, c.facing); // Re-pose after the clamp so the mesh never draws past a board.
+  }
+  // Called at the end of game.js's hostile loop, after boarders' ordinary AI has moved them.
+  function pinBoarders(dt) {
+    if (!boarders.length) return;
+    for (let i = boarders.length - 1; i >= 0; i--) {
+      const entry = boarders[i], c = entry.c;
+      if (entry.phase !== 'aboard') continue;
+      if (!rig || rig.area !== deps.getCurrentArea() || c.areaId !== rig.area) { releaseBoarder(entry, false); continue; }
+      if (!(c.health > 0) || c._downed) { releaseBoarder(entry, true); continue; } // Corpse comes to rest beside the cart.
+      if (!aboard() && Math.abs(rig.sim.speed) < 1.5 && !crossing) { releaseBoarder(entry, true); continue; } // Nobody to fight: hop off.
+      if ((c.state !== 'chase' && c.state !== 'searching') || (c.targetPlayer && c.targetPlayer !== deps.player)) { releaseBoarder(entry, true); continue; } // Leashed, fleeing or retargeted: the bed must not trap it.
+      pinBoarder(entry, dt);
+    }
+  }
+  // Prone aboard (enemy): added vertical movement over the side, then the existing ledge-fall
+  // owner lands the body outside with its collision profile and normal prone recovery.
+  function launchProneBoarder(entry) {
+    const c = entry.c, bed = window.WagonDeck.BED;
+    const at = localOf(c.x / deps.TILE, c.y / deps.TILE);
+    const push = localDir(c.proneThrowVX || c.knockbackVX || 0, c.proneThrowVY || c.knockbackVY || 0);
+    const sign = combat().proneSide(bed, at, push.w);
+    const { face, top } = sideBoards();
+    const landLocal = { u: clamp(at.u, bed.minU, bed.maxU), w: sign * (face + 0.55) };
+    const land = worldOf(landLocal.u, landLocal.w);
+    const duration = 0.55;
+    const carryTiles = rig.sim.speed * duration; // Keep the wagon's momentum, so the body lands beside a moving cart.
+    const heading = rig.sim.wagonHeading;
+    c._knockbackLedgeFall = {
+      startX: c.x, startY: c.y,
+      endX: (land.x + Math.cos(heading) * carryTiles) * deps.TILE,
+      endY: (land.z + Math.sin(heading) * carryTiles) * deps.TILE,
+      startSurfaceY: bedY(), endSurfaceY: deps.surfaceY(land.x, land.z),
+      visualSurfaceY: bedY(), arcHeight: Math.max(0.35, bodyPose().y + top - bedY() + 0.3),
+      elapsed: 0, duration, dropWorld: Math.max(0, bedY() - deps.surfaceY(land.x, land.z)),
+      dropTiers: 0, dirX: sign * -Math.sin(heading), dirY: sign * Math.cos(heading),
+      popupCredit: c._knockbackCollisionImpact?.popupCredit === true,
+    };
+    c._knockbackLedgeFall.dropTiers = c._knockbackLedgeFall.dropWorld / 0.55;
+    c.proneThrowT = 0; c.proneThrowVX = 0; c.proneThrowVY = 0;
+    c.knockbackT = 0; c.knockbackVX = 0; c.knockbackVY = 0;
+    releaseBoarder(entry, false);
+  }
+
+  // Prone aboard (player), from any seat or the bed: launch over the side with added vertical
+  // movement, clearing seat/camera state the forceLeave way. Normal prone recovery runs outside.
+  function launchPronePlayer() {
+    const p = deps.player, bed = window.WagonDeck.BED;
+    const pos = standing() ? deck : { u: def().seats[seatIndex()].fwd, w: def().seats[seatIndex()].right };
+    const push = localDir(p.proneThrowVX || p.knockbackVX || 0, p.proneThrowVY || p.knockbackVY || 0);
+    const sign = combat().proneSide(bed, pos, push.w);
+    const { face, top } = sideBoards();
+    const out = worldDir(clamp(push.u, -0.6, 0.6), sign); // Over the side, keeping some of the throw's fore/aft share.
+    const len = Math.hypot(out.x, out.z) || 1;
+    const dirX = out.x / len, dirZ = out.z / len;
+    const across = (face + 0.55 - sign * pos.w) / Math.max(0.5, Math.abs(localDir(dirX, dirZ).w));
+    const wall = {
+      dirX, dirZ, topY: bodyPose().y + top, across, clear: across,
+      landY: deps.surfaceY(p.x / deps.TILE + dirX * across, p.y / deps.TILE + dirZ * across),
+    };
+    const wasPassenger = passenger !== null;
+    if (!window.WallTumble?.launch(wall, 'prone', carry.x, carry.z, { hop: 4.4, prone: true })) return false;
+    if (wasPassenger) deps.endMovingSeat?.(); // The moving-seat interaction must not keep pinning a launched body.
+    seat = null; passenger = null; deck = null; duckT = Infinity; sideZoom = 0; lungeLift = 0;
     syncClaims(); refreshHud();
+    return true;
+  }
+
+  // Player knockback aboard: slide in the bed until a board stops the body, then the existing
+  // wood collision profile prices the lost travel. Seated, the seat braces the body: only a push
+  // that would carry it through a side board impacts, and nothing moves.
+  function playerKnockback(dt) {
+    const p = deps.player;
+    if (!(p.knockbackT > 0)) return;
+    const consume = () => { p.knockbackT = 0; p.knockbackVX = 0; p.knockbackVY = 0; window.KnockbackCollisionImpact?.cancel?.(p); };
+    if (braced()) { consume(); return; } // Hanging on through a tip: the shove is absorbed.
+    const push = localDir(p.knockbackVX, p.knockbackVY);
+    const remaining = Math.hypot(p.knockbackVX, p.knockbackVY) * p.knockbackT / deps.TILE;
+    const len = Math.hypot(push.u, push.w) || 1;
+    if (seated()) {
+      const w = def().seats[seatIndex()].right;
+      const excess = Math.abs(w + push.w / len * remaining) - window.WagonDeck.BED.halfW;
+      if (excess > 0 && Math.sign(push.w) === Math.sign(w)) deps.sideImpact?.(p, excess, p.knockbackVX, p.knockbackVY);
+      consume();
+      return;
+    }
+    if (!standing()) return;
+    const bed = window.WagonDeck.BED;
+    const full = combat().slide(bed, deck, push.u / len * remaining, push.w / len * remaining);
+    const step = combat().slide(bed, deck, push.u / deps.TILE * dt, push.w / deps.TILE * dt);
+    deck.u = step.u; deck.w = step.w;
+    if (step.hit) {
+      deps.sideImpact?.(p, full.deficit, p.knockbackVX, p.knockbackVY);
+      consume(); // May have broken Footing; the prone launch runs next tick.
+    }
+  }
+
+  // Player lunge in the bed: contained by the boards unless peeking at max height or arcing clear
+  // over a side (WagonCombat.lungeExit). The wagon ticks the lunge clock while aboard, mirroring
+  // game.js's ease-out, because ordinary movement is skipped aboard.
+  function playerLunge(dt) {
+    const p = deps.player;
+    if (!p.lunging) { lungeLift = 0; return; }
+    if (seated() || !standing()) { p.lunging = false; p.lungeHopCurrent = 0; lungeLift = 0; return; }
+    const bed = window.WagonDeck.BED;
+    const dir = localDir(p.lungeDirX, p.lungeDirY);
+    if (p._lungeSerial !== lungeSerialSeen) {
+      lungeSerialSeen = p._lungeSerial;
+      const { top } = sideBoards();
+      const verdict = combat().lungeExit({
+        bed, pos: deck, dirU: dir.u, dirW: dir.w, distance: (p.lungeDistancePx || 0) / deps.TILE,
+        share: sideClimb()?.share || 0, pitch: p.lungeAimPitch || 0,
+        verticalTravel: p.lungeVerticalTravelUnits || 0, hop: p.lungeHopUnits || 0,
+        boardRise: bodyPose().y + top - bedY(),
+      });
+      if (verdict.exit) {
+        const { face } = sideBoards();
+        const across = (face + 0.55 - verdict.sideSign * deck.w) / Math.max(0.35, Math.abs(dir.w));
+        const wall = {
+          dirX: p.lungeDirX, dirZ: p.lungeDirY, topY: bodyPose().y + top, across, clear: across,
+          landY: deps.surfaceY(p.x / deps.TILE + p.lungeDirX * across, p.y / deps.TILE + p.lungeDirY * across),
+        };
+        const hop = verdict.reason === 'clears-board' ? Math.max(3.2, Math.sin(p.lungeAimPitch || 0) * 6) : undefined;
+        if (window.WallTumble?.launch(wall, 'lunge', carry.x, carry.z, { hop })) {
+          deck = null; duckT = Infinity; sideZoom = 0; lungeLift = 0;
+          syncClaims(); refreshHud();
+          return;
+        }
+      }
+    }
+    if (window.LungeTargeting?.hasTargetInCone?.(p.lungeHitTest)) {
+      p._lungeContact = true; // Strike from here, as the grounded lunge does.
+      p.lunging = false; p.lungeHopCurrent = 0; lungeLift = 0;
+      return;
+    }
+    const prior = 1 - Math.pow(p.lungeT / p.lungeDur, 3);
+    const travelDt = Math.min(Math.max(0, dt), Math.max(0, p.lungeT));
+    p.lungeT = Math.max(0, p.lungeT - travelDt);
+    const f = 1 - p.lungeT / p.lungeDur;
+    const eased = 1 - Math.pow(1 - f, 3);
+    const stepTiles = (p.lungeDistancePx || 0) * Math.max(0, eased - prior) / deps.TILE;
+    const moved = combat().slide(bed, deck, dir.u * stepTiles, dir.w * stepTiles);
+    deck.u = moved.u; deck.w = moved.w;
+    CARGO.forEach((load, i) => {
+      if (!rig.cargo[i] && !rig.cargoData?.[i]) return;
+      const du = deck.u - load.u, dw = deck.w - load.w, d = Math.hypot(du, dw), room = 0.38;
+      if (d < room && d > 1e-5) { deck.u = clamp(load.u + du / d * room, bed.minU, bed.maxU); deck.w = clamp(load.w + dw / d * room, -bed.halfW, bed.halfW); }
+    });
+    p.lungeHopCurrent = (p.lungeHopUnits || 0) * Math.sin(eased * Math.PI);
+    lungeLift = p.lungeHopCurrent + Math.max(0, p.lungeVerticalTravelUnits || 0) * Math.sin(Math.PI * f);
+    if (p.lungeT <= 0) { p.lunging = false; p.lungeHopCurrent = 0; lungeLift = 0; }
+  }
+
+  function playerCombatTick(dt) {
+    const p = deps.player;
+    if (!aboard() || !(p.health > 0) || p.tzatzulCapturedBy) return;
+    if (p.prone) { launchPronePlayer(); return; }
+    playerLunge(dt);
+    if (aboard()) playerKnockback(dt);
+  }
+  // Seated melee is refused with a prompt, never an auto-stand: standing is Action 1 / the arch.
+  function noteSeatedMelee() {
+    const now = performance.now();
+    if (!seated() || now - seatedMeleeToastAt < 1500) return false;
+    seatedMeleeToastAt = now;
+    deps.showToast('Stand to fight back.', false);
     return true;
   }
 
@@ -1681,6 +1955,7 @@
     const area = deps.getCurrentArea(), scene = deps.getActiveScene(), grid = deps.getActiveGrid();
     if (area !== crossing.to || !scene || !grid) return;
     crossing = null;
+    clearBoarders(false); // Boarders do not ride through a road crossing; they are left in the old area.
     crossArmedAt = performance.now() + 2000;
     const roads = window.WagonRoadCrossing, old = rig.sim;
     const arrival = { x: deps.player.x / deps.TILE, z: deps.player.y / deps.TILE }; // Where the journey set the player down.
@@ -1737,7 +2012,7 @@
     if (!rig || rig.area !== deps.getCurrentArea()) sideZoom = 0;
     if (!rig) return false;
     if (crossing && rig.area === deps.getCurrentArea()) { updatePassengers(); if (aboard()) placeRider(); return aboard(); } // Holds at the road's end while the screen covers.
-    if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (!crossing) clearOccupants(false); if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
+    if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (!crossing) { clearOccupants(false); clearBoarders(false); } if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
     // With nobody at the reins the animal carries on (keeping to a path it is on), so a passenger can feel the ride.
     const course = driving() ? null : pathCourse();
@@ -1751,7 +2026,7 @@
     restoreCargo();
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
     shove(dt);
-    if (standing() && !braced()) thrownOut();
+    playerCombatTick(dt); // Lunge containment, knockback boards, prone launch (see Wagon combat).
     if (standing() && (deps.player._freeJump?.phase === 'air' || deps.player.climbing)) unground();
     duckT += dt;
     if (standing() && deps.player.dodging) duckInstead();
@@ -1759,7 +2034,7 @@
       const walk = deps.walkIntent(dt); // Also turns the player the way ordinary walking would.
       cargoObstacles.length = 0;
       CARGO.forEach((spot, i) => { if (rig.cargo[i] || rig.cargoData?.[i]) cargoObstacles.push(spot); }); // Reserved slots block too: a restoring burden must not materialize inside the player.
-      window.WagonDeck.walk(deck, braced() || deps.player.prone || duckT < DUCK_SECONDS * 0.5 ? null : walk, rig.sim.wagonHeading, dt, cargoObstacles);
+      window.WagonDeck.walk(deck, braced() || deps.player.prone || deps.player.lunging || duckT < DUCK_SECONDS * 0.5 ? null : walk, rig.sim.wagonHeading, dt, cargoObstacles);
     }
     const sim = rig.sim;
     const rush = sim.peak > sim.cruise ? clamp((sim.speed - sim.cruise) / (sim.peak - sim.cruise), 0, 1) : 0;
@@ -1784,7 +2059,7 @@
   function pinRider(mesh) {
     if (!aboard() || rig.area !== deps.getCurrentArea() || !mesh?.position) return;
     const at = riderWorld();
-    mesh.position.set(at.x, seated() ? at.y - deps.hipHeight() : at.y - duckDrop(), at.z);
+    mesh.position.set(at.x, seated() ? at.y - deps.hipHeight() : at.y - duckDrop() + lungeLift, at.z);
   }
 
   function seatedPose() {
@@ -1844,7 +2119,9 @@
     get passenger() { return passenger; },
     get riderFacingRad() { return seated() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seatIndex()].yaw || 0) : null; },
     get cameraDistanceScale() { return driving() ? 1 : 1 - SIDE_ZOOM * sideZoom; }, // Driving distance is the reins camera profile's zoom now (js/camera-profiles.js), no hidden pull-back.
-    sideFootingAt, addCameraObstacles,
+    sideFootingAt, addCameraObstacles, considerBoarder, ownsEnemy, advanceOwnedEnemy, pinBoarders, noteSeatedMelee,
+    get seated() { return seated() && rig.area === deps.getCurrentArea(); },
+    get boarders() { return boarders.map(e => ({ phase: e.phase, u: e.spot.u, w: e.spot.w })); },
     get crossing() { return crossing?.to || null; },
     get cameraLiftTiles() { return 0; }, // Driving lift folded into the reins profile's vertical offset (default 0.35).
     // The driving view stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only
@@ -1866,7 +2143,7 @@
     get cameraFovKickDeg() { return fovKick; },
     debugSnapshot() {
       return {
-        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, passengers: def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, phase: occupants[i].phase, queued: occupants[i].queued } : null), deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey,
+        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, passengers: def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, phase: occupants[i].phase, queued: occupants[i].queued } : null), deck: deck ? { u: deck.u, w: deck.w } : null, boarders: boarders.map(e => ({ phase: e.phase, u: e.spot.u, w: e.spot.w })), duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey,
         audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
