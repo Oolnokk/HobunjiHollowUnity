@@ -9718,6 +9718,7 @@
           if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, entityDt, c.x !== windStartX || c.y !== windStartY); // Running Guard Charge owns motion, but uses the native distance-driven run frames.
           else if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c, entityDt, moving);
         }
+        if (_areaScopeDepth === 0) window.WagonPrototype?.tickDriven?.(dt); // Wagons no player drives move on the hostiles' clock.
         if (_areaScopeDepth === 0) window.WagonPrototype?.pinBoarders?.(dt); // Bed clamp/ride/knockback boards/prone launch after ordinary AI.
         if(_areaScopeDepth>0)currentHostilesFrame.length=0; // Remote simulation does not retain unloaded creatures between coarse ticks.
       }

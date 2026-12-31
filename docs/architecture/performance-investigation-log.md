@@ -1,5 +1,14 @@
 # Performance investigation log
 
+## 31 Dec 2026: Several wagons driving at once
+
+Four self-driven wagons circling the player in town (headless WebGPU, GPU draws no-ops, CPU profiler attached, 12 s, one run each): `tickDriven` 8.4 ms a frame, 7.4 of it `WagonSim.step`, nearly all ground checks (`blocked` -> `canOccupyAt`).
+
+- `WagonSim.step` splits a frame into 1/60 s ticks, so slow frames run several. Driven wagons use 1/30 s ticks; the player's own wagon is unchanged.
+- A wagon's solid body rejects footprints by distance before testing its pieces. 40,000 random footprints gave the same answers with and without.
+
+After: 5.4 ms, `WagonSim.step` 3.9. The two runs drove different routes, so read it as a rough third off. About 1.3 ms per moving wagon remains, still mostly ground checks. Skid effects (118 meshes) are now made at a wagon's first drift.
+
 ## 31 Dec 2026: wagons batched for more than one on screen; gaze sight checks held
 
 **Wagon.** A plain wagon was 72 meshes with 72 materials but 6 looks. `js/vehicles/wagon-batches.js` bakes each rigid piece (bed, wheel, shafts) with `HousePieceGen.mergeStaticMeshes`, one mesh per look. Finished materials are shared by every wagon in the session, and a wagon's plain wheels share one geometry.

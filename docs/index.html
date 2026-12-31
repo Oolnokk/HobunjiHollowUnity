@@ -957,7 +957,7 @@
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
   <script src="js/vehicles/vehicle-defs.js?v=20261230h1ea2bab"></script>
   <script src="js/path-follow.js?v=0"></script> <!-- Mounts and wagons keep to paths when the reins are let go. -->
-  <script src="js/vehicles/wagon-sim.js?v=20261229hf6277f1"></script>
+  <script src="js/vehicles/wagon-sim.js?v=20261231he7798dc"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
   <script src="js/vehicles/wagon-audio.js?v=20261229hfd55a1d"></script>
   <script src="js/wall-tumble.js?v=20261230h40a6187"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
@@ -968,7 +968,7 @@
   <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231h519a3bc"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231h3813e9f"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
@@ -2894,6 +2894,14 @@
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
+              <div class="settings-name">Driven Wagons</div>
+              <div class="settings-desc">Add a wagon that drives itself after you on the current outdoor map (up to 6). They are solid, push people aside, and leave when you change maps. Not saved.</div>
+            </div>
+            <button type="button" id="devDrivenWagonBtn" class="settings-small-btn">Add</button>
+            <button type="button" id="devDrivenWagonClearBtn" class="settings-small-btn">Clear</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
               <div class="settings-name">Teleport to Empty Test Room</div>
               <div class="settings-desc">Warp to a bare interior room with nothing in it, to see whether this machine can reach 30 fps at all (Debug → Base cost A/B works here too). Press again to warp back to where you were.</div>
             </div>
@@ -3493,7 +3501,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231hc390a02"></script>
+  <script src="game.js?v=20261231hdc16597"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
