@@ -415,9 +415,9 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261231h99e0961"></script>
-<script src="../../js/kurraya-instrument.js?v=20261225h723fe70"></script>
-<script src="../../js/tnakatong-instrument.js?v=20261231tn1"></script>
+<script src="../../js/held-action-animations.js?v=20270101ha4b8ca9"></script>
+<script src="../../js/kurraya-instrument.js?v=20270101h70c64a6"></script>
+<script src="../../js/tnakatong-instrument.js?v=20270101h58700c5"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
@@ -1528,8 +1528,8 @@ function buildToolPlaneMesh(toolKey) {
     window.__hobunjiFurnitureAssetBase='../../assets/';
     window.__hobunjiFurnitureConfigBase='../../config/furniture-authored/';
     // Lazy import: procedural furniture requires global THREE, which this module installed.
-    await import('../../js/procedural-furniture.js?v=20261231hd097cd6');
-    await import('../../js/furniture-surface-png-runtime.js?v=20261231hffb8469');
+    await import('../../js/procedural-furniture.js?v=20270101hd097cd6');
+    await import('../../js/furniture-surface-png-runtime.js?v=20270101hffb8469');
     await import('../../js/authored-furniture-runtime.js?v=20261231tn1');
     return window.TnakatongInstrument.buildAssembly(THREE);
   })().catch(error=>{logDebug("T'nakatong preview: "+error.message);return null;});
