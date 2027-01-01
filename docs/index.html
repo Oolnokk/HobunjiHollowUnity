@@ -433,7 +433,7 @@
   <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
   <script src="js/animal-attack-mastery.js?v=20261231h210d28b"></script>
   <script src="js/veteran-wildlife.js?v=20261231h28e2d2f"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
-  <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
+  <script src="js/animal-hides.js?v=20270101h5cba7fc"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
   <script src="js/creature-texture-cache.js?v=20261210residency2"></script>
   <script src="js/creature-genetics-render.js?v=20261213coatInversion3"></script>
@@ -632,7 +632,7 @@
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="cooking-runtime"></script>
-  <script src="js/key-item-system.js?v=20261212h0dbb2c1"></script>
+  <script src="js/key-item-system.js?v=20270101h276d6fd"></script>
   <!-- Alchemy (reagent/effect defs, potion brewing, shared timed effects) —
        window.AlchemySystem. Self-contained aside from deps injected via
        init(), so load order relative to the other systems above doesn't
@@ -906,7 +906,7 @@
   <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261227h2508996"></script>
-  <script src="js/mail-delivery.js?v=20261231h61e8626"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
+  <script src="js/mail-delivery.js?v=20270101h42e7d14"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
   <script src="js/foundry-shop.js?v=20261213he7d0134"></script>
   <script src="js/metal-reinforcement.js?v=20261230haed9d4c"></script>
@@ -1078,7 +1078,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261228h2993f89"></script>
+  <script src="js/equipment-panel.js?v=20270101h347c1ee"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1174,7 +1174,8 @@
   <script src="js/crate-piles.js?v=20270101h5aa87ac"></script>
   <script src="js/persistent-burdens.js?v=20270101h486cfb9"></script>
   <script src="js/burden-deliveries.js?v=20270101h386c661"></script>
-  <script src="js/trade-barrels.js?v=20270101h105b4d6"></script>
+  <script src="js/trade-barrels.js?v=20270101hc09177f"></script>
+  <script src="js/orders-panel.js?v=20270101h53fc2b4"></script> <!-- Orders tab: active orders, unread/read letters. -->
   <script src="js/barrel-raiders.js?v=0"></script>
   <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1638,6 +1639,7 @@
         <!-- Gear / Pack sub-tab toggle: x:15/54 y:1/28 w:20 h:2 -->
         <div class="inv-sub-tabs" data-ctrl-tabs>
           <button class="inv-sub-tab active" id="invTabPack">🎒 Pack</button>
+          <button class="inv-sub-tab" id="invTabOrders">📜 Orders <span class="inv-orders-badge" id="invOrdersBadge" hidden></span></button>
           <button class="inv-sub-tab" id="invTabGear">⚙️ Gear</button>
         </div>
 
@@ -1684,6 +1686,17 @@
           <div class="inv-key-list" id="invKeyList">
             <div class="inv-key-empty">No key items yet.</div>
           </div>
+        </div>
+
+        <!-- Orders (Orders only): active orders plus unread/read letters. An order starts as an
+             unread letter, becomes a read letter, then an active order once accepted. -->
+        <div class="inv-orders-section" id="invOrdersSection" aria-label="Orders">
+          <div class="inv-orders-subtabs" data-ctrl-tabs role="tablist" aria-label="Orders">
+            <button type="button" class="inv-orders-subtab active" data-ord-subtab="active" aria-pressed="true">Active</button>
+            <button type="button" class="inv-orders-subtab" data-ord-subtab="unread" aria-pressed="false">Unread</button>
+            <button type="button" class="inv-orders-subtab" data-ord-subtab="read" aria-pressed="false">Read</button>
+          </div>
+          <div class="inv-orders-list" id="invOrdersList"></div>
         </div>
 
         <!-- Equipment slots (Gear only): x:1/54 y:6/28 w:35 h:7 -->
@@ -3526,7 +3539,7 @@
   <script src="js/banubu-snore.js?v=20261230h229ee9f"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>
+  <script src="js/controller-ui-nav.js?v=20270101h3cd6dba"></script>
   <script src="js/controller-keyboard.js?v=20261226osk1"></script> <!-- Controller on-screen keyboard. -->
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261220hc0049bf"></script>
@@ -3534,15 +3547,19 @@
     // Inventory Gear / Pack sub-tab toggle
     (function () {
       var packTab = document.getElementById('invTabPack');
+      var ordersTab = document.getElementById('invTabOrders');
       var gearTab = document.getElementById('invTabGear');
       var pane    = document.getElementById('mpInventory');
       function setMode(mode) {
         pane.classList.toggle('inv-mode-pack', mode === 'pack');
+        pane.classList.toggle('inv-mode-orders', mode === 'orders');
         pane.classList.toggle('inv-mode-gear', mode === 'gear');
         packTab.classList.toggle('active', mode === 'pack');
+        ordersTab.classList.toggle('active', mode === 'orders');
         gearTab.classList.toggle('active', mode === 'gear');
       }
       packTab.addEventListener('click', function () { setMode('pack'); });
+      ordersTab.addEventListener('click', function () { setMode('orders'); window.OrdersPanel?.render?.(); });
       gearTab.addEventListener('click', function () { setMode('gear'); window.EquipmentPanel?.buildPendingEquipmentSlots?.(); });
     })();
   </script>

@@ -227,5 +227,12 @@
     const totals = state => Object.fromEntries(Object.entries(state).map(([key, list]) => [key, list.length]));
     return { ...debug, pack: totals(pack), shipping: totals(shipping), errors: debug.errors.slice(-8) };
   }
-  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, packSaleSummary, quote, consume, transfer, clearShipping, commitFarmStorage, serializeShipping, restoreShipping, serialize, restore, describe, getDebug });
+  // Put exact specimens back in the Pack (trade-crate take-back / rollback). Caller restores the count.
+  function restoreUnits(key, records) {
+    if (!isHide(key) || !Array.isArray(records)) return false;
+    const valid = records.filter(record => record && record.itemKey === key);
+    if (valid.length) pack[key] = [...(pack[key] || []), ...clone(valid)];
+    return true;
+  }
+  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, packSaleSummary, quote, consume, restoreUnits, transfer, clearShipping, commitFarmStorage, serializeShipping, restoreShipping, serialize, restore, describe, getDebug });
 })();

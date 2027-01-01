@@ -40,14 +40,30 @@ BurdenDeliveries.start({
 The circle is three tiles across and exists only while the player has something for it: held, on the back, or in the bed
 of a wagon on the same map. Systems with their own books add `registerSource({ id, match, deliver, list })` instead.
 
-## Trade barrels
+## Trade barrels and crates
 
-One roll each morning; the chance rises with Town Value (`dailyChance`). At most two offers are open at once and each lapses after six
-days. An accepted barrel never lapses. Orders are for any ingredient category a recipe uses, raw cloth, raw secretions,
-alcohol or timber. Metal bars are left out on purpose: at three times their price one barrel would pay for a farm.
-A barrel sells only when full, for `PAY_RATE` (3) × each item's own price and quality.
+One roll each morning. Town Value drives the whole system (`offerLimits`): daily chance `min(.70, .12 + .06·TV)`,
+open offer slots `2 + floor(TV/5)` (cap 4), active containers `2 + floor(TV/3)` (cap 6), containers per order
+`1 + floor(TV/4)` (cap 4; writings 1, pelts 2), and cover weeks `1 + TV/8` (cap 2.5). Offers lapse after
+`6 + 3` days per extra container; accepted containers never lapse. Terms snapshot Town Value at roll time.
 
-`TradeBarrels.devOrder({ sender, category, amount })` sends a letter at once.
+Categories cover every sellable family — recipe ingredients plus meals, drinks, alchemy, seeds, dairy, preserves,
+feed, stone/ore, metal, dyes, worked materials, furniture, clothing, trinkets, tools and more — with an
+oddments catch-all (Jubmir only) guaranteeing anything sellable and not quest/key or `tradeBarrel:'never'` has a
+home. Dry/fragile families travel in crates (`looseCrate` model), wet/bulk in barrels; both are the same
+`tradeBarrel` burden kind with `data.container`.
+
+Generation never reads the player's inventory. Each category has an authored supply profile (sources ×
+opportunities/week × yield); odds follow `sqrt(supplyPerWeek)`, quantity follows supply × cover weeks split across
+the order's containers. Pelts (hides plus uumkao'ii shell) pack specimen-safely: lowest value first, exact records
+ride in the crate and return on take-back. Writings (plans, manuals, scrolls, tablets, blueprints) are always
+Jubmir's for the Slagothim traders, bound for the monks' library at the Monastery of the One-Thousand-Year Sloth
+on Slagahu; surplus filling never auto-packs a sole unlearned copy.
+
+A container sells only when full. The first half of each item (by count) pays `PAY_RATE` (3) × its price and
+quality, the rest plain sale value, so one shop-bought staple cannot print money and mixed decluttering pays best.
+
+`TradeBarrels.devOrder({ sender, category, amount, containers })` sends a letter at once.
 
 ## Raiders
 
@@ -69,3 +85,12 @@ movement only for fetching a barrel, running with it, or walking round an obstac
 Each client springs raids only for barrels its own player has. Records are saved by the farm's storage writer, so a guest
 needs the same storage permission as for Farm Storage. Nothing here relies on the world being paused: the filling menu
 re-checks stock at every transfer.
+
+## Orders tab
+
+Inventory gains an **Orders** tab between Pack and Gear (`docs/js/orders-panel.js`), with **Active / Unread /
+Read** subtabs and no Completed tab. Letters of all kinds live there instead of Key Items (ownership/read state
+still in `KeyItemSystem`/`MailDelivery`; only presentation moved, no save migration). An order starts as an
+unread letter, becomes a read letter, and once accepted — from the letter row or the Messenger Bird Coop — the
+letter leaves the letter lists and the containers show under Active alongside delivery quests. The Orders tab
+carries an unread-count badge; the unread pulse targets it.

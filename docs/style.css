@@ -3561,6 +3561,42 @@
     #mpInventory.inv-mode-gear .inv-pgscroll      { display: none; }
     #mpInventory.inv-mode-gear .inv-key-section   { display: none; }
     #mpInventory.inv-mode-gear .inv-gear-extras   { display: none; }
+    /* Orders mode: orders/letters only. Sits between Pack and Gear; Key Items stay in Pack. */
+    .inv-orders-section {
+      position: absolute;
+      left: calc(1 * var(--inv-col)); top: calc(3 * var(--inv-row));
+      width: calc(52 * var(--inv-col)); height: calc(24 * var(--inv-row));
+      display: none; flex-direction: column; gap: var(--inv-gap);
+      padding: var(--inv-pad); box-sizing: border-box; overflow: hidden;
+    }
+    #mpInventory.inv-mode-orders .inv-orders-section { display: flex; }
+    #mpInventory.inv-mode-orders :is(.inv-cats, .inv-search, .inv-key-section, .inv-equip-section,
+      .inv-grid-area, .inv-pgscroll, .inv-pack-clothing, .inv-gear-extras, .inv-info) { display: none; }
+    .inv-orders-badge {
+      min-width: 16px; padding: 0 4px; border-radius: 999px;
+      background: #f5d58b; color: #1a211b; font-weight: 800; font-size: var(--inv-font-xs);
+    }
+    .inv-orders-subtabs { display: flex; gap: var(--inv-gap); flex-shrink: 0; }
+    .inv-orders-subtab {
+      flex: 1 1 0; min-height: 30px; border: 1px solid var(--border); border-radius: var(--inv-radius);
+      background: rgba(255,255,255,0.04); color: var(--muted); font: inherit; font-size: var(--inv-font-xs); cursor: pointer;
+    }
+    .inv-orders-subtab.active { color: var(--accent); border-color: rgba(249,226,138,0.4); background: rgba(249,226,138,0.08); }
+    .inv-orders-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--inv-gap); }
+    .ord-row { display: flex; gap: var(--inv-gap); align-items: stretch; }
+    .ord-main {
+      flex: 1; min-width: 0; display: flex; gap: calc(0.6 * var(--inv-gap)); align-items: center; text-align: left;
+      padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--inv-radius);
+      background: rgba(255,255,255,0.045); color: var(--text); font: inherit; font-size: var(--inv-font-xs); cursor: pointer;
+    }
+    .ord-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .ord-text small { color: var(--muted); }
+    .ord-badge { flex-shrink: 0; color: var(--accent); font-weight: 800; }
+    .ord-accept {
+      flex-shrink: 0; padding: 0 12px; border: 1px solid rgba(249,226,138,0.4); border-radius: var(--inv-radius);
+      background: rgba(249,226,138,0.1); color: var(--accent); font: inherit; font-size: var(--inv-font-xs); cursor: pointer;
+    }
+    .ord-empty { color: var(--muted); opacity: 0.6; font-size: var(--inv-font-xs); padding: var(--inv-pad) 0; }
 
     .inv-pack-clothing {
       position: absolute;
