@@ -163,20 +163,29 @@
     noteAssist(yawDeg) { assistYawDeg = yawDeg; },
     looking: () => clockS < lookUntilS,
     pin() { pinnedUntilS = clockS + SOFT.pinS; },
+    // Attacking a held pick keeps it held: the countdown restarts once the swing ends.
+    extendPin() { if (clockS < pinnedUntilS) pinnedUntilS = clockS + SOFT.pinS; },
     reset() { pinnedUntilS = switchAfterS = lookUntilS = 0; assistYawDeg = null; },
-    // sample(c) returns { distance01, bearingRad, visible, opening, threat } or null when c is not a candidate.
+    // sample(c) returns { distance01, bearingRad, visible, opening, threat, cueTier } or null when c is not a candidate.
+    // cueTier (Quick Attack reticle: 0 none, 1 floating, 2 spinning) outranks every other consideration.
     choose(current, candidates, sample) {
-      if (!current || clockS < pinnedUntilS || clockS < switchAfterS) return current;
+      if (!current || clockS < pinnedUntilS) return current;
       const now = sample(current);
       if (!now) return current;
       const score = s => Math.abs(s.bearingRad) / (Math.PI / 2) * SOFT.bearingWeight + s.distance01 - (s.opening ? SOFT.openingBonus : 0);
-      let best = current, bestScore = now.visible ? score(now) - SOFT.switchMargin : Infinity; // A hidden target yields to any visible one.
+      const nowTier = now.visible ? now.cueTier || 0 : 0;
+      const coolingDown = clockS < switchAfterS; // A better reticle may still interrupt: those windows are brief.
+      let best = current, bestTier = nowTier;
+      let bestScore = now.visible ? score(now) - SOFT.switchMargin : Infinity; // A hidden target yields to any visible one.
       for (const c of candidates) {
         if (c === current) continue;
         const s = sample(c);
-        if (!s || !s.visible || (now.threat && !s.threat)) continue; // Never drift from an attacker to passive prey.
-        const value = score(s);
-        if (value < bestScore) { best = c; bestScore = value; }
+        if (!s || !s.visible) continue;
+        const tier = s.cueTier || 0, value = score(s);
+        if (tier < bestTier) continue;
+        // Within a tier: respect the cooldown and margin, and never drift from an attacker to passive prey.
+        if (tier === bestTier && (coolingDown || (!tier && now.threat && !s.threat) || value >= bestScore)) continue;
+        best = c; bestTier = tier; bestScore = value;
       }
       if (best !== current) switchAfterS = clockS + SOFT.switchCooldownS;
       return best;

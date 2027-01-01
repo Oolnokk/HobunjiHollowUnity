@@ -7236,13 +7236,16 @@
       }
       function softRetargetAutoTarget() {
         if (!desktopLockOnActive || !manualAutoTarget || !autoTargetCandidateValid(manualAutoTarget, autoTargetRetentionRange())) return;
-        if (player.lunging || meleeAttackCurrentlyActive()) return; // A committed swing keeps its target.
+        if (player.lunging || meleeAttackCurrentlyActive() || window.RangedWeapons?.isPlayerAttacking?.()) {
+          window.AutoTargetCycle.soft.extendPin();
+          return; // A committed swing keeps its target.
+        }
         const range = Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES);
         camera.updateMatrixWorld?.();
         manualAutoTarget = window.AutoTargetCycle.soft.choose(manualAutoTarget, hostileObjects, c => {
           const distance = autoTargetCandidateDistance(c, c === manualAutoTarget ? autoTargetRetentionRange() : range);
           if (!Number.isFinite(distance) || (c !== manualAutoTarget && distance > range)) return null;
-          return { distance01: distance / range, bearingRad: autoTargetViewBearing(c), visible: autoTargetVisible(c), opening: !!c.prone, threat: isAutoTargetThreat(c) };
+          return { distance01: distance / range, bearingRad: autoTargetViewBearing(c), visible: autoTargetVisible(c), opening: !!c.prone, threat: isAutoTargetThreat(c), cueTier: window.QuickAttackBonusIndicator?.cueTier(c) || 0 };
         });
       }
 
