@@ -36,7 +36,7 @@ function makeWindow(name, { guest = false, area = 'farm' } = {}) {
   const zones = new Map([['map_z', { grid: Array.from({ length: 4 }, () => Array.from({ length: 4 }, () => ({ type: 'grass', crop: '' }))) }]]);
   const z = zones.get('map_z').grid;
   z[1][1].type = z[2][1].type = 'shrub'; z[1][2].type = 'rock'; z[1][3].type = 'weeds';
-  const t = { w, me, name, grid, zones, z, area, store, dirty: 0, saves: 0, loot: 0, mornings: 0, toasts: [], shipping: null, orders: [], terrain: { chunks: null, felled: {}, mined: {} }, stored: [] };
+  const t = { w, me, name, grid, zones, z, area, store, dirty: 0, saves: 0, loot: 0, mornings: 0, cycle: 1, mapCycle: 1, reshapes: [], changing: false, toasts: [], shipping: null, orders: [], terrain: { chunks: null, felled: {}, mined: {} }, stored: [] };
   w.ZoneRegrowth = {
     npcCompleteResourceWork: (zone, { kind, col, row }) => { zones.get(zone).grid[row][col].type = kind === 'tree' ? 'stump' : 'grass'; return true; },
     updateClearedZoneVegetationVisual() {}, refreshZoneGroundVisuals() {},
@@ -60,6 +60,7 @@ function makeWindow(name, { guest = false, area = 'farm' } = {}) {
     saveMember: () => { const m = own(); m.worlds[0].members[name] = { ...m.worlds[0].members[name], looted: t.loot }; store.set('hobunjiSaveMeta', JSON.stringify(m)); },
     loadStorage: () => w.WorldMetaStore.loadStorage('w1') || {}, saveStorage: v => w.WorldMetaStore.saveStorage('w1', v), getPendingOrders: () => t.orders,
     serializeTerrain: () => t.terrain, restoreTerrain: v => { t.terrain = v; }, storeZoneTile: (zone, tile) => { t.stored.push(tile); return true; },
+    tothalCycle: () => t.cycle, tothalCycleOfArea: a => (a.startsWith('map_') ? t.mapCycle : null), reshapeWilderness: () => t.reshapes.push(t.cycle), isWildernessChanging: () => t.changing,
     onGuestMorning: () => t.mornings++, showToast: m => t.toasts.push(m),
   });
   return Object.assign(t, {
@@ -129,6 +130,19 @@ const beat = windows => { nowMs += 1000; windows.forEach(t => t.beat()); };
   host.npcs[0].root.position.x = 3; await run(all); assert.ok(Math.abs(bo.npcs[0].root.position.x - 3) < 0.1);
   bo.talking = bo.npcs[0]; host.npcs[0].root.position.x = 6; await run(all); assert.ok(bo.npcs[0].root.position.x < 3.1); bo.talking = null;
   host.npcs[0].area = 'map_town'; host.npcs[0].root.position = { x: 9, z: 9 }; await run(all, 500); assert.equal(bo.npcs[0].area, 'map_town');
+
+  // The Tothal Shift: a guest rebuilds its own maps, and an edit that arrives meanwhile waits for them.
+  assert.equal(bo.reshapes.length, 1, 'checked once on joining');
+  for (const t of all) t.cycle = 2;
+  bo.changing = true; await run(all, 10);
+  same(bo.reshapes, [1, 2]); assert.equal(host.reshapes.length, 0, 'the host has its own clock handlers');
+  host.w.CoopWorld.noteZoneEdit('ground', 'map_z', 1, 0, { col: 1, row: 0, type: 'trench', depth: 1 }); await run(all);
+  assert.equal(cy.z[0][1].type, 'trench'); assert.equal(bo.z[0][1].type, 'grass'); assert.equal(bo.stored.length, 1);
+  bo.changing = false; await run(all, 10);
+  assert.equal(bo.z[0][1].type, 'trench'); assert.equal(bo.stored.length, 2); same(bo.reshapes, [1, 2]);
+  const seenHost = () => bo.w.ActorRegistry.getPlayers().find(p => p.coopOwner === host.w.CoopSession.getStatus().selfId);
+  const homeArea = host.area; host.area = 'map_z'; host.mapCycle = 2; await run(all); assert.equal(seenHost()?.coopMapCycle, 2, 'the others know which map the host stands on');
+  host.area = homeArea; await run(all); assert.equal(seenHost()?.coopMapCycle, null);
 
   // A grant taken back while playing; the next morning.
   const m = JSON.parse(host.store.get('hobunjiSaveMeta')); m.worlds[0].farmhands[0].permissions.plant = false; host.w.localStorage.setItem('hobunjiSaveMeta', JSON.stringify(m));

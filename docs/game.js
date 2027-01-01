@@ -11637,6 +11637,7 @@
                 };
               });
             const replacementLayout = { // Staged until the old region and its dens are unoccupied.
+              tothalCycle: year,
               cols: merged.cols, rows: merged.rows, tiles: [...merged.tiles.values()],
               transitions: [
                 ...preserved.map(t => ({ id: t.id, label: t.label, col: t.col, row: t.row, target: 'building', targetMapId: t.targetMapId })),
@@ -11701,7 +11702,8 @@
         // Same year as last save but nothing built yet this session (a fresh
         // page load) — silently rebuild the same deterministic map instead of
         // announcing a "shift" that, from the player's perspective, never happened.
-        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftNight(calendar.day, calendar.time01)); // Opening generation and missed-cycle catch-up are not calendar events.
+        const jumpedPast = _tothalShiftedThisSession && window.CoopWorld?.isGuest() === true; // The host's clock can arrive past the shift night after a shared sleep.
+        const silent = !forceRegenerate && (alreadyCurrent || !(jumpedPast || window.CalendarSystem.isTothalShiftNight(calendar.day, calendar.time01))); // Opening generation and missed-cycle catch-up are not calendar events.
         const activeForcedZone = forceRegenerate && typeof WildernessMapGenerator !== 'undefined' && WildernessMapGenerator.zoneMapIds().includes(currentArea)
           ? currentArea : null; // Procedural zone whose already-built THREE.Scene must visibly follow a forced regeneration.
         const shiftPromise = (async () => {
@@ -13016,10 +13018,12 @@
       function tothalZoneOccupied(mapId, ignoreLocal = false) {
         if (!ignoreLocal && belongsToTothalZone(currentArea,mapId)) return true;
         const registry = window.ActorRegistry;
+        const nextCycle = _pendingTothalZoneTurnovers.get(mapId)?.layout?.tothalCycle;
         if (registry?.getPlayers && registry.areaOf) {
           for (const actor of registry.getPlayers()) {
             const isLocal=registry.isLocalPlayer?.(actor)===true;
             if (ignoreLocal && isLocal) continue;
+            if (!isLocal && nextCycle && actor.coopMapCycle === nextCycle) continue; // Already walking on the new map in their own co-op window: keeping the old one here would part the two.
             const area = registry.areaOf(actor); // Unknown remote occupancy is conservatively protected; the local area was checked above.
             if ((area == null && !isLocal) || belongsToTothalZone(area,mapId)) return true;
           }
@@ -13028,6 +13032,11 @@
             if (belongsToTothalZone(area,mapId)) return true;
         }
         return false;
+      }
+      // Which Tothal cycle the map of this area belongs to here, or null outside the wilderness. Told to the other co-op windows.
+      function tothalCycleOfArea(area) {
+        for (const [mapId, layout] of _zoneLayouts) if (belongsToTothalZone(area,mapId)) return layout.tothalCycle || null;
+        return null;
       }
       function queueTothalZoneTurnover(mapId, layout, stations = null) {
         _pendingTothalZoneTurnovers.set(mapId, {layout,stations});
@@ -15460,6 +15469,9 @@
         serializeTerrain: () => ({ chunks: serializeWildernessChunkState(), felled: serializeZoneFelledTreeState(), mined: serializeZoneMinedRockState() }),
         restoreTerrain: saved => { restoreWildernessChunkState(saved.chunks); restoreZoneFelledTreeState(saved.felled); restoreZoneMinedRockState(saved.mined); },
         storeZoneTile: storeWildernessChunkTile,
+        tothalCycle: currentTothalYear, tothalCycleOfArea,
+        reshapeWilderness: () => { void checkTothalShift(); }, // Does nothing when this window already has the cycle's maps.
+        isWildernessChanging: () => _tothalShiftInFlight || !!_tothalShiftPromise || (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()),
         onGuestMorning: () => { worldObjectMorningTick(); window.ZoneRegrowth.tickFelledTreeRegrowth(); window.ZoneRegrowth.tickMinedRockRegrowth(); },
         showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
       });
@@ -35427,7 +35439,7 @@
         loadWagons: () => window.WorldMetaStore.loadWagons(_tothalWorldId()),
         saveWagons: list => window.WorldMetaStore.saveWagons(_tothalWorldId(), list),
         loadLivestock: _loadWorldLivestock,
-        canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
+        canManage: () => !window.CoopWorld?.isGuest() && (isFarmOwner() || hasFarmPermission('livestock')), // Wagons are the host's in co-op: a guest would pay for one only their own copy has.
         canSummon: () => hasFarmPermission('wagon'), // The owner holds every permission.
         itemLabel: key => ITEM_DEFS[key]?.label || key,
         creatureLabel: kind => CREATURE_DB[kind]?.label || kind,

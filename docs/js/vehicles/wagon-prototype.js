@@ -1287,6 +1287,7 @@
   }
   function repairStage() {
     if (!rig?.record || !wagonBroken()) return { ok: false, message: 'The wagon is not broken.' };
+    if (rig.record && window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can repair the wagon while you play together.' }; // Their wood would mend only this window's copy.
     const inv = deps.inventory;
     const key = (Number(inv?.pineLog) || 0) > 0 ? 'pineLog' : (Number(inv?.shadewoodLog) || 0) > 0 ? 'shadewoodLog' : null;
     if (!key) return { ok: false, message: 'Repair needs wood in your inventory.' };

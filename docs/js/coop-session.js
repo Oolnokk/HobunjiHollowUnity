@@ -67,7 +67,7 @@
     const me = localPlayer(), down = window.PlayerDowned?.bleedOut?.();
     return {
       t: performance.now(), x: me.x, y: me.y, a: me.angle, area: registry().areaOf(me),
-      feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
+      g: window.CoopWorld?.mapCycle?.(registry().areaOf(me)) ?? null, feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
       p: pose || null, f: window.CoopCreatures?.following() ?? null, w: isAway() ? 1 : 0, d: down ? [down.remainingS, down.totalS] : null,
     };
   }
@@ -135,7 +135,7 @@
     const entity = {
       x: s.x, y: s.y, vx: 0, vy: 0, angle: finite(s.a) ? s.a : 0, climbing: false,
       health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
-      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, netPose: null, isNetworkPlayer: true, coopOwner: peer.id, coopFollowing: null,
+      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, netPose: null, isNetworkPlayer: true, coopOwner: peer.id, coopFollowing: null, coopMapCycle: s.g ?? null,
     };
     if (!registry().registerPlayer(entity, { playerId: peer.id, presenceOnly: p => window.CoopCreatures?.simulatesFor(p) !== true })) return;
     peer.entity = entity;
@@ -176,6 +176,7 @@
     if (finite(angle)) entity.angle = angle;
     entity.areaId = from.area ?? null;
     entity.coopFollowing = from.f ?? null; // Whose creatures their window shows.
+    entity.coopMapCycle = from.g ?? null; // Which Tothal cycle's map they stand on.
     entity._away = from.w === 1;
     entity.physicalFeetY = finite(from.feet) ? from.feet : null;
     if (finite(from.h)) entity.health = from.h;

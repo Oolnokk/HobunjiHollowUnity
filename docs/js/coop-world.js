@@ -23,6 +23,7 @@
   const SCAN_MS = 250, WATER_MS = 2000, RESTORE_MS = 1000, SHARED_MS = 500, SLOW_MS = 2000;
   const NPC_MS = 100, NPC_ROSTER_MS = 1000, NPC_MOVED_MS = 4000, NPC_SNAP_TILES = 4, NPC_PULL = 8, TALK_MS = 1000, TALK_LOCK_MS = 2500;
   const GUEST_SAVE_MS = 10000, HOST_WRITE_MS = 30000, JOIN_RETRY_MS = 2000;
+  const MAX_HELD_EDITS = 5000;
   const MAX_LIST = 20000, MAX_SAVE = 1500000, ONLINE_SAVE_MS = 60000, HOME_SAVE_MS = 3000;
   const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil', 'ownHome', 'stations', 'livestock']); // ownHome: furnishing their own cabin. stations: processing stations, farmhands only. livestock: js/coop-farm-animals.js. Everything else on the farm would only change the guest's copy.
   const HOST_MEMBER_FIELDS = ['residence', 'visiting', 'departure']; // The world's side of a membership: a guest's copy never replaces it.
@@ -37,6 +38,7 @@
   let sharedShadow = {}, sharedRevision;
   let zoneLog = new Map();        // zone -> Map("c,r" -> cut-plant edit); the only zone edit the save does not already hold
   let zoneGrids = new WeakSet();  // Zone grids that already have those.
+  let lastCycle = null, heldEdits = []; // Tothal cycle the wilderness was last checked for; edits that came while its maps were being replaced.
   let npcAt = -Infinity, npcRosterAt = -Infinity, talkAt = -Infinity, frameAt = 0;
   let npcSeen = new Map();        // npc id -> { area, x, z, at, by, wrongSince }
   const talkLocks = new Map();    // npc id -> lock
@@ -241,6 +243,24 @@
     link.send({ k: 'w:zone', list: [[kind, zone, col, row, kind === 'ground' ? clone(tile) : null]] });
   }
   function logCut(zone, col, row) { let log = zoneLog.get(zone); if (!log) zoneLog.set(zone, log = new Map()); log.set(key(col, row), [col, row]); }
+
+  // Each window makes the maps of a new Tothal cycle itself, from the same seed. The host's clock handlers start it there; a guest has none.
+  function followTothal() {
+    const cycle = deps.tothalCycle();
+    if (cycle !== lastCycle) {
+      if (lastCycle !== null) { zoneLog = new Map(); zoneGrids = new WeakSet(); } // Those plants stood on the old maps.
+      lastCycle = cycle;
+      if (isGuest()) deps.reshapeWilderness();
+    }
+    if (heldEdits.length && !deps.isWildernessChanging()) for (const edit of heldEdits.splice(0)) applyZoneEdit(edit);
+  }
+  function takeZoneEdits(list) {
+    for (const edit of list.slice(0, 200)) {
+      if (!Array.isArray(edit)) continue;
+      if (!deps.isWildernessChanging()) applyZoneEdit(edit);
+      else if (heldEdits.length < MAX_HELD_EDITS) heldEdits.push(edit); // The sender may be done before us: their edit is for the new map.
+    }
+  }
 
   function applyZoneEdit([kind, zone, col, row, saved]) {
     if (!deps.isZoneArea(zone) || !Number.isInteger(col) || !Number.isInteger(row)) return;
@@ -499,7 +519,7 @@
     }
     if (!open()) return;
     if (message.k === 'w:shared') return onShared(author, message);
-    if (message.k === 'w:zone') { if (Array.isArray(message.list)) for (const edit of message.list.slice(0, 200)) if (Array.isArray(edit)) applyZoneEdit(edit); }
+    if (message.k === 'w:zone') { if (Array.isArray(message.list)) takeZoneEdits(message.list); }
     else if (message.k === 'w:npc') onNpcs(author, message);
     else if (message.k === 'w:talk') onTalk(message);
     else if (message.k === 'w:herd') { if (deps.getCurrentArea() === 'farm' && runnerOf('farm') === author) farmObjects()?.onHerd(message); }
@@ -511,11 +531,13 @@
     if (!isHost()) {
       if (!link.hostId) { synced = false; return; }
       if (!synced) { if (at - askedAt >= JOIN_RETRY_MS) { askedAt = at; link.send({ k: 'w:join' }, link.hostId); } return; }
+      followTothal();
       if (at - restoreAt >= RESTORE_MS) { restoreAt = at; restoreFarm(); }
       const homeSave = at - forcedAt >= HOME_SAVE_MS && farmObjects()?.takeSaveRequest() === true; // Nothing may be both in the bag and on the farm.
       if (homeSave || at - guestSaveAt >= GUEST_SAVE_MS) { guestSaveAt = at; const force = sentSave === '' || homeSave || (window.HobunjiCoopGuest?.online && at - forcedAt >= ONLINE_SAVE_MS); if (force) forcedAt = at; sendSave(force, homeSave); } // The first one makes sure this world knows the farmer.
       if (deps.calendar.day !== lastDay) { const later = deps.calendar.day > lastDay; lastDay = deps.calendar.day; if (later) deps.onGuestMorning(); } // The host's clock runs no day effects here.
     } else {
+      followTothal();
       if (at - writeAt >= HOST_WRITE_MS) writeGuests();
       if (!hasPeers()) { shadow.clear(); return; }
       if (at - scanAt >= SCAN_MS) { scanAt = at; farmObjects()?.beforeTiles(); scanFarm(at); }
@@ -540,7 +562,7 @@
   function begin(nextLink) {
     link = nextLink;
     synced = false; askedAt = writeAt = -Infinity; shadow = new Map(); pending = new Map(); ack = new Map(); echo = new Set(); npcSeen = new Map();
-    zoneLog = new Map(); zoneGrids = new WeakSet(); lastGrants = new Map(); guestSaves = new Map(); lastWeather = ''; saveState = 'none';
+    zoneLog = new Map(); zoneGrids = new WeakSet(); lastCycle = null; heldEdits = []; lastGrants = new Map(); guestSaves = new Map(); lastWeather = ''; saveState = 'none';
     sharedShadow = deps && worldId() ? readAllShared() : {}; sharedRevision = undefined;
     farmObjects()?.begin(link);
   }
@@ -554,6 +576,7 @@
     begin, end, receive, frame, peerLeft, leaving, noteFarmEdit, noteZoneEdit, isGuest,
     guestMay: action => synced && GUEST_MAY.has(action), // Asked by FarmAccess in a joined window.
     saveState: () => saveState,
+    mapCycle: area => deps?.tothalCycleOfArea(area) ?? null, // Told to the others by js/coop-session.js; read by tothalZoneOccupied in game.js.
     debug: () => ({ synced, tiles: shadow.size, pending: pending.size, npcs: npcSeen.size, saveState, guestSaves: guestSaves.size, ...stats }),
   });
 })();

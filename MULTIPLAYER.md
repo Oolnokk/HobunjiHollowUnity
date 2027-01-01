@@ -323,6 +323,12 @@ In the second window load the **same world with a different farmer**. Either win
   what was added or taken, never as the whole value.
 - **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
   goes; digging is caught in `recordWildernessChunkTileDelta`.
+- **The Tothal Shift.** Every window rebuilds the maps itself from the same seed. The host's clock handlers start it there;
+  a guest has none, so `CoopWorld` starts it when the host's time enters a new cycle. Edits that arrive while the maps are
+  being replaced wait for them. A zone somebody stands in keeps its old map in every window until it is empty: players
+  tell each other which cycle's map they stand on (`coopMapCycle`), so one who is already on the new map holds nobody back.
+- **Wagons are the host's.** A guest cannot order, change, upgrade or repair one: each window still has its own copy of a
+  wagon, so the price would be lost.
 - **Loot is per player, on purpose:** corpses, chests, dig spots, berries, herbs, and progress inside ruins. Do not
   share their state. The shipping box and supply orders are per player too (`member.coopPrivate`).
 - **Townspeople** run everywhere; the window that runs an area (same rule as creatures, indoors too) sends where they
