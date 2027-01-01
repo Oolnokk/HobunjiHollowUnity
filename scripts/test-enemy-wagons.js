@@ -26,7 +26,7 @@ function setup() {
   vm.runInContext(read('docs/js/world-events.js'), context);
   for (const f of ['vehicle-defs', 'wagon-sim', 'wagon-deck', 'wagon-body', 'wagon-combat', 'wagon-upgrades', 'wagon-prototype', 'enemy-wagons']) vm.runInContext(read(`docs/js/vehicles/${f}.js`), context);
   const W = context.WagonPrototype, E = context.EnemyWagons;
-  let area = 'farm', scene = new THREE.Scene(), walk = null, serial = 0;
+  let area = 'farm', scene = new THREE.Scene(), walk = null, serial = 0, aim = null;
   const player = { x: 5, y: 5, vx: 0, vy: 0, health: 10 }, hostiles = new Set(), gone = [];
   const grid = Array.from({ length: 80 }, () => Array.from({ length: 80 }, () => ({ type: 'grass' })));
   context.WorldActionInputClaims = { setClaims() {}, clearClaims() {} };
@@ -35,7 +35,7 @@ function setup() {
     makeEntity: async (cfg, rank, tier, x, y, { zoneId, extra }) => ({ id: ++serial, rank, isBandit: true, health: 10, x, y, vx: 0, vy: 0, facing: 0, areaId: zoneId, def: { chaseSpeed: 4 }, ...extra }),
   };
   W.init({
-    TILE: 1, player, surfaceY: () => 0, getCurrentArea: () => area, getActiveScene: () => scene, getActiveGrid: () => grid, worldId: () => 'w',
+    TILE: 1, player, aimPoint: () => aim, surfaceY: () => 0, getCurrentArea: () => area, getActiveScene: () => scene, getActiveGrid: () => grid, worldId: () => 'w',
     isOutdoorArea: () => true, isRoadTile: () => false, isDeepTile: () => false, tileSpeedAt: () => 1, creatureLabel: k => k,
     canOccupyAt: (x, z, r) => !context.AreaFootprintBlockers.blocksBox(area, x, z, r),
     makeGenotype: () => ({}), makeCreatureEntity: (kind, x, y) => ({ creatureKey: kind, x, y, halfHeight: 0.5, groundLift: 0.5 }),
@@ -50,7 +50,7 @@ function setup() {
     context, W, E, player, hostiles, gone, axle, last: false,
     run(seconds, each) { for (let i = 0; i < seconds * 60; i++) { clock += 1000 / 60; api.last = W.update(1 / 60); each?.(); W.tickDriven(1 / 60); W.pinBoarders(1 / 60); } },
     jumpInto(sim) { const a = axle(sim); player.x = a.x; player.y = a.z; return W.landAboard(); },
-    walk(v) { walk = v; }, go(a) { area = a; scene = new THREE.Scene(); },
+    walk(v) { walk = v; }, aimAt(x, z) { aim = { x, z }; }, go(a) { area = a; scene = new THREE.Scene(); },
     crew: () => [...hostiles], rouse() { for (const c of hostiles) c.state = 'chase'; },
     async bandits(at = { x: 40, z: 40, heading: 0 }) { const w = await E.spawn({ tier: 1, at }); assert.ok(w, 'spawned'); return w; },
   };
@@ -86,7 +86,13 @@ test('from a mount, the player can leap into a wagon that is not theirs', () => 
   let state = 'mounted';
   g.context.Mounts = { get rideState() { return state; }, forceDismount() { state = 'none'; return true; } };
   g.context.PlayerJump = { config: { gravity: 12 }, release() { g.player._freeJump = null; }, beginFlight(f) { g.player._freeJump = { phase: 'air', feetY: f.y, vy: f.vy, vx: f.vx, vz: f.vz }; return true; } };
-  assert.equal(g.W.canLeapFromMount(), true); assert.equal(g.W.leapFromMount(), true);
+  assert.equal(g.W.canLeapFromMount(), true);
+  const offer = g.W.seatInteraction(); // Looking at it from the saddle (the harness aims nowhere, so aim at the bed).
+  assert.equal(offer, null, 'no prompt without looking at the wagon');
+  g.aimAt(a.x, a.z);
+  const prompt = g.W.seatInteraction();
+  assert.equal(prompt.getButtons()[0].label, 'Climb onto wagon');
+  assert.equal(prompt.onAction('obj_interact').ok, true);
   g.run(1, () => { const f = g.player._freeJump; if (!f) return; f.vy -= 12 / 60; f.feetY += f.vy / 60; g.player.x += f.vx / 60; g.player.y += f.vz / 60; });
   assert.equal(w.playerAboard, true); assert.equal(g.W.canLeapFromMount(), false);
 });

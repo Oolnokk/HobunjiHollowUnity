@@ -513,6 +513,7 @@
         col: info.col, row: info.row, year: deps.currentTothalYear(),
       });
     }
+    landmarks.push(...(window.BurdenDeliveries?.mapMarkers?.(zoneId) || []));
     return landmarks;
   }
 
@@ -528,6 +529,7 @@
       if (live?.shiftSecret && !localeIsDiscovered(live, _loadDiscoveredLocales(forCompass))) return null; // A waypoint cannot reveal a new year's undiscovered secret.
       return live ? { ...saved, zoneId: live.zoneId, col: live.col + 0.5, row: live.row + 0.5, label: live.name } : saved;
     }
+    if (saved.source === 'delivery') return window.BurdenDeliveries?.mapMarkers?.(saved.zoneId)?.find(marker => marker.id === saved.id) || null; // Follows the marker; gone once delivered or recovered.
     let resolvedThreat; // Prefer the first matching live marker before consulting remembered discoveries.
     for (const [runtimeKey, info] of window.BanditCamps?.perceivedThreats || []) {
       if ((info.discoveryKey || runtimeKey) !== saved.threatKey) continue;
@@ -667,6 +669,21 @@
       ctx.fillText(landmark.category === 'den' ? '▲' : '!', mx, my + 0.5);
       _mapMarkerHits.push({ landmark, x: landmark.col * scaleX, y: landmark.row * scaleY, radius: Math.max(12, threatMarkerR * 1.8) });
     }
+    // Drop-off points and the player's left or stolen cargo (js/burden-deliveries.js). Shown through the fog.
+    for (const landmark of interactiveLandmarks.values()) {
+      if (landmark.source !== 'delivery') continue;
+      const mx = landmark.col * scaleX, my = landmark.row * scaleY;
+      ctx.beginPath();
+      ctx.arc(mx, my, threatMarkerR, 0, Math.PI * 2);
+      ctx.fillStyle = landmark.color;
+      ctx.fill();
+      ctx.strokeStyle = '#2a1c05'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#1a1004';
+      ctx.font = `bold ${Math.max(7, Math.round(threatMarkerR * 1.1))}px system-ui`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(landmark.symbol, mx, my + 0.5);
+      _mapMarkerHits.push({ landmark, x: mx, y: my, radius: Math.max(12, threatMarkerR * 1.8) });
+    }
     // An accepted bounty's target camp, once its actual location is known
     // (see updateBountyTracking, game.js) -- a gold skull marker so it
     // reads as "wanted target" rather than the red ! of a sensed threat or
@@ -752,7 +769,7 @@
       const label = document.createElement('div');
       label.className = 'wmap-landmark-label';
       const dot = document.createElement('i');
-      dot.style.background = landmark.category === 'den' ? '#d7c59a'
+      dot.style.background = landmark.color ? landmark.color : landmark.category === 'den' ? '#d7c59a'
         : landmark.category === 'camp' ? '#ef6657'
         : (WMAP_LOCALE_COLORS[landmark.category] || WMAP_LOCALE_COLORS.misc);
       label.append(dot, document.createTextNode(landmark.label));

@@ -579,15 +579,14 @@
   // The rider's own version of the raiders' jump: from the saddle straight into a bed that may be rolling along with
   // nobody at the reins. The flight is an ordinary free jump aimed at where the bed will be; coming down near it
   // counts as landing in it (landAboard), so a swerve mid-air does not drop the player in the road.
-  const LEAP_SECONDS = 0.5, LEAP_CATCH = 1.1;
+  const LEAP_SECONDS = 0.5, LEAP_CATCH = 1.1, LEAP_AIM = 1.4;
   let leapUntil = 0, leapWagon = null;
   function leapSpot() {
     if (!rig || cart().wallTravel || crossing || playerAboard() || rig.area !== deps.getCurrentArea() || Math.abs(rig.sim.roll) > 0.3) return null;
     if (window.Mounts?.rideState !== 'mounted' || deps.player.prone) return null;
     const x = deps.player.x / deps.TILE, z = deps.player.y / deps.TILE;
     const spot = combat().freeSpot(window.WagonDeck.BED, bedBlockers(), localOf(x, z).w)
-      || (rig.driven ? { u: 0, w: 0 } : null); // Somebody else's crowded bed is no reason to be polite.
-    if (!spot) return null;
+      || { u: 0, w: 0 }; // A crowded bed (a full load of cargo) still takes a jump, as it does from the ground.
     const at = worldOf(spot.u, spot.w);
     return Math.hypot(at.x - x, at.z - z) <= combat().MOUNT_BOARD_RANGE ? at : null;
   }
@@ -599,6 +598,24 @@
     return null;
   }
   const canLeapFromMount = () => !!leapTarget();
+  // The floating "Climb onto wagon" prompt: offered while the rider looks at a wagon within leaping reach.
+  function leapInteraction() {
+    const w = leapTarget();
+    if (!w || !withWagon(w, lookedAtBed)) return null;
+    const promptRoot = w.parts.wagon;
+    return {
+      id: 'wagon-leap', promptRoot,
+      getButtons: () => [{ icon: '🧗', label: 'Climb onto wagon', action: 'obj_interact', style: 'primary', allowed: true, worldInteraction: true, promptRoot }],
+      onAction: () => ({ ok: leapFromMount(), message: '' }),
+    };
+  }
+  function lookedAtBed() {
+    const at = worldOf((window.WagonDeck.BED.minU + window.WagonDeck.BED.maxU) / 2, 0);
+    at.y = bedY();
+    if (window.InteractionTargeting?.focusCandidates([{ at, box: seatBox(at, 0.8, 0.7) }], 40)?.candidate) return true;
+    const aim = deps.aimPoint?.();
+    return !!aim && Math.hypot(at.x - aim.x, at.z - aim.z) <= LEAP_AIM;
+  }
   function leapFromMount() {
     const w = leapTarget();
     return !!w && withWagon(w, leapHere);
@@ -711,6 +728,8 @@
     // The one live presence may change, but each owned wagon keeps its own
     // saved cargo even when it is sent home or another wagon is called.
     if (rig?.record && rig.world === deps.worldId() && !flushCargoBeforeUnloading()) return refuse('Could not save the wagon cargo. Try again.');
+    // Barrels do not ride along when a wagon is called (a restore puts the same parked wagon back, load and all).
+    const left = quiet ? 0 : leaveBarrels(record) + (rig?.record && rig.record.id !== record?.id && rig.world === deps.worldId() ? leaveBarrels(rig.record) : 0);
     if (rig?.record?.id === record?.id && record && rig.world === deps.worldId()) record = rig.record;
     const load = rig && rig.world === deps.worldId() && !rig.record && !record && rig.area !== deps.getCurrentArea() ? rig.cargo.slice() : null;
     if (load) { rig.anchors.forEach(anchor => anchor.clear()); rig.cargo.fill(null); }
@@ -749,10 +768,35 @@
     if (load) trackCargo(true);
     restoreCargo();
     savePark();
-    if (!quiet) deps.showToast(`${record?.name || 'Wagon'} ready. Sit at the reins to drive, or hop into the bed.`, true);
+    if (!quiet) deps.showToast(`${record?.name || 'Wagon'} ready. Sit at the reins to drive, or hop into the bed.${left ? ` ${left === 1 ? 'A barrel was' : left + ' barrels were'} left where it stood — see your map.` : ''}`, true);
     return true;
   }
   const summon = (record, owned) => spawn(undefined, record, owned);
+  // Takes every saved-by-the-farm load (js/persistent-burdens.js: trade barrels, delivery crates) off this owned wagon,
+  // out or stowed, and sets it down where the wagon stands. Returns how many came off.
+  function leaveBarrels(record) {
+    const burdens = window.PersistentBurdens;
+    if (!record?.id || !burdens?.dropped) return 0;
+    const world = deps.worldId(), live = rig?.record?.id === record.id && rig.world === world ? rig : null, park = parked();
+    const at = live ? { area: live.area, x: live.sim.x, z: live.sim.z }
+      : park?.wagonId === record.id ? { area: park.areaId, x: park.x, z: park.z } : null; // Neither: where it was last seen.
+    const cargo = (live ? live.cargoData : record.cargo || []).slice(), taken = [];
+    cargo.forEach((data, slot) => {
+      const id = data?.payloadId || live?.cargo[slot]?.payloadId;
+      if (id && burdens.get(id)) { taken.push({ id, slot }); cargo[slot] = null; }
+    });
+    if (!taken.length || !window.WagonGarage.saveCargo(world, record.id, cargo)) return 0;
+    for (const { slot } of taken) {
+      const burden = live?.cargo[slot];
+      if (!burden) continue;
+      live.cargo[slot] = null;
+      window.Shattercasks?.discardBurden?.(burden);
+    }
+    if (live) { live.cargoData = cargo; live.record.cargo = cargo.slice(); }
+    record.cargo = cargo.slice();
+    for (const { id } of taken) burdens.dropped(id, at);
+    return taken.length;
+  }
 
   // The wagon standing still for the workshop (js/vehicles/wagon-workshop.js): +X forward, axle at the group origin,
   // shafts reaching `lead` tiles past the hitch. The caller owns it and disposes it with disposeShowroom.
@@ -841,7 +885,7 @@
   function remove() {
     if (rig?.record && !deps.canSummon()) return refuse("Only the farm's owner or a permitted farmhand can send the wagon home.");
     if (rig?.record && rig.world === deps.worldId() && !flushCargoBeforeUnloading()) return refuse('Could not save the wagon cargo. Try again.');
-    if (rig?.record && rig.world === deps.worldId()) storePark(null);
+    if (rig?.record && rig.world === deps.worldId()) { leaveBarrels(rig.record); storePark(null); }
     unload();
     refreshHud();
     return true;
@@ -1325,6 +1369,7 @@
   }
   // The world interactable for the seat being looked at, in the shape furniture seats use.
   function seatInteraction() {
+    if (window.Mounts?.rideState === 'mounted') return leapInteraction(); // From the saddle the only wagon offer is the leap.
     if (rig?.record && wagonBroken() && rig.area === deps.getCurrentArea() && !seated()
       && deps.player._freeJump?.phase !== 'air' && (window.Mounts?.rideState || 'none') === 'none') {
       const dx = deps.player.x / deps.TILE - rig.sim.x, dz = deps.player.y / deps.TILE - rig.sim.z;

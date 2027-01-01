@@ -1,5 +1,14 @@
 # Performance investigation log
 
+## 1 Jan 2027: crowds and the Key Statue defence chamber
+
+Headless WebGPU, draws no-ops (CPU only), Puzzle Lab `statueDefense` and the dev arena, CPU profiler attached, one run each. Frames over 45 ms came at wave spawns (130-140 ms: four skeletons built within 50 ms, cost spread over three.js first draws, no single function). The arena with 8 grunts and 12 animals ran 19.6 ms busy a frame: render passes ~7, `updateHostiles` 2.2, hand/weapon rig posing ~3, PNG depth 1.1.
+
+- `EnemyWeaponStances.stanceClassFor` re-augmented **every tool definition** twice per enemy per frame for a weapon with no Light/Heavy class (all the chamber's skeletons). Asked once per weapon now, again after 5 s.
+- `RuinEncounters` builds wave skeletons 15 frames apart.
+
+Neither was re-measured afterwards. **Still open:** per-character hand and weapon posing for distant or off-screen enemies; first-draw pipeline cost on a real GPU, which headless runs with no-op draws do not show.
+
 ## 31 Dec 2026: Several wagons driving at once
 
 Four self-driven wagons circling the player in town (headless WebGPU, GPU draws no-ops, CPU profiler attached, 12 s, one run each): `tickDriven` 8.4 ms a frame, 7.4 of it `WagonSim.step`, nearly all ground checks (`blocked` -> `canOccupyAt`).

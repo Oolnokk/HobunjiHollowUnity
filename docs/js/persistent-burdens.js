@@ -166,8 +166,20 @@
     if (camp) {
       assignCamp(record, camp);
       if (at) { record.at = { area: at.area, x: at.x, z: at.z }; delete record.camp.inside; }
+      kinds.get(record.kind)?.onCamp?.(record);
     } else moveToRandomCamp(record);
     flush();
+  }
+  // The wagon is being called or sent home with this aboard: it stays where the wagon stood (or where it was last
+  // seen) and is marked on the map until the player has it again (BurdenDeliveries.mapMarkers).
+  function dropped(id, at = null) {
+    const record = sync() && get(id);
+    if (!record) return false;
+    record.where = 'ground'; record.dropped = true;
+    delete record.camp; delete record.sighting;
+    if (at && isStable(at.area)) record.at = { area: at.area, x: at.x, z: at.z };
+    if (!flush()) dirty = true;
+    return true;
   }
   function moveToRandomCamp(record) {
     const all = deps.zoneIds().flatMap(campsIn).filter(camp => camp.instance?.id !== record.camp?.key);
@@ -175,6 +187,8 @@
     if (all.length) assignCamp(record, pick(all));
     else assignCamp(record, null, pick(deps.zoneIds())); // No camp seen yet this session: settled when that zone is entered.
     debug.relocated++;
+    saveClock = Infinity; // The news below is permanent, so the move it reports is saved at once.
+    kinds.get(record.kind)?.onCamp?.(record);
   }
   // A stolen burden follows its bandits. When their camp is struck or reshaped, another gang somewhere has it.
   function settleCamps(zoneId) {
@@ -198,7 +212,7 @@
     const moved = isStable(burden.mapId) && (record.at.area !== burden.mapId || Math.hypot(record.at.x - spot.x, record.at.z - spot.z) > 0.6);
     if (where !== record.where) {
       record.where = where;
-      if (where === 'carried' || where === 'wagon') delete record.camp; // Taken back.
+      if (where === 'carried' || where === 'wagon') { delete record.camp; delete record.dropped; delete record.sighting; } // Taken back.
       saveClock = Infinity; dirty = true;
     }
     if (moved && !burden.flying && burden.mapId === here) {
@@ -250,7 +264,7 @@
   const debugSnapshot = () => ({ ...debug, world: worldId, area: lastArea, dirty, records: clone(records), live: [...live.keys()], pending: [...pending], held: [...held] });
   window.PersistentBurdens = Object.freeze({
     STORE_KEY, init, registerKind, create, spawn, remove, discardModel, refresh, get, transaction, flush, tick,
-    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, debugSnapshot,
+    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, dropped, debugSnapshot,
     hold: id => held.add(id), unhold: id => held.delete(id),
     markDirty: () => { dirty = true; },
   });
