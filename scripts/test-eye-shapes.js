@@ -96,6 +96,20 @@ assert.strictEqual(alpha(moved, 5, 12), 0, 'flush edge does not grow');
 assert.ok(alpha(moved, 30, 26) > 128, 'tip follows the spline');
 assert.strictEqual(alpha(moved, 30, 18), 0, 'tip leaves its old place');
 
+// Pulling the stripe hard away from the edge never opens a gap there.
+for (const offsets of [{ points: [null, [6, 0], [12, 0]] }, { points: [null, [4, -6], [9, -8]] }, { points: [null, [0, 6], [12, 12]], thickness: 0.7, tip: 40 }]) {
+  const pulled = Eyes.warpStripe(prepared, base, offsets);
+  assert.strictEqual(alpha(pulled, 5, 20), 255, 'still on the edge');
+  const seen = new Set(), queue = [[5, 20]];
+  while (queue.length) {
+    const [x, y] = queue.pop(), key = y * width + x;
+    if (x < 0 || y < 0 || x >= width || y >= height || seen.has(key) || alpha(pulled, x, y) < 200) continue;
+    seen.add(key); queue.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  assert.strictEqual(seen.size, pulled.data.reduce((n, v, i) => n + (i % 4 === 3 && v >= 200 ? 1 : 0), 0), 'all one piece');
+  assert.ok(Math.max(...[...seen].map(k => k % width)) >= Eyes.applyOffsets(base, offsets).points[2][0] - 6, 'and it reaches the tip');
+}
+
 // Drawn slits: ends are a percentage of the middle, following it unless set apart.
 const radii = offsets => Eyes.applyOffsets(eye, offsets).radii;
 radii({}).forEach((r, i) => assert.ok(Math.abs(r - eye.radii[i]) < 1e-9, 'as drawn by default'));

@@ -141,23 +141,54 @@
   }
 
   // ── Tletingan stripes ────────────────────────────────────
-  // The stripe's "flush" pixels, along the disk-edge curve it follows (`edge`,
-  // from eye-geometry.json), must never move.
+  // How far each disk pixel is from the disk's silhouette, up to `cap`.
+  function rimDepth(disk, cap = 5) {
+    const { width, height, data } = disk;
+    const depth = new Float32Array(width * height);
+    const clear = (x, y) => x < 0 || y < 0 || x >= width || y >= height || data[(y * width + x) * 4 + 3] < 128;
+    const near = [];
+    for (let y = -cap; y <= cap; y++) for (let x = -cap; x <= cap; x++) if (x * x + y * y <= cap * cap) near.push([x, y, Math.hypot(x, y)]);
+    near.sort((a, b) => a[2] - b[2]);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (clear(x, y)) continue;
+      const hit = near.find(n => clear(x + n[0], y + n[1]));
+      depth[y * width + x] = hit ? hit[2] : cap;
+    }
+    return depth;
+  }
+
+  // Split a stripe into what bends. Along `edge` (the disk-edge curve it follows,
+  // from eye-geometry.json) only a hairline stays put, and the grey paint is
+  // carried across the rim ink to that hairline: the mesh between them stretches
+  // however far the stripe moves, so no gap can open.
   function prepareStripe(stripe, disk, edge) {
     const { width, height } = stripe;
-    const flush = [];
+    const paint = [];
     let x0 = width, y0 = height, x1 = 0, y1 = 0;
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      if (!stripe.data[(y * width + x) * 4 + 3]) continue;
-      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-      if (edge.some(p => Math.hypot(p[0] - x, p[1] - y) <= 3.5)) flush.push(x, y);
-    }
     // The grey paint without its ink: what gets bent before the outline is redrawn.
     const fill = { width, height, data: new Uint8ClampedArray(stripe.data) };
-    for (let i = 0; i < fill.data.length; i += 4) {
-      if (Math.max(fill.data[i], fill.data[i + 1], fill.data[i + 2]) < 35) fill.data[i + 3] = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4;
+      if (Math.max(fill.data[o], fill.data[o + 1], fill.data[o + 2]) < 35) fill.data[o + 3] = 0;
+      if (fill.data[o + 3] >= 128) paint.push(x, y);
     }
-    return { stripe, disk, fill, flush, bounds: { x0, y0, x1, y1 } };
+    const depth = rimDepth(disk), outline = 3.5;
+    const painted = new Uint8ClampedArray(fill.data);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4, d = depth[y * width + x];
+      if (fill.data[o + 3] >= 128 || !d || d > outline || !edge.some(p => Math.hypot(p[0] - x, p[1] - y) <= outline)) continue;
+      let best = Infinity, from = -1;
+      for (let i = 0; i < paint.length; i += 2) {
+        const gap = (paint[i] - x) ** 2 + (paint[i + 1] - y) ** 2;
+        if (gap < best) { best = gap; from = (paint[i + 1] * width + paint[i]) * 4; }
+      }
+      if (from >= 0 && Math.sqrt(best) <= outline + 1) for (let c = 0; c < 4; c++) painted[o + c] = fill.data[from + c];
+    }
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (!painted[(y * width + x) * 4 + 3]) continue;
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+    return { stripe, disk, depth, edge, fill: { width, height, data: painted }, bounds: { x0, y0, x1, y1 } };
   }
 
   function bilinear(image, x, y, out, o) {
@@ -173,9 +204,28 @@
     out[o] = r / a; out[o + 1] = g / a; out[o + 2] = b / a; out[o + 3] = a * 255;
   }
 
+  function drawTriangle(source, out, a, b, c) {
+    const area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (Math.abs(area) < 1e-6) return;
+    const { width, height, data } = out, sample = [0, 0, 0, 0];
+    for (let y = Math.max(0, Math.ceil(Math.min(a.y, b.y, c.y))); y <= Math.min(height - 1, Math.floor(Math.max(a.y, b.y, c.y))); y++) {
+      for (let x = Math.max(0, Math.ceil(Math.min(a.x, b.x, c.x))); x <= Math.min(width - 1, Math.floor(Math.max(a.x, b.x, c.x))); x++) {
+        const u = ((b.x - x) * (c.y - y) - (c.x - x) * (b.y - y)) / area;
+        const v = ((c.x - x) * (a.y - y) - (a.x - x) * (c.y - y)) / area;
+        const t = 1 - u - v;
+        if (u < -1e-6 || v < -1e-6 || t < -1e-6) continue;
+        sample[3] = 0;
+        bilinear(source, u * a.u + v * b.u + t * c.u, u * a.v + v * b.v + t * c.v, sample, 0);
+        const o = (y * width + x) * 4;
+        // Where the sheet folds over itself, the more solid paint wins.
+        if (sample[3] > data[o + 3]) for (let k = 0; k < 4; k++) data[o + k] = sample[k];
+      }
+    }
+  }
+
   // Ink the outline back around a bent fill, so it keeps one width at any
   // bend or thickness.
-  function inkOutline(fill, disk, width, box) {
+  function inkOutline(fill, disk, depth, width, box) {
     const { width: w, height: h } = fill;
     const inside = [];
     for (let y = box.y0; y <= box.y1; y++) for (let x = box.x0; x <= box.x1; x++) {
@@ -194,7 +244,8 @@
       const ink = clamp(width + 0.5 - near, 0, 1), paint = fill.data[o + 3] / 255;
       const alpha = paint + ink * (1 - paint);
       if (!alpha) continue;
-      for (let c = 0; c < 3; c++) data[o + c] = fill.data[o + c] * paint / alpha;
+      const rim = clamp(3.5 - depth[y * w + x], 0, 1); // The disk's own rim stays ink.
+      for (let c = 0; c < 3; c++) data[o + c] = fill.data[o + c] * paint / alpha * (1 - rim);
       data[o + 3] = Math.min(alpha * 255, disk.data[o + 3]);
     }
     return { width: w, height: h, data };
@@ -203,7 +254,7 @@
   // Bend the stripe from its default spline onto the customized one. Returns a
   // full-frame RGBA layer to draw over the eyeless disk. `thin` (< 1) is a blink.
   function warpStripe(prepared, base, offsets, { thin = 1 } = {}) {
-    const { stripe, disk, fill, flush, bounds } = prepared;
+    const { stripe, disk, depth, edge, fill, bounds } = prepared;
     const { width, height } = stripe;
     const moved = applyOffsets({ ...base, radii: null }, { points: [null, offsets?.points?.[1], offsets?.points?.[2]], curves: offsets?.curves });
     const thickness = offsets?.thickness || 1, tip = (offsets?.tip ?? 100) / 100;
@@ -212,44 +263,56 @@
     const middle = from[(from.length - 1) / 2].s; // The samples split evenly between the two segments.
     const changed = thin !== 1 || thickness !== 1 || tip !== 1 || moved.points.some((p, i) => p[0] !== base.points[i][0] || p[1] !== base.points[i][1]) || moved.curves.some((c, i) => c !== base.curves[i]);
     if (!changed) return { width, height, data: new Uint8ClampedArray(stripe.data) };
-    const data = new Uint8ClampedArray(width * height * 4);
-    const falloff = clamp(total * 0.35, 3, 8);
-    let reach = 4 + 8 * Math.max(0, thickness * Math.max(1, tip) - 1);
-    for (let i = 0; i < to.length; i++) reach = Math.max(reach, Math.hypot(to[i].x - from[i].x, to[i].y - from[i].y) + 6);
-    const box = {
-      x0: Math.max(0, Math.floor(bounds.x0 - reach)), y0: Math.max(0, Math.floor(bounds.y0 - reach)),
-      x1: Math.min(width - 1, Math.ceil(bounds.x1 + reach)), y1: Math.min(height - 1, Math.ceil(bounds.y1 + reach)),
+    // The middle node also carries the root half along with it, not just in
+    // proportion to the distance from the root.
+    const half = (to.length - 1) / 2;
+    const shift = to.map((p, i) => {
+      const lead = i < half ? (i / half) * (1 - i / half) : 0;
+      return [p.x - from[i].x + lead * (moved.points[1][0] - base.points[1][0]), p.y - from[i].y + lead * (moved.points[1][1] - base.points[1][1])];
+    });
+    // Held: the curve the root sits in the middle of, as far each way as its
+    // nearer end. A blink narrows toward the spine, so it holds less of it.
+    const fromRoot = p => Math.hypot(p[0] - base.points[0][0], p[1] - base.points[0][1]);
+    const span = Math.min(fromRoot(edge[0]), fromRoot(edge[edge.length - 1]));
+    const held = edge.filter(p => fromRoot(p) <= (thin < 1 ? Math.min(7, span) : span));
+    const falloff = 3.5; // Only the edge itself is held.
+
+    // Where the sheet's vertex at source pixel (x, y) ends up.
+    const vertex = (x, y) => {
+      let dx = 0, dy = 0, sum = 0, near = from[0], best = Infinity;
+      for (let i = 0; i < from.length; i++) {
+        const d = (x - from[i].x) ** 2 + (y - from[i].y) ** 2;
+        if (d < best) { best = d; near = from[i]; }
+        const k = 1 / (d + 24) ** 1.25; // Broad, so each node moves a wide patch.
+        dx += shift[i][0] * k; dy += shift[i][1] * k; sum += k;
+      }
+      let toEdge = falloff;
+      for (const p of held) toEdge = Math.min(toEdge, Math.hypot(p[0] - x, p[1] - y));
+      const w = smooth(toEdge / falloff);
+      // The middle's thickness up to the middle point, then toward the tip's share of it.
+      const toTip = smooth((near.s - middle) / ((total - middle) || 1));
+      const across = -(x - near.x) * near.ty + (y - near.y) * near.tx;
+      const extra = across * (thickness * (1 + (tip - 1) * toTip) * thin - 1);
+      return { u: x, v: y, x: x + (dx / sum - near.ty * extra) * w, y: y + (dy / sum + near.tx * extra) * w };
     };
-    for (let y = box.y0; y <= box.y1; y++) {
-      for (let x = box.x0; x <= box.x1; x++) {
-        const o = (y * width + x) * 4;
-        if (!disk.data[o + 3]) continue;
-        // Smooth displacement field: nearby spline samples dominate, with no
-        // seams where the nearest sample would jump across a wide stripe.
-        let dx = 0, dy = 0, sum = 0;
-        for (let i = 0; i < to.length; i++) {
-          const k = 1 / (((x - to[i].x) ** 2 + (y - to[i].y) ** 2) ** 1.5 + 8);
-          dx += (to[i].x - from[i].x) * k; dy += (to[i].y - from[i].y) * k; sum += k;
-        }
-        let toFlush = falloff;
-        for (let k = 0; k < flush.length; k += 2) toFlush = Math.min(toFlush, Math.hypot(flush[k] - x, flush[k + 1] - y));
-        const w = smooth(toFlush / falloff);
-        let sx = x - dx / sum * w, sy = y - dy / sum * w;
-        // Thickness fades out at the pinned edge; a blink narrows all of it.
-        if (thickness !== 1 || tip !== 1 || thin !== 1) {
-          let near = from[0], best = Infinity;
-          for (const p of from) { const d = (sx - p.x) ** 2 + (sy - p.y) ** 2; if (d < best) { best = d; near = p; } }
-          // The middle's thickness up to the middle point, then toward the tip's share of it.
-          const toTip = smooth((near.s - middle) / ((total - middle) || 1));
-          const scale = (1 + (thickness * (1 + (tip - 1) * toTip) - 1) * w) * thin;
-          const across = -(sx - near.x) * near.ty + (sy - near.y) * near.tx;
-          const extra = across / scale - across;
-          sx -= near.ty * extra; sy += near.tx * extra;
-        }
-        bilinear(fill, sx, sy, data, o);
+
+    const out = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    const x0 = bounds.x0 - 1, y0 = bounds.y0 - 1, columns = bounds.x1 - x0 + 2;
+    const mesh = [];
+    for (let y = y0; y <= bounds.y1 + 1; y++) for (let x = x0; x <= bounds.x1 + 1; x++) mesh.push(vertex(x, y));
+    const solid = p => p.u >= 0 && p.v >= 0 && p.u < width && p.v < height && fill.data[(p.v * width + p.u) * 4 + 3] > 0;
+    const box = { x0: width, y0: height, x1: 0, y1: 0 };
+    for (let j = 0; j + 1 < mesh.length / columns; j++) for (let i = 0; i + 1 < columns; i++) {
+      const k = j * columns + i, quad = [mesh[k], mesh[k + 1], mesh[k + columns + 1], mesh[k + columns]];
+      if (!quad.some(solid)) continue;
+      drawTriangle(fill, out, quad[0], quad[1], quad[2]);
+      drawTriangle(fill, out, quad[0], quad[2], quad[3]);
+      for (const p of quad) {
+        box.x0 = Math.max(0, Math.min(box.x0, Math.floor(p.x))); box.y0 = Math.max(0, Math.min(box.y0, Math.floor(p.y)));
+        box.x1 = Math.min(width - 1, Math.max(box.x1, Math.ceil(p.x))); box.y1 = Math.min(height - 1, Math.max(box.y1, Math.ceil(p.y)));
       }
     }
-    return inkOutline({ width, height, data }, disk, (base.outline || 3) * (thin < 1 ? 0.7 : 1), box);
+    return inkOutline(out, disk, depth, (base.outline || 3) * (thin < 1 ? 0.7 : 1), box);
   }
 
   // ── Looks and limits ─────────────────────────────────────

@@ -8,7 +8,7 @@ yet.** The game still draws the original baked eyes.
 |---|---|---|
 | Lid masks | Kenkari, Rakako'an, Porakaneki, Mashtzarr, Mammakhbuur | upper lid x/y/rotation; lower lid x/y/rotation/convexity. Added on top of the expression masks |
 | Drawn eyes | Mao'ao, Engh-sho (on snow goggles, no blink), Omgurku | 3 points and 2 segment curves; Engh-sho also thickness (middle, each end as a % of it); a blink is the line thinned |
-| Stripes | Tletingan, Longoran, Nuhongan | stripe sprite bent on a 3-point spline, plus thickness (middle, with the tip as a % of it); root pinned on the disk edge, spine along the stripe's long axis, outline redrawn after bending |
+| Stripes | Tletingan, Longoran, Nuhongan | stripe sprite bent on a 3-point spline, plus thickness (middle, with the tip as a % of it); only a hairline pinned along the curve around the root (mesh warp, so no gap can open), spine along the stripe's long axis, outline redrawn after bending |
 
 Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
 (screen-left) eye.
