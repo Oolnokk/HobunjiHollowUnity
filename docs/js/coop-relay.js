@@ -58,9 +58,10 @@
     function open() {
       let mine;
       try { mine = socket = new WebSocket(address); } catch (error) { closed = true; setState('refused', 'This browser cannot reach the server: ' + (error?.message || error)); return; }
-      slow = setTimeout(() => { if (socket === mine && mine.readyState !== 1) { mine.onclose = null; mine.close(); again(); } }, SILENT_MS);
+      slow = setTimeout(() => { if (socket === mine && mine.readyState !== 1) { again(); mine.close(); } }, SILENT_MS); // Let go first: close() reports an error too.
       mine.onopen = () => { clearTimeout(slow); mine.send('!' + JSON.stringify(hello)); };
       mine.onclose = () => { if (socket === mine) again(); };
+      mine.onerror = () => { if (socket === mine) again(); }; // Some clients report a refused connection only as an error. It is dead already.
       mine.onmessage = event => {
         if (socket !== mine || typeof event.data !== 'string') return;
         counts.bytesReceived += event.data.length;
