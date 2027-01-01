@@ -276,8 +276,8 @@
   <script src="js/den-nest-system.js?v=20261223hf427389"></script>
   <script src="js/corpse-hold-loot.js?v=20261214reviveClock3"></script>
   <script src="js/companion-downed.js?v=20261226hea965cb"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
-  <script src="js/player-downed.js?v=20261225h9af35cd"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
-  <script src="js/player-crawl.js?v=20261225h2c4f62c"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
+  <script src="js/player-downed.js?v=20270101hc6a59eb"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
+  <script src="js/player-crawl.js?v=20270101hd8dcf69"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
   <script src="js/player-crouch.js?v=1"></script> <!-- Crouch toggle: lowers the body volume behind cover. Initialised by game.js. -->
   <script src="js/companion-command-wheel.js?v=20261225hbbfa7b4"></script> <!-- Downed player's companion order (fight / revive me) on the shared command wheel. Initialised by game.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD
@@ -551,6 +551,7 @@
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
+  <script src="js/player-pose-stream.js?v=1"></script> <!-- One player's drawn pose as data (body, hands, held weapon/item), for the other co-op windows. Initialised by game.js. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-session.js?v=1"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
   <script src="js/coop-ui.js?v=1"></script> <!-- Co-op badge + Settings buttons; starts ?coop=host / ?coop=join. -->

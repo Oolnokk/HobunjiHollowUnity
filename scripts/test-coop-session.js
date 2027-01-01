@@ -19,14 +19,16 @@ class FakeChannel {
 function makeWindow({ name, guest = false, world = 'w1', area = 'farm', characterId = name, search = '' }) {
   const timers = new Map(), frames = new Map(), listeners = {};
   const w = {
-    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); }, location: { search },
+    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); }, removeEventListener: (type, fn) => { listeners[type] = (listeners[type] || []).filter(x => x !== fn); }, location: { search },
     __hobunjiGameStarted: true,
     __hobunjiPlayerProfile: { nickname: name, worldId: world, worldLabel: 'Farm ' + world, characterId, appearance: { speciesId: name } },
     RuntimeFrameScheduler: { register: (id, fn) => frames.set(id, fn), unregister: id => frames.delete(id) },
-    rebuilt: [], passages: [], toasts: [], clock: { day: guest ? 1 : 5, time01: guest ? 0 : 0.25 }, role: 'host', advanced: 0,
+    rebuilt: [], said: [], log: [], down: null, pulses: [], passages: [], toasts: [], clock: { day: guest ? 1 : 5, time01: guest ? 0 : 0.25 }, role: 'host', advanced: 0,
   };
   w.ToastNotifications = { showToast: text => w.toasts.push(text) };
-  w.RemotePlayerAvatar = { rebuild: p => w.rebuilt.push(p.name), sync() {} };
+  w.RemotePlayerAvatar = { rebuild: p => w.rebuilt.push(p.name), sync() {}, say: (p, text) => { w.said.push([p.name, text]); return true; } };
+  w.PlayerChat = { addLog: entry => w.log.push([entry.name, entry.text]) };
+  w.PlayerDowned = { bleedOut: () => w.down, applyRevivePulses: pulses => { w.pulses.push(pulses); w.down.remainingS += pulses; if (w.down.remainingS >= w.down.totalS) w.down = null; } };
   const passageListeners = [];
   w.CalendarSystem = {
     getRawDay: () => w.clock.day, getRawTime01: () => w.clock.time01,
@@ -48,7 +50,7 @@ function makeWindow({ name, guest = false, world = 'w1', area = 'farm', characte
   w.ActorRegistry.setLocalAreaResolver(() => area);
   return { w, me, ctx, coop: w.CoopSession, setArea: a => { area = a; },
     beat: () => { for (const fn of Array.from(timers.values())) fn(); }, frame: () => { for (const fn of Array.from(frames.values())) fn({}); },
-    emit: type => { for (const fn of listeners[type] || []) fn(); },
+    emit: (type, detail) => { for (const fn of listeners[type] || []) fn({ detail }); },
     others: () => Array.from(w.ActorRegistry.getPlayers()).filter(p => p !== me) };
 }
 const run = (windows, frames, ms = 16) => { for (let i = 0; i < frames; i++) { nowMs += ms; for (const x of windows) x.frame(); } };
@@ -121,6 +123,32 @@ const run = (windows, frames, ms = 16) => { for (let i = 0; i < frames; i++) { n
   const third = makeWindow({ name: 'Cy', guest: true }); third.coop.start('join'); run([host, guest, third], 20);
   assert.deepEqual(third.others().map(p => p.name).sort(), ['Ana', 'Bo']);
   assert.deepEqual(guest.others().map(p => p.name).sort(), ['Ana', 'Cy']);
+  const [boThere] = third.others().filter(p => p.name === 'Bo');
+
+  // Chat reaches everyone once, under the speaker's name, and not the speaker again.
+  guest.emit('hobunji-player-chat-send', { text: 'hello' });
+  assert.deepEqual([host.w.said, third.w.said, guest.w.said], [[['Bo', 'hello']], [['Bo', 'hello']], []]);
+  host.emit('hobunji-player-chat-send', { text: 'x'.repeat(1000) });
+  assert.equal(guest.w.log[0][1].length, 300);
+
+  // Downed: everyone sees it, a guest next to them revives them through the host, and only their own window heals.
+  host.setArea('farm'); host.me.x = guest.me.x; host.me.y = guest.me.y; run([host, guest, third], 20);
+  const TILE = 55, hold = reviver => reviver.w.RemotePlayerState.getHoldTarget(0, 0, { player: reviver.me, TILE, getCurrentArea: () => 'farm' });
+  assert.equal(hold(third), null);
+  guest.w.down = { remainingS: 15, totalS: 25 }; run([host, guest, third], 20);
+  for (const x of [host, third]) assert.equal(x.w.RemotePlayerState.hasDownedInArea('farm'), true);
+  const target = hold(third);
+  assert.match(target.holdLabel, /Bo/);
+  target.onRevivePulses(1); assert.deepEqual(guest.w.pulses, [1]);
+  run([host, guest, third], 20);
+  assert.equal(third.w.RemotePlayerState.remainingBleedOutS(boThere), 16, 'progress comes back from their window');
+  assert.equal(hold(third).reviveEpisode, target.reviveEpisode, 'still the same hold');
+  third.me.x += TILE * 30; run([host, guest, third], 20); target.onRevivePulses(1);
+  assert.equal(guest.w.pulses.length, 1, 'not from across the map');
+  third.me.x -= TILE * 30; run([host, guest, third], 20);
+  for (let i = 0; i < 9; i++) target.onRevivePulses(1);
+  assert.equal(guest.w.down, null); run([host, guest, third], 20);
+  assert.equal(hold(third), null); assert.equal(boThere._downed, false);
   third.emit('pagehide');
   assert.deepEqual(guest.others().map(p => p.name), ['Ana']);
 

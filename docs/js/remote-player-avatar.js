@@ -88,7 +88,7 @@
     const body = bodies.get(player);
     if (!body) return;
     bodies.delete(player);
-    if (body.walker) { try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
+    if (body.walker) { window.PlayerPoseStream?.release(body.walker); try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
   }
 
   // The player's look changed: drop the body; the next sync builds the new one.
@@ -123,7 +123,9 @@
   function drive(player, body, dt) {
     const walker = body.walker, root = walker?.root;
     if (!root || !root.parent) return;
+    const pose = player.netPose || null; // What that player's own window drew (js/player-pose-stream.js); absent for the dev dummy.
     const slot = player._crowdSlot;
+    if (slot || !pose) window.PlayerPoseStream?.release(walker); // A crowd scene, or nothing to copy: back to the ordinary walker.
     if (slot?.pose === 'sit' && window.CutscenePreviewHelpers?.cutscenePreviewApplyState) { // Seated in a crowd (e.g. a wedding pew): the same pose solve the cutscene runner uses for seated actors.
       window.CutscenePreviewHelpers.cutscenePreviewApplyState({ kind: 'npc', root, walker }, body.area,
         { c: slot.c, r: slot.r, rotation: slot.rotY, pose: 'sit', seatTarget: slot.seatTarget, proneBlend: 0 }, dt > 0 ? dt : 1 / 60);
@@ -132,11 +134,13 @@
     }
     if (body.seated) { body.seated = false; walker._cinematicPose = 'standing'; } // Back on their feet after the scene.
     const T = tile();
-    const tx = player.x / T, tz = player.y / T;
+    const posed = pose && !slot;
+    const tx = player.x / T + (posed ? pose.o[0] : 0), tz = player.y / T + (posed ? pose.o[2] : 0);
     const dx = tx - root.position.x, dz = tz - root.position.z, dist = Math.hypot(dx, dz);
     if (dist > SNAP_TILES) { root.position.x = tx; root.position.z = tz; }
-    else if (dist > 0.0005) { root.position.x = tx; root.position.z = tz; walker._tickFootsteps?.(dist); }
-    root.position.y = deps.npcSurfaceYAt(body.area, tx, tz, player.physicalFeetY ?? root.position.y); // Actual XZ + the guest's physical feet ceiling: tile-centre sampling floated guests beside/under decks.
+    else if (dist > 0.0005) { root.position.x = tx; root.position.z = tz; if (!posed || !pose.f) walker._tickFootsteps?.(dist); }
+    const surfaceY = deps.npcSurfaceYAt(body.area, tx, tz, player.physicalFeetY ?? root.position.y);
+    root.position.y = posed ? pose.o[1] : surfaceY; // Jumps, lunges and the walking bob are in the drawn height. Actual XZ + the guest's physical feet ceiling: tile-centre sampling floated guests beside/under decks.
     // Gait from the real displacement (smoothed so network jitter does not flicker the feet).
     const instant = dt > 0 && dist <= SNAP_TILES ? dist / dt : 0;
     body.speedTiles += (instant - body.speedTiles) * Math.min(1, dt * 10);
@@ -144,10 +148,27 @@
     walker._lastUpdateDt = dt;
     // Facing: the entity's own angle (px space, atan2(dy, dx)), through the NPC facing rule.
     const heading = Number.isFinite(player.angle) ? player.angle : (dist > 0.0005 ? Math.atan2(dz, dx) : null);
-    if (heading !== null) walker.applyFacingDeadzone?.(-heading + Math.PI / 2, 0.15);
+    if (posed) walker.applyFacingDeadzone?.(pose.w, 0.5); // Already eased in their window, including a swing's body turn.
+    else if (heading !== null) walker.applyFacingDeadzone?.(-heading + Math.PI / 2, 0.15);
     root.rotation.y = Number.isFinite(walker.rot) ? walker.rot : root.rotation.y;
+    if (posed) {
+      const legs = walker.legs, crawling = !!pose.c && window.PlayerCrawl?.poseLegs;
+      if (legs?.group) legs.group.rotation.y = crawling || heading === null ? 0 : -heading + Math.PI / 2 - root.rotation.y; // Feet keep the logical facing under a turned torso.
+      window.PlayerPoseStream?.apply(walker, pose, player.heldGear);
+      if (walker.groundShadow) { walker.groundShadow.position.y = surfaceY - root.position.y + (deps.groundShadowOffset?.() || 0); body.shadowMoved = true; }
+      if (crawling) crawling(legs, pose.c[0], pose.c[1], pose.c[2]);
+      else legs?.update(dt > 0 ? dt : 1 / 60, pose.e ? 0 : walker._moveSpeedTiles, false, pose.e ? seatedLegs(body, pose.e) : undefined, { airborne: !!(pose.f & (window.PlayerPoseStream?.FLAG.AIRBORNE || 0)), allowSpeedRun: true });
+      return; // Hands and weapon are placed; the civilian equipment code must not take them back.
+    }
+    if (body.shadowMoved) { body.shadowMoved = false; walker.groundShadow.position.y = deps.groundShadowOffset?.() || 0; }
     walker.legs?.update(dt > 0 ? dt : 1 / 60, walker._moveSpeedTiles, false);
     window.NpcHeldEquipment?.updateCutsceneWalker?.(walker);
+  }
+
+  function seatedLegs(body, seat) { // One object per body, refilled.
+    const out = body.seat ||= { seatY: 0, normalDeg: 0, footprintHalfDepth: 0, anchorZ: 0 };
+    out.seatY = seat[0]; out.normalDeg = seat[1]; out.footprintHalfDepth = seat[2]; out.anchorZ = seat[3];
+    return out;
   }
 
   function update(dt) {
@@ -157,10 +178,17 @@
     for (const [player, body] of bodies) if (body.walker) drive(player, body, dt);
   }
 
+  // A chat line over their head. False when their body is not on screen here.
+  function say(player, text) {
+    const body = bodies.get(player), root = body?.walker?.root;
+    if (!root?.parent || body.area !== deps.getCurrentArea()) return false;
+    return !!window.AmbientDialogue?.show(root, text, { speakerId: root.name || 'remote-player', vocabulary: false, mode: 'overhead', durationMs: 5200 });
+  }
+
   function disposeAll() { for (const p of Array.from(bodies.keys())) dispose(p); }
 
   window.RemotePlayerAvatar = {
-    init, update, sync, rebuild, disposeAll,
+    init, update, sync, rebuild, say, disposeAll,
     has: player => !!bodies.get(player)?.walker,
     getWalker: player => bodies.get(player)?.walker || null,
     debug: () => Array.from(bodies, ([p, b]) => ({ id: window.ActorRegistry?.idOf(p) || null, built: !!b.walker, building: b.building, area: b.area, speedTiles: +(b.speedTiles || 0).toFixed(2), visible: !!b.walker?.root?.parent })),

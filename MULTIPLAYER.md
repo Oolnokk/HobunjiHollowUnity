@@ -219,7 +219,7 @@ player in another zone does not hold it awake. **Purely visual LOD** (wildlife
 avatar hiding, NPC leg suppression, tree/brick/grass LOD, outline budget) stays
 keyed to the *local* player/camera on purpose — each client renders for itself.
 
-### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 1
+### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 2
 
 Play-test co-op on one computer, before anything goes online. Settings → **Co-op (test, two windows)** (developer
 mode) has *Host* and *Open second window*; the same by URL:
@@ -237,7 +237,8 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
 | Module | Owns |
 | --- | --- |
 | `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
-| `js/coop-session.js` | join/refuse/leave/reconnect, 20 Hz positions with interpolation, looks, host clock, sleep/wait votes |
+| `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
+| `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
 | `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
 | `js/storage-isolation.js` | the storage stand-ins, shared with `precreator-arena.js` |
 | `js/coop-ui.js` | status badge, Settings buttons, start from the URL |
@@ -246,16 +247,26 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
 - **Presence only.** Remote players are registered with `{ presenceOnly: true }`: drawn, counted and voting, but never
   targeted or hurt here and no reason to keep an area simulated, because their own window simulates their world. Drop
   the flag when creatures are shared.
+- **Poses are copied, not replayed.** Each window reads its own player right after drawing them (body height, yaw and
+  lean, both hands, the planes of the held weapon or bag item) and the others put that on their body for that player. So
+  every swing, combo, stance, aim, jump, dodge and crawl is carried without sending what the player *did* and without a
+  second copy of any pose math. Read `matrixWorld` as drawn; do not refresh it (weapon stances live in the tool holder's
+  own `updateMatrixWorld`). Attacks are only *shown*: they hit nothing in the other window yet.
+- **Downed and revive.** A player's own window owns their health and bleed-out. Others mirror it
+  (`RemotePlayerState.mirrorDowned`), which gives the normal Hold to Revive prompt; the pulses go to the owner's window,
+  which checks distance and applies them.
+- **Chat.** Sent from `PlayerChat`, relayed by the host, shown in the log and over the speaker's head (a toast when they
+  are in another area).
 - **Clock.** The guest runs `setClockAuthority('guest')` and gets the host's time four times a second through
   `restoreClock`. That runs no day/hour effects, so the guest's crops and weather do not follow.
 - **Sleep/Wait.** A guest's vote joins the host's `TimeConsensus`; the host advances the clock and sends the finished
   passage back, which the guest replays with `CalendarSystem.receiveRemotePassage`.
 - **The guest saves nothing.** A reload keeps its changes (character creation reloads); opening the link again is a fresh copy.
 
-**Not done yet:** held items, attacks, jumps, chat, companions, and revives between windows (stage 2); shared creatures
-and combat (stage 3); farming, drops, NPCs and guest saves (stage 4); online transport (stage 5). Data from another
+**Not done yet:** companions and mounts (a rider is shown walking), shared creatures, projectiles and combat, swing trails
+and sounds (stage 3); farming, drops, NPCs and guest saves (stage 4); online transport (stage 5). Data from another
 window is checked for shape only: before it comes from other people's computers, names, looks and areas need validation.
-Tests: `scripts/test-coop-session.js`, `scripts/test-coop-guest-sandbox.js`.
+Tests: `scripts/test-coop-session.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)
 

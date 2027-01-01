@@ -204,10 +204,9 @@
     const key = itemKey + '|' + JSON.stringify([metal.targetHex, metal.verdigrisHex, deps.quantizeOxidation(metal.oxidationAmount), metal.authoredPattern ? (metal.authoredPattern.id || 'pattern') : null]);
     let texture = holderVariantTextures.get(key);
     if (!texture) {
-      texture = loader.load(def.sprite);
+      texture = loader.load(def.sprite, loaded => recolorInto(loaded, def, itemKey, metal)); // After the load: it writes the plain sprite into the texture, over an earlier recolour.
       texture.magFilter = THREE.NearestFilter;
       texture.minFilter = THREE.NearestFilter;
-      recolorInto(texture, def, itemKey, metal);
       holderVariantTextures.set(key, texture);
       stats.holderVariants++;
     }

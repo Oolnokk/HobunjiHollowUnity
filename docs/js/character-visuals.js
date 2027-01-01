@@ -56,7 +56,7 @@
     { id: 'hat-overflow-plane', owner: 'hat-overflow-plane.js', covers: HUMANOIDS,
       note: 'Hat pixels past the portrait square ride the head bone on a bounds-free plane. Players/NPCs via the avatar builder, split bandit planes via attachToPlanes, compound riders via attach on the rider root.' },
     { id: 'held-bag-item-plane', owner: 'game.js (updateHeldItemHolder)', covers: [KINDS.PLAYER],
-      gap: 'NPCs hold tools/weapons through npc-held-equipment-v4.js but never bag items (food, flasks, seeds).' },
+      gap: 'NPCs hold tools/weapons through npc-held-equipment-v4.js but never bag items (food, flasks, seeds). Other co-op players do, through player-pose-stream.js.' },
     { id: 'procedural-hands', owner: 'procedural-hand-frame-driver.js', covers: HUMANOIDS,
       note: 'One managed rig per avatar; grips come from hand-tool-grips.js for any holder.' },
     { id: 'pants-garment', owner: 'pants-garment-renderer.js', covers: HUMANOIDS,

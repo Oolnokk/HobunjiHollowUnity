@@ -1,10 +1,11 @@
-// CoopSession: the co-op session, stage 1 (see "Two-window co-op" in MULTIPLAYER.md).
+// CoopSession: the co-op session, stage 2 (see "Two-window co-op" in MULTIPLAYER.md).
 //
 //   index.html?coop=host    this window hosts           index.html?coop=join    this window joins
 //   &coopRoom=name          separate rooms              &coopLag=80 &coopJitter=40 &coopLoss=0.1   fake a bad connection
 //
-// What is shared now: who is here, where they are, which way they face, what they look like, the
-// host's clock, and sleep/wait votes. NOT shared yet: creatures, NPCs, crops, items, combat. Each
+// What is shared now: who is here, where they are, what they look like, the pose they are drawn in with
+// whatever they hold (js/player-pose-stream.js), chat, being downed and revived, the host's clock, and
+// sleep/wait votes. NOT shared yet: creatures (companions and mounts too), NPCs, crops, items, damage. Each
 // window still simulates its own, so remote players are registered `presenceOnly`: they are seen and
 // they vote, but this window's enemies neither target nor hurt them.
 //
@@ -14,8 +15,9 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 1;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 2;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
+  const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
   const PROFILE_INTERVAL_MS = 2000; // How often the local look is compared with what was last sent.
   const BEAT_MS = 1000;           // Keep-alive, and how often a guest looks for a host.
@@ -24,6 +26,8 @@
   const HIDDEN_TIMEOUT_MS = 150000; // ...and a hidden one, whose timers browsers slow to one a minute.
   const SNAP_PX = 165;            // Three tiles. Longer jumps (teleport, door) are not glided across.
   const MAX_SAMPLES = 40;
+  const MAX_CHAT = 300;
+  const REVIVE_TILES = 4;         // A rescuer further away than this (lag included) is not believed.
   const FRAME_ID = 'CoopSession';
 
   let role = 'off';               // 'off' | 'host' | 'join'
@@ -52,11 +56,12 @@
   }
 
   // ── What this window says about its own player ────────────────────────
-  function localState() {
-    const me = localPlayer();
+  function localState(pose) {
+    const me = localPlayer(), down = window.PlayerDowned?.bleedOut?.();
     return {
       t: performance.now(), x: me.x, y: me.y, a: me.angle, area: registry().areaOf(me),
       feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
+      p: pose || null, d: down ? [down.remainingS, down.totalS] : null,
     };
   }
 
@@ -66,6 +71,7 @@
     return {
       name: String(own.nickname || 'Player').slice(0, 40), characterId: own.characterId ?? null,
       look: { appearance: dressed.appearance, equippedCosmetics: dressed.equippedCosmetics || [], appliedDyes: dressed.appliedDyes || {}, wornClothingItems: dressed.wornClothingItems },
+      gear: window.PlayerPoseStream?.gearLooks?.() || {}, // Mastery fire and plating of the tools they can draw.
     };
   }
 
@@ -86,7 +92,7 @@
 
   function addPeer(id) {
     let peer = peers.get(id);
-    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', samples: [], offset: null, hidden: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
+    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
     return peer;
   }
 
@@ -94,10 +100,11 @@
     if (!profile?.look?.appearance) return;
     const json = JSON.stringify(profile);
     if (json === peer.profileJson) return;
-    peer.profileJson = json; peer.profile = profile; peer.name = String(profile.name || 'Player').slice(0, 40);
+    const lookJson = JSON.stringify([profile.name, profile.look]), newLook = lookJson !== peer.lookJson;
+    peer.profileJson = json; peer.lookJson = lookJson; peer.profile = profile; peer.name = String(profile.name || 'Player').slice(0, 40);
     if (peer.entity) {
-      peer.entity.name = peer.name; peer.entity.avatarProfile = profile.look;
-      window.RemotePlayerAvatar?.rebuild?.(peer.entity);
+      peer.entity.name = peer.name; peer.entity.avatarProfile = profile.look; peer.entity.heldGear = profile.gear || null;
+      if (newLook) window.RemotePlayerAvatar?.rebuild?.(peer.entity);
     }
     changed();
   }
@@ -106,6 +113,8 @@
     if (!s || !finite(s.t) || !finite(s.x) || !finite(s.y)) return;
     const last = peer.samples[peer.samples.length - 1];
     if (last && s.t <= last.t) return; // Late or repeated.
+    if (last) peer.intervalMs = s.t - last.t;
+    if (s.p && window.PlayerPoseStream?.valid(s.p) !== true) s.p = null;
     // Sender clock -> our clock: the fastest delivery seen, allowed to creep up so a clock drift cannot strand it.
     const offset = performance.now() - s.t;
     peer.offset = peer.offset === null ? offset : Math.min(offset, peer.offset + 0.5);
@@ -118,7 +127,7 @@
     const entity = {
       x: s.x, y: s.y, vx: 0, vy: 0, angle: finite(s.a) ? s.a : 0, climbing: false,
       health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
-      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, isNetworkPlayer: true,
+      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, netPose: null, isNetworkPlayer: true,
     };
     if (!registry().registerPlayer(entity, { playerId: peer.id, presenceOnly: true })) return;
     peer.entity = entity;
@@ -130,7 +139,7 @@
     const peer = peers.get(id);
     if (!peer) return;
     peers.delete(id);
-    if (peer.entity) { registry().unregisterPlayer(peer.entity); window.RemotePlayerAvatar?.sync?.(); toast(`${peer.name} ${reason || 'left'}.`, false); }
+    if (peer.entity) { window.RemotePlayerState?.detach?.(peer.entity); registry().unregisterPlayer(peer.entity); window.RemotePlayerAvatar?.sync?.(); toast(`${peer.name} ${reason || 'left'}.`, false); }
     changed();
   }
 
@@ -141,23 +150,51 @@
     const at = now - peer.offset - INTERPOLATION_MS;
     while (samples.length > 2 && samples[1].t <= at) samples.shift();
     const a = samples[0], b = samples[1];
-    let x = a.x, y = a.y, angle = a.a, from = a;
+    let x = a.x, y = a.y, angle = a.a, from = a, pose = a.p || null;
     if (b && at > a.t) {
       const k = Math.min(1, (at - a.t) / (b.t - a.t));
-      if (a.area !== b.area || Math.hypot(b.x - a.x, b.y - a.y) > SNAP_PX) { if (k >= 1) { x = b.x; y = b.y; angle = b.a; from = b; } }
+      if (a.area !== b.area || Math.hypot(b.x - a.x, b.y - a.y) > SNAP_PX) { if (k >= 1) { x = b.x; y = b.y; angle = b.a; from = b; pose = b.p || null; } }
       else {
         x += (b.x - a.x) * k; y += (b.y - a.y) * k;
         const turn = b.a - a.a;
         angle = a.a + Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
         if (k >= 0.5) from = b;
+        pose = a.p && b.p ? window.PlayerPoseStream.blend(a.p, b.p, k, peer.pose) : from.p || null;
       }
     }
     entity.x = x; entity.y = y;
+    entity.netPose = pose;
     if (finite(angle)) entity.angle = angle;
     entity.areaId = from.area ?? null;
     entity.physicalFeetY = finite(from.feet) ? from.feet : null;
     if (finite(from.h)) entity.health = from.h;
     if (finite(from.mh)) entity.maxHealth = from.mh;
+    const down = Array.isArray(from.d) && finite(from.d[0]) && finite(from.d[1]) ? from.d : null;
+    if (down || entity._downed) window.RemotePlayerState?.mirrorDowned?.(entity, down && { remainingS: down[0], totalS: down[1] }, pulses => sendRevive(peer.id, pulses));
+  }
+
+  // ── Chat and rescue ───────────────────────────────────────────────────
+  function onLocalChat(event) { // The player pressed Enter in the chat box (js/player-chat.js).
+    const text = String(event.detail?.text || '').slice(0, MAX_CHAT);
+    if (text && peers.size) send('chat', { id: selfId, text });
+  }
+
+  function showChat(id, rawText) {
+    const peer = peers.get(id), text = String(rawText || '').slice(0, MAX_CHAT);
+    if (!peer || !text) return;
+    window.PlayerChat?.addLog?.({ name: peer.name, text, system: false });
+    if (!window.RemotePlayerAvatar?.say?.(peer.entity, text) && !window.PlayerChat?.isOpen) toast(`${peer.name}: ${text}`);
+  }
+
+  // This window's player is holding Revive on someone. Only their own window may heal them, so it gets the pulses.
+  function sendRevive(targetId, pulses) { send('revive', { to: role === 'join' ? hostId : targetId, target: targetId, by: selfId, pulses }); }
+
+  function receiveRevive(message, rescuer) { // `rescuer` is a peer here.
+    const pulses = Number(message.pulses), me = localPlayer(), them = rescuer?.entity;
+    if (!Number.isSafeInteger(pulses) || pulses < 1 || pulses > 4 || !me || !them || registry().isElsewhere?.(them, registry().areaOf(me))) return;
+    const tile = window.Combat?.deps?.TILE || 55;
+    if (Math.hypot(them.x - me.x, them.y - me.y) > tile * REVIVE_TILES) return;
+    window.PlayerDowned?.applyRevivePulses?.(pulses, 'assisted-revive', { rescuerName: rescuer.name });
   }
 
   // ── Host ──────────────────────────────────────────────────────────────
@@ -198,6 +235,12 @@
       case 'bye': if (known) { removePeer(known.id, 'left'); send('gone', { id: message.from }); } return;
       case 'profile': if (known) { setProfile(known, message.profile); send('profile', { id: known.id, profile: known.profile }); } return;
       case 'state': if (known) pushSample(known, message.s); return;
+      case 'chat': if (known) { showChat(known.id, message.text); for (const other of peers.values()) if (other !== known) send('chat', { to: other.id, id: known.id, text: message.text }); } return;
+      case 'revive':
+        if (!known) return;
+        if (message.target === selfId) receiveRevive(message, known);
+        else if (peers.has(message.target)) send('revive', { to: message.target, target: message.target, by: known.id, pulses: message.pulses });
+        return;
       case 'rest': if (known?.entity) voteRest(known, message); return;
       case 'rest-cancel': if (known?.entity) window.TimeConsensus?.cancelRest?.(known.entity); return;
     }
@@ -234,6 +277,8 @@
         for (const entry of message.players || []) { const peer = entry.id !== selfId && peers.get(entry.id); if (peer) { peer.heardAt = performance.now(); pushSample(peer, entry.s); } }
         return;
       case 'profile': if (message.id !== selfId) setProfile(addPeer(message.id), message.profile); return;
+      case 'chat': showChat(message.id, message.text); return;
+      case 'revive': if (message.target === selfId) receiveRevive(message, peers.get(message.by)); return;
       case 'clock': applyClock(message.clock); return;
       case 'passage': receivePassage(message.record); return;
       case 'gone': if (message.id === selfId) loseHost('The host dropped this window. Trying again…'); else removePeer(message.id, 'left'); return;
@@ -284,19 +329,31 @@
     send('hello', { worldId: worldId(), profile: selfProfile });
   }
 
+  function sendInterval() { // The host also keeps up with a busy guest, for the other guests.
+    if (window.PlayerPoseStream?.isBusy()) return BUSY_INTERVAL_MS;
+    if (role === 'host' && peers.size > 1) for (const peer of peers.values()) if (peer.intervalMs < SEND_INTERVAL_MS * 0.8) return BUSY_INTERVAL_MS;
+    return SEND_INTERVAL_MS;
+  }
+
+  function sendState(pose) {
+    if (role === 'off' || !peers.size || !ready()) return;
+    const own = localState(pose);
+    if (role === 'join') { send('state', { s: own }, { reliable: false }); return; }
+    const players = [{ id: selfId, s: own }];
+    for (const peer of peers.values()) { const s = peer.samples[peer.samples.length - 1]; if (s) players.push({ id: peer.id, s }); }
+    send('snap', { players }, { reliable: false });
+  }
+
   function frame() {
     if (role === 'off' || !ready()) return;
     const now = performance.now();
     for (const peer of peers.values()) applySamples(peer, now);
     if (!peers.size) return;
-    if (now - lastStateAt >= SEND_INTERVAL_MS) {
+    if (now - lastStateAt >= sendInterval()) {
       lastStateAt = now;
-      if (role === 'join') send('state', { s: localState() }, { reliable: false });
-      else {
-        const players = [{ id: selfId, s: localState() }];
-        for (const peer of peers.values()) { const s = peer.samples[peer.samples.length - 1]; if (s) players.push({ id: peer.id, s }); }
-        send('snap', { players }, { reliable: false });
-      }
+      const stream = window.PlayerPoseStream;
+      stream?.cancel(); // Nothing was drawn since the last request (a loading screen): do not wait for it.
+      if (!stream?.request(sendState)) sendState(null); // Normally answered by the frame about to be drawn.
     }
     if (role === 'host' && now - lastClockAt >= CLOCK_INTERVAL_MS) { lastClockAt = now; send('clock', { clock: clockNow() }, { reliable: false }); }
     if (now - lastProfileAt >= PROFILE_INTERVAL_MS) { lastProfileAt = now; if (refreshLocalProfile()) send('profile', { id: selfId, profile: selfProfile }); }
@@ -333,6 +390,8 @@
     lastStateAt = lastClockAt = lastProfileAt = -Infinity;
     window.RuntimeFrameScheduler.register(FRAME_ID, frame, { phase: 'pre-game', owner: 'CoopSession', description: 'Moves remote players and sends this player\'s position while a co-op session is open.', enabled: true });
     detachers = [window.TimeConsensus?.onEvent?.(onVote), window.CalendarSystem?.onPassageComplete?.(onHostPassage)].filter(Boolean);
+    window.addEventListener('hobunji-player-chat-send', onLocalChat);
+    detachers.push(() => window.removeEventListener('hobunji-player-chat-send', onLocalChat));
     beatTimer = setInterval(beat, BEAT_MS);
     setPhase('loading');
     beat();
@@ -346,6 +405,7 @@
     for (const detach of detachers) detach();
     detachers = [];
     window.RuntimeFrameScheduler.unregister?.(FRAME_ID);
+    window.PlayerPoseStream?.cancel();
     for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
     if (role === 'join') window.CalendarSystem?.setClockAuthority?.('host');
     role = 'off'; hostId = null;

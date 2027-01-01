@@ -15343,7 +15343,7 @@
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.RemotePlayerAvatar.init({
-        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt,
+        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt, groundShadowOffset: characterGroundShadowSurfaceOffset,
         getCurrentArea: () => currentArea,
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
@@ -37554,6 +37554,29 @@
         TILE,
         getBaseYaw: () => playerMesh.rotation.y,
         getPlayerMesh: () => playerMesh,
+      });
+      // Another co-op window draws this player from what this window drew: js/player-pose-stream.js.
+      window.PlayerPoseStream?.init({
+        TILE,
+        getPlayer: () => player,
+        getPlayerMesh: () => playerMesh,
+        getHandRig: () => playerAvatarGroup?.userData?.proceduralHandRig || null,
+        getToolMesh: () => (toolHolder.visible ? toolMeshMap[activeTool] || null : null),
+        getHeldItemPlane: () => (heldItemHolder.visible ? _heldItemPlane : null),
+        getHeldItemKey: () => _heldItemKey,
+        getSeat: () => (sitInteraction && sitInteraction.phase !== 'out' ? {
+          seatY: sitInteraction.seatWorldY, normalDeg: sitInteraction.seatNormalDeg,
+          footprintHalfDepth: sitInteraction.seatFootprintHalfDepth, anchorZ: sitInteraction.seatAnchorZ,
+        } : null),
+        getToolKeys: () => Object.values(equipmentSlots),
+        getToolLook: key => ({ mastery: toolMasteryLevel(key), metal: metalToolRecolorOptions(key) }),
+        makeHeldItemPlane: key => {
+          if (key === 'kurraya') return buildKurrayaAssembly();
+          const brew = window.AlchemySystem?.parseBrewedItemKey?.(key);
+          if (brew) window.AlchemySystem.ensureRecipeItemDef?.(brew.recipeId, brew.potencyTier); // A potion this window's player never brewed.
+          return ITEM_DEFS[key] ? makeHeldItemPlaneMesh({ key, icon: ITEM_DEFS[key].icon }) : null;
+        },
+        disposeHeldItemPlane: plane => disposeHeldItemPlaneMesh(plane, plane?.parent),
       });
       window.RemotePlayerState?.useSimulationClock?.(); // Avoid raw browser-frame time on the combat rescue countdown.
       window.TribeCamps?.useSimulationClock?.(); // NPC rescue pulses use the exact same game simulation delta.

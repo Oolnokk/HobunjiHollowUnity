@@ -19,7 +19,7 @@ const makeWalker = () => {
   const root = { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0 }, parent: null, visible: true };
   const scene = { add(r) { r.parent = scene; } };
   root.parent = scene;
-  return { root, rot: 0, rec: {}, legsDt: [], legs: { update(dt, speed) { this.last = { dt, speed }; } },
+  return { root, rot: 0, rec: {}, legsDt: [], legs: { group: { rotation: { y: 0 } }, update(dt, speed, _off, seat, motion) { this.last = { dt, speed, seat, motion }; } }, groundShadow: { position: { y: 0 } },
     applyFacingDeadzone(raw) { this.rot = raw; }, _tickFootsteps() {} };
 };
 avatar.init({
@@ -85,8 +85,24 @@ const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve()
   assert.equal(avatar.has(guest), false);
   assert.equal(disposed.length, 3, 'a build that finishes after the player left is disposed, not leaked');
 
-  // Leaving the session disposes everything.
+  // Co-op: the body takes the height, turn and lean the other window drew, and gives them back when that stops.
   guest.areaId = 'town'; avatar.sync(); await flush();
+  const posed = avatar.getWalker(guest), calls = [];
+  w.PlayerPoseStream = { FLAG: { AIRBORNE: 1 }, apply: (wk, pose, gear) => calls.push(['apply', gear]), release: () => calls.push(['release']) };
+  guest.angle = 0; guest.heldGear = { hatchet: {} };
+  guest.netPose = { o: [0.1, 2, 0], w: 1.2, f: 1 };
+  avatar.update(1 / 60);
+  assert.equal(posed.root.position.y, 2, 'in the air'); assert(Math.abs(posed.root.position.x - (guest.x / 64 + 0.1)) < 1e-9);
+  assert.equal(posed.groundShadow.position.y, -1.5, 'the shadow stays on the floor');
+  assert(Math.abs(posed.legs.group.rotation.y - (Math.PI / 2 - 1.2)) < 1e-9, 'feet keep the facing under a turned torso');
+  assert.equal(posed.legs.last.motion.airborne, true);
+  assert.deepEqual(calls, [['apply', guest.heldGear]]);
+  guest.netPose = { o: [0, 0.2, 0], w: 0, f: 0, e: [0.4, 5, 0.3, 0] }; avatar.update(1 / 60);
+  assert.deepEqual({ ...posed.legs.last.seat }, { seatY: 0.4, normalDeg: 5, footprintHalfDepth: 0.3, anchorZ: 0 });
+  guest.netPose = null; avatar.update(1 / 60);
+  assert.equal(calls.at(-1)[0], 'release'); assert.equal(posed.root.position.y, 0.5); assert.equal(posed.groundShadow.position.y, 0);
+
+  // Leaving the session disposes everything.
   const before = disposed.length;
   reg.unregisterPlayer(guest); avatar.sync();
   assert.equal(disposed.length, before + 1);
