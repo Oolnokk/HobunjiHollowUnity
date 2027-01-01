@@ -148,7 +148,7 @@ function testCarryableAutomaticAvatarPreview() {
     'late main-avatar rebuild must not overlay a second avatar over the carry preview');
 }
 
-function testRuntime() {
+async function testRuntime() {
   const scene=new Group(),player={x:4.5*64,y:3.5*64,health:100,angle:0,lastAttackReceivedAt:100};
   const grid=Array.from({length:10},()=>Array.from({length:10},()=>({type:'grass'})));
   let activeScene=scene; // Simulates area unload during bomb detonation without creating WebGL art.
@@ -192,7 +192,23 @@ function testRuntime() {
   const context={window,console,performance:{now:()=>clock},localStorage:{getItem:()=>null,setItem(){}}};
   vm.runInNewContext(read('docs/js/portrait-plane-outline-parity.js'),context,{filename:'portrait-plane-outline-parity.js'});
   vm.runInNewContext(read('docs/js/shattercasks.js'),context,{filename:'shattercasks.js'});
-  window.Shattercasks.tick(.2); // Completes initial world-id loading before creating the test Burden.
+  // Saved cargo may be built before the first regular Shattercasks poll.
+  const sh = window.Shattercasks;
+  sh.registerBurdenFactory('savedTest', async () => ({ group: new Group(), data: { carryable: {} } }));
+  const restored = await sh.createHangingBurden({ id: 'saved-back', payloadId: 'saved-back', kind: 'savedTest', hanging: false, x: 4, y: 0, z: 3 });
+  assert(restored);
+  sh.tick(.2);
+  assert.equal(sh.getBurden(restored.id), restored, 'first poll must not erase a saved ground model from its interaction registry');
+  const hands = await sh.createHangingBurden({ id: 'saved-hands', payloadId: 'saved-hands', kind: 'savedTest', hanging: false, x: 4, y: 0, z: 3 });
+  assert(sh.restorePlayerCarry(hands, 'hands'));
+  assert(sh.restorePlayerCarry(restored, 'back'), 'restore a saved back burden even if the hands are already occupied');
+  assert.equal(sh.backCarriedInfo().payloadId, 'saved-back');
+  assert.equal(sh.heldBurdenInfo().payloadId, 'saved-hands');
+  assert.equal(restored.group.parent, portrait);
+  assert.equal(hands.group.parent, headJoint);
+  assert(sh.discardBurden(hands));
+  assert(sh.takeFromBack(), 'restored burden is retrievable');
+  assert(sh.discardBurden(restored));
   const causes=[]; // Tracks the custom impact callback invoked by the real carrier-damage path.
   const charge=window.Shattercasks.registerBurden({mapId:'map_back_test',scene,group:new Group(),
     id:'test-carrier-charge',kind:'otherExplosive',hanging:false,
@@ -566,5 +582,4 @@ function testRuntime() {
 testEditorAuthoring();
 testCarryableTabBoot();
 testCarryableAutomaticAvatarPreview();
-testRuntime();
-console.log('PASS back-carried burdens: live portrait selection, deadzone parenting, carrier collision, transitions, rebuilds, explosions, editor');
+testRuntime().then(() => console.log('PASS back-carried burdens: live portrait selection, deadzone parenting, carrier collision, transitions, rebuilds, explosions, editor')).catch(error => { console.error(error); process.exitCode = 1; });
