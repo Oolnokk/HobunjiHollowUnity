@@ -10,7 +10,7 @@
     "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit4",
     "js/ruin-hidden-secrets.js?v=20261231h421e5a6",
     "js/ruin-room-system.js?v=20261231h070e586",
-    "js/ruin-side-treasures.js?v=1",
+    "js/ruin-side-treasures.js?v=20270101h2a5ffdc",
     "js/ruin-layer-playable.js?v=20261231hfabdba1",
     "js/ruin-v50-native-mechanisms.js?v=20270101hf6f2b62",
     "js/ruin-v50-native-floors.js?v=20261231h02e160e",
