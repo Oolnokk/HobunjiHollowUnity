@@ -192,11 +192,12 @@ assert.equal(vitalHud.children[0].children.length, 6, 'mounted display preserves
 assert.deepEqual(Array.from(claims['mount-riding'].map(x => x.actionId)), ['dodge', 'jump']);
 const mount = win.Mounts.rideEntity;
 mount.x = player.x; mount.y = player.y;
-// Boarding engages automatic cruise; explicit back brakes latch a stop.
+// Boarding remains stationary; explicit forward and back reins start and stop cruise.
 const idleX = mount.x;
 for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1 / 60);
-assert(win.Mounts.ridingDebug.cruise && win.Mounts.ridingDebug.speedPxS > 0, 'boarding engages hands-free propulsion');
-assert(mount.x > idleX, 'neutral cruising advances the mount');
+assert.equal(win.Mounts.ridingDebug.cruise, false, 'boarding does not engage hands-free propulsion');
+assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
+assert.equal(mount.x, idleX, 'neutral reins after boarding do not advance the mount');
 input.y = 1;
 for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1 / 60);
 input.y = 0;
@@ -208,7 +209,7 @@ assert.equal(mount.x, stoppedX0); assert.equal(mount.y, stoppedY0);
 input.x = 1; // Explicitly ask the mount to advance across the rock cluster.
 let autoHopSeen = false;
 let lifted = false, topFrames = 0; // Stable rock support should persist over the contiguous patch.
-for (let frame = 0; frame < 300; frame++) {
+for (let frame = 0; frame < 1200; frame++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   if (mount._mountHop) autoHopSeen = true;
@@ -312,10 +313,10 @@ assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debou
 mountedEdge('dodge','release');
 for(let i=0;i<3;i++){ now+=300; mountedEdge('dodge','press'); mountedEdge('dodge','release'); }
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
-assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.5, 'a wheat kicks the speed up on the press itself');
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS - (win.Mounts.mountedMinimumSpeedPxS() + (win.Mounts.mountedWheatPeakSpeedPxS() - win.Mounts.mountedMinimumSpeedPxS()) * 4/6)) < 1e-6, 'four quick wheat presses grant four exact speed steps');
 for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
-assert(win.Mounts.cameraFovKickDeg > 3, 'the surge visibly widens the camera');
-assert(win.Mounts.ridingDebug.gaitRateMul > 1.4, 'the legs quicken with the surge');
+assert(win.Mounts.cameraFovKickDeg > 2, 'the surge visibly widens the camera');
+assert(win.Mounts.ridingDebug.gaitRateMul > 1.2, 'the legs quicken with the surge');
 for (let i = 0; i < 55; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.25, 'wheat reaches a sustained gallop before the jump');
 const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press must add one hop regardless of earlier regression jumps.
@@ -464,10 +465,11 @@ input.x = 1; input.y = 0;
 function runCoastAtFrameRate(fps) {
   // Reset on clear ground at ordinary cruise before replaying the same 0.5 s
   // charged acceleration and 0.5 s unpowered coasting at different frame rates.
+  win.__resetRiding();
   mount.x = 22 * T; mount.y = 9 * T;
   input.x = 1; input.y = 0;
   for (let i = 0; i < 240; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
-  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - normalMountedSpeed) < 0.01, 'frame-rate fixture returns to the full player-derived ordinary cruise');
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - win.Mounts.mountedMinimumSpeedPxS()) < 0.01, 'frame-rate fixture returns to precision cruise');
   assert.equal(win.Mounts.setMountedCombatWindupBoost('mountedCharge', 2.5, 1), true);
   for (let i = 0; i < fps / 2; i++) { now += 1000 / fps; win.Mounts.updateMountedMovement(1 / fps); }
   const accelerated = win.Mounts.ridingDebug.speedPxS; // Same funded 0.5 s charge, independent of simulation frequency.
@@ -485,19 +487,40 @@ for (const sample of [coast30fps, coast120fps]) {
   assert(sample.coasted < sample.accelerated, 'unpowered mount coasting never adds speed');
 }
 
-mount.x = 22 * T; mount.y = 9 * T;
-for (let i = 0; i < 240; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
-const wheatBeforeExpiryCheck = win.Mounts.ridingDebug.wheatRemaining; // Wheat tests must consume one charge and cannot reuse combat boost state.
-assert.equal(win.Mounts.accelerateMount(), true);
-for (let i = 0; i < 120; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
-assert(win.Mounts.ridingDebug.boostSeconds > 0.9, 'wheat gallop still has sustained duration after two seconds');
-for (let i = 0; i < 98; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
-assert.equal(win.Mounts.ridingDebug.boostSeconds, 0, 'wheat surge ends normally rather than lingering after its duration');
-const wheatReleaseSpeed = win.Mounts.ridingDebug.speedPxS; // Surviving physical forward momentum when the wheat timer expires.
-for (let i = 0; i < 30; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
-assert(wheatReleaseSpeed > normalMountedSpeed * 0.85, 'wheat acceleration achieves a real speed increase before expiring');
-assert(wheatReleaseSpeed - win.Mounts.ridingDebug.speedPxS < 140, 'wheat expiry uses the same gentle passive coasting as mounted combat');
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, wheatBeforeExpiryCheck - 1, 'coasting does not consume additional wheat charges');
+// Six quick presses reach the old peak, with recovery and decay operating independently.
+win.__resetRiding();
+mount.x = 22*T; mount.y = 9*T;
+const crawlSpeed = win.Mounts.mountedMinimumSpeedPxS();
+const wheatPeak = win.Mounts.mountedWheatPeakSpeedPxS();
+const wheatFrame = () => {
+  mount.x = 22*T; mount.y = 9*T; now += 1000/60;
+  win.Mounts.updateMountedMovement(1/60);
+};
+for (let i = 1; i <= 6; i++) {
+  assert(win.Mounts.accelerateMount());
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - (crawlSpeed + (wheatPeak-crawlSpeed)*i/6)) < 1e-6);
+}
+assert.equal(win.Mounts.ridingDebug.wheatRemaining, 0);
+assert.equal(win.Mounts.accelerateMount(), false);
+for (let i=0;i<120;i++) wheatFrame();
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS-wheatPeak)<1e-6, 'full strength is held for the first few seconds');
+for (let i=0;i<84;i++) wheatFrame();
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,1,'wheat recovers before its boost expires');
+assert(win.Mounts.ridingDebug.wheatBoostStrength<6,'boost gradually fades even while recharge advances');
+assert(win.Mounts.accelerateMount(),'recovered wheat can overlap six previous boosts');
+assert.equal(win.Mounts.ridingDebug.wheatBoostStacks,7);
+assert.equal(win.Mounts.ridingDebug.speedPxS,wheatPeak,'overflow sustains but does not exceed peak');
+for (let i=0;i<240;i++) wheatFrame();
+assert(win.Mounts.ridingDebug.speedPxS<wheatPeak && win.Mounts.ridingDebug.speedPxS>crawlSpeed,'gradual slowdown toward precision speed');
+for (let i=0;i<1080;i++) wheatFrame();
+assert.equal(win.Mounts.ridingDebug.boostSeconds,0);
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,6);
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS-crawlSpeed)<1e-6,'expiry converges to the global minimum');
+const previousTraining = win.StableAnimalProgression;
+win.StableAnimalProgression = {mountRidingModifiers:()=>({baseSpeed:1.2})};
+assert.equal(win.Mounts.mountedMinimumSpeedPxS(),crawlSpeed,'training cannot alter the precision crawl');
+assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS()-wheatPeak*1.2)<1e-6,'training still raises the six-wheat peak');
+win.StableAnimalProgression = previousTraining;
 
 mount.x = 18.5 * T; mount.y = 6.5 * T; // Same collision-tested tall boulder as the earlier riding regression.
 assert.equal(win.Mounts.setMountedCombatWindupBoost('mountedCharge', 3.5, 1), true);
@@ -647,10 +670,11 @@ refillWheat();
   const ordinaryCap = win.Mounts.mountedTopSpeedPxS();
   assert(Math.abs(ordinaryCap - deps.MOVE_SPEED*1.1) < 1e-6);
   assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*1.85) < 1e-6);
-  assert(win.Mounts.accelerateMount());
+  win.__resetRiding();
+  for(let i=0;i<5;i++) assert(win.Mounts.accelerateMount()); // Leave one wheat for the vault.
   advance(120);
   const unbuffedPeak = win.Mounts.ridingDebug.speedPxS;
-  assert(Math.abs(unbuffedPeak - ordinaryCap*1.85) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
+  assert(Math.abs(unbuffedPeak - (win.Mounts.mountedMinimumSpeedPxS() + (ordinaryCap*1.85-win.Mounts.mountedMinimumSpeedPxS())*5/6)) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
   mount.x = player.x = 32*T; mount.y = player.y = 10*T;
   assert(win.Mounts.jumpMount());
   const unbuffedVault = win.Mounts.ridingDebug.lastVault;
@@ -661,12 +685,12 @@ refillWheat();
   cooking = 1.2; alchemy = 1.15; rested = 1.08;
   const playerBuff = cooking*alchemy*rested; // The same multiplicative player-run pipeline, not an additional mounted-only copy.
   advance(120);
-  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap*playerBuff) < 1e-6, 'food, potion and rest raise real mounted cruising speed');
-  assert(win.Mounts.accelerateMount());
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - win.Mounts.mountedMinimumSpeedPxS()) < 1e-6, 'food, potion and rest raise real mounted cruising speed');
+  for(let i=0;i<5;i++) assert(win.Mounts.accelerateMount());
   advance(120);
   const buffedPeak = win.Mounts.ridingDebug.speedPxS;
   assert(Math.abs(buffedPeak - unbuffedPeak*playerBuff) < 1e-6, 'player buffs also raise the actual reached wheat peak exactly once');
-  assert(Math.abs(win.Mounts.ridingDebug.wheatPeakPxS - buffedPeak) < 1e-6, 'mobile diagnostics report the same buffed peak');
+  assert(Math.abs(win.Mounts.ridingDebug.wheatTargetPxS - buffedPeak) < 1e-6, 'mobile diagnostics report the same buffed peak');
   mount.x = player.x = 32*T; mount.y = player.y = 10*T;
   assert(win.Mounts.jumpMount());
   const buffedVault = win.Mounts.ridingDebug.lastVault;
@@ -692,6 +716,8 @@ refillWheat();
     {MathUtils:{clamp:deps.clamp,lerp:(a,b,t)=>a+(b-a)*t}},deps,Math.PI/2,Math.PI/15);
   win.Combat.meleeLungeProfile = profile;
   win.Combat.deps = {...win.Combat.deps, getPlayerMeleeAimDirection: () => ({x:Math.cos(Math.PI/4),y:Math.sin(Math.PI/4),z:0})};
+  win.__resetRiding();
+  for(let i=0;i<4;i++) assert(win.Mounts.accelerateMount()); // Reserve two charges for the plateau traversal.
   mount.x = player.x = 40*T; mount.y = player.y = 10*T;
   assert(win.Mounts.jumpMount(), 'accelerated upward vault can start at a real cliff approach');
   assert.equal(win.Mounts.ridingDebug.lastVault.endY,3,'native PlayerJump and melee profile accept the full plateau tier');
@@ -715,7 +741,7 @@ refillWheat();
   advance(100);
   cooking=alchemy=rested=1;
   advance(480);
-  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap) < 1e-6, 'expiry restores ordinary cap after coasting');
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - win.Mounts.mountedMinimumSpeedPxS()) < 1e-6, 'expiry restores precision cap after coasting');
   win.CompanionMovementSpeed.dispose();
   delete win.CompanionMovementSpeed; delete win.CookingSystem; delete win.AlchemySystem;
   win.Combat = priorCombat;
@@ -747,7 +773,7 @@ refillWheat();
   input.x = 1; input.y = 0;
   for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
   const coastStart = win.Mounts.ridingDebug.speedPxS;
-  assert(coastStart > 100);
+  assert(Math.abs(coastStart-win.Mounts.mountedMinimumSpeedPxS())<1e-6);
   input.x = 0;
   mount.x = player.x = 20*T; mount.y = player.y = 10*T;
   const cruiseHeading = win.Mounts.ridingDebug.cruiseHeadingDeg; // Detours never overwrite this requested bearing.
@@ -1078,7 +1104,7 @@ refillWheat();
   input.x = 0; input.y = 0; step(90);
   const h0 = intent();
 
-  input.x = 1; input.y = 0; step(30); // Right rein.
+  input.x = 1; input.y = 0; step(15); // Right rein.
   const turnedRight = deps.angleDiff(intent(), h0);
   assert(turnedRight > 0.5, 'a right rein rotates the intended heading to the right (' + turnedRight.toFixed(2) + ' rad)');
   assert(Math.abs(deps.angleDiff(intent(), body())) < 0.2, 'the body follows the intent, a frame or two behind');
@@ -1091,7 +1117,7 @@ refillWheat();
   assert(Math.abs(deps.angleDiff(body(), held)) < 1e-3, 'and the body settles onto it');
   assert(win.Mounts.ridingDebug.speedPxS > 0, 'hands-free cruise continues on that heading');
 
-  input.x = -1; step(30); // Left rein turns it back.
+  input.x = -1; step(15); // Left rein turns it back.
   assert(deps.angleDiff(intent(), held) < -0.5, 'a left rein rotates the intended heading to the left (delta ' + deps.angleDiff(intent(), held).toFixed(3) + ', speed ' + win.Mounts.ridingDebug.speedPxS.toFixed(0) + ', owner ' + win.Mounts.ridingDebug.steeringOwner + ')');
 
   // Analog throw scales the turn; the rest of the thumb's wobble is a deadzone.
@@ -1176,6 +1202,20 @@ refillWheat();
   win.MountedCameraFollow.sync(1/60);
   assert(Math.abs(wrap(azimuthOffsetDeg - yawBeforeVault)) < 1e-6, 'committed vault heading snap does not turn the view');
   for (let i = 0; i < 240 && win.Mounts.ridingDebug.jumping; i++) { win.Mounts.updateMountedMovement(1/60); win.MountedCameraFollow.sync(1/60); }
+
+  // Actual mount path following can rewrite its intended heading without moving the camera.
+  input.x = 0; input.y = 0; step(60);
+  const priorPathFollow = win.PathFollow;
+  const autoTurn = win.Mounts.intendedHeading + Math.PI/2;
+  const beforeAutoYaw = azimuthOffsetDeg;
+  win.PathFollow = {reset(){}, isPathTile:()=>true, course:()=>autoTurn};
+  step(60);
+  assert.equal(win.Mounts.ridingDebug.steeringOwner, 'path');
+  assert(Math.abs(deps.angleDiff(win.Mounts.intendedHeading, autoTurn)) < 1e-6,'route turns the mount');
+  assert(Math.abs(wrap(azimuthOffsetDeg - beforeAutoYaw)) < 0.02,'autonomous route bend never turns the view');
+  win.PathFollow = priorPathFollow;
+  step(30);
+  assert(Math.abs(wrap(azimuthOffsetDeg - beforeAutoYaw)) < 0.02,'no delayed camera catch-up after the route ends');
 
   // Scripted/menu camera owners keep their own yaw; returning does not catch up.
   gameplayCamera = false;

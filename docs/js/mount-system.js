@@ -46,10 +46,12 @@
   let mountRushOutT = 0;
   let mountRushInT = 0;
   const WHEAT_MAX = 6; // Six OoT-style boost charges displayed by the riding HUD.
-  const WHEAT_RECOVER_S = 3.3; // Seconds without an active surge before one spent charge regrows.
-  const BOOST_DURATION_S = 3.6; // One wheat sustains a gallop long enough to build and use its momentum.
-  const WHEAT_RAMP_S = 0.35; // Time to close the rest of the gallop after the press's instant kick.
-  const WHEAT_KICK_FRACTION = 0.65; // Share of the missing gallop speed granted on the press itself, so a wheat is felt immediately (OoT carrot).
+  const WHEAT_RECOVER_S = 3.3; // Seconds per recovered charge, even while a boost is active.
+  const WHEAT_HOLD_S = 3; // Each boost retains full strength long enough to spend the initial six.
+  const BOOST_DURATION_S = 12; // Each ground boost then fades linearly over nine seconds.
+  const VAULT_SURGE_DURATION_S = 3.6; // Preserve the independently authored vault momentum.
+  const MOUNT_MIN_RUN_RATIO = 0.25; // Untrained precision crawl as a fraction of live player run speed.
+  const WHEAT_RAMP_S = 0.35; // Recovery of earned speed after collision or other transient slowdown.
   const VAULT_BASE_ARC = 1.25; // Natural rise at level aim; camera pitch adds to or trims the launch velocity.
   const VAULT_IMPULSE_RATIO = 0.6; // Camera-directed speed a vault's wheat ADDS, relative to cruise. Smaller than the ground gallop: the trade for height.
   const VAULT_LIFT_RATIO = 1.1; // Upward aim's vertical speed relative to cruise: enough to clear a full plateau tier at 45 degrees.
@@ -71,7 +73,9 @@
   const MOUNT_TOWN_TRACKING_DISTANCE_TILES = 2; // Long relocation does not count as walking over intervening stairs.
   let wheatRemaining = WHEAT_MAX; // Spent by mounted dodge presses, restored over time in updateMountedMovement.
   let wheatRecoveryS = 0; // Single-chunk regeneration clock, not an additional stamina resource.
-  let mountBoostS = 0; // Remaining wheat surge; read by movement and exertion scheduling.
+  let mountBoostS = 0; // Longest remaining ground boost; read by HUD and diagnostics.
+  const wheatBoostTimers = []; // Independent remaining lifetimes; replenished charges can overlap existing boosts.
+  let wheatBoostStrength = 0; // Sum of the fractional strengths, before the six-step speed cap.
   let vaultSurgeS = 0; // Remaining sustain of the momentum a vault's wheat earned.
   let vaultSurgeSpeedPxS = 0; // Horizontal launch speed held during that sustain.
   let mountRushFovDeg = 0; // Eased camera widening, read by game.js's camera update.
@@ -218,7 +222,7 @@
   function resetMountRidingResource() {
     wheatRemaining = WHEAT_MAX;
     wheatRecoveryS = 0;
-    mountBoostS = 0;
+    clearWheatBoosts();
     vaultSurgeS = 0; vaultSurgeSpeedPxS = 0;
     mountRushFovDeg = 0; mountGaitRateMul = 1;
     mountedCombatBoostS = 0;
@@ -228,7 +232,7 @@
     mountedWindupSpentFraction = 0;
     ridingDebug.coasting = false; // A newly summoned mount must never inherit the previous rider's momentum diagnostic.
     ridingDebug.braking = false; ridingDebug.throttle = false;
-    mountCruiseEnabled = true; // Boarding restores the original hands-free riding behavior.
+    mountCruiseEnabled = false; // Boarding is stationary until the rider deliberately urges the mount.
     ridingDebug.steeringOwner = 'neutral'; ridingDebug.hadSteeringIntent = false; // New summon starts with no cached steering.
     ridingDebug.lastVault = null; // Diagnostics belong to the current summoned mount.
     mountedOrbitTarget = null;
@@ -242,8 +246,11 @@
   function accelerateMount() {
     if (mountRideState !== 'mounted' || !mountRideEntity || mountRideEntity._cliffWall || wheatRemaining <= 0) return false;
     spendWheat();
-    mountCurrentSpeedPxS += Math.max(0, mountedWheatPeakSpeedPxS() - mountCurrentSpeedPxS) * WHEAT_KICK_FRACTION;
-    mountBoostS = Math.max(mountBoostS, BOOST_DURATION_S);
+    wheatBoostTimers.push(BOOST_DURATION_S);
+    mountBoostS = BOOST_DURATION_S;
+    wheatBoostStrength += 1;
+    const target = mountedWheatTargetSpeedPxS(); // One press grants exactly its new interpolated step, without losing existing momentum.
+    mountCurrentSpeedPxS = Math.max(mountCurrentSpeedPxS, target);
     mountCruiseEnabled = true; // Wheat urges even a deliberately stopped animal back into sustained travel.
     ridingDebug.boosts++;
     whistleMount('sfx_whistle1.mp3');
@@ -254,8 +261,8 @@
 
   // Ground surges and vaults draw from the same charges.
   function spendWheat() {
+    if (wheatRemaining === WHEAT_MAX) wheatRecoveryS = 0; // Start the clock only when leaving full charges.
     wheatRemaining--;
-    wheatRecoveryS = 0;
   }
 
   function mountedTrainingModifiers() {
@@ -277,14 +284,52 @@
       * (deps?.getDevGlobalSpeedMul?.() ?? 1);
   }
 
-  function mountedTopSpeedPxS() {
-    const training = Number(mountedTrainingModifiers().baseSpeed); // Fleet Stride applies once outside the animal's shared species definition.
-    const carrierMobility = window.ResourceSystem?.movementMultiplier?.(mountRideEntity, 'walk') ?? 1; // Rider mobility already lives in playerRunningSpeed; the animal has its own independent resources.
-    return currentPlayerRunningSpeedPxS() * MOUNT_PLAYER_RUN_RATIO * carrierMobility * (Number.isFinite(training) && training > 0 ? training : 1);
+  function mountedUntrainedRunningSpeedPxS() {
+    const carrierMobility = window.ResourceSystem?.movementMultiplier?.(mountRideEntity, 'walk') ?? 1; // Rider and carrier have independent resources.
+    return currentPlayerRunningSpeedPxS() * carrierMobility;
+  }
+
+  function mountedTopSpeedPxS(untrained = mountedUntrainedRunningSpeedPxS()) {
+    const training = Number(mountedTrainingModifiers().baseSpeed); // Retain the trained reference for gallop, vault and combat.
+    return untrained * MOUNT_PLAYER_RUN_RATIO * (Number.isFinite(training) && training > 0 ? training : 1);
   }
 
   function mountedWheatPeakSpeedPxS(topSpeed = mountedTopSpeedPxS()) {
-    return topSpeed * BOOST_SPEED_RATIO; // Wheat multiplies the CURRENT player-buffed and trained cruising cap, never a static species speed.
+    return topSpeed * BOOST_SPEED_RATIO; // Six full wheat stacks preserve the former gallop cap.
+  }
+
+  function mountedMinimumSpeedPxS(untrained = mountedUntrainedRunningSpeedPxS()) {
+    return untrained * MOUNT_MIN_RUN_RATIO;
+  }
+
+  function mountedWheatTargetSpeedPxS(topSpeed, minimum) {
+    if (topSpeed === undefined || minimum === undefined) {
+      const untrained = mountedUntrainedRunningSpeedPxS(); // Sample shared mobility once when called outside the movement tick.
+      topSpeed ??= mountedTopSpeedPxS(untrained);
+      minimum ??= mountedMinimumSpeedPxS(untrained);
+    }
+    const fraction = Math.min(1, wheatBoostStrength / WHEAT_MAX); // Overflow keeps the peak longer rather than raising the existing speed ceiling.
+    return minimum + (mountedWheatPeakSpeedPxS(topSpeed) - minimum) * fraction;
+  }
+
+  function clearWheatBoosts() {
+    wheatBoostTimers.length = 0;
+    wheatBoostStrength = 0;
+    mountBoostS = 0;
+  }
+
+  function tickWheatBoosts(dt) {
+    let write = 0, strength = 0, longest = 0; // Compact in place; no per-frame allocations.
+    for (let i = 0; i < wheatBoostTimers.length; i++) {
+      const remaining = wheatBoostTimers[i] - dt;
+      if (remaining <= 1e-9) continue;
+      wheatBoostTimers[write++] = remaining;
+      strength += Math.min(1, remaining / (BOOST_DURATION_S - WHEAT_HOLD_S));
+      longest = Math.max(longest, remaining);
+    }
+    wheatBoostTimers.length = write;
+    wheatBoostStrength = strength;
+    mountBoostS = longest;
   }
 
   function mountedMeleeStaminaMultiplier() {
@@ -295,7 +340,7 @@
     if (mountRideState !== 'mounted' || !mountRideEntity) return 1;
     const measuredSpeed = Math.hypot(Number(mountRideEntity.vx) || 0, Number(mountRideEntity.vy) || 0); // Actual collision-tested carrier displacement.
     const currentSpeed = mountRideEntity._mountVaultMotionFrame ? Math.min(measuredSpeed, mountCurrentSpeedPxS) : measuredSpeed; // Scripted burst velocity cannot manufacture gallop damage; brakes and collisions still lower the bonus.
-    const baseSpeed = mountedTopSpeedPxS(); // Damage uses the same unboosted mount cap as actual riding.
+    const baseSpeed = mountedTopSpeedPxS(); // Preserve the trained reference used to scale momentum damage.
     const ratio = currentSpeed / Math.max(1, baseSpeed); // Preserves extra damage from genuinely high boosted velocity, and zero bonus against collisions.
     return (1 + Math.min(1.8, Math.max(0, ratio) * 0.65)) * (Number(mountedTrainingModifiers().meleeDamage) || 1);
   }
@@ -334,16 +379,17 @@
   }
 
   function updateWheatAndBreathing(m, dt, traveledPx) {
-    mountBoostS = Math.max(0, mountBoostS - dt);
+    tickWheatBoosts(dt);
     vaultSurgeS = Math.max(0, vaultSurgeS - dt);
     mountedCombatBoostS = Math.max(0, mountedCombatBoostS - dt);
     if (mountedCombatBoostS <= 0) mountedCombatBoostMultiplier = 1;
-    if (mountBoostS <= 0 && vaultSurgeS <= 0 && wheatRemaining < WHEAT_MAX) {
+    if (wheatRemaining < WHEAT_MAX) {
       wheatRecoveryS += dt;
-      if (wheatRecoveryS >= WHEAT_RECOVER_S) {
-        wheatRecoveryS -= WHEAT_RECOVER_S;
+      while (wheatRecoveryS + 1e-9 >= WHEAT_RECOVER_S && wheatRemaining < WHEAT_MAX) {
+        wheatRecoveryS = Math.max(0, wheatRecoveryS - WHEAT_RECOVER_S);
         wheatRemaining++;
       }
+      if (wheatRemaining === WHEAT_MAX) wheatRecoveryS = 0;
     }
     const spent = WHEAT_MAX - wheatRemaining;
     if (spent > 0 && traveledPx > 0.2) {
@@ -1280,7 +1326,7 @@
     if (!plan) return false;
     spendWheat();
     mountCurrentSpeedPxS = vaultSurgeSpeedPxS = plan.driftSpeedPxS; // The vault's speed carries through landing.
-    vaultSurgeS = BOOST_DURATION_S;
+    vaultSurgeS = VAULT_SURGE_DURATION_S;
     mountCruiseEnabled = true;
     whistleMount('sfx_whistle1.mp3');
     window.AnimalVocalizations?.mountExertion?.(m);
@@ -1819,18 +1865,20 @@
     if (!relativeReins && !alignForward) { deps.player.inputX = ix; deps.player.inputY = iy; } // Camera-aligned reins publish world-space intent below.
     deps.player.inputStrength = inputStrength;
 
-    const topSpeed = mountedTopSpeedPxS(); // Player run ×1.1, then training; wheat and combat multipliers are applied below.
+    const untrainedSpeed = mountedUntrainedRunningSpeedPxS(); // One live resource/buff sample for both endpoints.
+    const topSpeed = mountedTopSpeedPxS(untrainedSpeed); // Retained trained reference for peak speed, combat, and vaults.
+    const minimumSpeed = mountedMinimumSpeedPxS(untrainedSpeed); // Precision crawl ignores stable speed perks.
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
     ridingDebug.steeringOwner = 'neutral'; // Mobile diagnostic: stopped, reins, autonomous navigation, ranged orbit, or vault.
     const braking = backReins || (!relativeReins && !alignForward && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
     if (braking) mountCruiseEnabled = false; // A brake command remains effective after the input is released.
-    else if (inputStrength > 0.01 || mountBoostS > 0) mountCruiseEnabled = true;
+    else if (alignForward || (!relativeReins && inputStrength > 0.01)) mountCruiseEnabled = true; // Sideways shoulder reins alone cannot start a stopped mount.
     if (braking) {
       if (ridingDebug.hadSteeringIntent) window.GroundObstacleAvoidance?.reset('mounted'); // Clear once on disengagement, not every held brake frame.
       ridingDebug.hadSteeringIntent = false;
       mountCruiseHeading = mountAngle; // A new ride begins from the stopped animal's actual bearing.
-      mountBoostS = 0; // Cancel wheat thrust; releasing the brake cannot restart it.
+      clearWheatBoosts(); // Cancel all wheat thrust; releasing the brake cannot restart it.
       vaultSurgeS = 0;
     }
     const boosting = mountBoostS > 0;
@@ -1838,10 +1886,11 @@
     // A brake tap stays latched through both ground movement and committed flights.
     // Drain stored ground momentum exactly once per tick, even after release.
     if (!throttle) mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
-    const desiredSpeed = throttle ? Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed,
-      topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
-      topSpeed * mountedWindupMultiplier,
-      vaultSurgeS > 0 ? vaultSurgeSpeedPxS : 0) : 0; // Wheat/combat bonuses decay gently to cruise, never to an unwanted stop.
+    const combatTarget = Math.max(topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
+      topSpeed * mountedWindupMultiplier); // Existing combat grants stay independent from ground wheat.
+    const vaultTarget = vaultSurgeS > 0 ? vaultSurgeSpeedPxS : 0; // Preserve committed launch momentum.
+    const desiredSpeed = throttle ? Math.max(mountedWheatTargetSpeedPxS(topSpeed, minimumSpeed),
+      combatTarget, vaultTarget) : 0; // Wheat/combat bonuses decay gently to cruise, never to an unwanted stop.
     const flight = m._mountHop; // Capture the height datum before the hop advances or clears.
     m._mountVaultMotionFrame = !!(flight?.manual || flight?.obstacleHop); // Include touchdown until the next ordinary movement sample.
     if (!flight?.manual && !flight?.obstacleHop) m._mountVaultLandingY = null; // A later ground movement tick must not reuse an older landing height.
@@ -1861,8 +1910,7 @@
       }
     } else {
       if (mountCurrentSpeedPxS < desiredSpeed) {
-        const combatTarget = topSpeed * Math.max(1, mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0, mountedWindupMultiplier);
-        const fastTarget = Math.min(desiredSpeed, combatTarget); // Ordinary cruise/combat keeps its original acceleration; only wheat surplus ramps slowly.
+        const fastTarget = Math.min(desiredSpeed, Math.max(minimumSpeed, combatTarget, vaultTarget)); // Only ground wheat surplus uses the wheat ramp.
         const fastGain = Math.min(Math.max(0, fastTarget - mountCurrentSpeedPxS), deps.ACCEL * dt);
         mountCurrentSpeedPxS += fastGain;
         const remainingDt = Math.max(0, dt - fastGain / Math.max(1e-6, deps.ACCEL));
@@ -2056,13 +2104,15 @@
     get wallSession() { return mountRideEntity?._cliffWall?.session || null; },
     get wallSurfaceY() { return mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null; }, // Absolute wall feet Y; null off the wall.
     get cameraFocusY() { return mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null; }, // Focus height while on the face (shoulder cam already follows the pinned rider mesh).
+    get cameraFollowManualSteering() { return ridingDebug.steeringOwner === "reins"; }, // Automatic route changes are not rider-directed camera turns.
     get intendedHeading() { return mountCruiseHeading; }, // Where the mount is trying to go; the camera follows this, never the detouring body.
     consumeHeadingRebase() { const rebased = mountHeadingRebased; mountHeadingRebased = false; return rebased; }, // One-shot: true once after an intent snap the camera already matches.
     get renderSync() { return { ...mountRenderSync }; },
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
+    mountedMinimumSpeedPxS,
     mountedWheatPeakSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, autoRockSurface: !!mountRideEntity?._mountHop?.legs?.[mountRideEntity._mountHop.legIndex]?.surface, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, vaultSurgeSeconds: vaultSurgeS, rushFovDeg: mountRushFovDeg, gaitRateMul: mountGaitRateMul, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed, wallPhase: mountRideEntity?._cliffWall?.session?.phase || null, wallSurfaceY: mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null, wallLateral: mountRideEntity?._cliffWall?.session?.lateral ?? null }; },
+    get ridingDebug() { return { ...ridingDebug, autoRockSurface: !!mountRideEntity?._mountHop?.legs?.[mountRideEntity._mountHop.legIndex]?.surface, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, minimumSpeedPxS: mountedMinimumSpeedPxS(), wheatBoostStacks: wheatBoostTimers.length, wheatBoostStrength, wheatTargetPxS: mountedWheatTargetSpeedPxS(), boostSeconds: mountBoostS, vaultSurgeSeconds: vaultSurgeS, rushFovDeg: mountRushFovDeg, gaitRateMul: mountGaitRateMul, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed, wallPhase: mountRideEntity?._cliffWall?.session?.phase || null, wallSurfaceY: mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null, wallLateral: mountRideEntity?._cliffWall?.session?.lateral ?? null }; },
     accelerateMount, jumpMount,
     showWheat, applyVaultTilt: applyMountVaultTilt, clearVaultTilt: removeMountVaultTilt,
     canOccupyRockGround: (x, y) => deps?.canPlayerOccupy?.(x, y) === true, // Shared obstacle planner checks the native riding ground predicate.
