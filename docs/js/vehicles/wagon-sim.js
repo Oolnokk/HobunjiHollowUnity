@@ -8,6 +8,7 @@
 (function (root) {
   'use strict';
   const STEP = 1 / 60;
+  const AVOID_TURNS = [0.14, 0.28, 0.45, 0.65, 0.85, 1.05]; // Scan angles, ordered by deviation from the intended course.
 
   const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -185,9 +186,13 @@
   // Is the lane ahead of the hitch clear for this half-width?
   function laneClear(state, env, heading, radius) {
     const reach = state.def.hitchToAnimal + state.def.assist.reach;
-    let px = state.x, pz = state.z;
-    for (let s = 0.7; s <= reach; s += 0.35) {
-      const x = state.x + Math.cos(heading) * s, z = state.z + Math.sin(heading) * s;
+    // When threading, only the animal leads; probing from the hitch can see
+    // a wall the animal already passed and prevent any escape.
+    const offset = state.threading ? state.def.hitchToAnimal : 0;
+    const ox = state.threading ? state.ax : state.x, oz = state.threading ? state.az : state.z;
+    let px = ox, pz = oz;
+    for (let s = offset ? 0.35 : 0.7; s <= reach - offset; s += 0.35) {
+      const x = ox + Math.cos(heading) * s, z = oz + Math.sin(heading) * s;
       if (env.blocked(x, z, radius, px, pz)) return false;
       px = x; pz = z;
     }
@@ -196,19 +201,30 @@
 
   // A one-tile gap ahead, read from tile data: an open tile with a blocked tile on both sides. The wagon is wider
   // than a tile and narrower on its side than one, so that is exactly when it has to tip.
-  function findGap(state, env) {
+  function findGap(state, env, base) {
     if (!env.wall) return null;
-    const def = state.def, quarter = Math.round(state.heading / (Math.PI / 2)), angle = quarter * Math.PI / 2;
-    const alongX = quarter % 2 === 0, sign = Math.round(alongX ? Math.cos(angle) : Math.sin(angle)); // Which way down the grid it is driving.
-    const here = alongX ? state.x : state.z, line = alongX ? state.z : state.x;
+    const def = state.def, quarter = Math.round(base / (Math.PI / 2)), angle = quarter * Math.PI / 2;
+    const alongX = quarter % 2 === 0, sign = Math.round(alongX ? Math.cos(angle) : Math.sin(angle));
+    // Read from the animal's actual position, not the hitch behind it. A gap
+    // one lane off-centre needs time to align before the animal hits the wall.
+    const ax = state.threading ? state.ax : state.x + Math.cos(state.heading) * def.hitchToAnimal;
+    const az = state.threading ? state.az : state.z + Math.sin(state.heading) * def.hitchToAnimal;
+    const here = alongX ? ax : az, line = alongX ? az : ax;
     const wall = (a, c, fromC) => alongX ? env.wall(a, c, a, fromC) : env.wall(c, a, fromC, a);
-    const lane = Math.floor(line), nearest = line - lane < 0.5 ? lane - 1 : lane + 1;
-    for (let d = 0; d <= def.hitchToAnimal + def.assist.reach + 1; d += 0.5) {
-      const a = Math.floor(here + sign * d);
-      for (const c of [lane, nearest]) {
-        if (c === nearest && Math.abs(c + 0.5 - line) > 0.9) continue;
-        if (!wall(a, c, c) && wall(a, c - 1, c) && wall(a, c + 1, c)) return { angle, alongX, centre: c + 0.5 };
+    const lane = Math.floor(line), first = Math.floor(here);
+    const reach = def.assist.reach + 1;
+    for (let n = 0; n <= Math.ceil(reach); n++) {
+      const a = first + sign * n;
+      let best = null, bestOffset = Infinity;
+      for (let c = lane - 1; c <= lane + 1; c++) {
+        const offset = Math.abs(c + 0.5 - line);
+        if (offset > 1.5 || offset >= bestOffset) continue;
+        if (!wall(a, c, c) && wall(a, c - 1, c) && wall(a, c + 1, c)) {
+          best = { angle, alongX, centre: c + 0.5, entry: a + (sign < 0 ? 1 : 0), sign };
+          bestOffset = offset;
+        }
       }
+      if (best) return best;
     }
     return null;
   }
@@ -254,7 +270,14 @@
       const off = rail.centre - (rail.alongX ? state.az : state.ax);
       shift = clamp(off, -2.5 * dt, 2.5 * dt);
     }
-    const travel = state.speed * dt, airY = state.air ? state.lift[0].y : undefined;
+    let travel = state.speed * dt;
+    if (rail && Math.abs(rail.centre - (rail.alongX ? state.az : state.ax)) > 0.12) {
+      // Align laterally before the animal reaches the mouth. This matters even
+      // more when wheat or gearing makes forward travel faster than the shift.
+      const room = (rail.entry - (rail.alongX ? state.ax : state.az)) * rail.sign - r - 0.03;
+      travel = Math.min(travel, Math.max(0, room));
+    }
+    const airY = state.air ? state.lift[0].y : undefined;
     const stuck = env.blocked(state.ax, state.az, r, state.ax, state.az, airY);
     let moved = false;
     for (const deflect of [0, 0.05, -0.05, 0.11, -0.11, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65]) {
@@ -285,14 +308,27 @@
   // Head for a gap if there is one; otherwise, if something is in the way, swerve as little as will do.
   function scan(state, env, base) {
     const full = Math.max(...state.def.body.map(c => c.r));
-    const gap = findGap(state, env);
+    const threading = state.squeeze > 0 || Math.abs(state.roll) > 0.5;
+    // A clear lane should never be pulled sideways into a nearby gap.
+    if (!threading && laneClear(state, env, base, full)) return { avoid: 0, squeeze: false };
+    const gap = findGap(state, env, base);
     if (gap) return { avoid: 0, rail: gap, squeeze: true };
-    // Already threading something: hold the line, or the swerve would pull it off the far side of the gap.
-    if (state.squeeze > 0 || Math.abs(state.roll) > 0.5) return { avoid: 0, squeeze: false };
-    if (laneClear(state, env, base, full)) return { avoid: 0, squeeze: false };
-    const angle = [0.14, -0.14, 0.28, -0.28, 0.45, -0.45, 0.65, -0.65]
-      .find(a => laneClear(state, env, base + a, full));
-    return { avoid: angle || 0, squeeze: false };
+    // Once the animal is beyond the gap, the rear can still be pinched for
+    // several tiles. Do not disable its steering while the rear is on its side.
+    const radius = threading ? state.def.body[0].r : full;
+    if (threading && laneClear(state, env, base, radius)) return { avoid: 0, squeeze: false };
+    // Prefer the side of the current detour rather than zigzagging when two
+    // adjacent candidates trade places. Try wider turns only if needed.
+    const side = Math.sign(state.avoid);
+    if (side) {
+      for (const turn of AVOID_TURNS) if (laneClear(state, env, base + side * turn, radius)) return { avoid: side * turn, squeeze: false };
+    }
+    for (const turn of AVOID_TURNS) {
+      for (let sign = -1; sign <= 1; sign += 2) {
+        if (sign !== side && laneClear(state, env, base + sign * turn, radius)) return { avoid: sign * turn, squeeze: false };
+      }
+    }
+    return { avoid: 0, squeeze: false };
   }
 
   function steerAssist(state, env, dt, tip, base) {
@@ -370,6 +406,21 @@
     state.boost = 0;
   }
 
+  // A held course is not a hard rein pull just because the animal swerved.
+  // Keep the assist in control until the driver chooses a different bearing.
+  function courseReins(state, course, previousCourse, out) {
+    out.course = course;
+    const detouring = state.threading || state.squeeze > 0 || Math.abs(state.avoid) > 0.001 || Math.abs(state.ease) > 0.05;
+    if (detouring && Math.abs(wrap(course - previousCourse)) < 0.08) {
+      out.hands = false;
+      out.steer = 0;
+    } else {
+      const diff = wrap(course - state.heading);
+      out.steer = Math.abs(diff) < 0.02 ? 0 : clamp(diff / 0.3, -1, 1);
+    }
+    return out;
+  }
+
   function tick(state, input, env, dt) {
     const def = state.def, draft = state.draft;
     state.onRoad = !!env.onRoad?.(state.x, state.z);
@@ -402,7 +453,7 @@
     steerAssist(state, env, dt, !!input.tip, course ?? state.heading);
     state.ease = approach(state.ease, forced ? 0 : state.avoid, 4 * dt);
     let turn = course === undefined ? steer * turnRate * dt + clamp(state.ease * 4, -1, 1) * def.assist.rate * dt
-      : clamp(wrap(course + state.ease - state.heading) / 0.3, -1, 1) * turnRate * dt;
+      : clamp(wrap(course + state.ease - (state.threading ? state.lead : state.heading)) / 0.3, -1, 1) * turnRate * dt;
 
     if (Math.abs(state.speed) < 1e-5 && !turn && !state.cruising) { endSlide(state); heights(state, env, dt); return; }
     if ((state.squeeze > 0 || Math.abs(state.roll) > 0.5) && (state.speed > 0 || (state.speed === 0 && state.cruising))) {
@@ -473,7 +524,7 @@
     return state;
   }
 
-  const api = Object.freeze({ create, step, circles });
+  const api = Object.freeze({ create, step, circles, courseReins });
   root.WagonSim = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
