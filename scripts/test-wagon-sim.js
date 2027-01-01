@@ -342,3 +342,47 @@ test('holding a bearing through a squeeze does not fight the AI, but a new direc
   assert.deepEqual(sim.courseReins(s, 0, 0, {}), { course: 0, hands: false, steer: 0 });
   assert.deepEqual(sim.courseReins(s, 1.5, 0, {}), { course: 1.5, steer: 1 });
 });
+
+test('a gap hidden behind another obstacle does not trap the animal trying to line up', () => {
+  const env = squareWoods([[5, 0], [8, -1], [8, 1]]);
+  const s = sim.create(0, 0.09, 0.12, defs.wagon, defs.draftFor('ordinary'));
+  run(s, { drive: true, course: 0.12, hands: false }, env, 12);
+  assert.ok(s.x > 16 && s.bumps === 0, `x=${s.x}, bumps=${s.bumps}`);
+});
+
+test('a narrow pocket with a wall at its far end is not a passage', () => {
+  const env = squareWoods([[5, -1], [5, 1], [6, 0]]);
+  const s = sim.create(0, 0.5, 0, defs.wagon, defs.draftFor('ordinary'));
+  let pocket = false;
+  for (let i = 0; i < 720; i++) {
+    sim.step(s, { drive: true, course: 0, hands: false }, env, 1 / 60);
+    pocket ||= s.rail?.entry === 5 && s.rail?.centre === 0.5;
+  }
+  assert.equal(pocket, false, 'do not capture the blind pocket');
+  assert.ok(s.x > 16, `detoured to x=${s.x}`);
+});
+
+test('corner recovery lets the animal thread a narrow side route, even without a tile gap', () => {
+  const env = squareWoods([[5, -3], [7, -1], [7, 2]]);
+  const s = sim.create(0, -0.39, -0.21, defs.wagon, defs.draftFor('ordinary'));
+  run(s, { drive: true, course: -0.21, hands: false }, env, 12);
+  assert.ok(s.x > 16 && Math.abs(s.roll) < 0.05, `x=${s.x}, roll=${s.roll}`);
+});
+
+test('jump, reverse and a hard rein pull release the active gap rail immediately', () => {
+  const env = squareWoods([[7, -1], [7, 1]]);
+  for (const action of ['jump', 'reverse', 'steer']) {
+    const s = sim.create(0, 0.3, 0, defs.wagon, defs.draftFor('ordinary'));
+    for (let i = 0; i < 240 && !s.rail; i++) sim.step(s, { drive: true, course: 0, hands: false }, env, 1 / 60);
+    assert.ok(s.rail, 'already aligned to a gap');
+    if (action === 'jump') {
+      sim.step(s, { jump: true }, env, 1 / 60);
+      assert.ok(s.air);
+      sim.step(s, {}, env, 1 / 60);
+    } else if (action === 'reverse') {
+      run(s, { brake: true }, env, 1);
+      sim.step(s, { reverse: true }, env, 1 / 60);
+    } else sim.step(s, { drive: true, steer: 1 }, env, 1 / 60);
+    assert.equal(s.rail, null, action);
+  }
+});

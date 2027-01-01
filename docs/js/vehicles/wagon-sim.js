@@ -184,14 +184,14 @@
   }
 
   // Is the lane ahead of the hitch clear for this half-width?
-  function laneClear(state, env, heading, radius) {
-    const reach = state.def.hitchToAnimal + state.def.assist.reach;
+  function laneClear(state, env, heading, radius, fromAnimal = state.threading, distance = state.def.assist.reach) {
+    const reach = fromAnimal ? distance : state.def.hitchToAnimal + distance;
     // When threading, only the animal leads; probing from the hitch can see
     // a wall the animal already passed and prevent any escape.
-    const offset = state.threading ? state.def.hitchToAnimal : 0;
-    const ox = state.threading ? state.ax : state.x, oz = state.threading ? state.az : state.z;
+    const ox = state.threading ? state.ax : fromAnimal ? state.x + Math.cos(state.heading) * state.def.hitchToAnimal : state.x;
+    const oz = state.threading ? state.az : fromAnimal ? state.z + Math.sin(state.heading) * state.def.hitchToAnimal : state.z;
     let px = ox, pz = oz;
-    for (let s = offset ? 0.35 : 0.7; s <= reach - offset; s += 0.35) {
+    for (let s = fromAnimal ? 0.35 : 0.7; s <= reach; s += 0.35) {
       const x = ox + Math.cos(heading) * s, z = oz + Math.sin(heading) * s;
       if (env.blocked(x, z, radius, px, pz)) return false;
       px = x; pz = z;
@@ -220,7 +220,31 @@
         const offset = Math.abs(c + 0.5 - line);
         if (offset > 1.5 || offset >= bestOffset) continue;
         if (!wall(a, c, c) && wall(a, c - 1, c) && wall(a, c + 1, c)) {
-          best = { angle, alongX, centre: c + 0.5, entry: a + (sign < 0 ? 1 : 0), sign };
+          // Reject a closed pocket, including several narrow tiles in a row.
+          // A side opening is a valid exit; longer corridors may continue
+          // beyond the same bounded lookahead used for finding the mouth.
+          let closed = false;
+          for (let d = 1; d <= Math.ceil(reach); d++) {
+            const next = a + sign * d, prev = next - sign;
+            if (alongX ? env.wall(next, c, prev, c) : env.wall(c, next, c, prev)) { closed = true; break; }
+            if (!wall(next, c - 1, c) || !wall(next, c + 1, c)) break;
+          }
+          if (closed) continue;
+          const entry = a + (sign < 0 ? 1 : 0);
+          const radius = def.body[0].r;
+          // Do not capture a gap if the animal cannot reach its mouth. A tile
+          // can look open down the grid but be hidden behind another obstacle.
+          const mouth = here + sign * Math.max(0, (entry - here) * sign - radius - 0.03);
+          const tx = alongX ? mouth : c + 0.5, tz = alongX ? c + 0.5 : mouth;
+          const count = Math.max(1, Math.ceil(Math.hypot(tx - ax, tz - az) / 0.25));
+          let px = ax, pz = az, clear = true;
+          for (let i = 1; i <= count; i++) {
+            const x = ax + (tx - ax) * i / count, z = az + (tz - az) * i / count;
+            if (env.blocked(x, z, radius, px, pz)) { clear = false; break; }
+            px = x; pz = z;
+          }
+          if (!clear) continue;
+          best = { angle, alongX, centre: c + 0.5, entry, sign };
           bestOffset = offset;
         }
       }
@@ -328,15 +352,30 @@
         if (sign !== side && laneClear(state, env, base + sign * turn, radius)) return { avoid: sign * turn, squeeze: false };
       }
     }
+    // If the animal has nosed into a corner, the full-width trailer probes
+    // are no longer useful. Let the animal lead a short, passable detour,
+    // just as it does when threading a gap. Do not turn back down the road.
+    if (state.cruising && state.speed < 0.6) {
+      const narrow = state.def.body[0].r;
+      for (const turn of [0, 0.35, -0.35, 0.65, -0.65, 0.95, -0.95, 1.3, -1.3, 1.5, -1.5, Math.PI / 2, -Math.PI / 2]) {
+        if (laneClear(state, env, base + turn, narrow, true, 1.4)) return { avoid: turn, squeeze: true };
+      }
+    }
     return { avoid: 0, squeeze: false };
   }
 
-  function steerAssist(state, env, dt, tip, base) {
+  function steerAssist(state, env, dt, tip, base, forced) {
     const a = state.def.assist;
     state.scanWait -= dt;
     state.squeeze = Math.max(0, state.squeeze - dt);
     // Also look while stopped with the stick held: that is when it has nosed up against a gap.
-    if ((state.speed < 0.3 && !state.cruising) || state.speed < 0 || state.air || state.drifting) { state.avoid = 0; }
+    if (forced || (state.speed < 0.3 && !state.cruising) || state.speed < 0 || state.air || state.drifting) {
+      state.avoid = 0;
+      // A rail is a ground-navigation target, not a constraint on a jump,
+      // reverse or deliberate rein pull. Reacquire fresh on the next scan.
+      state.rail = null;
+      state.scanWait = 0;
+    }
     else if (state.scanWait <= 0) {
       state.scanWait = 0.1;
       const found = scan(state, env, base);
@@ -450,7 +489,7 @@
     // `course` is where the driver wants to go; detours steer away from it and come back, as a mount does.
     const course = input.course;
     const forced = input.hands !== false && Math.abs(steer) >= 0.7;
-    steerAssist(state, env, dt, !!input.tip, course ?? state.heading);
+    steerAssist(state, env, dt, !!input.tip, course ?? state.heading, forced);
     state.ease = approach(state.ease, forced ? 0 : state.avoid, 4 * dt);
     let turn = course === undefined ? steer * turnRate * dt + clamp(state.ease * 4, -1, 1) * def.assist.rate * dt
       : clamp(wrap(course + state.ease - (state.threading ? state.lead : state.heading)) / 0.3, -1, 1) * turnRate * dt;
