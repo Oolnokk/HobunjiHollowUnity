@@ -485,6 +485,7 @@
     const cooling = entry.cooling === true; // Cooldown uses only the main sprite, not additive layers.
     const wasCooling = sight.cooling;
     sight.cooling = cooling;
+    sight.bothMatched = !!entry.bothMatched;
     sight.cooldownProgress = cooling ? entry.cooldownProgress : 1;
     if (!cooling) for (const glow of sight.glows) attachLayerToScene(glow.sprite, entry.scene);
 
@@ -716,7 +717,15 @@
     ].join('\n');
   }
 
+  // What the player currently sees over this hostile: 2 spinning (both conditions), 1 floating, 0 none or recharging.
+  function cueTier(target) {
+    const sight = sights.get(target);
+    if (!sight || sight.cooling || sight.popStartedMs !== null) return 0;
+    return sight.bothMatched ? 2 : 1;
+  }
+
   window.QuickAttackBonusIndicator = {
+    cueTier,
     getConditions,
     getReadyState,
     getAfflictions: () => resolvedAfflictions(getReadyState()),

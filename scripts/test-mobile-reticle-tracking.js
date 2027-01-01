@@ -24,8 +24,13 @@ function tracker(distance=5) {
   context.camera.matrixWorldInverse={localTarget(){const yaw=context.desiredYaw+context.cameraAzimuthOffsetDeg*Math.PI/180,pitch=context.desiredPitch+context.cameraAngleOffsetDeg*Math.PI/180;return [Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)];}};
   context.THREE.MathUtils={degToRad:d=>d*Math.PI/180,clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),lerp:(a,b,t)=>a+(b-a)*t};
   context.performance={now:()=>0};
+  context.hostileObjects=[];context.LOCK_ON_ACQUIRE_TILES=10;context.autoTargetCandidateValid=()=>true;
+  context.camera.fov=50;context.camera.aspect=16/9;
   vm.createContext(context);
   vm.runInContext(core,context);
+  vm.runInContext(fs.readFileSync('docs/js/auto-target-cycle.js','utf8'),context);
+  const helpers=game.indexOf('      const softTargetView');
+  vm.runInContext(game.slice(helpers,game.indexOf('      function invalidateAutoTargetCache()',helpers)),context);
   const start=game.indexOf('      const mobileAutoTargetView');
   vm.runInContext(game.slice(start,game.indexOf('      function autoTargetCandidateValid(',start)),context);
   return context;
@@ -78,7 +83,8 @@ orbit.camera.matrixWorldInverse.localTarget=(point)=>{
 };
 for(let i=0;i<240;i++)orbit.updateMobileAutoTargetCamera(1/60);
 const local=orbit.camera.matrixWorldInverse.localTarget({x:5,y:0.4,z:0}); // Reticle center must actually converge on the prey with the real orbit geometry.
-assert(Math.abs(Math.atan2(local[0],-local[2]))<0.01&&Math.abs(Math.atan2(local[1],Math.hypot(local[0],local[2])))<0.01,'camera orbit centers prey horizontally and vertically');
+const deg=Math.PI/180; // Soft assist stops at its dead zone instead of centering.
+assert(Math.abs(Math.atan2(local[0],-local[2]))<=10*deg+0.01&&Math.abs(Math.atan2(local[1],Math.hypot(local[0],local[2])))<=6*deg+0.01,'camera orbit brings prey inside the assist dead zone');
 
 // An elevated creature follows its actual collider, rather than the ground tile.
 const elevated=tracker(0); // Directly above the player has no stable azimuth.
