@@ -24,7 +24,7 @@
   const held = new Set();    // Records a courier is bringing: saved where they will land, whatever the model is doing.
   const busy = id => pending.has(id) || held.has(id);
   let deps = null, records = [], worldId = null, clock = 0, saveClock = 0, dirty = false, lastArea = '';
-  const debug = { latestChange: 'Saved hand/back carry slots and character ownership survive login', spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
+  const debug = { latestChange: 'Saved carry slots survive login and registry resets; committed wagon cargo takes precedence', registryRepairs: 0, spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
 
   const burdens = () => window.Shattercasks;
   const area = () => String(deps?.getArea?.() || '');
@@ -35,7 +35,8 @@
   const liveFor = record => {
     const burden = live.get(record?.id);
     if (!burden) return null;
-    if (burden.exploded || !(burden.carried || burden.group?.parent)) { live.delete(record.id); return null; }
+    if (burden.exploded) { live.delete(record.id); return null; }
+    if (!(burden.group?.parent || burdens().isPlayerCarried(burden))) return null; // Keep the stale reference for reconcileRegistry to retire.
     return burden;
   };
   const recordOf = burden => (burden?.payloadId ? get(burden.payloadId) : null);
@@ -214,23 +215,26 @@
   }
 
   // ── Following them around ────────────────────────────────────────────
-  const onSavedWagon = id => (deps.loadWagons?.() || []).some(wagon => (wagon.cargo || []).some(slot => slot?.payloadId === id));
+  // Only the wagon's successfully committed cargo slots are authoritative; the ledger may be one sample behind.
+  const savedWagonPayloads = () => new Set((deps.loadWagons?.() || []).flatMap(wagon => (wagon.cargo || []).map(slot => slot?.payloadId).filter(Boolean)));
   function track(record, burden) {
     const player = burdens().isPlayerCarried(burden), here = area();
     const carrySlot = player ? (burdens().backCarriedInfo()?.payloadId === record.id ? 'back' : 'hands') : null;
     const carrierId = player ? characterId() : null;
+    if (player && record.where === 'carried' && record.carrierId && record.carrierId !== carrierId) return; // Never transfer a logged-out character's carry to a newly selected avatar.
     const onWagon = !player && burden.plinthAttached && burden.plinthSurfaceId === 'wagon-bed';
     const where = player ? 'carried' : onWagon ? 'wagon' : burden.enemyCarrier ? 'thief' : record.where === 'camp' ? 'camp' : 'ground';
     const spot = player ? deps.playerTile() : burden.group.getWorldPosition(scratch ||= new window.THREE.Vector3());
     const moved = isStable(burden.mapId) && (record.at.area !== burden.mapId || Math.hypot(record.at.x - spot.x, record.at.z - spot.z) > 0.6);
-    if (where !== record.where || (player && (record.carrySlot !== carrySlot || (record.carrierId || null) !== carrierId))) {
+    const changedPlacement = where !== record.where; // Snap actual drop/transfer coordinates even within the movement tolerance.
+    if (changedPlacement || (player && (record.carrySlot !== carrySlot || (record.carrierId || null) !== carrierId))) {
       record.where = where;
       if (player) { record.carrySlot = carrySlot; record.carrierId = carrierId; }
       else { delete record.carrySlot; delete record.carrierId; }
       if (where === 'carried' || where === 'wagon') { delete record.camp; delete record.dropped; delete record.sighting; } // Taken back.
       saveClock = Infinity; dirty = true;
     }
-    if (moved && !burden.flying && burden.mapId === here) {
+    if ((moved || changedPlacement) && isStable(burden.mapId) && (!burden.flying || changedPlacement) && burden.mapId === here) {
       record.at = { area: burden.mapId, x: spot.x, z: spot.z };
       if (where === 'ground') saveClock = Infinity;
       dirty = true;
@@ -245,7 +249,31 @@
     if (dirty && saveClock === Infinity) flush();
   }
   let scratch = null;
+  // Scene/cycle eviction drops the physical registry, not the durable cargo. Never track an orphan as ground.
+  function reconcileRegistry(mapId) {
+    const api = burdens(), scene = deps.getScene?.();
+    for (const record of records) {
+      const burden = live.get(record.id);
+      if (!burden || burden.exploded) continue;
+      const registered = api.isRegisteredBurden(burden, burden.mapId === mapId ? scene : null);
+      const player = api.isPlayerCarried(burden);
+      if (player && record.where === 'carried' && record.carrierId && characterId() && record.carrierId !== characterId()) {
+        discardModel(record.id); // A same-world character switch can leave the old physical slot on the local avatar.
+        continue;
+      }
+      if (registered && (burden.group?.parent || player)) continue;
+      if (player) {
+        if (burden.mapId === mapId && api.rebindRegisteredBurden(burden)) debug.registryRepairs++;
+        continue; // The real carry slot remains authoritative until the physical map migration runs.
+      }
+      // The wagon alone repairs its anchored cargo, or suspends it while preserving the saved slot.
+      if (burden.plinthAttached && burden.plinthSurfaceId === 'wagon-bed' && burden.group?.parent) continue;
+      discardModel(record.id);
+      debug.registryRepairs++;
+    }
+  }
   function reconcile(mapId) {
+    let wagonPayloads = null; // Read garage storage at most once, only when a missing model may need restoration.
     for (const record of records) {
       const burden = liveFor(record);
       if (burden) { // Left behind somewhere that will not look the same again: back to the last lasting place.
@@ -254,6 +282,17 @@
       }
       if (record.where === 'thief') { moveToRandomCamp(record); continue; } // Nobody saw where the thief went.
       if (busy(record.id)) continue;
+      if (record.at.area !== mapId && record.where !== 'carried' && record.where !== 'wagon') continue;
+      wagonPayloads ||= savedWagonPayloads();
+      if (wagonPayloads.has(record.id)) {
+        // An exit between committing the wagon load and saving the ledger must not spawn a second copy.
+        if (record.where !== 'wagon') {
+          record.where = 'wagon'; delete record.carrySlot; delete record.carrierId;
+          delete record.camp; delete record.dropped; delete record.sighting;
+          dirty = true; saveClock = Infinity;
+        }
+        continue;
+      }
       if (record.where === 'carried') {
         if (record.carrierId && record.carrierId !== characterId()) continue; // Another character's load is not ours.
         const slot = record.carrySlot === 'hands' ? 'hands' : 'back'; // Legacy records did not remember the slot; prefer the back.
@@ -265,8 +304,7 @@
         dirty = true; saveClock = Infinity;
       }
       if (record.at.area !== mapId) continue;
-      if (record.where === 'wagon' && onSavedWagon(record.id)) continue; // The wagon rebuilds its own cargo.
-      if (record.where === 'wagon') record.where = 'ground';
+      if (record.where === 'wagon') { record.where = 'ground'; dirty = true; saveClock = Infinity; }
       if (record.camp?.inside) {
         const spot = deps.farthestSpot();
         if (!spot) continue; // The room is still being laid out.
@@ -282,6 +320,7 @@
     if (!sync()) return;
     if (!records.length) { if (dirty) flush(); return; }
     const mapId = area();
+    reconcileRegistry(mapId);
     settleCamps(mapId);
     reconcile(mapId);
     for (const record of records) { const burden = liveFor(record); if (burden && !busy(record.id)) track(record, burden); }
@@ -297,7 +336,7 @@
       if (!worldId || worldId !== deps.worldId()) return;
       if (deps.ready?.()) for (const record of records) {
         const burden = liveFor(record);
-        if (burden && !busy(record.id)) track(record, burden);
+        if (burden && !busy(record.id) && (burdens().isPlayerCarried(burden) || burdens().isRegisteredBurden(burden))) track(record, burden);
       }
       if (dirty) flush();
     });
