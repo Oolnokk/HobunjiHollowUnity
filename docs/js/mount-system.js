@@ -1779,14 +1779,13 @@
     const rs = window.ResourceSystem; // The carrier collision owner consumes a single composed rider+mount vector.
     let steeringTravelLimit = Infinity; // Only active, aligned ground detours cap the step at a waypoint.
     let assistedGroundTravel = false; // Sweep long detour steps even while still turning.
-    let forwardNudgeRad = 0; // Travel-only deflection with forward held; never rotates the mount.
+    let reinNudgeRad = 0; // Travel-only deflection with the reins held; never rotates the mount.
     const keyboardVector = deps.getKeyboardVector();
     const usingKeyboard = keyboardVector.active;
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
     let iy = usingKeyboard ? keyboardVector.y : deps.input.y;
     const backReins = iy > 0.2 && iy >= Math.abs(ix); // Raw S/downward stick, before camera or affliction transforms.
     const forwardReins = iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only; the existing input-strength threshold gates actual steering.
-    const forwardPressed = iy < 0 && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // N, NW or NE (keyboard W, W+A, W+D): the walking nudge, never mount pathing. Diagonals also steer.
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
     ix *= reverse; iy *= reverse;
     const inputLen = Math.hypot(ix, iy);
@@ -1797,7 +1796,7 @@
     }
 
     // Straight forward deliberately aligns the intended heading to the camera; free-look alone never steers.
-    // Shoulder-camera left/right still rotate the intended heading, with obstacle pathing owning the body turn.
+    // Shoulder-camera left/right still rotate the intended heading; the body turns to it directly.
     // Letting go keeps the intent; back brakes. Other camera modes keep their world-axis lateral reins.
     const relativeReins = deps.isShoulderSurfMode();
     let reinTurn = 0; // Signed sideways rein, -1 (full left) .. +1 (full right), after the deadzone.
@@ -1919,13 +1918,12 @@
         const steerX = orbit?.x ?? Math.cos(mountCruiseHeading);
         const steerY = orbit?.y ?? Math.sin(mountCruiseHeading);
         // The existing planner throttles scans/replans; feed it the requested bearing, not its own detour output.
-        const forwardHeld = forwardPressed && manualSteering;
-        // Forward held: the player's walking nudge along the current facing. Released: full mount pathing.
-        if (forwardHeld !== !!ridingDebug.forwardHeld) window.GroundObstacleAvoidance?.reset(forwardHeld ? 'mounted' : 'mountedForward'); // On switching only: neither mode resumes the other's stale state.
-        ridingDebug.forwardHeld = forwardHeld;
-        const nudge = forwardHeld && !autoHopped ? window.GroundObstacleAvoidance?.steer('mountedForward', currentArea, m.x, m.y, Math.cos(mountAngle), Math.sin(mountAngle), deps.TILE, deps.canPlayerOccupy, dt) : null;
-        forwardNudgeRad = nudge?.turnRad || 0;
-        const assisted = forwardHeld || autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
+        // Any rein held: the player's walking nudge along the current facing. Released: full mount pathing.
+        if (manualSteering !== !!ridingDebug.reinsHeld) window.GroundObstacleAvoidance?.reset(manualSteering ? 'mounted' : 'mountedReins'); // On switching only: neither mode resumes the other's stale state.
+        ridingDebug.reinsHeld = manualSteering;
+        const nudge = manualSteering && !autoHopped ? window.GroundObstacleAvoidance?.steer('mountedReins', currentArea, m.x, m.y, Math.cos(mountAngle), Math.sin(mountAngle), deps.TILE, deps.canPlayerOccupy, dt) : null;
+        reinNudgeRad = nudge?.turnRad || 0;
+        const assisted = manualSteering || autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
@@ -1946,7 +1944,7 @@
     let motion = manualHop ? updateManualVault(m, dt, rs, braking ? 0 : inputStrength) : null; // One composed, collision-tested movement owner per frame.
     if (!manualHop && !crossingRocks && (mountCurrentSpeedPxS > 0.01 || windy)) {
       const travel = Math.min(mountCurrentSpeedPxS * dt, steeringTravelLimit); // Normal unassisted travel is unchanged.
-      const travelAngle = mountAngle + forwardNudgeRad; // Facing stays mountAngle.
+      const travelAngle = mountAngle + reinNudgeRad; // Facing stays mountAngle.
       const dx = Math.cos(travelAngle) * travel, dy = Math.sin(travelAngle) * travel;
       motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, { reference: Math.max(topSpeed, mountCurrentSpeedPxS) * dt, dt, airborne: airborneTravel, voluntary: inputStrength > .01 && !braking }) : null;
       const desiredX = m.x + (motion?.x ?? dx);
@@ -1970,8 +1968,8 @@
         if (accepted) { m.x = travelX; m.y = travelY; }
         // Walking slides because its axes collide separately; give a blocked nudge the same sideways-only step.
         let slid = false;
-        if (!accepted && forwardNudgeRad) {
-          const side = travel * Math.sin(forwardNudgeRad);
+        if (!accepted && reinNudgeRad) {
+          const side = travel * Math.sin(reinNudgeRad);
           const slideX = deps.clamp(m.x - Math.sin(mountAngle) * side, minX, maxX), slideY = deps.clamp(m.y + Math.cos(mountAngle) * side, minY, maxY);
           slid = deps.canPlayerOccupy(slideX, slideY);
           if (slid) { m.x = slideX; m.y = slideY; }
@@ -1991,10 +1989,10 @@
     const movedDx = m.x - stepStartX;
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
-    ridingDebug.forwardNudgeDeg = forwardNudgeRad * 180 / Math.PI; // Pixel Probe: walking-style nudge while forward is held.
+    ridingDebug.reinNudgeDeg = reinNudgeRad * 180 / Math.PI; // Pixel Probe: walking-style nudge while the reins are held.
     ridingDebug.reinsRelative = relativeReins; // Preserve the actual current steering mode in Pixel Probe.
     ridingDebug.cameraAlignForward = cameraAligned; // Mobile diagnostic for the forward camera command.
-    // ridingDebug.forwardHeld (set above) tells Pixel Probe whether the pathing is yielding to the reins.
+    // ridingDebug.reinsHeld (set above) tells Pixel Probe whether the pathing is yielding to the reins.
     if (dt > 0 && movedPx > 0) {
       m.vx = movedDx / dt;
       m.vy = movedDy / dt;

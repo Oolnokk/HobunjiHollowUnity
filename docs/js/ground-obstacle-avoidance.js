@@ -3,18 +3,18 @@
 
   // Local, input-led ground steering only. Collision still belongs to the
   // caller; this helper never moves actors or weakens their occupancy rules.
-  // Mounts use real tile paths while forward is released. On foot, and on a
-  // mount with forward held ('mountedForward'), only a physical-contact-like
+  // Mounts use real tile paths while the reins are released. On foot, and on a
+  // mount with any rein held ('mountedReins'), only a physical-contact-like
   // probe permits a very short lateral slide; interaction and jump targets win.
   const PROFILES = Object.freeze({
     foot: { contactTiles: 0.055, lateralTiles: 0.20, maxTurn: Math.PI / 9 }, // Minimum imminent contact probe; widen only to match a real movement step.
     mounted: { lookTiles: 3.7, goalTiles: 4.6, maxSide: 3, maxTurn: Math.PI, maxNodes: 225 },
-    mountedForward: { contactTiles: 0.055, lateralTiles: 0.20, maxTurn: Math.PI / 9 }, // Held forward reins get exactly the walking nudge.
+    mountedReins: { contactTiles: 0.055, lateralTiles: 0.20, maxTurn: Math.PI / 9 }, // Held reins get exactly the walking nudge.
   }); // Shared tuning for both player and rider steering.
   const states = {
     foot: makeState(),
     mounted: makeState(),
-    mountedForward: makeState(),
+    mountedReins: makeState(),
   }; // Caches short local routes so neither movement loop runs A* every frame.
   const SCAN_INTERVAL_S = 0.12;
   const REPLAN_INTERVAL_S = 0.55;
@@ -303,7 +303,7 @@
   }
 
   // Returns null for untouched direct movement, otherwise a unit direction.
-  // mode: 'foot', 'mounted' or 'mountedForward'; area prevents routes surviving region changes.
+  // mode: 'foot', 'mounted' or 'mountedReins'; area prevents routes surviving region changes.
   function steer(mode, area, x, y, inputX, inputY, tile, canOccupy, dt) {
     const profile = PROFILES[mode], st = states[mode];
     if (!profile || typeof canOccupy !== 'function' || !(tile > 0)) return null;

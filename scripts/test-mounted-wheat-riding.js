@@ -751,6 +751,7 @@ refillWheat();
   input.x = 0;
   mount.x = player.x = 20*T; mount.y = player.y = 10*T;
   const cruiseHeading = win.Mounts.ridingDebug.cruiseHeadingDeg; // Detours never overwrite this requested bearing.
+  win.Mounts.updateMountedMovement(1/60); // The held-to-released switch clears avoidance state once.
   const originalSteer = win.GroundObstacleAvoidance.steer, originalReset = win.GroundObstacleAvoidance.reset;
   let neutralSteerCalls = 0, neutralResetCalls = 0;
   win.GroundObstacleAvoidance.steer = () => { neutralSteerCalls++; return { x: 1, y: -0.35 }; };
@@ -1070,7 +1071,7 @@ refillWheat();
     const from = intent();
     input.x = x; input.y = -0.707; step(20);
     assert(deps.angleDiff(intent(), from) * x > 0, 'NW/NE steer toward that side');
-    assert.equal(win.Mounts.ridingDebug.forwardHeld, true, 'and keep mount pathing out of it');
+    assert.equal(win.Mounts.ridingDebug.reinsHeld, true, 'and keep mount pathing out of it');
     assert.equal(win.Mounts.ridingDebug.followingPath, false);
     assert.equal(win.Mounts.ridingDebug.cameraAlignForward, false, 'only straight north aligns to the camera');
   }
@@ -1080,7 +1081,7 @@ refillWheat();
   input.x = 1; input.y = 0; step(30); // Right rein.
   const turnedRight = deps.angleDiff(intent(), h0);
   assert(turnedRight > 0.5, 'a right rein rotates the intended heading to the right (' + turnedRight.toFixed(2) + ' rad)');
-  assert(Math.abs(deps.angleDiff(intent(), body())) < 0.2, 'the body follows the intent through the pathing, a frame or two behind');
+  assert(Math.abs(deps.angleDiff(intent(), body())) < 0.2, 'the body follows the intent, a frame or two behind');
   assert.equal(win.Mounts.ridingDebug.steeringOwner, 'reins');
 
   input.x = 0; input.y = 0; step(5);
@@ -1191,7 +1192,7 @@ refillWheat();
   input.x = 0; input.y = 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   assert(/MountedCameraFollow\?\.sync\(dt\)/.test(read('docs/game.js')), 'game.js drives the follower after movement');
-  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} forwardHeld=${!!mountedRide.forwardHeld}'), 'copyable Pixel Probe exposes both new steering decisions');
+  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} reinsHeld=${!!mountedRide.reinsHeld}'), 'copyable Pixel Probe exposes both new steering decisions');
   assert(/mounted-camera-follow\.js\?v=[A-Za-z0-9_-]+/.test(read('docs/js/bootstrap/classic-groups/pre-game-services.js')), 'the follower is loaded');
 }
 
