@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   if (window.TradeBarrels) return;
-  const KIND = 'tradeBarrel', OFFERS_KEY = '__tradeOffers', PANTRY_KEY = '__pantry', SERIES = 'trade-order';
+  const KIND = 'tradeBarrel', OFFERS_KEY = '__tradeOffers', PANTRY_KEY = '__pantry', SERIES = 'trade-order', SIGHTING = 'barrel-sighting';
   const PAY_RATE = 3, MAX_OFFERS = 2, OFFER_DAYS = 6;
   const DAILY_CHANCE = { base: 0.12, perTownValue: 0.06, max: 0.7 };
   const tagged = (...tags) => def => (def.tags || []).some(tag => tags.includes(String(tag)));
@@ -151,7 +151,23 @@
     if (!ok) { if (record) burdens().unhold(record.id); return { ok: false, message: 'Could not save the order. Try again.' }; }
     offers = rest;
     void sendCourier(record.id, spot);
-    return { ok: true, message: 'Word sent. Watch the sky.' };
+    const sender = SENDERS[offer.sender] || SENDERS.jubmir;
+    return { ok: true, message: `Word sent. Watch the sky. ${window.BurdenDeliveries.directions(sender.pointId)} is marked on your map.` };
+  }
+
+  // ── Word of a stolen barrel ──────────────────────────────────────────
+  // Every time bandits move it somewhere new, a letter names the place; the map marks it once the letter is in.
+  function reportSighting(record) {
+    record.sightings = (record.sightings || 0) + 1;
+    const instance = [record.id, record.camp.zoneId, record.sightings].join('-');
+    record.sighting = SIGHTING + '-' + instance;
+    burdens().markDirty();
+    window.MailDelivery?.sendSeries?.(SIGHTING, instance);
+  }
+  function composeSighting(instance) {
+    const zone = deps.areaLabel(instance.split('-')[1]) || 'the wilds';
+    return { title: `Your barrel: seen in the ${zone}`, from: 'A passing trader',
+      body: `Friend,\n\nA barrel with your order chalked on it went past me in the arms of some very pleased bandits. They have it at a camp in the ${zone}.\n\nI have marked it on your map. If they move it again, I will hear.` };
   }
 
   // ── The courier ──────────────────────────────────────────────────────
@@ -444,7 +460,9 @@
       },
       label: record => (count(record) ? `Barrel of ${categoryLabel(record.data.category)}` : 'Empty Trade Barrel'),
       interaction: record => ({ icon: '🛢️', label: isFull(record) ? 'Look in Barrel' : 'Fill Barrel', run: () => open(record.id) }),
+      onCamp: reportSighting,
     });
+    window.MailDelivery?.registerSeries?.({ id: SIGHTING, title: 'Your barrel', from: 'A passing trader', body: 'Word of a stolen barrel.', compose: composeSighting });
     window.BurdenDeliveries.registerSource({ id: 'trade-barrels', match, deliver, list });
     window.MailDelivery?.registerSeries?.({ id: SERIES, title: 'Trade order', from: 'A buyer', body: 'An order for a barrel of goods.', compose: composeLetter });
     window.RuntimeFrameScheduler?.register?.('trade-barrel-courier', tick, { phase: 'pre-render', when: () => !!courier, owner: 'TradeBarrels', description: 'Flies in the pingdort that drops an empty trade barrel.' });

@@ -19,6 +19,8 @@
 
   let deps = null; // BanditCombat's injected dependencies; used for shared tool definitions.
   let lastMissingRuntimeLogAt = 0; // Throttles missing WeaponToolStances warnings in the in-game/mobile debug log.
+  const unclassedAskedAt = new WeakMap(); // Weapon definition -> when a shared-definition refresh last left it classless.
+  const UNCLASSED_RETRY_MS = 5000;
   const POSE_KEYS = window.SharedAttackPose.POSE_KEYS; // Complete pose schema shared with weapon-tool-stances.js.
 
   function weaponDefinitionFor(entity) {
@@ -34,7 +36,12 @@
 
     // Keep classification single-sourced. WeaponToolStances owns the fallback
     // shape policy (including future additions), so ask it to refresh the shared
-    // definitions rather than copying shape names into this module.
+    // definitions rather than copying shape names into this module. That walks every tool definition, and a weapon
+    // with no class at all stays that way, so it is asked again only now and then (late-loading weapon data), never
+    // twice per enemy per frame.
+    const askedAt = unclassedAskedAt.get(weaponDef), now = performance.now();
+    if (!weaponDef || now - askedAt < UNCLASSED_RETRY_MS) return null;
+    unclassedAskedAt.set(weaponDef, now);
     window.WeaponToolStances?.refreshDefinitions?.();
     weaponDef = weaponDefinitionFor(entity);
     stanceClass = weaponDef?.weaponIdleClass;
