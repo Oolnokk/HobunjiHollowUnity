@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const oldWindow=global.window, oldPuzzle=global.DevRandomRuinSimplePuzzles;
-let composer=null,created=[],disposed=[];
+let composer=null,created=[],disposed=[],broodTicks=0;
 global.window=global;
 global.DevRandomRuinSimplePuzzles={registerComposer:c=>{composer=c;return true;}};
 global.RuinHiddenSecrets={
@@ -10,6 +10,7 @@ global.RuinHiddenSecrets={
   created.push(opts);
   return {x:opts.room.x+1,y:opts.room.y,z:opts.room.z+1,roomId:opts.room.id,
    tick(){this.ticks=(this.ticks||0)+1;},
+   sleepingBrood:{tick(){broodTicks++;}},
    snapshot(){return{id:this.roomId,ticks:this.ticks||0}},
    dispose(){disposed.push(this.roomId);}};
  }};
@@ -27,6 +28,8 @@ assert(created.every(x=>x.theme==='tothal'));
 assert.equal(composer.snapshot().placed,3);
 composer.update(kit,1000,0.05);
 assert(created.every(x=>x.parent!==undefined));
+kit.playerWorld=()=>({x:72,y:40,z:43});broodTicks=0;composer.update(kit,1100,0.05);
+assert.equal(broodTicks,3,'hatchlings whose art failed are retried while the player is on another floor');
 composer.clear();
 assert.equal(disposed.length,3);
 assert.equal(composer.snapshot().placed,0);

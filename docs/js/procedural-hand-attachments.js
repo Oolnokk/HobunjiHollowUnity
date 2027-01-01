@@ -932,6 +932,7 @@
         const socket = sockets[side]?.socket; // Direct reference to the rig-owned socket, not a recursive scene lookup.
         return socket?.parent === root ? socket : null;
       },
+      getHandPoseNode: side => (sockets[side]?.socket.visible !== false && sockets[side]?.calibration) || null, // The hand as drawn: socket plus the held tool's calibration (js/player-pose-stream.js).
       parent,
       avatarRoot: options.avatarRoot || null,
       speciesId,

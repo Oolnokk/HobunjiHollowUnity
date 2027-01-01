@@ -37,71 +37,20 @@
   let stopPreviewFrame = null; // Owns the one shared scheduler subscription; removed on exit.
   let stopPreviewInputMask = null; // Retires the preview-only control mask on exit.
 
-  function isolatedStorage(map) {
-    const api = { // Real Storage methods mirrored with a Map, including bracket notation.
-      getItem: key => map.get(String(key)) ?? null,
-      setItem: (key, value) => { map.set(String(key), String(value)); },
-      removeItem: key => { map.delete(String(key)); },
-      clear: () => map.clear(),
-      key: i => [...map.keys()][Number(i)] ?? null,
-    };
-    return new Proxy(api, {
-      get(target, prop) {
-        if (prop === 'length') return map.size;
-        return Object.prototype.hasOwnProperty.call(target, prop) ? target[prop] : map.get(String(prop));
-      },
-      set(_target, prop, value) { if (typeof prop === 'string') map.set(prop, String(value)); return true; },
-      deleteProperty(_target, prop) { if (typeof prop === 'string') map.delete(prop); return true; },
-      has(target, prop) { return Object.prototype.hasOwnProperty.call(target, prop) || map.has(String(prop)); },
-      ownKeys: target => [...Reflect.ownKeys(target), ...map.keys()],
-      getOwnPropertyDescriptor(target, prop) {
-        const own = Reflect.getOwnPropertyDescriptor(target, prop);
-        return own || (map.has(prop) ? { enumerable: true, configurable: true, writable: true, value: map.get(prop) } : undefined);
-      },
-    });
-  }
-
+  // The Storage/IndexedDB stand-ins live in js/storage-isolation.js, shared with the co-op guest tab.
   function secureBoot() {
     // If any protected API cannot be redirected, DO NOT launch a guest or overwrite saved data.
-    for (const prop of ['localStorage', 'sessionStorage', 'indexedDB']) {
-      const desc = Object.getOwnPropertyDescriptor(window, prop);
-      if (desc && !desc.configurable) throw new Error('Browser disallows protected ' + prop + ' storage.');
-    }
-    const local = isolatedStorage(shadowLocal), session = isolatedStorage(shadowSession);
-    Object.defineProperty(window, 'localStorage', { configurable: true, get: () => local });
-    Object.defineProperty(window, 'sessionStorage', { configurable: true, get: () => session });
-    if (originalDb) {
-      const facade = {
-        open(name, version) {
-          const isolatedName = dbPrefix + String(name);
-          previewDbs.add(isolatedName);
-          return version === undefined ? originalDb.open(isolatedName) : originalDb.open(isolatedName, version);
-        },
-        deleteDatabase(name) {
-          const isolatedName = dbPrefix + String(name);
-          previewDbs.delete(isolatedName);
-          return originalDb.deleteDatabase(isolatedName);
-        },
-        cmp: (...args) => originalDb.cmp(...args),
-        databases: async () => typeof originalDb.databases === 'function'
-          ? (await originalDb.databases()).filter(db => previewDbs.has(db.name))
-            .map(db => ({ ...db, name: db.name.slice(dbPrefix.length) })) : [],
-      };
-      Object.defineProperty(window, 'indexedDB', { configurable: true, get: () => facade });
-    }
+    const isolation = window.HobunjiStorageIsolation;
+    isolation.assertRedirectable(['localStorage', 'sessionStorage', 'indexedDB']);
+    isolation.redirect('localStorage', isolation.makeStorage(shadowLocal));
+    isolation.redirect('sessionStorage', isolation.makeStorage(shadowSession));
+    if (originalDb) isolation.redirect('indexedDB', isolation.makeIndexedDb(originalDb, dbPrefix, previewDbs));
   }
   try { secureBoot(); }
   catch (error) {
     // A partial Storage replacement is still ephemeral; critically we never seed the live game.
     const failure = String(error?.message || error);
-    document.addEventListener('DOMContentLoaded', () => {
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'position:fixed;inset:0;z-index:999999;background:#1d3027;color:#fff;padding:22px;font:16px system-ui';
-      wrapper.textContent = 'Preview blocked to protect your existing saves: ' + failure + '.';
-      const link = document.createElement('a'); link.href = 'index.html';
-      link.textContent = ' Return to character selection'; link.style.cssText = 'display:block;color:#f8d890;margin-top:20px';
-      wrapper.append(link); document.body.append(wrapper);
-    });
+    window.HobunjiStorageIsolation?.showBlocked('Preview blocked to protect your existing saves: ' + failure + '.', ' Return to character selection');
     return;
   }
 

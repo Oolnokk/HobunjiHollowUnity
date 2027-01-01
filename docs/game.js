@@ -2881,12 +2881,27 @@
         let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
         // Every batch goes to Farm Storage, however it was loaded. The Pack is only the fallback for a player without
         // storage permission, or an output the shared ledger cannot hold.
+        // Co-op: a guest's window shows the host's batches. What a guest loads runs on the host's farm (js/coop-farm-objects.js);
+        // job.work names that request, and job.coopOwner the farmer whose bag it is for when Farm Storage is not an option.
+        const coopGuest = () => window.CoopWorld?.isGuest() === true;
+        const mayUseStation = () => !coopGuest() || (window.CoopWorld.guestMay('stations') && window.FarmAccess.membershipRole() === 'farmhand');
+        const GUEST_ONLY_FARMHANDS = 'Only the farm’s owner and farmhands can use this.';
+        const ownBatch = () => !job?.coopOwner || job.coopOwner === _playerData?.characterId;
+        const outputsFitStorage = outputs => !!outputs?.length && !outputs.some(output => window.AlchemySystem?.parseBrewedItemKey?.(output.key) || window.AnimalHides?.isHide?.(output.key));
+        function shareLoadedJob(itemKey) { // Guest: the ingredient is out of the bag and `job` is set here; the host starts the real batch.
+          job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier); // With the skills of whoever loaded it.
+          if (!hasFarmPermission('storage') || !outputsFitStorage(job.outputs)) job.coopOwner = _playerData?.characterId;
+          window.CoopFarmObjects.stationLoaded(obj, itemKey);
+        }
         function usesSharedOutput() {
+          if (job?.coopOwner) return false;
+          if (coopGuest()) return !!job?.sharedDelivery || outputsFitStorage(job?.outputs); // Only says where the host will put it.
           if (job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore') return true;
           return !!job?.outputs?.length && !!window.FarmProduction?.familyStorageAccess?.()
-            && !job.outputs.some(output => window.AlchemySystem?.parseBrewedItemKey?.(output.key) || window.AnimalHides?.isHide?.(output.key));
+            && outputsFitStorage(job.outputs);
         }
         function finishSharedJob(notify = true) {
+          if (coopGuest()) return { ok: false, message: 'The host’s farm delivers this batch.' };
           if (!job || !hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
           const production = window.FarmProduction;
           if (!production?.createSharedDelivery || !production?.creditSharedDelivery) return { ok: false, message: 'Farm Storage is not ready.' };
@@ -2947,6 +2962,7 @@
           }
           const finished = job;
           job = null;
+          if (coopGuest()) window.CoopFarmObjects.stationEmptied(obj, finished);
           if (finished.source === 'family-chore' && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; } // Do not grant goods for a batch that is still saved as ready.
           const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore', finished.collectionPlan);
           window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
@@ -2960,7 +2976,8 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (usesSharedOutput()) collectAutomaticFamilyOutput(); // Also runs from FarmProduction's tick while you are away from the farm.
+          if (job && (coopGuest() ? !job.coopOwner || !ownBatch() || !mayUseStation() : !ownBatch())) { /* Finished by the host, or collected by the farmer it is for. */ }
+          else if (usesSharedOutput()) collectAutomaticFamilyOutput(); // Also runs from FarmProduction's tick while you are away from the farm.
           else if (job?.kind === 'timed' && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
@@ -2999,6 +3016,37 @@
           triggerVfx: triggerBurst, // used by autoSqueezeDewAtVat (livestock-to-vat automation)
           startTimedJob({ outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat } = {}) { return startTimedJob(outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat); }, // Used by assigned livestock without coupling dew-vats.js to timeline internals.
           getJob() { return job; }, // read by saveFarmLayout
+          setSharedJob(next) { job = next ? { ...next } : null; }, // A co-op guest shows the host's batch.
+          // Host: start what a guest put in. Returns { ok, message }.
+          takeGuestLoad({ itemKey, job: sent, work, characterId }) {
+            if (def.specialMode || job) return { ok: false, message: `${def.name} is already working on a batch.` };
+            if (!obj.familyCanLoad()) return { ok: false, message: 'Assign housed Small livestock to this squeezing vat before starting it.' };
+            const plain = value => !!value && typeof value.key === 'string' && !!value.key && typeof value.label === 'string';
+            const outputs = window.ItemProcessing.getProcessingOutputs(def.method, itemKey)
+              || (Array.isArray(sent?.outputs) && sent.outputs.length <= 4 && sent.outputs.every(plain) ? sent.outputs : null); // An ingredient only the guest's game has a definition for.
+            const stars = Math.max(1, Math.min(5, Math.round(Number(sent?.inputStars)) || 3)), plan = sent?.collectionPlan;
+            const record = processingJobRecord(outputs, stars, ITEM_DEFS[itemKey]?.label || String(sent?.inputLabel || 'Batch').slice(0, 80), 'manual', 1, isAging);
+            if (!record) return { ok: false, message: 'This station cannot process that.' };
+            record.collectionPlan = { stars: Math.max(1, Math.min(5, Math.round(Number(plan?.stars)) || stars)), units: Number(plan?.units) === 2 ? 2 : 1 };
+            record.work = work;
+            if (sent?.coopOwner || !outputsFitStorage(outputs)) record.coopOwner = characterId;
+            for (const output of outputs) window.ItemProcessing.ensureProcessedItemDef(output);
+            job = record; nextFamilyDeliveryHour = -Infinity;
+            if (window.FarmEditor.saveFarmLayout() === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; }
+            triggerBurst();
+            return { ok: true };
+          },
+          // Host: a guest asks for a ready batch. `emptied`: it was theirs and is in their bag now; otherwise it goes to Farm Storage.
+          takeGuestCollect({ characterId, emptied }) {
+            if (!job || jobRemainingHours() > (emptied ? 0.5 : 0)) return { ok: false, message: job ? `${def.name} is still working.` : 'That batch was already collected.' };
+            if (!emptied) return usesSharedOutput() ? finishSharedJob(false) : { ok: false, message: 'That batch is for somebody else’s bag.' };
+            if (job.coopOwner !== characterId) return { ok: false, message: 'That batch is for somebody else’s bag.' };
+            const finished = job;
+            job = null;
+            if (window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
+            window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
+            return { ok: true };
+          },
           familyRecipe(itemKey) {
             // Tea is a three-herb recipe UI, not a single-ingredient processor.
             if (def.specialMode) return null;
@@ -3010,12 +3058,12 @@
             const worker = window.DewVats?.assignedWorkerForVat?.(obj.id); // A loader may supply a vat, but may not bypass its dedicated stomper requirement.
             return !!worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id));
           },
-          familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
+          familyReady() { return !!job && !job.coopOwner && !!job.outputs?.length && jobRemainingHours() <= 0; },
           storesToFarm: usesSharedOutput, // The Farm panel labels its collect button with the real destination.
           collectAutomaticFamilyOutput,
           // Detached planning never consults the loaded character's storage grant or performs a save.
           inactiveFamilyJobKind() {
-            if (!obj.familyEligible || job?.sharedDelivery) return null;
+            if (!obj.familyEligible || job?.sharedDelivery || job?.coopOwner) return null;
             if (!job) return 'processingLoad';
             const hour = window.ItemProcessing?.gameHour?.(); // Do not mutate a legacy clock during detached planning.
             return job.outputs?.length && Number.isFinite(hour) && Number.isFinite(job.readyAtGameHour) && job.readyAtGameHour <= hour
@@ -3083,6 +3131,7 @@
                 return [{ icon: '⏳', label: `${isAging ? 'Aging' : 'Processing'}… ${window.ItemProcessing.formatProcessHours(remainingHours)} left`, action: 'obj_process_' + furnitureKey, style: 'secondary', allowed: false }];
               }
               const outDef = job.outputs?.[0] || {};
+              if (coopGuest() && (!ownBatch() || (!job.coopOwner && !usesSharedOutput()))) return [{ icon: outDef.icon || def.icon, label: `${outDef.label || 'Finished batch'} (somebody else’s)`, action: 'obj_process_' + furnitureKey, style: 'secondary', allowed: false }];
               return [{ icon: outDef.icon || def.icon, label: `${usesSharedOutput() ? 'Store' : 'Collect'} ${outDef.label || 'finished batch'}`, action: 'obj_process_' + furnitureKey, style: 'primary', allowed: true }];
             }
             // Insertion eligibility requires the ingredient to actually be
@@ -3108,9 +3157,12 @@
           onAction(action) {
             if (action !== 'obj_process_' + furnitureKey) return { ok: false, message: 'Unknown processor action.' };
             if (def.specialMode === 'teaGrinder') return window.TeaGrinder?.open?.() || { ok: false, message: 'Tea Grinder failed to initialize.' }; // Uses the processor's normal world interaction while delegating three-herb recipe UI/state.
+            if (!mayUseStation()) return { ok: false, message: GUEST_ONLY_FARMHANDS };
             if (job) {
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
+              if (coopGuest() && !job.coopOwner) return window.CoopFarmObjects.askStationDelivery(obj);
+              if (coopGuest() && !ownBatch()) return { ok: false, message: 'That batch is for somebody else’s bag.' };
               if (usesSharedOutput()) return finishSharedJob(false);
               if (job.kind === 'timed') return finishTimedJob(false);
               if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
@@ -3119,6 +3171,7 @@
               const fixedFamilyQuality = familyBatch();
               const finished = job; // Retain the ready aging batch if persistence refuses to clear it.
               job = null;
+              if (coopGuest()) window.CoopFarmObjects.stationEmptied(obj, finished);
               if (fixedFamilyQuality && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
               const outputStars = addProcessedOutputs(outputs, inputStars, def.method, finished.yieldMultiplier, fixedFamilyQuality, finished.collectionPlan);
               if (!fixedFamilyQuality) window.FarmEditor.saveFarmLayout();
@@ -3143,11 +3196,13 @@
             const durationHours = baseProcessingHours(def.method); // Manual, unmodified duration; never affected by skill/perks.
             if (isAging) {
               job = { kind: 'aging', outputs, readyAtGameHour: now + durationHours, durationHours, inputStars, inputLabel };
+              if (coopGuest()) shareLoadedJob(active.key);
               window.FarmEditor.saveFarmLayout();
               window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processStart);
               return { ok: true, message: `${def.icon} Set ${inputLabel} to age for ${window.ItemProcessing.formatProcessHours(durationHours)}.` };
             }
             const started = startTimedJob(outputs, inputStars, inputLabel);
+            if (started.ok && coopGuest()) shareLoadedJob(active.key);
             return started.ok
               ? { ok: true, message: `${def.icon} Started processing 1 ${inputLabel}; ready in ${window.ItemProcessing.formatProcessHours(started.durationHours)}.` }
               : started;
@@ -3159,6 +3214,7 @@
           // re-validates everything itself (held item, job state, and the
           // ItemProcessing result) from scratch rather than trusting this.
           beginHeldInsertion() {
+            if (!mayUseStation()) return { ok: false, message: GUEST_ONLY_FARMHANDS };
             if (def.specialMode === 'teaGrinder') return { ok: false, message: 'Use the Tea Grinder interaction to choose three herbs.' }; // Tea Grinder never consumes a single held item through the generic drink-style insertion animation.
             if (job) return { ok: false, message: `${def.name} is busy right now.` };
             if (heldMode !== 'item') return { ok: false, message: def.name + ' needs a held ingredient.' };
@@ -6153,6 +6209,7 @@
 
       function transitionCreatureToDeath(c, fromX = c?.x, fromY = c?.y) {
         if (c?.stableRole === 'shoulderPet') return false; // A perched attachment cannot produce a corpse or loot.
+        if (c?.coopCopy) return false; // Another co-op window runs it and says when it dies.
         if (window.FestivalDuels?.defeat?.(c)) return false;
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
@@ -6228,7 +6285,7 @@
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
         if (!c || !(c.health > 0) || c._denHidden) return false; // Noncombat or retired actors cannot admit direct hits.
         if ((window.RomanceFamily?.isProtectedFamilyChild?.(c.rec?.id || c.id) ?? window.RomanceFamily?.isBasketBaby?.(c.rec?.id || c.id))) return false;
-        const hooked=window.BattleTactics?.hookOwnsMovement?.(c); // A held or airborne enemy is not a second normal melee victim.
+        const hooked=!c._coopHeld&&window.BattleTactics?.hookOwnsMovement?.(c); // A held or airborne enemy is not a second normal melee victim.
         if(hooked && !dmgOpts?.hookCollateral && !dmgOpts?.environmentalImpact && !dmgOpts?.ranged && dmgOpts?.attacker===player)return false;
         const preMitigationDamage=amount; // Preserve the existing battle tactic hit notification's raw payload.
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
@@ -6238,7 +6295,10 @@
         if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Wall/furniture collision damage keeps death cleanup but is not a second attack.
-        if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
+        if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) {
+          window.ResourceSystem?.noteStrikeTarget?.(c);
+          return false;
+        } // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
         if (c?._downed) return false; // A downed companion is untargetable until it is revived (js/companion-downed.js).
         if (!environmentalImpact && window.Combat?.attach?.blocksDamage(c, dmgOpts, fromX, fromY)) return false; // A creature sitting on a host (honeyfuzzle Swarm) is immune to that host's attacks (js/combat/combat-attach.js).
         if (dmgOpts?.ranged && !environmentalImpact) window.RuinedFortPets?.noteRangedHit(c, dmgOpts.attacker);
@@ -6271,6 +6331,7 @@
         // combat-combo.js/combat-quickattacks.js/combat-charged-breaker.js/
         // combat-counter-shield.js) -- safe to assume `player` is the guarded
         // captain's riposte target without needing a passed-in attacker.
+        if (environmentalImpact && c.coopCopy) return { applied: 0, lethal: false }; // The window that moves it finds its collisions.
         if (!environmentalImpact) {
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(actorAttacker, amount, dmgOpts); // Shared NPC perk owner also covers ranged and special direct attacks.
           if (enemyPerkHit) { amount = enemyPerkHit.amount; dmgOpts = enemyPerkHit.options; }
@@ -6282,6 +6343,18 @@
             amount *= window.SkillSystem?.attackMultiplier?.() || 1;
             amount *= window.AlchemySystem?.getOutgoingDamageMultiplier?.() || 1;
             amount *= window.PerkSystem?.combatDamageMultiplier?.(dmgOpts) || 1; // Empower Raw Damage / Quick / Defensive / Heavy Attacks.
+          }
+          if (c.coopCopy) { // Run by another co-op window (js/coop-creatures.js): show the contact here, let that window decide the rest.
+            const impact = actorAttacker ? 1 : (window.AlchemySystem?.getFootingDamageMultiplier?.() || 1) * (window.PerkSystem?.footingDamageMultiplier?.(dmgOpts) ?? 1);
+            const credit = dmgOpts?.attacker || !sourceNearPlayer ? (dmgOpts || {}) : { ...dmgOpts, killCreditLegacyAttack: true };
+            const footingMul = Number(dmgOpts?.footingDamageMultiplier);
+            if (!window.CoopCreatures.strike(c, amount, fromX, fromY, knockbackPxS * impact, { ...dmgOpts, footingDamageMultiplier: (Number.isFinite(footingMul) ? footingMul : 1) * impact })) return false;
+            dmgOpts?.beforeAcceptedHit?.();
+            window.PlayerDowned?.noteTeamHit?.(c, credit, false);
+            window.PlayerDowned?.recordDamageContribution?.(c, credit, amount);
+            if (!actorAttacker) window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatHit || 1, 'landed hit');
+            spawnCreatureHitSpark(c);
+            return true;
           }
           amount = banditTryGuard(c, amount, actorAttacker || player);
           if (!actorAttacker && !c.combatTutorialTarget) window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatHit || 1, 'landed hit');
@@ -6411,13 +6484,17 @@
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // NPC-only bouts cannot damage the player.
+        if (player._away) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : false; // Their window is hidden (js/coop-background.js).
         if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : false; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
         if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no damage, knockback or stagger, and the bleed-out timer is untouched (js/player-downed.js).
           if (!environmentalImpact) window.Rootledoots?.noteDownedHit?.(dmgOpts?.attacker, amount);
           return environmentalImpact ? { applied: 0, lethal: false } : false;
         }
-        if (!environmentalImpact && performance.now() < player.invulnUntil) return false;
+        if (!environmentalImpact && performance.now() < player.invulnUntil) {
+          window.ResourceSystem?.noteStrikeTarget?.(player);
+          return false;
+        }
         if (!environmentalImpact) {
           const attacker = dmgOpts?.attacker || null; // Enemy modules pass their owning actor when available so Enfeebled follows the source rather than the victim.
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(attacker, amount, dmgOpts); // Same owner as NPC-versus-NPC hits; no player perk leakage.
@@ -8068,8 +8145,8 @@
           }
         }
         const breathScaleY = kickPoseHeld || c._bossRadialCrouch ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Fury crouch hold stays still like the kick pose. // Keep the whole held kick silhouette truly still, without idle breathing.
-        const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
-          ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
+        const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.coopPerch || (c.master || player) === player)
+          ? (c.coopPerch || playerAttachmentAnchor('shoulderPerch'))?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
         const petShoulderScale = authoredPetPerchScale ? window.CreatureGenetics.creatureShoulderScale(c.creatureKey) : 1; // Per-species shoulder-only size (eye-line fit); ground size is untouched.
         const petScaleX = (Number(authoredPetPerchScale?.x) > 0 ? Number(authoredPetPerchScale.x) : 1) * petShoulderScale; // Multiplies the existing genotype/Small width once per frame.
         const petScaleY = (Number(authoredPetPerchScale?.y) > 0 ? Number(authoredPetPerchScale.y) : 1) * petShoulderScale; // Preserves authored squash and breathing after the perch multiplier.
@@ -8671,7 +8748,7 @@
             continue;
           }
           if (c._wildernessLodSleeping) continue; // A sleeping bandit retains its actual area for camp/ecology and co-op identity.
-          if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
+          if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion && !c.coopCopy) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
           currentHostilesFrame.push(c);
           if (c.def?.diet !== 'herbivore' || c.state !== 'at-station-grazing') continue;
           const patchPrey = grazingPreyByPatchFrame.get(c.grazingPatchId) || []; // Narrows predator scans to grazing herbivores at their linked patch.
@@ -8680,10 +8757,11 @@
         }
         foodWebCtx.stableRoster=currentHostilesFrame; // The frame's membership is complete; candidate lists may safely share it until this batch ends.
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
-        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea])window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneScenes.get(currentArea)?.generatedLayout || _zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1),false,null,window.Music?.isNightTime?.()===true); // One throttled herd roster per simulated area.
+        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea]&&!window.CoopCreatures?.isFollowing())window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneScenes.get(currentArea)?.generatedLayout || _zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1),false,null,window.Music?.isNightTime?.()===true); // One throttled herd roster per simulated area.
         const battleTactics=window.BattleTactics;
         const hookActive=battleTactics?.hasHook?.()===true, trapActive=battleTactics?.hasTrap?.()===true; // One inactive-state check per hostile pass, not per actor.
         for (const c of currentHostilesFrame) {
+          if (c.coopCopy) { window.CoopCreatures.tickCopy(c, dt); continue; } // Another window's creature: placed and drawn, never thought for.
           if(c._herdOffAreaActive)window.HerdOffAreaSimulation?.leave(c); // Resume native AI immediately on observation, not at the next population pass.
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
           { const _gazeGroup = c.avatarRef?.group; // Viewer visibility for every enemy class, refreshed before any early-continue owner.
@@ -8813,7 +8891,7 @@
           // persists for the rest of the chase so the creature doesn't
           // flicker between equally-near players every frame.
           if (c.state !== 'chase' && c.state !== 'searching') c.targetPlayer = null;
-          if (c.targetPlayer?._downed && !c.targetPlayer.isCompanion) { // A downed player is left alone, including a swing already winding up.
+          if ((c.targetPlayer?._downed || c.targetPlayer?._away) && !c.targetPlayer.isCompanion) { // A downed player is left alone, including a swing already winding up.
             window.Combat?.telegraph?.cancel?.(c);
             window.Combat?.animalAttacks?.cancel?.(c);
           }
@@ -8844,7 +8922,7 @@
           if(festivalOpponent)c.state='chase';
           const chunkCombatTarget = festivalOpponent || (c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null);
           let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
-          if (targetPlayer._downed && (c.state === 'chase' || c.state === 'searching')) { c.state = 'return'; c.targetPlayer = null; } // Nearest-player fallback must not resume a chase on a downed player.
+          if ((targetPlayer._downed || targetPlayer._away) && (c.state === 'chase' || c.state === 'searching')) { c.state = 'return'; c.targetPlayer = null; } // Nearest-player fallback must not resume a chase on a downed player.
           if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
           // (js/creature-cliff-climb.js); the scripted climb owns position.
@@ -8866,7 +8944,7 @@
           let dxp = targetPlayer.x - c.x, dyp = targetPlayer.y - c.y; // Refreshed when scent chooses a different player in this same AI tick.
           let distToPlayer = Math.hypot(dxp, dyp);
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
-          const visuallyLodSleeping = updateWildlifeVisualLod(c, distToPlayer / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
+          const visuallyLodSleeping = updateWildlifeVisualLod(c, (targetPlayer !== player && window.ActorRegistry?.isPlayer(targetPlayer) ? Math.hypot(player.x - c.x, player.y - c.y) : distToPlayer) / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
           if (!tickCreatureResources(c, entityDt, visuallyLodSleeping)) continue;
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
@@ -9267,6 +9345,7 @@
                   if (hadNamedAttack) window.__farmLog?.(`[wildlife] ${c.creatureKey} (${c.id}): named attack failed to start against opponent (fallback: plain bite telegraph).`, 'wildlife');
                   const committedBiteDirection = window.Combat?.meleeAimSolution?.(c, targetPlayer, c.facing || 0, 0)?.direction; // Freeze the 3D bite bearing at windup.
                   window.Combat.telegraph.start(c, {
+                    target: targetPlayer,
                     windupS: BITE_TELEGRAPH_WINDUP_S,
                     strikeS: BITE_TELEGRAPH_STRIKE_S,
                     onStrike: () => {
@@ -9558,7 +9637,8 @@
             c._prevAiState = c.state;
           }
 
-          const skipDistantVisualUpdate = updateWildlifeVisualLod(c, Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / TILE); // Wakes state-changed creatures or omits distant mesh/animation work.
+          const lodViewer = window.ActorRegistry?.isPlayer(targetPlayer) ? player : targetPlayer; // Chasing another player far away is still far from this camera.
+          const skipDistantVisualUpdate = updateWildlifeVisualLod(c, Math.hypot(lodViewer.x - c.x, lodViewer.y - c.y) / TILE); // Wakes state-changed creatures or omits distant mesh/animation work.
           if (skipDistantVisualUpdate) {
             if (c.isBandit && c.state !== 'chase') window.BanditCombat?.restNeckLook?.(c, entityDt); // Off-screen hostiles can cheaply return their neck to neutral.
             continue;
@@ -9653,10 +9733,10 @@
         _playerAttachmentAnchorCache.set(anchorName, result);
         return result;
       }
-      function _computePlayerAttachmentAnchor(anchorName) {
+      function _computePlayerAttachmentAnchor(anchorName, appearance = _playerData?.appearance) { // `appearance`: another co-op player's (js/coop-shoulder-pets.js).
         const lib = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters;
         if (!lib) return null;
-        const speciesId = _playerData?.appearance?.speciesId, gender = _playerData?.appearance?.gender;
+        const speciesId = appearance?.speciesId, gender = appearance?.gender;
         const rec = lib[`${speciesId}::${gender}`] || lib[`<unknown species>::${gender}`];
         const anchor = rec?.anchors?.[anchorName];
         if (!anchor) return null;
@@ -10327,6 +10407,7 @@
       function startCompanionBite(c, target, def) {
         c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
         window.Combat.telegraph.start(c, {
+          target,
           windupS: BITE_TELEGRAPH_WINDUP_S,
           strikeS: BITE_TELEGRAPH_STRIKE_S,
           onStrike: () => {
@@ -10366,6 +10447,7 @@
         for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
           if (c.areaId !== currentArea || (marchSuppressesArea && (c.banditCompanion || c.npcCompanionOwnerId))) continue;
+          if (c.coopCopy) { if (!c.banditCompanion) window.CoopCreatures.tickCopy(c, dt); continue; } // Another player's companion or mount, run in their window.
           if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
@@ -10893,7 +10975,7 @@
       // independently don't clobber each other's pet.
       function despawnCompanions(master, role = null) {
         for (const c of visualCompanionObjects) {
-          if (master && c.master !== master) continue;
+          if (c.coopCopy || (master && c.master !== master)) continue;
           if (role && c.stableRole !== role) continue;
           if (c.stableRole === 'companion') { // Combat actions can outlive removal from the companion update registry.
             window.Combat?.animalAttacks?.cancel?.(c);
@@ -11121,8 +11203,8 @@
         defaultWorldMemberState, isFarmOwner,
       } = window.FarmAccess;
       function hasFarmPermission(action) {
-        if (action === 'placeFurniture' && currentArea === 'interior') {
-          return window.FarmAccess.ownsHome(playerCabinHomeId());
+        if (action === 'placeFurniture' && currentArea === 'interior') { // Everyone furnishes their own home; a co-op guest's goes to the host (js/coop-farm-objects.js).
+          return window.FarmAccess.ownsHome(playerCabinHomeId()) && (!window.CoopWorld?.isGuest() || window.CoopWorld.guestMay('ownHome'));
         }
         return window.FarmAccess.hasFarmPermission(action);
       }
@@ -11620,6 +11702,7 @@
                 };
               });
             const replacementLayout = { // Staged until the old region and its dens are unoccupied.
+              tothalCycle: year,
               cols: merged.cols, rows: merged.rows, tiles: [...merged.tiles.values()],
               transitions: [
                 ...preserved.map(t => ({ id: t.id, label: t.label, col: t.col, row: t.row, target: 'building', targetMapId: t.targetMapId })),
@@ -11684,7 +11767,8 @@
         // Same year as last save but nothing built yet this session (a fresh
         // page load) — silently rebuild the same deterministic map instead of
         // announcing a "shift" that, from the player's perspective, never happened.
-        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftNight(calendar.day, calendar.time01)); // Opening generation and missed-cycle catch-up are not calendar events.
+        const jumpedPast = _tothalShiftedThisSession && window.CoopWorld?.isGuest() === true; // The host's clock can arrive past the shift night after a shared sleep.
+        const silent = !forceRegenerate && (alreadyCurrent || !(jumpedPast || window.CalendarSystem.isTothalShiftNight(calendar.day, calendar.time01))); // Opening generation and missed-cycle catch-up are not calendar events.
         const activeForcedZone = forceRegenerate && typeof WildernessMapGenerator !== 'undefined' && WildernessMapGenerator.zoneMapIds().includes(currentArea)
           ? currentArea : null; // Procedural zone whose already-built THREE.Scene must visibly follow a forced regeneration.
         const shiftPromise = (async () => {
@@ -12085,7 +12169,7 @@
         // the exact eligible frame never starts an ordinary moving dodge.
         if (player.prone) return backwardWhenIdle === true ? false : beginSomersaultRecovery();
         if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
-        if (window.Combat?.isStaggered?.(player) || player.knockbackT > 0) return false; // No roll, Stamina payment, or i-frames before standing recovery.
+        if (player.knockbackT > 0 && !window.Combat?.isStaggered?.(player)) return false; // A standing stagger can be escaped; other physical knockback retains ownership.
         if (player.dodging || player.dodgeCooldownT > 0) return false;
         let dirX, dirY;
         if (player.inputStrength > 0.001) {
@@ -12099,14 +12183,16 @@
           dirX = intent?.x ?? Math.cos(aimAngle);
           dirY = intent?.y ?? Math.sin(aimAngle);
         }
+        const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Base payment before the resource system applies dodge modifiers.
         const normalDodgeStaminaBefore = Number(player.stamina) || 0; // Used only to determine whether this roll is a paid escape from neck/root grapples.
         const dodgeSpendResult = window.ResourceSystem
-          ? window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge')
+          ? window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge')
           : null; // The authoritative spend result includes enhancements, discounts and black-Stamina overdraw.
-        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - dodgeCost);
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
-          : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+          : normalDodgeStaminaBefore >= dodgeCost); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+        window.Combat?.escapeStaggerWithDodge?.(player); // Only after the ordinary dodge actually passes its gates and pays.
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
@@ -12151,7 +12237,12 @@
         }
         if (window.Fishing?.state?.active) { window.Fishing.close(); return; } // Dodge dismisses every fishing phase through the shared camera/pose cleanup.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
-        if (!player.prone && window.Combat?.isStaggered?.(player)) return; // No cliff or ground dodge can bypass a standing stagger.
+        if (!player.prone && window.Combat?.isStaggered?.(player) && !player.climbing && !player.onClimbSurface && !player.onCliffBalcony) {
+          if (window.AttackCommit?.canCancel()) window.AttackCommit.cancelByDodge(); // A stagger escape cannot leave an earlier windup or lunge running.
+          refreshDodgeMoveIntent(); // Standing stagger can prevent the normal input-to-movement update.
+          performDodge();
+          return;
+        }
         // Dodge cancels an attack's windup or lunge. It only also rolls when movement is held.
         if (window.AttackCommit?.canCancel()) {
           const moving = refreshDodgeMoveIntent();
@@ -12999,10 +13090,12 @@
       function tothalZoneOccupied(mapId, ignoreLocal = false) {
         if (!ignoreLocal && belongsToTothalZone(currentArea,mapId)) return true;
         const registry = window.ActorRegistry;
+        const nextCycle = _pendingTothalZoneTurnovers.get(mapId)?.layout?.tothalCycle;
         if (registry?.getPlayers && registry.areaOf) {
           for (const actor of registry.getPlayers()) {
             const isLocal=registry.isLocalPlayer?.(actor)===true;
             if (ignoreLocal && isLocal) continue;
+            if (!isLocal && nextCycle && actor.coopMapCycle === nextCycle) continue; // Already walking on the new map in their own co-op window: keeping the old one here would part the two.
             const area = registry.areaOf(actor); // Unknown remote occupancy is conservatively protected; the local area was checked above.
             if ((area == null && !isLocal) || belongsToTothalZone(area,mapId)) return true;
           }
@@ -13011,6 +13104,11 @@
             if (belongsToTothalZone(area,mapId)) return true;
         }
         return false;
+      }
+      // Which Tothal cycle the map of this area belongs to here, or null outside the wilderness. Told to the other co-op windows.
+      function tothalCycleOfArea(area) {
+        for (const [mapId, layout] of _zoneLayouts) if (belongsToTothalZone(area,mapId)) return layout.tothalCycle || null;
+        return null;
       }
       function queueTothalZoneTurnover(mapId, layout, stations = null) {
         _pendingTothalZoneTurnovers.set(mapId, {layout,stations});
@@ -15399,8 +15497,82 @@
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
+      window.CoopFarmObjects?.init({ // Furniture, buildings and animals the host changes, live (js/coop-farm-objects.js).
+        TILE, worldObjects, processingFurnitureObjects, interiorFurnitureObjects, animalObjects, PROCESSING_FURNITURE_DEFS, DECORATIVE_FURNITURE_DEFS,
+        furnitureHomeId, giveFurniture: (key, count) => { // A guest's bag follows what the host's farm took.
+          const itemKey = DECORATIVE_FURNITURE_DEFS[key]?.itemKey;
+          if (!itemKey) return;
+          inventory[itemKey] = Math.max(0, (inventory[itemKey] || 0) + count); clampInventoryStack(itemKey); window.HudUpdate.refreshItemScroll();
+        },
+        giveIngredient: (key, stars) => { // Back into a guest's bag: the host's station did not take it.
+          if (window.CookingSystem?.isFarmFoodStock?.({}, key) && window.CookingSystem.addQualityStock) window.CookingSystem.addQualityStock(key, stars, 1);
+          else { inventory[key] = (inventory[key] || 0) + 1; clampInventoryStack(key); }
+          window.HudUpdate.refreshItemScroll();
+        },
+        takeGoods: (key, stars, count) => { // Out of it again: the host's station no longer had them.
+          for (let i = 0; i < count && (inventory[key] || 0) > 0; i++) if (!window.CookingSystem?.consumeQuality?.(key, stars, 1)) { inventory[key]--; clampInventoryStack(key); }
+          window.HudUpdate.refreshItemScroll();
+        },
+        getPlayer: () => player, getCurrentArea: () => currentArea, getFarmBuildings: () => farmBuildings,
+        getShippingBox: () => shippingBoxObject,
+        getSupplyBox: () => supplyBoxObject, setSupplyBox: box => { supplyBoxObject = box; },
+        makeProcessingFurniture, disposeDecorativeFurniture, unregisterSavedWallMount: id => window.WallOrnamentPlacement?.removePlayerPlacement?.(id),
+        rebuildInteriorGeometry: () => rebuildInteriorGeometry(), openFarmSection: section => openFarmSection(section),
+        canStandAt: (x, y) => canOccupyAt(x, y, PLAYER_RADIUS * 0.72, null, 'player'),
+        isMovingBetweenAreas: () => sceneTransDir !== 0,
+        leaveBuilding: () => exitBuilding(), leaveHouse: () => exitInterior(),
+        discardBarnInteriors: () => { for (const mapId of new Set([..._buildingScenes.keys(), ..._buildingSceneInFlight.keys()])) if (mapId.startsWith('map_i_barn_')) discardBuildingScene(mapId); },
+        refreshActionBar: () => refreshActionBar(),
+        showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
+      });
+      const coopBag = { inventory, clampInventoryStack, refreshBag: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); } };
+      window.CoopFarmAnimals?.init(coopBag); // A guest tending the host's animals.
+      window.CoopFarmBuildings?.init(coopBag); // A guest working the larger buildings.
+      window.CoopWorld?.init({ // One farm, storage, wilderness and set of townspeople for every co-op window (js/coop-world.js).
+        TileType, CropType, MAX_WATER, COLS, ROWS, calendar, npcWalkers,
+        zoneScenes: _zoneScenes, felled: _zoneFelledTreePersist, mined: _zoneMinedRockPersist,
+        getGrid: () => grid, getCurrentArea: () => currentArea, isZoneArea: _isZoneArea,
+        getDialogueWalker: () => (dialogueOpen ? _dialogueWalker : null),
+        markTileDirty: (col, row) => markTileDirty(col, row),
+        scheduleSave: farmChanged => scheduleLootMemberSave(farmChanged),
+        saveMember: () => saveMemberWorldData(true),
+        loadStorage: _loadWorldStorage, saveStorage: _saveWorldStorage,
+        getPendingOrders: () => pendingOrders,
+        serializeTerrain: () => ({ chunks: serializeWildernessChunkState(), felled: serializeZoneFelledTreeState(), mined: serializeZoneMinedRockState() }),
+        restoreTerrain: saved => { restoreWildernessChunkState(saved.chunks); restoreZoneFelledTreeState(saved.felled); restoreZoneMinedRockState(saved.mined); },
+        storeZoneTile: storeWildernessChunkTile,
+        tothalCycle: currentTothalYear, tothalCycleOfArea,
+        reshapeWilderness: () => { void checkTothalShift(); }, // Does nothing when this window already has the cycle's maps.
+        isWildernessChanging: () => _tothalShiftInFlight || !!_tothalShiftPromise || (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()),
+        onGuestMorning: () => { worldObjectMorningTick(); window.ZoneRegrowth.tickFelledTreeRegrowth(); window.ZoneRegrowth.tickMinedRockRegrowth(); },
+        showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
+      });
+      window.CoopCreatures?.init({ // One set of creatures for every co-op window in an area (js/coop-creatures.js).
+        TILE, hostileObjects, companionObjects, makeCreatureEntity, despawnCreature, damageCreature, transitionCreatureToDeath, updateCreatureMesh, updateCreatureAnimFrame,
+        getPlayer: () => player, getCurrentArea: () => currentArea,
+        isSharedArea: area => area === 'farm' || area === 'town' || _isZoneArea(area) || _isBuildingArea(area), isIndoors: _isBuildingArea, isStacked: _isBuildingArea,
+        floorYAt: (x, y) => { const floor = knockbackSurfaceAtPixel(x, y); return Number.isFinite(floor) ? floor + (window.RuinedForts?.floorHeightAt?.(currentArea, x / TILE, y / TILE) || 0) : null; },
+        updateVisualLod: c => updateWildlifeVisualLod(c, Math.hypot(player.x - c.x, player.y - c.y) / TILE),
+        estimateLoss: (c, amount, opts, guarding) => window.ResourceSystem?.estimateHealthLoss?.(c, hitResourceDamage(amount * (window.ResourceSystem.getProneAttackMultiplier?.(c) ?? 1), opts).health * (guarding ? 1 - window.BanditCombat.GUARD_DAMAGE_ABSORB : 1), opts) || 0,
+        showLeapFrame: c => {
+          const url = c.def.sprites?.run?.[0];
+          if (!url) return;
+          setCreatureFrame(c.avatarRef, url, c.genotype ? window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey : null, 'run1', renderGenotypeFor(c));
+          c.currentFrameUrl = url;
+        },
+      });
+      window.CoopIndoors?.init({ // Caves, mines, forts and ruins as one place for every co-op window in them (js/coop-indoors.js).
+        getCurrentArea: () => currentArea, isIndoors: _isBuildingArea, gridOf: area => _buildingScenes.get(area)?.grid, TileType, removeRockVisual: removeZoneMineableRockVisual,
+      });
+      window.CoopShoulderPets?.init({ // The animal on another co-op player's shoulder (js/coop-shoulder-pets.js).
+        THREE, TILE, makeCreatureEntity, despawnCreature, updateCreatureMesh, updateCreatureAnimFrame, lookAround: _applyShoulderPetCuriosity,
+        getCurrentArea: () => currentArea,
+        ownPet: () => { const id = window.FarmPanel?.activeStableIdForRole?.('shoulderPet'), entry = id ? stable.find(s => s.id === id) : null; return entry && CREATURE_DB[entry.kind] ? entry : null; },
+        perchFor: appearance => (appearance ? _computePlayerAttachmentAnchor('shoulderPerch', appearance) : null),
+        gripFor: (kind, genotype) => creatureAttachmentAnchor(kind, 'shoulderGrip', genotype),
+      });
       window.RemotePlayerAvatar.init({
-        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt,
+        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt, groundShadowOffset: characterGroundShadowSurfaceOffset,
         getCurrentArea: () => currentArea,
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
@@ -17305,7 +17477,8 @@
           setGenerationLabel(true); // Synchronous carve: shown for every caller, since every caller freezes the game.
           try {
             await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-            mapData = await window.TownMine.synthesizeFloorMapData(mapId);
+            mapData = await window.TownMine.synthesizeFloorMapData(mapId, { seed: window.CoopIndoors?.seedFor(mapId) }); // Where a co-op player already is: the same floor.
+            window.CoopIndoors?.noteSeed(mapId, mapData?.mineGenerationRequestedSeed);
             window.TownMine.recordFloorReached(mapData?.mineFloor);
             loadSource = 'town-mine';
           } finally { setGenerationLabel(false); }
@@ -18647,13 +18820,7 @@
         if (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()) return false;
         const tile = _zoneScenes.get(mapId)?.grid?.[row]?.[col];
         if (!tile) return false;
-        const chunkTiles = wildernessChunkTileSize();
-        const chunkKey = Math.floor(col / chunkTiles) + ',' + Math.floor(row / chunkTiles);
-        let zone = _wildernessChunkTileDeltas.get(mapId);
-        if (!zone) _wildernessChunkTileDeltas.set(mapId, zone = new Map());
-        let chunk = zone.get(chunkKey);
-        if (!chunk) zone.set(chunkKey, chunk = new Map());
-        chunk.set(col + ',' + row, {
+        const saved = {
           col, row,
           type: tile.type,
           elevTier: tile.elevTier || 0,
@@ -18668,7 +18835,22 @@
           cropReady: !!tile.cropReady,
           stress: tile.stress || '',
           variation: Number(tile.variation) || 0,
-        });
+        };
+        window.CoopWorld?.noteZoneEdit('ground', mapId, col, row, saved);
+        return storeWildernessChunkTile(mapId, saved);
+      }
+
+      // Also takes a tile another co-op player dug (js/coop-world.js), whether or not the zone is loaded here.
+      function storeWildernessChunkTile(mapId, saved) {
+        if (_tothalShiftInFlight || _dirtyZoneScenes.has(mapId)) return false;
+        if (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()) return false;
+        const chunkTiles = wildernessChunkTileSize();
+        const chunkKey = Math.floor(saved.col / chunkTiles) + ',' + Math.floor(saved.row / chunkTiles);
+        let zone = _wildernessChunkTileDeltas.get(mapId);
+        if (!zone) _wildernessChunkTileDeltas.set(mapId, zone = new Map());
+        let chunk = zone.get(chunkKey);
+        if (!chunk) zone.set(chunkKey, chunk = new Map());
+        chunk.set(saved.col + ',' + saved.row, saved);
         _wildernessChunkTileStateYear = currentTothalYear();
         invalidateHerdTerrain(mapId);
         return true;
@@ -23066,8 +23248,9 @@
             // their visual refresh from refreshZoneGroundVisuals instead
             // (see applyAction's callers), once per completed action rather
             // than per cleared tile.
-            if (currentArea === 'farm') markTileDirty(t.col, t.row);
+            if (currentArea === 'farm') { markTileDirty(t.col, t.row); window.CoopWorld?.noteFarmEdit(t.col, t.row); }
             else if (_isZoneArea(currentArea)) {
+              window.CoopWorld?.noteZoneEdit('cut', currentArea, t.col, t.row);
               zoneVisualsUpdated = window.ZoneRegrowth.updateClearedZoneVegetationVisual(currentArea, t.col, t.row, previousType) && zoneVisualsUpdated;
             }
             cleared++;
@@ -23106,8 +23289,8 @@
             const previousType = tile.type; // Used to remove/cover the matching runtime visual.
             tile.type = TileType.GRASS;
             inventory.mulch = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.mulch || 0) + 1);
-            if (farm) markTileDirty(col, row);
-            else if (zone) window.ZoneRegrowth.updateClearedZoneVegetationVisual(currentArea, col, row, previousType);
+            if (farm) { markTileDirty(col, row); window.CoopWorld?.noteFarmEdit(col, row); }
+            else if (zone) { window.ZoneRegrowth.updateClearedZoneVegetationVisual(currentArea, col, row, previousType); window.CoopWorld?.noteZoneEdit('cut', currentArea, col, row); }
             cleared++;
           }
         }
@@ -23617,6 +23800,7 @@
         const tile = window.AudioSystem?.footstepTileAt(areaId, wx, wy, grid);
         const y = tileSurfaceYInArea(tile, areaId) + characterGroundShadowSurfaceOffset() + 0.02;
         window.CombatLungeTrails?.emit(sceneObj, wx / TILE, y, wy / TILE, color, lungeTrailConfig);
+        window.CoopCombat?.noteStamp(areaId, wx / TILE, y, wy / TILE, color);
       }
 
       // Per-entity stride accumulator (see _footstepAdvance) tracking how far
@@ -23778,6 +23962,7 @@
           const _felledEntries = _zoneFelledTreePersist.get(currentArea) || [];
           _felledEntries.push({ col, row, feltDay: calendar.day });
           _zoneFelledTreePersist.set(currentArea, _felledEntries);
+          window.CoopWorld?.noteZoneEdit('tree', currentArea, col, row);
           invalidateHerdTerrain(currentArea);
           inventory[logKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[logKey] || 0) + amount);
           inventory.mulch = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.mulch || 0) + 1);
@@ -23823,8 +24008,9 @@
             const _minedEntries = _zoneMinedRockPersist.get(currentArea) || [];
             _minedEntries.push({ col, row, minedDay: calendar.day });
             _zoneMinedRockPersist.set(currentArea, _minedEntries);
+            window.CoopWorld?.noteZoneEdit('rock', currentArea, col, row);
             invalidateHerdTerrain(currentArea);
-          }
+          } else window.CoopIndoors?.noteRock(currentArea, col, row);
           inventory.stone = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.stone || 0) + amount);
           let metalMessage = ''; // Used to append raw ore rewards without changing ordinary farm/wilderness rock messaging.
           if (minedOreKey && ORE_DEFS[minedOreKey]) {
@@ -24244,7 +24430,7 @@
         if (currentArea !== 'farm') return null;
         if (action.startsWith('plant_')) return 'plant';
         if (action === 'harvest') return 'harvest';
-        if (tool === 'shovel' || tool === 'hoe' || tool === 'pick' || tool === 'machete' || tool === 'axe') return 'alterFarm';
+        if (tool === 'shovel' || tool === 'hoe' || tool === 'pick' || tool === 'machete' || tool === 'axe') return 'alterSoil';
         return null;
       }
 
@@ -24305,7 +24491,7 @@
           // done through ordinary gameplay was silently lost on reload, and
           // could get wiped out mid-session by anything that re-applies the
           // (stale, still-unsaved) layout on top of the live grid.
-          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); }
+          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); window.CoopWorld?.noteFarmEdit(col, row); }
         } else if (_isZoneArea(currentArea) && result.ok !== false && !result.zoneVisualsUpdated && (tool === 'shovel' || tool === 'pick' || tool === 'hoe' || tool === 'axe')) {
           // Vegetation-only changes remove/cover their indexed tile visuals
           // directly and report zoneVisualsUpdated, so they skip this costly
@@ -27168,7 +27354,7 @@
           // See the matching branch in firePendingAction — a completed dig/
           // fill charge (new trench, fill-in) needs the same window.FarmEditor.saveFarmLayout()
           // fix, or it's just as silently lost as a single-tap action.
-          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); }
+          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); window.CoopWorld?.noteFarmEdit(col, row); }
         } else if (_isZoneArea(currentArea) && result.ok !== false && !result.zoneVisualsUpdated && (tool === 'shovel' || tool === 'pick' || tool === 'hoe' || tool === 'axe')) {
           // See the matching branch in firePendingAction — this is the charge-
           // action completion path (a brand-new trench dig or a fill-in is a
@@ -30240,7 +30426,9 @@
         // Co-op: any UI hold (main menu, appearance editor, town proposals, the pause button) holds only the local player;
         // the world, the clock and everyone else keep running (a conversation never paused the world either).
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
-        const localPaused = paused;
+        // A hidden co-op window keeps the world going the same way (js/coop-background.js): its own player stands still and nothing is drawn.
+        const windowAway = window.CoopBackground?.running?.() === true;
+        const localPaused = paused || windowAway;
         const attackDt = localPaused ? 0 : (window.Combat?.playerAttackFrameDelta?.(elapsedFrameDt, dt, rawFrameDt, now) ?? dt); // Bounded real-time local action progression, retaining hit-stop.
         window.Combat?.setPlayerAttackFrameDelta?.(attackDt, now, rawFrameDt > 0 ? dt / rawFrameDt : 0);
         try { // The scoped local clock must never leak if a renderer or callback throws.
@@ -30329,6 +30517,8 @@
             if (_pendingTothalZoneTurnovers.size && !_tothalShiftInFlight) finishUnoccupiedTothalTurnovers();
             window.WildlifeSpawn?.updateUnloadedHerds?.(dt); // Shared world simulation runs in town, farm and interiors as well as wilderness.
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
+              if (window.CoopCreatures?.isFollowing()) window.SkeeriRuins?.hatchFlock?.(), window.TzatzulLiveVisuals?.tick?.(dt, currentArea); // Another co-op window populates this area; only owned flyers still need their renderer.
+              else {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
               const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
               const perceptionTiming = spawnTrace?.begin('spawn: companion perception');
@@ -30345,6 +30535,7 @@
               window.WildlifeSpawn.updateHostileSpawning(dt);
               spawnTrace?.end(wildlifeTiming);
               window.PerfProfiler?.end(spawnPerf);
+              }
               const hostilePerf = window.PerfProfiler?.begin('hostiles'); // Measures the complete current-area hostile AI and visual synchronization pass.
               updateHostiles(dt);
               window.PerfProfiler?.end(hostilePerf);
@@ -30724,7 +30915,11 @@
         const menuSkipRender = menuThrottled && now - _lastMenuWorldRenderAt < MENU_OPEN_WORLD_RENDER_INTERVAL_MS;
         if (menuSkipRender) _menuWorldRendersSkipped++;
         else if (menuThrottled) _lastMenuWorldRenderAt = now;
-        if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
+        if (windowAway) { // Nothing is drawn, but what drawing does for the world still happens: ruin mechanisms, and the transforms hit checks read.
+          const unseenScene = window.GridTileAccessors.getActiveScene();
+          if (!worldCovered) window.DynamicSurfaces?.runBeforeRender?.(unseenScene, camera);
+          unseenScene?.updateMatrixWorld?.();
+        } else if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.
@@ -30743,10 +30938,10 @@
         // ── 2D overlays (combat/debug/lightning, plus lighting) ──
         const overlayPerf = window.PerfProfiler?.begin('overlays+hud');
         const actionOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: action canvas'):null;
-        drawOverlays();
+        if (!windowAway) drawOverlays();
         window.PerfProfiler?.end(actionOverlayPerf);
         const lightOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: lighting canvas'):null;
-        window.WeatherFX.drawLightingOverlay();
+        if (!windowAway) window.WeatherFX.drawLightingOverlay();
         window.PerfProfiler?.end(lightOverlayPerf);
         const dialogueOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: dialogue portrait'):null;
         window.DialogueContent?.updateNpcDialoguePortrait(now);
@@ -35098,6 +35293,7 @@
         // own dmgTag-derived afflictionBonuses since it has no upgrade tree
         // to read from the way player attacks do.
         tickCreatureLungeTrail,
+        stampLungeTrail: (x, y, z, color) => window.CombatLungeTrails?.emit(window.GridTileAccessors.getActiveScene(), x, y, z, color, lungeTrailConfig), // Another co-op window's lunge.
         // Gates every weapon tap/hold ability (see combat-input.js) — no
         // attacking while swimming in a river/stream, player or creature.
         isPlayerSwimming,
@@ -35339,7 +35535,7 @@
         loadWagons: () => window.WorldMetaStore.loadWagons(_tothalWorldId()),
         saveWagons: list => window.WorldMetaStore.saveWagons(_tothalWorldId(), list),
         loadLivestock: _loadWorldLivestock,
-        canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
+        canManage: () => !window.CoopWorld?.isGuest() && (isFarmOwner() || hasFarmPermission('livestock')), // Wagons are the host's in co-op: a guest would pay for one only their own copy has.
         canSummon: () => hasFarmPermission('wagon'), // The owner holds every permission.
         itemLabel: key => ITEM_DEFS[key]?.label || key,
         creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
@@ -35818,10 +36014,10 @@
         }
         return best;
       }
-      function captureHookTarget(c){
+      function captureHookTarget(c,byOther=false){ // byOther: on the hook of a player in another co-op window (js/combat/coop-combat.js).
         updateWildlifeVisualLod(c,0);
         const group=c.avatarRef?.group;
-        if(!group?.parent||c._wildlifeVisualsReleased||!getHookHead(currentWeaponKey()))return false;
+        if(!group?.parent||c._wildlifeVisualsReleased||(!byOther&&!getHookHead(currentWeaponKey())))return false;
         if(window.ImpactRagdollPlayback?.holdCreatureHookPose?.(c)!==true)return false;
         const holders=[c._banditToolHolder,c._banditRangedToolHolder,c._banditFlaskToolHolder,c._banditTrailMesh].filter(Boolean).map(node=>({node,visible:node.visible})); // Separate scene-owned enemy weapon visuals cannot remain floating at their capture position.
         const handData=c.avatarRef?.handRigAvatarRoot?.userData;
@@ -35835,6 +36031,7 @@
         c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
         c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;
         window.KnockbackCollisionImpact?.cancel?.(c);
+        window.CoopCombat?.noteGrab(c);
         return true;
       }
       function presentHookTarget(c,anchor){
@@ -35844,9 +36041,11 @@
         if(anchor.quaternion)group.quaternion.copy(anchor.quaternion).multiply(hookPlaneNormalCorrection);
         if(window.GridTileAccessors.getActiveScene()?.autoUpdate===false)group.updateWorldMatrix(true,true); // Explicitly refresh descendants if the scene walk is disabled.
         else group.updateWorldMatrix(true,false); // The normal main pass updates held-pose descendants once.
+        window.CoopCombat?.noteHeld(c,anchor,anchor.quaternion);
         return true;
       }
       function releaseHookTarget(c,point,reason){
+        window.CoopCombat?.noteLetGo(c,point,c._hookFlight===false&&c.prone===true);
         const saved=c._hookPresentation;
         c._hookPresentation=null;
         c._hookCaptured=false;
@@ -35907,13 +36106,14 @@
         if(c._hookPresentation?.group)c._hookPresentation.group.quaternion.copy(c._hookPresentation.quaternion);
         const ok=window.ImpactRagdollPlayback?.triggerTumble?.(c,'right',s.duration)===true;
         if(!ok){c.prone=false;c._temporaryKnockdownProne=false;}
+        else window.CoopCombat?.noteHeld(c,s.point||c.avatarRef.group.position,null,s.duration);
         return ok;
       }
       function presentHookFlight(s,dt){
         const c=s.target,group=c.avatarRef?.group;
         if(!group?.parent||group!==c._hookPresentation?.group)return false;
         window.ImpactRagdollPlayback?.updateCreature?.(c,dt);
-        group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);return true;
+        group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);window.CoopCombat?.noteHeld(c,s.point,null,s.duration);return true;
       }
       let hookCollision=null; // Allocate the reusable sweep only when the first victim is actually thrown.
       function sweepHookFlight(s,from,to){
@@ -36141,6 +36341,12 @@
         itemLabel: key => ITEM_DEFS[key]?.label || key, // Barter (tradeCost) rows name the goods they ask for.
       });
 
+      function openFarmSection(section) {
+        farmExpansion.populateSection(grid, section, createDayOneTile);
+        window.VegetationCropRendering.buildTileMeshes(section);
+        window.FarmBorderCliffEdge.rebuild();
+        window.WaterSystem.recomputeWater(false);
+      }
       farmExpansion.init({
         isOwner: isFarmOwner,
         inventory,
@@ -36148,10 +36354,7 @@
         canStand: (col, row) => window.NpcPathfinding.isNpcTileWalkable('farm', col, row),
         save: () => saveMemberWorldData(true),
         onComplete: section => {
-          farmExpansion.populateSection(grid, section, createDayOneTile);
-          window.VegetationCropRendering.buildTileMeshes(section);
-          window.FarmBorderCliffEdge.rebuild();
-          window.WaterSystem.recomputeWater(false);
+          openFarmSection(section);
           showToast(`${section.name} farm section is open!`, true);
           debugLog(`Farm expansion completed: ${section.id}`);
         },
@@ -37291,7 +37494,7 @@
       window.FarmhouseRoomPlanner?.init({
         cabinInteriorRow: CABIN_INTERIOR_ROW,
         interiorCols: INTERIOR_COLS, interiorRows: INTERIOR_ROWS, // Fallback gap corridors cannot exceed the live indoor grid.
-        canEdit: () => currentArea === 'interior' && hasFarmPermission('placeFurniture'),
+        canEdit: () => currentArea === 'interior' && !window.CoopWorld?.isGuest() && hasFarmPermission('placeFurniture'), // Walls are the host's in co-op, for now.
         canEditHome: homeId => currentArea === 'interior' && playerCabinHomeId() === homeId && window.FarmAccess.ownsHome(homeId) && hasFarmPermission('placeFurniture'),
         canHostDoor: (c, r) => !interiorFurnitureObjects.some(o =>
           o.area === 'interior' && decorativeFurnitureClaimsInteriorCell(o, c, r)), // Attached chairs guard their actual positions.
@@ -37619,6 +37822,29 @@
         getBaseYaw: () => playerMesh.rotation.y,
         getPlayerMesh: () => playerMesh,
       });
+      // Another co-op window draws this player from what this window drew: js/player-pose-stream.js.
+      window.PlayerPoseStream?.init({
+        TILE,
+        getPlayer: () => player,
+        getPlayerMesh: () => playerMesh,
+        getHandRig: () => playerAvatarGroup?.userData?.proceduralHandRig || null,
+        getToolMesh: () => (toolHolder.visible ? toolMeshMap[activeTool] || null : null),
+        getHeldItemPlane: () => (heldItemHolder.visible ? _heldItemPlane : null),
+        getHeldItemKey: () => _heldItemKey,
+        getSeat: () => (sitInteraction && sitInteraction.phase !== 'out' ? {
+          seatY: sitInteraction.seatWorldY, normalDeg: sitInteraction.seatNormalDeg,
+          footprintHalfDepth: sitInteraction.seatFootprintHalfDepth, anchorZ: sitInteraction.seatAnchorZ,
+        } : null),
+        getToolKeys: () => Object.values(equipmentSlots),
+        getToolLook: key => ({ mastery: toolMasteryLevel(key), metal: metalToolRecolorOptions(key) }),
+        makeHeldItemPlane: key => {
+          if (key === 'kurraya') return buildKurrayaAssembly();
+          const brew = window.AlchemySystem?.parseBrewedItemKey?.(key);
+          if (brew) window.AlchemySystem.ensureRecipeItemDef?.(brew.recipeId, brew.potencyTier); // A potion this window's player never brewed.
+          return ITEM_DEFS[key] ? makeHeldItemPlaneMesh({ key, icon: ITEM_DEFS[key].icon }) : null;
+        },
+        disposeHeldItemPlane: plane => disposeHeldItemPlaneMesh(plane, plane?.parent),
+      });
       window.RemotePlayerState?.useSimulationClock?.(); // Avoid raw browser-frame time on the combat rescue countdown.
       window.TribeCamps?.useSimulationClock?.(); // NPC rescue pulses use the exact same game simulation delta.
       window.PlayerDowned?.init({
@@ -37898,8 +38124,10 @@
       window.ClimbSystem?.init({
         beginCliffDodgeEffects: () => { // Same stamina/i-frames/cooldown as a normal dodge, without the roll movement.
           if (player.dodgeCooldownT > 0) return false;
-          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge');
-          else player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+          const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Balcony sidesteps use the same stagger-escape surcharge.
+          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge');
+          else player.stamina = Math.max(0, player.stamina - dodgeCost);
+          window.Combat?.escapeStaggerWithDodge?.(player); // A paid balcony sidestep also escapes standing stagger without overriding ledge movement.
           player.dodgeCooldownT = DODGE_COOLDOWN_S;
           player.invulnUntil = performance.now() + DODGE_IFRAME_MS;
           window.CombatVocalizations?.playDodge?.(player);
@@ -38701,14 +38929,15 @@
         },
       });
       window.FarmProduction.init({ getPlayerData: () => _playerData, calendar, inventory, ITEM_DEFS, cropData, COLS, ROWS, TileType, MAX_WATER,
-        scene, worldObjects, processingFurnitureObjects, hasFarmPermission, isFarmOwner, showToast, debugLog, getGrid: () => grid,
+        scene, worldObjects, processingFurnitureObjects, hasFarmPermission, isFarmOwner, // A co-op guest's requests: js/coop-farm-buildings.js.
+        showToast, debugLog, getGrid: () => grid,
         loadStorage: _loadWorldStorage, saveStorage: _saveWorldStorage, consumeInput: consumeProcessingInput,
         surfaceY: farmSurfaceYAtWorld, markOutline: _markOutline,
         saveFarmLayout: window.FarmEditor.saveFarmLayout, saveMemberWorldData });
       // Honeyfuzzle House (1x1 egg/swarm slot on a FarmProduction entry) — js/honeyfuzzle-house.js.
       window.GameFeel?.init({ getCamera: () => camera, getPlayer: () => player, TILE, getCurrentArea: () => currentArea, getPlayerWorldY: () => Number(playerMesh?.position?.y) || 0, isPlayerInCombat: () => isPlayerInCombat() }); // Camera shake, hit-stop, hurt flash and the ruin puzzle reveal shot live in js/game-feel.js.
       window.HoneyfuzzleHouse?.init({ THREE, scene, getWorldId: _tothalWorldId, getCamera: () => camera, getCurrentArea: () => currentArea, inventory,
-        loadWorldLivestock: _loadWorldLivestock, saveWorldLivestock: _saveWorldLivestock, hasFarmPermission, showToast,
+        loadWorldLivestock: _loadWorldLivestock, saveWorldLivestock: _saveWorldLivestock, hasFarmPermission: action => !window.CoopWorld?.isGuest() && hasFarmPermission(action), showToast, // Houses are the host's in co-op, for now.
         saveFarmLayout: window.FarmEditor.saveFarmLayout, saveMemberWorldData, surfaceY: farmSurfaceYAtWorld,
         refreshInventory: () => { buildInventoryGrid(); refreshActionBar(); } });
       // Whole-farm structure layout editor now lives in js/farm-layout-editor.js.

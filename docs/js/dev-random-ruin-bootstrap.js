@@ -48,7 +48,7 @@
   document.write('<script src="js/dev-random-ruin-rope-rewards.js?v=20261122hdfaa5d6"></scr' + 'ipt>'); // Registers rope payoffs + lava basins as a simple-puzzle composer.
   document.write('<script src="js/dev-random-ruin-rope-variants.js?v=20261106h1a72ad5"></scr' + 'ipt>'); // Pump-to-height and rope-to-rope standalone rope rooms.
   document.write('<script src="js/dev-random-ruin-rail-targets.js?v=20261220sharedSlots3"></scr' + 'ipt>'); // Ceiling-rail projectile targets that emerge from the walls while the player is in their room.
-  document.write('<script src="js/ruin-hidden-secrets-native.js?v=20261130skeeriAccessAudit4"></scr' + 'ipt>'); // Optional caches and broods occupy unclaimed native V50 rooms after authored puzzles.
+  document.write('<script src="js/ruin-hidden-secrets-native.js?v=20270101h6cb6476"></scr' + 'ipt>'); // Optional caches and broods occupy unclaimed native V50 rooms after authored puzzles.
   document.write('<script src="js/dev-random-ruin-target-hum.js?v=20261223h476f7f2"></scr' + 'ipt>'); // Proximity hum on every unstruck projectile target.
   document.write('<script src="js/dev-random-ruin-sanctum.js?v=20261202h9fefd09"></scr' + 'ipt>'); // Braziers, Great Door, boss sanctum + vault (simple-puzzle composer).
   if(!window.RootSnareHands)document.write('<script src="js/root-snare-hands.js?v=20261101hachutu1"></scr' + 'ipt>'); // Reuse the real Root Growth Author three-digit hands for the playable Hachutu labyrinth.
@@ -57,7 +57,7 @@
   document.write('<script src="js/root-snare-player-tear.js?v=20261101fullbody4"></scr' + 'ipt>'); // Full skinned character silhouette, dynamic cinematic view and insta-death.
   document.write('<script src="js/dev-hachutu-ruin.js?v=20261221h1b9134d"></scr' + 'ipt>'); // Separate dev-only stone-age encounters, moving vine rooms and Maskbound Temple Heart.
   document.write('<script src="js/dev-hachutu-vestibule-stone.js?v=20261102vestibulestone1"></scr' + 'ipt>'); // Re-skins the Hachutu vestibule doors the root binding did not take with stone-age rock.
-  document.write('<script src="js/dev-random-ruin-lich-themes.js?v=20261207quickFinish11"></scr' + 'ipt>'); // Lich-specific floor/wall illumination and disposable ruin hazard composer.
+  document.write('<script src="js/dev-random-ruin-lich-themes.js?v=20270101hb4d42ff"></scr' + 'ipt>'); // Lich-specific floor/wall illumination and disposable ruin hazard composer.
   document.write('<script src="js/dev-random-ruin-dungeon-fire.js?v=20261220sharedSlots3"></scr' + 'ipt>'); // One-shot ranged ignition, ice/plasm mechanisms, and modular ceiling Burdens.
   document.write('<script src="js/dev-random-ruin-interactions.js?v=20261210h58f3322"></scr' + 'ipt>');
   document.write('<script src="js/dev-random-ruin-glyph-circuits.js?v=20261123hdca48af"></scr' + 'ipt>');

@@ -192,7 +192,7 @@
     const phase = beginSpecialPhase(c, def, ctx, deps);
     const hype = (ctx?.furiousSpecial || def.noHypedEcho) ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c); // noHypedEcho: unpaid boss escapes never consume a paid-special credit.
     c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
-      outcome: def.trackAttackOutcome ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // Opt-in only when the registered special owns a terminal hit/miss seam.
+      outcome: def.trackAttackOutcome ? window.ResourceSystem?.createAttackOutcome?.(c, ctx?.target) : null, // Opt-in only when the registered special owns a terminal hit/miss seam.
       hyped: hype ? { ...hype, phase: 0, hits: 0, area: c.areaId, deps: null } : null };
     if (hype) {
       c._lastHypedCreatureAttack = { id, used: hype.used, ratio: hype.ratio, stage: 'first' };

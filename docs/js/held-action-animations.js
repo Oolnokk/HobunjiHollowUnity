@@ -429,7 +429,7 @@
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
     new URL('js/hand-tool-grips.js?v=20270101he8513ac', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
-    new URL('js/dual-wield-weapon-visuals.js?v=20270101h81b28e5', docsBase).href,
+    new URL('js/dual-wield-weapon-visuals.js?v=20270101h43bb63a', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261220ha7a1594', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261231h9af9df3', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261227h952e9f3', docsBase).href,
@@ -439,7 +439,7 @@
     new URL('js/wing-portrait-whisker.js?v=20261219hf035453', docsBase).href, // Portrait whisker: how long the wing may be without touching the portrait's opaque art.
     new URL('js/kenkari-wing-shape-keys.js?v=1', docsBase).href, // Kenkari wing shape keys: wing shortens as the hand nears its shoulder.
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20270101h9c41780', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20270101h4bbbfd7', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20270101h26add8d', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261229h87855ee', docsBase).href,

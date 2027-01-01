@@ -73,8 +73,11 @@
     const now = clock();
     let reason = null;
     for (const e of entries.values()) if (e.type === 'knockout' && now >= e.expiresAt) { reason = 'revive-window-expired'; break; }
-    if (!reason && players.length && players.every(p => entries.has(p))) {
-      reason = Array.from(entries.values()).some(e => e.type === 'rest') ? 'everyone-resting' : 'nobody-to-revive';
+    if (!reason && players.length) {
+      const someoneRests = Array.from(entries.values()).some(e => e.type === 'rest');
+      // A player whose window is hidden (js/coop-background.js) is not waited for at bedtime. Only the clock's owner decides that.
+      const awayRests = someoneRests && window.CalendarSystem?.getClockAuthority?.() !== 'guest';
+      if (players.every(p => entries.has(p) || (awayRests && p._away === true))) reason = someoneRests ? 'everyone-resting' : 'nobody-to-revive';
     }
     return reason ? resolve(reason) : null;
   }
@@ -110,7 +113,7 @@
     if (existing?.type === 'knockout') return { state: 'waiting' }; // Out cold: cannot also choose to rest.
     if (existing && lengthOf(existing.desc) >= lengthOf(desc)) return { state: 'waiting' };
     entries.set(player, { type: 'rest', desc, at: clock(), anchor: { x: player.x, y: player.y }, expiresAt: Infinity });
-    emit('rest', player, { kind: desc.kind, minutes: lengthOf(desc) });
+    emit('rest', player, { kind: desc.kind, minutes: lengthOf(desc), context: desc.context ?? null });
     const resolution = evaluate();
     return resolution ? { state: 'resolved', resolution } : { state: 'waiting' };
   }

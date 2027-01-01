@@ -214,6 +214,11 @@
   // The strike itself: one roster scan, every victim routed through the
   // canonical damage owners so resistance, dodge i-frames, Footing/prone,
   // wall-collision impact, ledge falls and wagon ejection all inherit.
+  function showBurst(boss, kind, deps) { // Also for a boss of another co-op window (js/combat/coop-combat.js).
+    deps?.spawnBurstEffect?.({ color: kind === 'lich' ? '#b746d9' : '#ff2f2a', rangePx: radiusTiles(kind) * (deps?.TILE || 64), x: boss.x, y: boss.y });
+    window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast', 0.7, 1, boss);
+  }
+
   function radialStrike(boss, kind, deps) {
     const tile = deps?.TILE || 64;
     const radiusPx = radiusTiles(kind) * tile;
@@ -237,8 +242,8 @@
         : deps?.damageCreature?.(victim, damage, sx, boss.y, tuning.KNOCKBACK_PX_S, opts);
       if (applied !== false) hit++;
     }
-    deps?.spawnBurstEffect?.({ color: kind === 'lich' ? '#b746d9' : '#ff2f2a', rangePx: radiusPx, x: boss.x, y: boss.y });
-    window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast', 0.7, 1, boss);
+    showBurst(boss, kind, deps);
+    window.CoopCombat?.noteMagic?.('throw', boss, [kind === 'lich' ? 1 : 0]);
     lastEvent = `${kind}:radial-strike:${hit}`;
     window.__farmLog?.(`[boss-radial] ${boss.id || boss.creatureKey || kind} threw ${hit} opponent(s)`, 'combat');
     return hit;
@@ -558,7 +563,7 @@
     readyOpponents,
     opponentsInRadius,
     bearingsBlocked,
-    radialStrike,
+    radialStrike, showBurst,
     tryStartVeteran,
     tryStartLich,
     lichCurlLift,

@@ -721,8 +721,16 @@
     };
   }
 
+  function takeEntranceOpen(id) { // Co-op: another player opened it.
+    const saved = entranceState(id);
+    if (saved.open || saved.spent) return false;
+    for (const runtime of rendered.values()) for (const record of runtime.sites) if (record.site.id === id) { openDoor(record); return true; }
+    updateEntrance(id, { open:true });
+    return true;
+  }
   function openDoor(record) {
     updateEntrance(record.site.id, { open:true, struck:record.pillars.map(pillar => pillar.slot.id) });
+    window.CoopIndoors?.noteDoor('ruin', record.site.id);
     if (record.door) {
       const animated=window.FurniturePuzzleRuntime?.setMechanism?.(`ruinSite:${record.site.id}`, 'door', true); // The furniture runtime owns its own stone sound when it can animate the door.
       if(!animated){
@@ -1296,7 +1304,7 @@
     init, registerWorkspace, sourceCensus, expandLocaleDefs, buildZoneMeshes, objectAt,
     releaseZone: mapId => { const zoneId = String(mapId || ''); buildSerials.set(zoneId, (buildSerials.get(zoneId) || 0) + 1); return rendered.delete(zoneId); }, // Zone eviction: the old ruin group and its meshes must not outlive their scene; the next entry rebuilds them.
  completeActiveRuin, onRuinLeft, relocatedReturnAnchor,
-    openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
+    takeEntranceOpen, openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
     authoredBuriedSites,authoredDigSpots,buriedReservations,knownBuriedReservations,authoredDigCheck,updateStoneSensing,stoneTargets,
     storyVaultSite, storyVaultDigCheck, refreshStoryVault,
     activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,enterCaveRuin,isCaveRuinCompleted,

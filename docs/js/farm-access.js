@@ -232,6 +232,8 @@
   }
 
   function hasFarmPermission(action) {
+    if (window.HobunjiCoopGuest && window.CoopWorld?.guestMay?.(action) !== true) return false; // Only what reaches the host's farm.
+    if (action === 'alterSoil') action = 'alterFarm'; // Tools on soil and plants: the same grant, minus buildings.
     if (isFarmOwner()) return true;
     if (membershipRole() !== 'farmhand') return false;
     const perms = debugFarmRoleOverride ? debugFarmRoleOverride.permissions : playerData()?.farmhandPermissions;

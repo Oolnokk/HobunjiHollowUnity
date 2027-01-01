@@ -2051,7 +2051,7 @@
     get rideState() { return mountRideState; },
     get rideEntity() { return mountRideEntity; },
     get cameraFovKickDeg() { return mountRideState === 'mounted' ? mountRushFovDeg : 0; },
-    isMountedActor: actor => !!actor && actor === deps?.player && mountRideState === 'mounted' && !!mountRideEntity, // Combat reads the actual rider owner, not an unrelated attacker's deps.
+    isMountedActor: actor => !!actor && (actor === deps?.player ? mountRideState === 'mounted' && !!mountRideEntity : actor.coopMounted === true), // Combat reads the actual rider owner, not an unrelated attacker's deps.
     get heading() { return mountAngle; },
     get wallSession() { return mountRideEntity?._cliffWall?.session || null; },
     get wallSurfaceY() { return mountRideEntity?._cliffWall ? mountRideEntity._cliffWallSurfaceY : null; }, // Absolute wall feet Y; null off the wall.

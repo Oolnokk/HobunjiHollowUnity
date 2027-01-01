@@ -7,6 +7,9 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('docs/js/combat/ranged-camera-focus.js', 'utf8');
 const loader = fs.readFileSync('docs/js/combat/combat-config-loader.js', 'utf8');
+const directionFixture = {}; // Load the real bridge's pure direction solver without wrapping the focus test's fake Combat.
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-camera-alignment-bridge.js','utf8'), {window:directionFixture,console});
+
 
 assert.match(loader, /ranged-camera-focus\.js\?v=[A-Za-z0-9_.-]+[\s\S]*HobunjiRangedCameraFocus\?\.version\) >= (?:1[5-9]|[2-9]\d)/, 'loader requires camera-focus surface targeting API');
 assert.doesNotMatch(loader, /attack-camera-player-root/, 'obsolete player-root camera hook stays removed');
@@ -140,6 +143,7 @@ const windowStub = {
   Combat,
   HobunjiCombatCameraAlignment: {
     meleeHitTarget: () => effectiveMeleeTarget,
+    resolveCommittedDirection: directionFixture.HobunjiCombatCameraAlignment.resolveCommittedDirection,
   },
   CombatProgression: { getEffects: () => ({ stats: {} }) },
   RangedWeapons: {
@@ -391,6 +395,17 @@ const committedLength = Math.hypot(committedDx, committedDy, committedDz);
 assert(Math.abs(lastMeleeHitOptions.direction.x - committedDx / committedLength) < 1e-9, 'strike X direction re-roots toward the frozen point');
 assert(Math.abs(lastMeleeHitOptions.direction.y - committedDy / committedLength) < 1e-9, 'strike pitch re-roots toward the frozen point');
 assert(Math.abs(lastMeleeHitOptions.direction.z - committedDz / committedLength) < 1e-9, 'strike Z direction re-roots toward the frozen point');
+
+// A strike that overruns its exact reticle point must not look behind itself.
+effectiveMeleeTarget.forwardDirection={x:1,y:0,z:0};
+const preOvershootX=player.x; // Restore the position for the later live HUD probe.
+player.x=5*64;
+windowStub.Combat.meleeHit(player,targetActor,{rangePx:64*4.5,halfConeRad:.4,yaw:Math.PI/2,pitch:0});
+assert.equal(lastMeleeHitOptions.direction.x,1,'actual committed melee strike remains forward after overshooting');
+assert.equal(lastMeleeHitOptions.direction.y,0);
+assert.equal(lastMeleeHitOptions.direction.z,0);
+player.x=preOvershootX;
+
 
 // Read-only HUD/reach probes supply their own live direction and debug:false.
 // They must not be redirected toward the frozen attack endpoint.

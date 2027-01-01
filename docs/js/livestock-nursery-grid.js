@@ -643,8 +643,8 @@
     const value = window.prompt?.('Rename baby:', entry.name || speciesLabel(entry.kind));
     const trimmed = String(value || '').trim().slice(0, 30);
     if (!trimmed) return { ok: false, cancelled: true, message: 'Rename cancelled.' };
-    entry.name = trimmed;
-    animalDeps?.saveWorldLivestock?.(list);
+    const renamed = window.FarmAnimals.renameLivestock(entry.id, trimmed);
+    if (!renamed.ok || window.CoopFarmAnimals?.isGuest()) return renamed;
     mostRecentChange = `Renamed Nursery baby ${entry.id} to ${trimmed}.`;
     renderDetails(section, entry);
     const card = findBabyCard(findGridStack(section), entry.id);

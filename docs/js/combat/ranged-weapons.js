@@ -769,6 +769,7 @@
       const dungeonFire = window.DungeonFire?.consumeNextProjectile?.() === true; // One brazier charge follows exactly one projectile, even for multi-shot volleys.
       const volley = spawnVolley(action.itemKey, deps.player.x, deps.player.y, angle, 'player', deps.player, ammoPayload, pitch, {
         damageScale: action.damageScale,
+        intendedTarget: aim?.reticleTarget,
         textureSource: heldTexture,
         sourceTransform: heldTransform,
         preserveSourceOrientation: action.def.rangedType === 'thrown',
@@ -1409,7 +1410,7 @@
     const spawnX = hasSourcePosition ? sourcePosition.x * deps.TILE : x;
     const spawnY = hasSourcePosition ? sourcePosition.z * deps.TILE : y;
     const ownerCenterY = owner ? actorHitbox(owner)?.center?.y : NaN; // Live actor hitbox center is authoritative, including stacked ruin floors.
-    const worldY = hasSourcePosition ? sourcePosition.y : (Number.isFinite(ownerCenterY) ? ownerCenterY : ownerElevationY(owner, spawnX, spawnY) + 0.55);
+    const worldY = Number.isFinite(shotOptions?.worldY) ? shotOptions.worldY : hasSourcePosition ? sourcePosition.y : (Number.isFinite(ownerCenterY) ? ownerCenterY : ownerElevationY(owner, spawnX, spawnY) + 0.55);
     mesh.position.set(spawnX / deps.TILE, worldY, spawnY / deps.TILE);
     scene.add(mesh);
 
@@ -1452,6 +1453,7 @@
     const trailColors = projectileTrailColors(afflictionBonuses, ammoPayload?.trailColors);
     const p = {
       itemKey, def, team, owner, mesh,
+      showOnly: shotOptions?.showOnly === true, // Another co-op window's shot: drawn here, hits nobody.
       passIds: window.BattleBarricades?.shotPass(owner) || null, // Decided at release; stepping down mid-flight changes nothing.
       visual: mesh.userData.visual, facePivot: mesh.userData.facePivot,
       dungeonFire: shotOptions?.dungeonFire === true, // Only the first projectile in a player volley receives this one-shot enchantment.
@@ -1497,6 +1499,7 @@
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx, spawnX / deps.TILE, worldY, spawnY / deps.TILE),
     };
     projectiles.push(p);
+    if (!p.showOnly) window.CoopCreatures?.noteShot(p);
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
     if (p.embedOnTerrain) enforceEmbeddedProjectileCap(p, true); // "More than three fired": reserve a visual slot at launch, fading the oldest embedded copy immediately when needed.
     return p;
@@ -1520,7 +1523,7 @@
         textureSource, sourceTransform, visualScale: authoredScale, preserveSourceOrientation: false, dungeonFire: true,
       }); // The flight-frame quaternion makes the PNG point along the actual world trajectory; the sampled hand frame cannot steer it.
     if (projectile) {
-      const outcome = window.ResourceSystem?.createAttackOutcome?.(projectile.owner); // Single thrown torch uses the same terminal impact owner.
+      const outcome = window.ResourceSystem?.createAttackOutcome?.(projectile.owner, aim.reticleTarget); // Single thrown torch uses the same terminal impact owner.
       if (outcome) projectile.attackOutcomeGroup = { outcome, remaining: 1, cancelled: false };
       lastTorchThrow = {
         origin: { x: projectile.mesh.position.x, y: projectile.mesh.position.y, z: projectile.mesh.position.z },
@@ -1534,6 +1537,11 @@
       playRangedActionSfx('torch','fire'); // The hatchet's swing-3 at 2× pitch sounds on the actual strike.
     }
     return projectile;
+  }
+
+  // A shot fired in another co-op window (js/coop-creatures.js). `shot`: x, y, h (world height), a (angle), up (pitch), player.
+  function showShot(itemKey, shot) {
+    return spawnProjectile(itemKey, shot.x, shot.y, shot.a, shot.player ? 'player' : 'enemy', null, null, shot.up, { worldY: shot.h, showOnly: true });
   }
 
   function spawnVolley(itemKey, x, y, angle, team, owner, ammoPayload = null, pitch = 0, shotOptions = null) {
@@ -1550,7 +1558,7 @@
         : shotOptions; // A spread volley consumes one brazier charge, not one charge per arrow/dart.
       made.push(spawnProjectile(itemKey, x, y, angle + (u - 0.5) * spread, team, owner, ammoPayload, pitch, projectileOptions));
     }
-    const outcome = window.ResourceSystem?.createAttackOutcome?.(owner); // A scatterbow volley is one attack, not one opportunity per pellet.
+    const outcome = window.ResourceSystem?.createAttackOutcome?.(owner, shotOptions?.intendedTarget || shotOptions?.stagedTarget); // A scatterbow volley is one attack, not one opportunity per pellet.
     if (team === 'player' && itemKey !== 'torch' && made.some(Boolean)) {
       const enchantment = window.EnchantmentSystem?.prepareRangedAttack?.(owner || deps.player, itemKey);
       if (enchantment) for (const projectile of made) if (projectile) projectile.rangedEnchantment = enchantment; // One committed enchantment context per volley.
@@ -1568,6 +1576,8 @@
     if (!actor) return null;
     if (actor === deps.player) return deps.getPlayerAvatarGroup?.() || null;
     if (actor.avatarGroup?.isObject3D) return actor.avatarGroup;
+    const remoteBody = actor.isNetworkPlayer ? window.RemotePlayerAvatar?.getWalker?.(actor) : null; // A co-op player's body belongs to RemotePlayerAvatar, not to the entity.
+    if (remoteBody) return avatarNodeForActor(remoteBody);
     if (actor.avatarRef?.group?.isObject3D) return actor.avatarRef.group;
     let found = null;
     actor.root?.traverse?.(child => {
@@ -1888,7 +1898,7 @@
     const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height}; // Use authored offhand plane dimensions without inheriting its mirrored idle rotation.
     const payload=playerAmmoPayload(itemKey);
     const volley=spawnVolley(itemKey,owner.x,owner.y,Math.atan2(direction.z,direction.x),'player',owner,payload,Math.asin(THREE.MathUtils.clamp(direction.y,-1,1)),{
-      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,
+      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,intendedTarget:target,
     });
     if(!volley.some(Boolean))return false;
     consumeSpecialAmmo(payload);
@@ -2272,6 +2282,7 @@
   }
 
   function playProjectileImpactSfx(p, segmentT = 1, hitCover = false) {
+    if (p.showOnly) return; // Its own co-op window reports the sound.
     const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;
@@ -2335,6 +2346,7 @@
     const findCover = () => window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null; // Reads declared colliders too.
     const rawCoverHit = p.passIds ? window.WorldCollision.ignoring(p.passIds, findCover) : findCover();
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
+    if (p.showOnly) return coverHit ? { kind: 'cover', t: coverHit.t } : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const impactAt = t => { // Contact-specific damage and knockback; never sample the end-of-frame distance.
       const falloff = projectileFalloffMultiplier(p, t);
@@ -3001,7 +3013,7 @@
         if (c.isTribeHunter) c._tribeChargeS = 5; // Tribe hunters throw once, then get 5s to rush in with the melee weapon.
         if (def.rangedType !== 'thrown') setLoaded(itemKey, false, c); // A thrown weapon never enters the reload state; a fresh throwable is available after recovery.
         playRangedActionSfx(itemKey, 'fire', c);
-        spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0, staged ? { stagedTarget: targetPlayer } : null);
+        spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0, staged ? { stagedTarget: targetPlayer } : { intendedTarget: targetPlayer });
         if (staged) staging.noteStagedShot();
       }
       if (action.t >= action.durationS) {
@@ -3264,6 +3276,7 @@
   function playerLockRangePx(itemKey) { return (defFor(itemKey)?.rangeTiles || 7) * (deps?.TILE || 64); }
 
   window.RangedWeapons = {
+    showShot,
     actorDebuffEntries,
     createThrownFlight, stepThrownFlight, predictThrownFlight, thrownAimDirection, thrownLobDirection,
     init, applyConfig, traceLiquidSegment, throwAdventuringTorch, launchQuickThrow, startPlayerAction, cancelPlayerAction, playerActionLabel,

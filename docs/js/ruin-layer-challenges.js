@@ -307,6 +307,11 @@
       onSolved(rec);
       return true;
     };
+    rec.acceptSolution=()=>{ // Solved by another co-op player in the same place (js/coop-indoors.js).
+      if(rec.solved||rec.disposed)return false;
+      for(const sconce of rec.sconces||[]){sconce.lit=true;if(sconce.flame)sconce.flame.visible=true;}
+      return complete();
+    };
     function installTimedSession(composer,song){
       rec.scoreComposer=composer; // Both cave and ruin melodies share the same tempo, judge, glow and debug state.
       rec.song=song;

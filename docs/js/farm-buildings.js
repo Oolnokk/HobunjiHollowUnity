@@ -600,6 +600,14 @@
     return { ok: true, message: 'Barn demolished — its livestock are back in stasis.' };
   }
 
+  // Co-op guest: takes a building away without touching its livestock, whose records come from the host as well.
+  function removeShared(id) {
+    const entry = deps.getFarmBuildings().find(b => b.id === id);
+    if (!entry) return;
+    _unregisterFootprint(entry); _disposeMesh(entry._mesh); entry._mesh = null;
+    deps.setFarmBuildings(deps.getFarmBuildings().filter(b => b !== entry));
+  }
+
   // Transaction boundary for rigid barn moves/rotations. The existing mesh and
   // footprint authorities do the same work on commit and on rollback.
   function relocateRooms(entries, plans, additions, { starterGrant = false, rotate = false } = {}) {
@@ -740,7 +748,7 @@
     rotateGroup, rotationOf, rotateRect, rotateSide, localJoin,
     clearAll,
     findOpenTileNear,
-    debugFarmMenuDemolish,
+    debugFarmMenuDemolish, removeShared,
     refreshConnections: () => { for (const entry of deps.getFarmBuildings()) if (entry.kind === 'barn' && entry.stage === 'built') _buildStructureMesh(entry); },
     refreshColors: () => { for (const entry of deps.getFarmBuildings()) if (entry.stage === 'built') _buildStructureMesh(entry); },
     pieceDefForTier: tier => ({ ..._pieceDef(tier) }),

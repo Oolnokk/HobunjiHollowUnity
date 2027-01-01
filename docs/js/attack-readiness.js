@@ -27,6 +27,7 @@
     return null;
   }
   function shouldReady(attacker, target, player) {
+    if (target?.isNetworkPlayer === true) return !!attacker && target.coopBusy === true; // Their own window says so (js/coop-session.js).
     return !!attacker && !!player && target === player && activityFor(player) !== null;
   }
   function canStrike(attacker, target, player) {

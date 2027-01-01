@@ -131,6 +131,7 @@ const catalog = { mill: { daysPerInput: 2 }, seed: { family: 'seedMaker', daysPe
 carol.window.RomanceFamily = { rollWorkQuality: () => 2 };
 carol.window.CropVarieties = { produceFamily: key => key === 'fruitTest' ? 'fruitTest' : null, breed: () => ({ seedKey: 'fruitSeeds', label: 'Fruit' }), ensure: () => ({ seedKey: 'fruitSeeds', label: 'Fruit' }) };
 const production = new Function('window', 'deps', 'buildings', 'catalog', 'copy', 'now', 'outputsFor', 'inheritedBuffLabel',
+  'const coopGuest = () => null;' + // This player's own farm, not a co-op visit.
   extract('reserveStorageIngredients', 'familyStorageAccess') + extract('enqueue', 'tick') + extract('enqueueSeeds', 'openSeedMaker') + 'return { enqueue, enqueueSeeds };')
   (carol.window, deps, [mill, seed], catalog, copy, () => 10, () => [{ key: 'juiceTest' }], () => 'Test');
 const storedBefore = copy(world);

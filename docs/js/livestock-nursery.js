@@ -907,8 +907,7 @@
         const value = prompt('Rename baby:', selected.name);
         const trimmed = String(value || '').trim().slice(0, 30);
         if (!trimmed) return;
-        selected.name = trimmed;
-        animalDeps.saveWorldLivestock?.(currentLivestock());
+        window.FarmAnimals.renameLivestock(selected.id, trimmed);
         queuePanelDecoration();
       });
       actions.appendChild(rename);
@@ -919,7 +918,7 @@
       grow.disabled = animalDeps?.hasFarmPermission?.('livestock') === false || adultCount() >= adultCapacity();
       grow.title = grow.disabled && adultCount() >= adultCapacity() ? 'Build or upgrade a real barn first.' : 'Make this baby an adult and place it in an open barn.';
       grow.addEventListener('click', () => {
-        const result = growBaby(selected.id);
+        const result = window.LivestockNursery.growBaby(selected.id);
         animalDeps?.showToast?.(result.message, result.ok !== false);
         window.FarmPanel?.render?.();
         queuePanelDecoration();

@@ -130,6 +130,9 @@
     return !!currentLichArea();
   }
 
+  // Co-op: every window flies every lich's spells, and each hurts only what it runs itself. A copy or another player just stops them.
+  const hurtsHere = actor => !actor?.coopCopy && !actor?.isNetworkPlayer;
+
   function isLiveActor(actor) {
     return !!actor && Number(actor.health) > 0 && (!actor.areaId || actor.areaId === currentLichArea());
   }
@@ -546,11 +549,29 @@
       prevX: velocity.start.x * deps.TILE, prevY: velocity.start.z * deps.TILE, prevWorldY: velocity.start.y,
       vx: velocity.vx, vy: velocity.vz, vyWorld: velocity.vyWorld,
       ageS: 0, payload: def.projectile,
-      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(lich), // Release is not impact; the projectile owns its final outcome.
+      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(lich, target), // Release is not impact; the projectile owns its final outcome.
     }; // Custom projectile record updated from RangedWeapons.update's normal gameplay cadence.
-    projectiles.add(projectile);
-    if (def.id === 'tothal') attachTothalWind(projectile);
+    launch(projectile);
+    window.CoopCombat?.noteMagic?.('bolt', lich, [velocity.start.x, velocity.start.y, velocity.start.z, velocity.vx, velocity.vyWorld, velocity.vz], target);
     lastEvent = `cast:${def.id}:${lich.id || lich.name}`;
+    return true;
+  }
+
+  function launch(projectile) {
+    projectiles.add(projectile);
+    if (projectile.type === 'tothal') attachTothalWind(projectile);
+  }
+
+  // A spell cast in another co-op window (js/combat/coop-combat.js). `lich` is our copy of the caster.
+  function showSpell(kind, lich, target, v) {
+    if (!isLiveActor(lich) || !lich.scene) return false;
+    if (kind === 'earth') return !!makeEruptingEarth(lich, { x: v[0], y: v[1], health: 1 }, Math.min(10, v[2]));
+    const def = typeDef(lich.lichType);
+    if (kind !== 'bolt' || def.id === 'hronal') return false;
+    const mesh = makeSpellVisual(def.id), x = v[0] * deps.TILE, y = v[2] * deps.TILE;
+    mesh.position.set(v[0], v[1], v[2]);
+    lich.scene.add(mesh);
+    launch({ type: def.id, owner: lich, target, mesh, areaId: lich.areaId, x, y, worldY: v[1], prevX: x, prevY: y, prevWorldY: v[1], vx: v[3], vy: v[5], vyWorld: v[4], ageS: 0, payload: def.projectile, attackOutcome: null });
     return true;
   }
 
@@ -583,6 +604,7 @@
       if (actor === projectile.owner || !isLiveActor(actor)) continue;
       out.push(actor);
     }
+    for (const other of window.ActorRegistry?.getPlayers?.() || []) if (other.isNetworkPlayer && isLiveActor(other)) out.push(other);
     return out;
   }
 
@@ -612,6 +634,7 @@
       lastEvent='plasm:direct-impact';
       return;
     }
+    if (!hurtsHere(actor)) { lastEvent = `seen-hit:${projectile.type}`; return; }
     const options = { tag: 'blunt', ranged: true, footingDamageMultiplier: (p.footingDamageMultiplier || 0) * power, afflictionBonuses: {}, attacker: projectile.owner || null }; // Canonical damage path still owns Tothal knockback/stagger/prone transitions.
     const ranged = window.RangedWeapons?.POWER_SCALE ?? 1; // Shared ranged balance; Footing follows the scaled damage.
     const damage = (p.damage || 0) * power * ranged;
@@ -813,6 +836,7 @@
       attackOutcome: window.ResourceSystem?.createAttackOutcome?.(owner), // The warning circle is still pending until the actual burst.
     }; // Warning lifetime is independent of the lich's next-cast cooldown.
     eruptions.add(erupt);
+    if (!owner.coopCopy) window.CoopCombat?.noteMagic?.('earth', owner, [x, y, erupt.telegraphS]);
     for (let i = 0; i < 18; i++) spawnHronalStone(erupt, i / 18 * Math.PI * 2, radiusWorld, true, false); // Immediate readable perimeter before continuous violent pops.
     lastEvent = `earth-warning:${owner.id || owner.name}:telegraph=${erupt.telegraphS.toFixed(2)}`;
     return erupt;
@@ -822,7 +846,7 @@
     const actors = [];
     if (isLiveActor(deps?.player) && deps.player !== owner) actors.push(deps.player);
     for (const actor of deps?.hostileObjects || []) {
-      if (actor === owner || !isLiveActor(actor)) continue;
+      if (actor === owner || !isLiveActor(actor) || !hurtsHere(actor)) continue;
       actors.push(actor);
     }
     return actors;
@@ -1614,7 +1638,7 @@
     const inRuin=area==='map_i_dev_random_ruin'; // Authored ruin uses its actual floor and collision footprint for pull checks.
     const floorSet=inRuin?window.DevRandomRuin?.getRuntimeContext?.()?.floorSet:null;
     for(const actor of [deps?.player,...(deps?.hostileObjects||[])]){
-      if(!isLiveActor(actor)||actor.isHarlyaoLich||actor.enemyClass===CLASS_ID||actor.ruinSkeletonTheme==='kanthic'){ // Native Kanthic skeletons ignore plasm immersion.
+      if(!isLiveActor(actor)||!hurtsHere(actor)||actor.isHarlyaoLich||actor.enemyClass===CLASS_ID||actor.ruinSkeletonTheme==='kanthic'){ // Native Kanthic skeletons ignore plasm immersion.
         clearPuddleSink(actor);
         continue;
       }
@@ -2108,6 +2132,7 @@
   window.HarlyaoLichCombat = {
     CLASS_ID, ARENA_ID, TYPE_ORDER, TYPE_DEFS,
     debugProjectileColliders: () => [...projectiles].map(p => ({ x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: p.payload.radiusWorld })),
+    showSpell,
     allowArea: areaId => { if (areaId) allowedAreas.add(String(areaId)); }, // Opt another area in (e.g. the Random Test Ruin's boss sanctum).
     disallowArea: areaId => { if (areaId && areaId !== ARENA_ID) allowedAreas.delete(String(areaId)); },
     installWrappers, makeEntity, rosterFor, rollDye, clearBossEffects,

@@ -9,7 +9,7 @@ document.write('<script src="js/quick-save.js?v=20261228he9f06c0"><\/script>'); 
 document.write('<script src="js/browser-drive-config.js?v=20261127drive1"><\/script>');
 document.write('<script src="js/browser-drive-folder.js?v=20261226hf8cf683"><\/script>');
 document.write('<script src="js/autosave-scheduler.js?v=20261220h5336d6c"><\/script>');
-document.write('<script src="js/local-save-folder-core.js?v=20261229h92e60af"><\/script>');
+document.write('<script src="js/local-save-folder-core.js?v=20270101h9d49c9b"><\/script>');
 document.write('<script src="js/folder-save-primary.js?v=20261226h5f42607"><\/script>');
 document.write('<script src="js/folder-save-empty-bootstrap.js?v=20260914a"><\/script>');
 document.write('<script src="js/folder-save-device-provenance.js?v=20261210bootShellAudit1"><\/script>');

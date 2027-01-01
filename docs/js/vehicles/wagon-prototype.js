@@ -82,6 +82,11 @@
   const aboard = () => seated() || standing();
   const driving = () => riding();
   const playerAboard = () => seat !== null || passenger !== null || !!deck; // Whichever wagon is being worked on.
+  const coop = () => window.CoopWagons; // Co-op: js/vehicles/coop-wagons.js says who runs a wagon and who else is aboard.
+  const followed = () => coop()?.follows(rig) === true; // Another window runs this wagon; here it is only placed.
+  const isAboard = p => (p === deps.player ? aboard() : !!p?.coopSeat && coop()?.rigOf(p.coopSeat.key) === rig);
+  const anyoneAboard = () => aboard() || coop()?.anyoneOn(rig) === true;
+  const taken = index => !!cart().occupants[index] || coop()?.seatTaken(rig, index) === true; // By anyone but the local player.
   const MAX_ROCK = 0.85;
   const ROAD_STEP = 0.55; // World units: the game's walking step limit.
   const NEIGHBOURS = [1, 0, -1, 0, 0, 1, 0, -1];
@@ -524,6 +529,7 @@
     rig.audio.update(sim, a.x, a.z, cart().wallTravel ? cart().wallTravel.axle.y : ay, dt);
     updateSkidFx(dt);
     poseAnimal(dt);
+    coop()?.moved(rig);
   }
 
   // ── Solid body ───────────────────────────────────────────────────
@@ -722,6 +728,7 @@
   function spawn(at, record = null, owned = null, quiet = false) {
     if (!chassisParts.length) { loadChassis(); return refuse('The wagon is still being built. Try again in a moment.'); }
     if (playerAboard()) return refuse('Hop off the wagon first.');
+    if (!quiet && record && rig?.record && coop()?.anyoneOn(rig)) return refuse('Somebody is on the wagon.');
     if (!canSpawnHere()) return refuse('The wagon needs an outdoor map.');
     const place = at || findSpawn();
     if (!place) return refuse('Not enough room for the wagon here.');
@@ -750,6 +757,7 @@
         const payload = record?.cargo?.[i];
         return typeof payload?.id === 'string' && typeof payload.kind === 'string' ? payload : null;
       }),
+      cargoShared: (record?.cargo || []).slice(), // As last saved and told to the other windows.
       cargoRestoring: new Set(), cargoRetryAt: 0, cargoDirty: false, draftOverride: null, tempLivery: null, swapLead: null,
       cargoRegistryDirty: false, pendingUnhitch: false,
     };
@@ -767,6 +775,7 @@
     pose(0);
     if (load) trackCargo(true);
     restoreCargo();
+    if (!quiet && record) coop()?.claim();
     savePark();
     if (!quiet) deps.showToast(`${record?.name || 'Wagon'} ready. Sit at the reins to drive, or hop into the bed.${left ? ` ${left === 1 ? 'A barrel was' : left + ' barrels were'} left where it stood — see your map.` : ''}`, true);
     return true;
@@ -834,6 +843,7 @@
   // The garage changed this wagon while it is out: repaint it, or swap the animal between the shafts.
   function refresh(record) {
     const owned = window.WagonGarage.animalFor(record);
+    if (!owned && window.CoopWorld?.isGuest()) return; // The animals may still be on their way; the host says when the wagon goes.
     // Storage failure must not discard live cargo during an unassignment.
     if (rig?.record?.id === record.id && !owned && !flushCargoBeforeUnloading()) {
       rig.pendingUnhitch = true;
@@ -883,6 +893,7 @@
 
   // Send the wagon home: it leaves the world until someone allowed to calls it again.
   function remove() {
+    if (rig?.record && coop()?.anyoneOn(rig)) return refuse('Somebody is on the wagon.');
     if (rig?.record && !deps.canSummon()) return refuse("Only the farm's owner or a permitted farmhand can send the wagon home.");
     if (rig?.record && rig.world === deps.worldId() && !flushCargoBeforeUnloading()) return refuse('Could not save the wagon cargo. Try again.');
     if (rig?.record && rig.world === deps.worldId()) { leaveBarrels(rig.record); storePark(null); }
@@ -933,11 +944,13 @@
     }
     return parkedRecord;
   }
-  function storePark(next) {
+  function storePark(next, told = false) { // `told`: another window's word, not our own doing.
+    if (!told && !next && parkedRecord) coop()?.claim();
     parkedWorld = deps.worldId();
     parkedRecord = next;
     parkedSince = 0;
     deps.saveParked(next);
+    if (!told) coop()?.notePark(next);
   }
   function savePark() {
     if (!rig?.record || cart().wallTravel) return; // Dev wagon unsaved; mid-wall pose never parked.
@@ -1089,7 +1102,7 @@
   const PASSENGER_ALIGHT_SPEED = 0.3;   // Never eject at speed: exits queue until the wagon settles.
   const passengerSeatAt = { x: 0, y: 0, z: 0 }; // Scratch, reused every pin.
   const passengerSeatRaw = { x: 0, y: 0, z: 0 };
-  const seatOccupied = index => seat === index || passenger === index || !!cart().occupants[index];
+  const seatOccupied = index => seat === index || passenger === index || taken(index);
   function passengerSeatFor(id) {
     if (!rig) return null;
     const index = cart().occupants.findIndex(o => o?.id === id);
@@ -1202,6 +1215,7 @@
   // alighting, drop stale claims, and re-run assignment only on events.
   function updatePassengers() {
     if (!rig) return;
+    if (followed()) seatOthersFollowers();
     const changed = refreshFollowerModes();
     const settled = !cart().wallTravel && !crossing && Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED
       && Math.abs(rig.sim.roll) <= 0.3 && !rig.sim.air;
@@ -1230,7 +1244,7 @@
       // Alight when the player leaves the reins, the follower stops
       // following (dismiss/wait/date end), or combat starts at a stop —
       // a moving wagon is the cover, so combat never ejects at speed.
-      const desired = !driving() || followerModes.get(entry.id) !== 'follow' || combatAtStop;
+      const desired = entry.remote && followed() ? coop().npcSeat(index) !== entry.id : !driving() || followerModes.get(entry.id) !== 'follow' || combatAtStop;
       entry.queued = desired && !settled;
       if (desired && settled && entry.phase !== 'alighting') {
         entry.phase = 'alighting'; entry.t = 0; entry.paused = false;
@@ -1243,6 +1257,18 @@
       }
     }
     if (assignDue) assignFollowers(combatAtStop);
+  }
+  // Co-op: the follower NPCs riding with the other player who drives.
+  function seatOthersFollowers() {
+    for (let index = 0; index < def().seats.length; index++) {
+      const id = coop().npcSeat(index);
+      if (!id || cart().occupants[index]) continue;
+      const walker = deps.findWalker?.(id);
+      if (!walker?.root || walker.area !== rig.area || walker._wagonSeatIndex != null) continue;
+      cart().occupants[index] = { id, kind: 'npc', walker, phase: 'boarding', t: 0, from: { x: walker.root.position.x, y: walker.root.position.y, z: walker.root.position.z }, spot: null, queued: false, paused: false, remote: true,
+        scheduleTarget: { area: rig.area, c: 0, r: 0, pose: 'sit', activity: 'riding in the wagon', stationId: 'wagon-seat:' + def().seats[index].id, run: false, overrideOwner: 'wagon-passengers' } };
+      walker._wagonSeatIndex = index;
+    }
   }
   const smooth01 = t => t * t * (3 - 2 * t);
   function passengerRootTarget(index, walker, out) {
@@ -1315,7 +1341,7 @@
     // A sideways wagon can still be driven; only ordinary seating needs a level bed.
     if (Math.abs(rig.sim.roll) > 0.3) return null;
     const near = def().seats.map((s, index) => ({ index, at: seatWorld(index) }))
-      .filter(c => !cart().occupants[c.index] && Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
+      .filter(c => !taken(c.index) && Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
     if (!near.length) return null;
     for (const c of near) c.box = seatBox(c.at, 0.25, 0.45);
     const hit = window.InteractionTargeting?.focusCandidates(near, 40)?.candidate;
@@ -1344,9 +1370,12 @@
     return { ok: true, message: stage.done ? 'The wagon is repaired.' : `Repair ${stage.wood}/10 wood.` };
   }
   function onBlast(blast) {
-    blastJolt(blast);
-    blastDamage(blast);
-    for (const w of driven) withWagon(w, () => { blastJolt(blast); blastDamage(blast); });
+    takeBlast(blast);
+    coop()?.noteBlast(blast);
+  }
+  function takeBlast(blast) {
+    if (!followed()) { blastJolt(blast); blastDamage(blast); }
+    for (const w of driven) if (!w.mirror) withWagon(w, () => { blastJolt(blast); blastDamage(blast); });
   }
   // Blast damage only: every blast source emits WorldEvents 'blast' with damage.
   function blastDamage(event) {
@@ -1396,10 +1425,11 @@
   function takeSeat(index) {
     if (cart().wallTravel) return { ok: false, message: 'Wait until the wagon is on solid ground.' }; // Ground XZ proximity never takes the reins off a face.
     if (!rig || rig.area !== deps.getCurrentArea() || seated() || !def().seats[index]) return { ok: false, message: 'Cannot sit right now.' };
-    if (cart().occupants[index]) return { ok: false, message: 'That seat is taken.' };
+    if (taken(index)) return { ok: false, message: 'That seat is taken.' };
     if (def().seats[index].drives) {
       if (deps.player._freeJump) window.PlayerJump?.release?.('took the reins');
       deck = null; seat = index;
+      if (rig.record) coop()?.claim();
       cart().heldBack = 0; cart().presses = {}; cart().tipped = false;
       cart().intent = rig.sim.heading; cart().rebase = true;
       syncClaims(); placeRider(); refreshHud();
@@ -1523,6 +1553,8 @@
   function commitCargo(cargo, source = null) {
     if (!rig?.record || rig.world !== deps.worldId()) return false;
     if (!window.WagonGarage.saveCargo(rig.world, rig.record.id, cargo, source)) return false;
+    coop()?.noteCargo(rig.record.id, rig.cargoShared, cargo);
+    rig.cargoShared = cargo.slice();
     rig.cargoData = cargo;
     rig.record.cargo = cargo.slice();
     rig.cargoDirty = false;
@@ -1971,7 +2003,7 @@
   // destination: it simply doesn't appear on the wheel.
   function canSwapTo(index) {
     return !!rig && !cart().wallTravel && rig.area === deps.getCurrentArea() && seated() && !!def().seats[index]
-      && index !== seatIndex() && !cart().occupants[index] && !crossing && !rig.pendingUnhitch
+      && index !== seatIndex() && !taken(index) && !crossing && !rig.pendingUnhitch
       && (def().seats[index].drives || Math.abs(rig.sim.roll) <= 0.3);
   }
   function swapSeat(index) {
@@ -2286,7 +2318,7 @@
   // local player (the only aboard occupant today; follower seats block spots but are not targeted).
   // Returns true when the jump commits and the wagon owns the enemy's movement until it lands.
   function considerBoarder(c, target) {
-    if (!rig || cart().wallTravel || !aboard() || crossing || rig.area !== deps.getCurrentArea() || target !== deps.player) return false; // No new cart().boarders mid-wall.
+    if (!rig || cart().wallTravel || !isAboard(target) || crossing || rig.area !== deps.getCurrentArea()) return false; // No new cart().boarders mid-wall.
     if ((c.state !== 'chase' && !(c._raidBoarder && c.state === 'searching')) || Math.abs(rig.sim.roll) > 0.3 || rig.sim.air) return false;
     if (c.knockbackT > 0 || c.retreatT > 0 || c._enemyDodge || c._banditAction || c._animalAttack || c._banditLunging
       || c._knockbackLedgeFall || c._knockbackLedgeAir) return false; // A committed action (or hop-off fall) finishes first.
@@ -2341,7 +2373,8 @@
     const point = combat().arcPoint(entry.from, to, Math.min(1, entry.t), peakY, arcScratch);
     c.x = point.x * deps.TILE; c.y = point.z * deps.TILE;
     c.shaftSupportY = point.y;
-    c.facing = Math.atan2(deps.player.y - c.y, deps.player.x - c.x);
+    const quarry = c.targetPlayer || deps.player;
+    c.facing = Math.atan2(quarry.y - c.y, quarry.x - c.x);
     if (entry.t >= 1) {
       entry.phase = 'aboard';
       c._wagonBoarding = false; c._wagonAboard = true;
@@ -2356,7 +2389,7 @@
   // strike or shoot over it, and is in reach while up there. Not whoever holds the reins.
   const PEEK_STEP = 1.8, PEEK_MELEE = 2.8, PEEK_SHOT = 12; // Tiles a second across the bed; how near the quarry has to be.
   function peekSide(entry) {
-    const c = entry.c, quarry = c.targetPlayer || deps.player;
+    const c = entry.c, quarry = c.targetPlayer || deps.player; // May be another window's player.
     if (!c.isBandit || entry.reins || c.state !== 'chase' || c.knockbackT > 0 || cart().wallTravel || Math.abs(rig.sim.roll) > 0.3) return 0;
     if (!(quarry.health > 0) || bedUnder(quarry) === rig) return 0;
     const to = localOf(quarry.x / deps.TILE, quarry.y / deps.TILE), dist = Math.hypot(to.u - entry.spot.u, to.w - entry.spot.w);
@@ -2473,6 +2506,7 @@
   function pinBoarders(dt) {
     pinBoardersHere(dt);
     for (const w of driven) withWagon(w, () => pinBoardersHere(dt));
+    coop()?.pinCopies();
   }
   function pinBoardersHere(dt) {
     if (!cart().boarders.length) return;
@@ -2494,8 +2528,8 @@
       }
       if (entry.crew) { c.homeX = c.x; c.homeY = c.y; pinBoarder(entry, dt); continue; } // It is their wagon: only the crew's owner sends them off it.
       if (!cart().wallTravel && c._hopOffWagon) { c._hopOffWagon = false; releaseBoarder(entry, true); continue; } // Got what it came for (js/barrel-raiders.js).
-      if (!cart().wallTravel && !aboard() && Math.abs(rig.sim.speed) < 1.5 && !crossing) { releaseBoarder(entry, true); continue; } // Nobody to fight: hop off (never mid-wall).
-      if (!cart().wallTravel && ((c.state !== 'chase' && c.state !== 'searching') || (c.targetPlayer && c.targetPlayer !== deps.player))) { releaseBoarder(entry, true); continue; } // Leashed, fleeing or retargeted: the bed must not trap it.
+      if (!cart().wallTravel && !anyoneAboard() && Math.abs(rig.sim.speed) < 1.5 && !crossing) { releaseBoarder(entry, true); continue; } // Nobody to fight: hop off (never mid-wall).
+      if (!cart().wallTravel && ((c.state !== 'chase' && c.state !== 'searching') || (c.targetPlayer && c.targetPlayer !== deps.player && !isAboard(c.targetPlayer)))) { releaseBoarder(entry, true); continue; } // Leashed, fleeing or retargeted: the bed must not trap it.
       pinBoarder(entry, dt);
     }
   }
@@ -2655,6 +2689,7 @@
   }
   function bedUnder(actor) {
     if (actor === deps.player) return playerAboard() ? ridden() || ownWagon() : null;
+    if (actor.coopSeat) return coop()?.rigOf(actor.coopSeat.key) || null;
     if (!actor._wagonAboard) return null;
     for (const w of driven) if (w.cart.boarders.some(entry => entry.c === actor)) return w;
     return ownWagon();
@@ -2665,6 +2700,10 @@
     const pose = bodyPose(), { top, inner } = sideBoards();
     if (other.y > pose.y + top) return false;
     const across = window.WagonBody.local(pose, other.x, other.z).w;
+    if (inside.coopSeat) { // Another window's player or creature: seated, or up at a side by where they stand.
+      const at = inside.coopSeat, bed = window.WagonDeck.BED, ramp = Math.min(SIDE_RAMP, bed.halfW);
+      return at.seat < 0 && !((Math.abs(at.w) - (bed.halfW - ramp)) / ramp >= combat().PEEK_MAX_SHARE && across * Math.sign(at.w) > inner);
+    }
     if (inside !== deps.player) return !(peekEntry(inside)?.peekSide * across > inner);
     if (seated()) return false;
     const rise = pose.y + top - bedY();
@@ -2707,6 +2746,7 @@
     const to = exit.target === 'zone' ? exit.targetMapId : exit.target;
     if (!deps.travelByRoad(exit)) { crossScanAt = now + 4000; return; } // Refused: do not nag every frame.
     crossing = { to, from: rig.area, until: now + CROSS_TIMEOUT_MS };
+    if (rig.record) coop()?.noteCrossing(to);
     deps.showToast(`${rig.record?.name || 'The wagon'} takes the road${exit.label ? `: ${exit.label}` : ''}.`, true);
   }
   // The journey has put the player on the other map: bring the wagon, its animal, load and riders along.
@@ -3161,7 +3201,9 @@
     if (rig.area !== deps.getCurrentArea()) { cancelSwapRestore(); window.WagonReinsMenu?.close?.(); decayFovKick(dt); rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (cart().wallTravel) cart().wallTravel.driverless = true; if (!crossing) { clearOccupants(false); clearBoarders(false); } if (aboard()) { seat = null; clearPassengerSeat(); deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
     if (window.WagonReinsMenu?.isOpen && !riding()) window.WagonReinsMenu.close();
-    if (!cart().swapController?.busy() && wagonWallStep(dt, unhitching)) return aboard(); // Wall/approach/exit staging owns the rig (driverless included).
+    const theirs = followed(); // Another window simulates it: everything below that decides where it goes is skipped.
+    if (!theirs && cart().wallTravel?.remote) cart().wallTravel = null;
+    if (!theirs && !cart().swapController?.busy() && wagonWallStep(dt, unhitching)) return aboard(); // Wall/approach/exit staging owns the rig (driverless included).
     // With nobody at the reins the animal carries on (keeping to a path it is on), so a passenger can feel the ride.
     const course = unhitching || driving() ? null : pathCourse();
     if (unhitching) { rig.sim.cruising = false; rig.sim.boost = 0; cart().presses = {}; }
@@ -3171,9 +3213,9 @@
       : driving() ? driverInput(dt) : wagonBroken() ? { brake: true, cruiseSpeed: 0.0001 } : course === null ? { cruiseSpeed: rig.stats?.cruiseSpeed ?? def().cruiseSpeed } : { course, hands: false, cruiseSpeed: rig.stats?.cruiseSpeed ?? def().cruiseSpeed };
     const drifts = rig.sim.drifts;
     const travelledBefore = rig.sim.travelled;
-    window.WagonSim.step(rig.sim, input, env, dt);
+    if (theirs) coop().applyTo(rig, dt); else window.WagonSim.step(rig.sim, input, env, dt);
     // Cosmetic draft mount still earns mount XP at the riding rate (1 XP / 6 tiles).
-    if (rig.draftOverride?.stableId) { // A stable mount in the shafts earns mount XP; farm livestock has no stable entry.
+    if (!theirs && rig.draftOverride?.stableId) { // A stable mount in the shafts earns mount XP; farm livestock has no stable entry.
       rig._xpTiles = (rig._xpTiles || 0) + Math.max(0, rig.sim.travelled - travelledBefore);
       const xp = Math.floor(rig._xpTiles / 6);
       if (xp > 0) { rig._xpTiles -= xp * 6; window.StableAnimalXpEvents?.awardEntry?.(rig.draftOverride.stableId, xp, 'wagon draft travel', rig.draftOverride.name); }
@@ -3182,7 +3224,7 @@
     pose(dt);
     if (cart().swapController?.busy() || cart().swapController?.runOffCount) cart().swapController.update(dt, { x: rig.sim.x, z: rig.sim.z, heading: rig.sim.heading });
     updatePassengers();
-    if (!unhitching) { trackPark(dt); restoreCargo(); }
+    if (!unhitching) { if (!theirs) trackPark(dt); restoreCargo(); }
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
     shove(dt);
     if (!ridden()) bedTurn(dt);
@@ -3192,7 +3234,7 @@
     fovKick += (wide - fovKick) * (1 - Math.exp(-3 * dt));
     if (!ridden()) bedSettle(dt);
     refreshHud();
-    if (!unhitching && !swapping) seekRoadEnd();
+    if (!unhitching && !swapping && !theirs) seekRoadEnd();
     return aboard();
   }
 
@@ -3227,13 +3269,14 @@
   // drive, brake, ... }); nothing returned brakes. onGone(reason) hears about every way it can leave: 'released',
   // 'left' (the player changed map or world), 'rebuilt' (the map's scene was replaced) or 'failed' (drive threw).
   // `at` defaults to clear ground near the player, `distances` tiles away. Returns { id, sim, animal, area, alive, release() }, or null.
-  function spawnDriven({ at = null, kind = draftKey, record = null, distances, drive, onGone = null } = {}) {
+  // `mirror`: a co-op copy of a wagon another window runs (js/vehicles/coop-wagons.js), placed instead of driven.
+  function spawnDriven({ at = null, kind = draftKey, record = null, distances, drive, onGone = null, mirror = null, genotype = null } = {}) {
     if (!deps || typeof drive !== 'function' || !chassisParts.length || !canSpawnHere()) return null;
-    const w = { driven: true, id: 'driven-wagon-' + (++drivenSerial), cart: createCart(), record, livestock: { kind, large: true }, drive, onGone,
+    const w = { driven: true, id: 'driven-wagon-' + (++drivenSerial), cart: createCart(), record, livestock: { kind, large: true, genotype }, drive, onGone, mirror: !!mirror, coopKey: mirror,
       cargo: CARGO.map(() => null), cargoData: CARGO.map(() => null) };
     const built = withWagon(w, () => {
       const place = at || findSpawn(distances);
-      if (!place || !fits(place.x, place.z, place.heading)) return false;
+      if (!place || (!mirror && !fits(place.x, place.z, place.heading))) return false;
       const scene = deps.getActiveScene();
       const sim = window.WagonSim.create(place.x, place.z, place.heading, def(), draftFor(kind));
       const animal = makeAnimal(sim, w.livestock); // First: the wheels are sized to it.
@@ -3254,15 +3297,17 @@
       get animal() { return w.animal; }, get area() { return w.area; }, get alive() { return driven.has(w); },
       // Broken by blasts (js/vehicles/wagon-upgrades.js): it will not move again.
       get broken() { return !!w.broken; }, get health() { return window.WagonUpgrades?.healthOf(w.record || {}).hp ?? null; },
-      // Is the local player standing in its bed?
-      get playerAboard() { return ridden() === w; },
+      // Is a player standing in its bed?
+      get playerAboard() { return ridden() === w || coop()?.anyoneOn(w) === true; },
       // Crew: enemies who ride in the bed as their own, and fight from it once the player climbs in.
       board: (c, options) => withWagon(w, () => boardCrew(c, options)),
       get crew() { return w.cart.boarders.filter(e => e.crew).map(e => e.c); },
       isDriver: c => w.cart.boarders.some(e => e.c === c && e.reins),
+      // Another driver, after the creatures changed hands between co-op windows.
+      driveBy(drive, onGone) { w.drive = drive; w.onGone = onGone; },
       dropReins() { for (const e of w.cart.boarders) e.reins = false; },
       dismount: c => withWagon(w, () => { const e = w.cart.boarders.find(b => b.c === c); if (!e) return false; releaseBoarder(e, true); return true; }),
-      leapToPlayer: c => leapAcross(w, c),
+      leapToPlayer: (c, target) => leapAcross(w, c, target),
     };
     return w.handle;
   }
@@ -3279,13 +3324,13 @@
     return true;
   }
   // From this wagon's bed into the player's, when they are close enough for an ordinary boarding jump.
-  function leapAcross(w, c) {
+  function leapAcross(w, c, target = deps.player) {
     const entry = w.cart.boarders.find(e => e.c === c && e.phase === 'aboard');
     const theirs = ownWagon();
-    if (!entry || !theirs || ridden()) return false;
+    if (!entry || !theirs || (target === deps.player && ridden())) return false;
     const from = c.shaftSupportY;
     c._wagonAboard = false; // considerBoarder takes only someone on their feet elsewhere.
-    if (!withWagon(theirs, () => considerBoarder(c, deps.player))) { c._wagonAboard = true; return false; }
+    if (!withWagon(theirs, () => considerBoarder(c, target))) { c._wagonAboard = true; return false; }
     w.cart.boarders.splice(w.cart.boarders.indexOf(entry), 1);
     const jump = theirs.cart.boarders.find(e => e.c === c);
     if (jump && Number.isFinite(from)) jump.from.y = from;
@@ -3321,6 +3366,10 @@
     if (!driven.size) return;
     dropStrayDriven();
     for (const w of driven) {
+      if (w.mirror) {
+        withWagon(w, () => { coop()?.applyTo(w, dt); pose(dt); shove(dt); if (standing()) placeRider(); });
+        continue;
+      }
       let input;
       try { input = w.drive(w.handle, dt) || { brake: true }; } catch (error) {
         console.error('[Wagon] driver failed:', error); // One bad driver must not stop the player's update.
@@ -3358,7 +3407,9 @@
   }
 
   // Called from updateMovement. Returns true while the player is aboard (walking is skipped).
+  let ownTicked = false; // Has update() run since co-op last looked?
   function update(dt) {
+    ownTicked = true;
     const onOwn = updateOwn(dt);
     if (driven.size) dropStrayDriven(); // The hostile pass does not run in ordinary interiors.
     if (leapUntil && leapWagon) withWagon(leapWagon, catchLeap);
@@ -3422,6 +3473,108 @@
     document.getElementById('devDrivenWagonClearBtn')?.addEventListener('click', () => { for (const w of driven) releaseDriven(w, 'released'); });
   }
 
+  const boardUnderPlayer = underPlayer(considerBoarder);
+  function boardWhereTargetIs(c, target) {
+    if (!target?.coopSeat) return boardUnderPlayer(c, target);
+    const w = coop()?.rigOf(target.coopSeat.key);
+    return !!w && withWagon(w, () => considerBoarder(c, target));
+  }
+
+  // ── Co-op ────────────────────────────────────────────────────────
+  // What js/vehicles/coop-wagons.js needs of this file. Wagons are passed as the internal records `rig` names.
+  const coopApi = {
+    get TILE() { return deps.TILE; },
+    get driven() { return driven; },
+    ready: () => !!deps && chassisParts.length > 0,
+    area: () => deps?.getCurrentArea() ?? null,
+    exits: () => deps.roadExits(), onRoad: (x, z) => env.onRoad(x, z), // Used by checks.
+    own: () => ownWagon(),
+    // The player's update, and the wagon with it, is skipped in a hidden window, a chat or a dialogue. A wagon somebody
+    // else drives rolls on all the same. Returns whether ours has moved on by itself.
+    keepUp(dt) {
+      const ticked = ownTicked;
+      if (!ticked && dt > 0 && (!ownWagon() || coop()?.follows(ownWagon()))) update(dt); // Or it is still to be built here.
+      ownTicked = false;
+      return ticked;
+    },
+    parked,
+    // Our player's place aboard, whichever wagon it is.
+    localSpot() {
+      if (!playerAboard()) return null;
+      const w = ridden() || ownWagon();
+      if (!w) return null;
+      if (deck) return { rig: w, seat: -1, u: deck.u, w: deck.w };
+      const s = def().seats[seatIndex()];
+      return { rig: w, seat: seatIndex(), u: s.fwd, w: s.right };
+    },
+    spotOf(c) {
+      const w = bedUnder(c), entry = w?.cart.boarders.find(e => e.c === c);
+      return entry ? { rig: w, u: entry.spot.u, w: entry.spot.w, y: Number.isFinite(c.shaftSupportY) ? c.shaftSupportY : withWagon(w, bedY), reins: !!entry.reins, crew: !!entry.crew } : null;
+    },
+    // From placed to simulated, where it is and as fast as it was going.
+    takeOver(w) {
+      withWagon(w, () => {
+        const { sim } = rig, { speed, cruising, wheat, landings, wagonHeading } = sim;
+        cart().wallTravel = null; cart().presses = {};
+        Object.assign(sim, window.WagonSim.create(sim.x, sim.z, sim.heading, sim.def, sim.draft), { speed, cruising, wheat, landings, wagonHeading });
+        cart().intent = sim.heading;
+      });
+      refreshHud();
+    },
+    lostReins() { if (!rig || seat === null) return; const index = seat; seat = null; intoBed(index); deps.showToast('Somebody else has the reins.', false); },
+    applyPark(next) {
+      storePark(next, true);
+      if (rig?.record && (!next || rig.record.id !== next.wagonId || rig.area !== next.areaId)) unload();
+      refreshHud();
+    },
+    // The driver takes the road with us aboard: the same journey, in this window.
+    travelWith(to) {
+      const exit = deps.roadExits().find(t => (t.target === 'zone' ? t.targetMapId : t.target) === to);
+      return !!exit && deps.travelByRoad(exit) !== false;
+    },
+    rideAgain(place) {
+      if (!rig || playerAboard() || rig.area !== deps.getCurrentArea() || cart().wallTravel || (window.Mounts?.rideState || 'none') !== 'none') return playerAboard();
+      if (place.seat >= 0 && !def().seats[place.seat]?.drives && takeSeat(place.seat).ok) return true;
+      if (deps.player._freeJump) return false;
+      deck = window.WagonDeck.create(place.u, place.w); carry.lastX = NaN; duckT = Infinity;
+      syncClaims(); placeRider(); deps.snapCamera(); refreshHud();
+      return true;
+    },
+    setLook({ draft, livery }) {
+      if (!rig?.record || rig.area !== deps.getCurrentArea()) return;
+      rig.draftOverride = draft?.stableId ? draft : null; rig.tempLivery = livery || null;
+      rehome(rig.scene, true);
+    },
+    setRecord(w, fields) { withWagon(w, () => { rig.record ||= {}; for (const key in fields) if (fields[key] !== undefined) rig.record[key] = fields[key]; applyUpgradeStats(); }); },
+    setCargo(cargo) {
+      if (!rig?.record) return;
+      for (let i = 0; i < CARGO.length; i++) {
+        const next = cargo?.[i] || null;
+        if ((rig.cargoData[i]?.id || null) !== (next?.id || null)) {
+          if (rig.cargo[i]) window.Shattercasks?.suspendWagonBurden?.(rig.cargo[i]);
+          rig.cargo[i] = null; rig.cargoData[i] = next; rig.cargoRetryAt = 0;
+        }
+      }
+      rig.record.cargo = rig.cargoData.slice(); rig.cargoShared = rig.cargoData.slice(); rig.cargoDirty = false;
+    },
+    spawnMirror: ({ key, ...options }) => spawnDriven({ ...options, mirror: key, drive: () => null }) && [...driven].find(w => w.coopKey === key) || null,
+    makeReal(w) { w.mirror = false; coopApi.takeOver(w); },
+    makeMirror(w, onGone) {
+      withWagon(w, () => clearBoarders(false)); // Its crew here goes to sleep; the one who runs them shows us theirs.
+      w.onGone?.('handover'); w.onGone = onGone; w.drive = null; w.mirror = true;
+    },
+    release: releaseDriven,
+    reboard(w, c, { u, w: across, reins, crew }) {
+      withWagon(w, () => {
+        const entry = { c, phase: 'aboard', t: 1, dur: 1, from: null, spot: { u, w: across }, pinX: null, pinZ: null, crew, reins };
+        cart().boarders.push(entry);
+        c._wagonAboard = true;
+        pinBoarder(entry, 0);
+      });
+    },
+    blast: takeBlast,
+  };
+
   const standingNow = underPlayer(() => standing() && !braced() && rig.area === deps.getCurrentArea());
   const floorNow = underPlayer(() => bedY());
   const cameraTarget = underPlayer(() => {
@@ -3440,6 +3593,7 @@
   });
 
   window.WagonPrototype = {
+    coop: coopApi,
     init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider: underPlayer(pinRider), seatedPose, cameraSource, handleToggleMount: underPlayer(handleToggleMount), travel, unstick, spawn, summon, poseDeckLegs: underPlayer(poseDeckLegs), loadBurden, unloadCargo, cargoInReach, cargoEntries, releaseCargo, canLeapFromMount, leapFromMount, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave: underPlayer(leave), forceLeave: underPlayer(forceLeave), nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor, canSwapDraft, swapDraft, applyTempLivery, openDraftLiveryMenu, tempLiveryFor,
     spawnDriven, tickDriven, steerToward,
     roomNear: distances => !!chassisParts.length && canSpawnHere() && !!findSpawn(distances), // Would spawnDriven find a place?
@@ -3468,7 +3622,7 @@
     get passenger() { return passenger; },
     get riderFacingRad() { return seated() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seatIndex()].yaw || 0) : null; },
     get cameraDistanceScale() { return driving() ? 1 : 1 - SIDE_ZOOM * sideZoom; }, // Driving distance is the reins camera profile's zoom now (js/camera-profiles.js), no hidden pull-back.
-    sideFootingAt: underPlayer(sideFootingAt), addCameraObstacles: underPlayer(addCameraObstacles), considerBoarder: underPlayer(considerBoarder), ownsEnemy, advanceOwnedEnemy, pinBoarders, noteSeatedMelee,
+    sideFootingAt: underPlayer(sideFootingAt), addCameraObstacles: underPlayer(addCameraObstacles), considerBoarder: boardWhereTargetIs, ownsEnemy, advanceOwnedEnemy, pinBoarders, noteSeatedMelee,
     get seated() { return seated() && rig.area === deps.getCurrentArea(); },
     get boarders() { return cart().boarders.map(e => ({ phase: e.phase, u: e.spot.u, w: e.spot.w })); },
     // Where the live wagon is and how it moves, or null: { area, x, z (hitch), axleX, axleZ, speed, cruiseSpeed, aboard }.

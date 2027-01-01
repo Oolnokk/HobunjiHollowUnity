@@ -586,8 +586,13 @@
       const point = vectorFrom(committed?.point);
       if (!point || !attackOrigin) return null;
       let direction = point.clone().sub(attackOrigin); // Re-roots the frozen endpoint at the player's current collision origin without ever following the target actor.
-      if (direction.lengthSq() < 1e-8) return null;
-      direction.normalize();
+      const solve = window.HobunjiCombatCameraAlignment?.resolveCommittedDirection; // Same no-look-back solve as movement.
+      if (solve) {
+        if (!solve(committed, attackOrigin, direction)) return null;
+      } else {
+        if (direction.lengthSq() < 1e-8) return null;
+        direction.normalize();
+      }
       const target = {
         ...metadata,
         source: committed.source || 'screen-reticle-box3',

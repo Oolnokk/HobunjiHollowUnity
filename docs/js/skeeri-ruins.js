@@ -373,6 +373,7 @@
   function loadPerchSpline() {
     return loadRawRig().then(raw=>window.FlyingAnimalRig.normalize(raw).perchSpline||null); // Same authored curl the wild perched pose uses.
   }
+  const RIG_PRIORITY=2; // Live birds and hatchlings wait for this art; queued behind background garment work each yield took many seconds on a slow page.
   function loadRig() {
     if(!rigPromise)rigPromise=Promise.all([
       loadRawRig(),
@@ -380,15 +381,15 @@
       loadEyeLayers(),
     ]).then(async ([raw,flying,perched,wings,eyes])=>{
       const flight=separateEyeMarker(withEyes(flying,eyes.planebent)); // Expensive native-resolution masks are still built once, never in the render loop.
-      await window.PixelWorkYield?.maybeYield?.(); // Keep ruin entry responsive between individual full-size PNG passes.
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY); // Keep ruin entry responsive between individual full-size PNG passes.
       const rest=separateEyeMarker(withEyes(perched,eyes.planebent));
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       const naturalFlight=separateEyeMarker(withEyes(flying,eyes.natural)); // Natural Skeeri: same body, plain eye.
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       const naturalRest=separateEyeMarker(withEyes(perched,eyes.natural));
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       const wing=separateEyeMarker(wings,false); // The same two authored pigments occur on the skinned wings.
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       snapshot.eyeMarkerPixels=flight.marked+rest.marked;
       snapshot.furPatternPixels=flight.patternPixels+rest.patternPixels;
       snapshot.wingPatternPixels=wing.patternPixels;
@@ -1112,6 +1113,12 @@
     snapshot.interruptedFlights++;return true;
   }
   function liveSessions() {return [owner,mineFlock].filter(Boolean);}
+  // Co-op, while another window runs this place (js/coop-creatures.js): our own birds still come into being at once, to be
+  // recognised as the ones already flying there. Created later, after a handover, they would be a second flock.
+  function hatchFlock() {
+    if(mineFlock&&!mineFlock.spawned&&isActive(mineFlock))spawnFlock(mineFlock);
+    if(owner&&!owner.bombersSpawned&&isActive(owner))spawnBombers(owner);
+  }
   function update(dt=0) {
     if(window.DevInspectTools?.enemiesFrozen?.())return; // Developer "Enemies off" holds hatches, flights and bomb runs.
     if(mineFlock&&isActive(mineFlock))updateFlock(mineFlock,dt);
@@ -1170,6 +1177,6 @@
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
   window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,EYES,loadEyeLayers,prepareEyeLayers,loadPerchSpline,register,init,prewarm,createRig,composeNestSleepFrame,createReadyRig,mount,update,
-    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,mountFlock,flockPalettes,alertFlock,NATURAL,isNatural,flightLandingY,genotypeKey,genotypeCacheSnapshot,
+    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,mountFlock,hatchFlock,flockPalettes,alertFlock,NATURAL,isNatural,flightLandingY,genotypeKey,genotypeCacheSnapshot,
     get active(){return owner;},get flock(){return mineFlock;}});
 })();

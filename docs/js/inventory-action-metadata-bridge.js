@@ -223,6 +223,7 @@
   function persistCropTile(reticle) {
     farmWorldDeps.markTileDirty?.(reticle.col, reticle.row);
     farmWorldDeps.saveFarmLayout?.();
+    window.CoopWorld?.noteFarmEdit(reticle.col, reticle.row);
     lastDeps.refreshItemScroll?.();
     lastDeps.buildInventoryGrid?.();
     lastDeps.refreshActionBar?.();

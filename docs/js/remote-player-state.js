@@ -59,7 +59,7 @@
   }
 
   function revive(player, reason) {
-    if (!states.has(player)) return false;
+    if (!states.has(player) || states.get(player).mirrored) return false;
     states.delete(player);
     player._downed = false;
     const c = cfg();
@@ -70,9 +70,20 @@
     return true;
   }
 
+  // A player whose own window owns their health (co-op): `bleedOut` is what that window last said, null when standing.
+  // Rescue pulses are handed to `onPulses` instead of being applied, and the countdown here never decides anything.
+  function mirrorDowned(player, bleedOut, onPulses) {
+    const s = states.get(player);
+    if (!bleedOut) { if (s?.mirrored) { states.delete(player); player._downed = false; } return; }
+    if (s) { s.remainingS = bleedOut.remainingS; s.totalS = bleedOut.totalS; return; }
+    states.set(player, { remainingS: bleedOut.remainingS, totalS: bleedOut.totalS, episode: Symbol('combat-down'), mirrored: true, onPulses });
+    player._downed = true;
+  }
+
   // Same half-second rescue pulses as the local combat-downed state.
   function applyRevivePulses(player, pulses, reason = 'assisted-revive') {
     const s = states.get(player);
+    if (s?.mirrored) { if (Number.isSafeInteger(pulses) && pulses > 0) s.onPulses?.(pulses, reason); return false; }
     if (!s || s.remainingS <= 0 || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
     s.remainingS = Math.min(s.totalS, s.remainingS + pulses * cfg().reviveSecondsPerPulse);
     return s.remainingS >= s.totalS - 1e-9 && revive(player, reason);
@@ -139,6 +150,8 @@
   // DamageAuthority remote handler. Returns { applied, lethal } like the
   // environmental-impact path of damagePlayer.
   function applyHit(player, amount, fromX, fromY, knockbackPxS, opts) {
+    if (window.CoopCreatures?.simulatesFor(player)) return window.CoopCreatures.strikePlayer(player, amount, fromX, fromY, knockbackPxS, opts); // Judged in their own window.
+    if (window.ActorRegistry?.isPresenceOnly?.(player)) return { applied: 0, lethal: false }; // Their own window owns their health.
     if (!tracked.has(player)) attach(player);
     const env = opts?.environmentalImpact === true;
     if (player._inCutscene) return { applied: 0, lethal: false }; // Watching a shared cutscene: cannot be hurt (js/shared-cutscene.js).
@@ -208,7 +221,7 @@
   });
 
   window.RemotePlayerState = {
-    attach, detach, applyHit, noteKillBy, revive, applyRevivePulses, getHoldButton, getHoldTarget, hasDownedInArea, useSimulationClock, update, isDowned, remainingBleedOutS, onEvent, setRespawnPoint,
+    attach, detach, applyHit, noteKillBy, revive, applyRevivePulses, mirrorDowned, getHoldButton, getHoldTarget, hasDownedInArea, useSimulationClock, update, isDowned, remainingBleedOutS, onEvent, setRespawnPoint,
     debugSnapshot: () => Array.from(tracked).map(p => ({ id: window.ActorRegistry?.idOf(p), health: p.health, downed: isDowned(p), remainingS: remainingBleedOutS(p) })),
   };
   window.DamageAuthority?.setRemotePlayerHandler?.(applyHit); // Hits on any non-local player land here.

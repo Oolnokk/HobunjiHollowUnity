@@ -131,6 +131,12 @@ assert.equal(settings.saveColors({stone:'#88847d',wood:'#604632'}).ok,true);asse
 assert.equal(context.ItemProcessing.getProcessingOutputs('composting','meal')[0].key,'compostFertilizer');
 assert(context.ItemProcessing.getProcessingOutputs('drying','rawMeat')[0].label.endsWith('Jerky'));
 assert.equal(context.ItemProcessing.getProcessingOutputs('smoking','rawMeatSmoked'),null,'preserved products cannot loop into additional yield');
+// A co-op guest takes over the host's records: one is added, one only fills up (the same building stays), one goes.
+production.load([{id:'silo',key:'waterSiloSmall',col:2,row:2,water:5}]);
+const standing=production.entries()[0];
+production.applyShared([{id:'silo',key:'waterSiloSmall',col:2,row:2,water:9},{id:'mill',key:'windmillSmall',col:7,row:2}],[]);
+assert.equal(production.entries()[0],standing);assert.equal(standing.water,9);assert.equal(production.entries().length,2);
+production.applyShared([],['silo']);assert.equal(production.entries().map(entry=>entry.id).join(),'mill');
 production.load([{id:'silo',key:'waterSiloSmall',col:2,row:2,water:12000}]);
 grid[2][4]={type:'trench',depth:1,water:0,crop:''};grid[2][5]={type:'trench',depth:1,water:0,crop:''};grid[3][5]={type:'tilled',depth:0,water:0,crop:'needlegrain'};
 grid[8][8]={type:'tilled',depth:0,water:0,crop:'needlegrain'};

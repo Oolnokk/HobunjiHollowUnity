@@ -1528,6 +1528,7 @@
         sconceCount:puzzle.sconceCount || 2, // Higher world difficulty requires additional reachable fire targets and matching supplies.
         isActive:()=>String(wildlifeDeps?.getCurrentArea?.()||'')===key && puzzleChallengesByMapId.get(key)?.scene===scene,
         onSolved:()=>{
+          window.CoopIndoors?.noteSolved(key);
           state.puzzleSolved=true;
           const earnedTier = challenge.song?.rewardTier || (challenge.kind === 'fireSconces' ? Math.max(2, 2 * (challenge.sconces?.length || 2) - 3) : 1); // Reward the actual solved mechanism, including a safe fallback plate.
           state.puzzleRewardTier=Math.max(Number(state.outdoorPuzzleTier)||1,earnedTier); // Outside song difficulty also influences the exclusive cave reward.
@@ -1567,6 +1568,9 @@
       return null;
     }
   }
+
+  // Co-op: another window solved it. The chest beyond stays each player's own.
+  const takePuzzleSolved=mapId=>puzzleChallengesByMapId.get(String(mapId))?.challenge?.acceptSolution?.()===true;
 
   function senseTargets(scene) {
     if (!scene) return [];
@@ -2012,6 +2016,7 @@
     state.outdoorPuzzleTier=Math.max(1,Math.min(5,Math.floor(Number(rewardTier)||1)));
     if(!state.puzzleRewardClaimed)state.puzzleRewardTier=Math.max(Number(state.puzzleRewardTier)||1,state.outdoorPuzzleTier);
     persistState();
+    window.CoopIndoors?.noteDoor('cave',String(mapId),rewardTier);
     return true;
   }
 
@@ -3047,7 +3052,7 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,puzzleDifficultyFor,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
+    exteriorPuzzleState,markExteriorPuzzleSolved,takePuzzleSolved,exteriorPuzzleKind,puzzleDifficultyFor,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,stoneRuinTargets,
     hideoutSitesForZone, hideoutBarricades, recordHideoutDeath, saveHideoutState: () => persistState(true),
     invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.

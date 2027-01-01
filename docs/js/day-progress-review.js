@@ -420,6 +420,7 @@
   const clockGate = {
     id: 'day-progress-review',
     natural(ctx) {
+      if (activeReviewPromise && window.CoopBackground?.running?.()) { document.getElementById('dayReviewContinue')?.classList.add('ready'); finishActiveReview(); }
       if (activeReviewPromise) return true; // Natural clock remains pinned immediately before midnight until Continue resolves the review.
       if (!crossesCivilMidnight(ctx.fromHour, ctx.toHour) || !shouldPauseNaturalMidnight(ctx.fromHour, ctx.toHour)) return false;
       requestMidnightReview({ source: 'natural', day: ctx.day, time01: ctx.fromTime01 });
@@ -810,6 +811,12 @@
     const dayKey = currentDayKey(); // Civil day being closed out by this midnight boundary.
     if (state.reviewedDayKey === dayKey) return Promise.resolve(false);
     if (activeReviewPromise) return activeReviewPromise;
+    if (window.CoopBackground?.running?.()) { // Nobody is looking at this co-op window: midnight must not wait for a click.
+      window.WildlifeSpawn?.advanceCaveMidnight?.(civilOrdinal() + 1);
+      state.reviewedDayKey = dayKey;
+      flushPersist();
+      return Promise.resolve(false);
+    }
     // The natural clock stays at the boundary and retries after the current activity/menu ends.
     if (meta.source === 'natural' && reviewInterruptionBlocked()) return Promise.resolve(false);
     const caveStatuses = window.WildlifeSpawn?.advanceCaveMidnight?.(civilOrdinal() + 1) || []; // The actual midnight gate owns cave deadlines for natural time and sleep/wait, independently of raw-day rollover.

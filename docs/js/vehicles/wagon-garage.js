@@ -42,6 +42,7 @@
     return window.WorldMetaStore.saveWagonCargo(worldId, id, cargo, source);
   }
   const fail = message => ({ ok: false, message });
+  const refuse = doing => fail(window.CoopWorld?.isGuest() ? 'Only the host can order or change wagons while you play together.' : `Only the farm's owner (or a granted farmhand) can ${doing}.`);
 
   // ── Ordering ─────────────────────────────────────────────────────
   const woodHeld = () => (Number(deps.inventory.pineLog) || 0) + (Number(deps.inventory.shadewoodLog) || 0);
@@ -64,7 +65,7 @@
     if (key !== 'gold') deps.clampInventoryStack(key);
   }
   function buy() {
-    if (!deps.canManage()) return fail("Only the farm's owner (or a granted farmhand) can order a wagon.");
+    if (!deps.canManage()) return refuse('order a wagon');
     const wagons = list();
     if (wagons.length >= def().maxOwned) return fail(`The farm has room for ${def().maxOwned} wagons.`);
     const rows = ingredients();
@@ -82,7 +83,7 @@
 
   // ── Editing ──────────────────────────────────────────────────────
   function edit(id, change) {
-    if (!deps.canManage()) return fail("Only the farm's owner (or a granted farmhand) can change wagons.");
+    if (!deps.canManage()) return refuse('change wagons');
     const wagons = list();
     const wagon = wagons.find(entry => entry.id === id);
     if (!wagon) return fail('That wagon is gone.');
@@ -247,6 +248,7 @@
     if (!wagon) return fail('That wagon is gone.');
     Object.assign(wagon, fields);
     if (!deps.saveWagons(wagons)) return fail('The change could not be saved.');
+    window.CoopWagons?.noteHealth(id, fields);
     return { ok: true, wagon };
   }
   function init(injected) { deps = injected; }

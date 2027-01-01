@@ -539,6 +539,7 @@
   }
 
   function reserveTrough(additionId, slotIndex, barnId, index) {
+    if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use the incubators for now.' };
     const addition = additionById(additionId); // Incubator owning the requested slot.
     const slot = addition?.slots?.[slotIndex]; // Slot whose future adult destination is being set.
     if (!addition || !slot) return { ok: false, message: 'Incubator slot not found.' };
@@ -580,6 +581,7 @@
   }
 
   function startMaturation(additionId, slotIndex, babyId) {
+    if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use the incubators for now.' };
     const addition = additionById(additionId); // Incubator holding the selected slot.
     const slot = addition?.slots?.[slotIndex]; // Target one of the three maturation slots.
     if (!addition || !slot) return { ok: false, message: 'Incubator slot not found.' };
@@ -605,6 +607,7 @@
   }
 
   function cancelMaturation(additionId, slotIndex) {
+    if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use the incubators for now.' };
     const addition = additionById(additionId); // Incubator owning the active baby.
     const slot = addition?.slots?.[slotIndex]; // Slot being canceled.
     if (!slot?.baby) return { ok: false, message: 'That slot is empty.' };
@@ -1525,6 +1528,7 @@
     cancelMaturation,
     advanceMaturationDay,
     extendBarnInterior,
+    reload() { loadState(); rebuildExteriorAll(); refreshAllUi(); }, // The saved record was replaced by a co-op host's.
     rebuildExteriorAll, rotationParts, applyRotatedParts, persistPlacement,
     syncSleepingBabies,
     debugSnapshot,

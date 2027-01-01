@@ -268,6 +268,7 @@
   }
 
   function persistSetupMarker(characterId) {
+    if (window.HobunjiCoopGuest?.online) return; // Joining somebody's farm: no farm of their own to set up.
     const marker = { characterId, createdAt: Date.now() }; // Session marker identifies exactly which just-created character should resume at Farm Name.
     try { sessionStorage.setItem(SETUP_KEY, JSON.stringify(marker)); } catch (_) {}
     resumeMarker = marker;

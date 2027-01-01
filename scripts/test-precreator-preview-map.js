@@ -6,6 +6,7 @@ const read = p => fs.readFileSync(p, 'utf8');
 const index = read('docs/index.html');
 const entry = read('docs/tools/preview-map/index.html');
 const source = read('docs/js/precreator-arena.js');
+const isolation = read('docs/js/storage-isolation.js'); // Loaded right before the arena in index.html.
 const arena = read('docs/js/dev-arena-pond-dummy.js');
 assert(index.indexOf('js/storage-quota-guard.js?') > 0
   && index.indexOf('js/storage-quota-guard.js?') < index.indexOf('js/precreator-arena.js?')
@@ -36,7 +37,7 @@ function session(blocked = false, preview = true) {
   const window = { localStorage: realLocal, sessionStorage: realSession,
     indexedDB: factory, addEventListener() {} };
   if(blocked) Object.defineProperty(window,'localStorage',{value:realLocal,configurable:false});
-  vm.runInNewContext(source, { window, document, navigator: { getGamepads: () => [] },
+  vm.runInNewContext(isolation + '\n' + source, { window, document, navigator: { getGamepads: () => [] },
     location: {search:preview?'?previewArena=1':''},
     URLSearchParams, Map, Set, Symbol, Object, Reflect, Math, Date });
   return { window, saved, databases, listeners };

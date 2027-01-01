@@ -329,6 +329,7 @@
     init,
     update,
     isDowned,
+    bleedOut: () => state && { remainingS: state.remainingS, totalS: state.totalS }, // For the other windows of a co-op session.
     tryDown,
     setGiveUpHeld,
     dieImmediately,

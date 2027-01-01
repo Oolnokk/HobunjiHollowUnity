@@ -37,7 +37,8 @@
   const alive = actor => !!actor && actor.health > 0 && !actor._deathTransitionStarted;
   const deps = () => window.Combat?.deps || {};
   const player = actor => !!actor && actor === deps().player;
-  const humanoid = actor => player(actor) || (!!actor?.isBandit && !!actor?.avatarRef?.profile) || (!!actor?.avatarRef?.profile && actor?.isNpcWalker);
+  const remoteBody = actor => (actor?.isNetworkPlayer ? window.RemotePlayerAvatar?.getWalker?.(actor) || null : null); // Another co-op player's body.
+  const humanoid = actor => player(actor) || !!remoteBody(actor)?.avatarFrontCanvas || (!!actor?.isBandit && !!actor?.avatarRef?.profile) || (!!actor?.avatarRef?.profile && actor?.isNpcWalker);
   const scratch = () => new window.THREE.Vector3(); // Transient transforms are reused per active attack, not per free-moving hostile.
 
   function canvasCopy(source) {
@@ -52,19 +53,20 @@
 
   function portrait(host) {
     const playerAvatar = player(host) ? window.WorldPortraitLife?.getPlayerAvatar?.() : null; // Use the live portrait/profile, including the full current headwear, not the physics player alone.
-    const root = host.avatarRef?.group || playerAvatar?.group || (player(host) ? (deps().playerMesh || window.PlayerBodyTransformComposer?.getPlayerMesh?.() || window.ProceduralHandAttachments?.gameDeps?.playerMesh) : null);
+    const body = remoteBody(host);
+    const root = body?.root || host.avatarRef?.group || playerAvatar?.group || (player(host) ? (deps().playerMesh || window.PlayerBodyTransformComposer?.getPlayerMesh?.() || window.ProceduralHandAttachments?.gameDeps?.playerMesh) : null);
     if (!root) return null;
     let rigRoot = root.userData?.neckRig?.available ? root : null;
     if (!rigRoot) root.traverse?.(node => {
       if (!rigRoot && node.userData?.neckRig?.available) rigRoot = node;
     });
     const rig = rigRoot?.userData?.neckRig;
-    const front = host.avatarRef?.frontCanvas || playerAvatar?.frontCanvas || rigRoot?.userData?.sourceCanvas;
+    const front = body?.avatarFrontCanvas || host.avatarRef?.frontCanvas || playerAvatar?.frontCanvas || rigRoot?.userData?.sourceCanvas;
     const profile = host.avatarRef?.profile || playerAvatar?.profile || rigRoot?.userData?.portraitProfile || root.userData?.portraitProfile || null;
     const head = rig?.headCentroidPx || (front ? { x: front.width * 0.5, y: front.height * 0.23 } : { x: 100, y: 45 });
     const width = Number(host.avatarRef?.modelWidth || rigRoot?.userData?.portraitModelWidth || root.userData?.portraitModelWidth) || 0.9;
     const height = Number(host.avatarRef?.modelHeight || rigRoot?.userData?.portraitModelHeight || root.userData?.portraitModelHeight) || 1.1;
-    return { root, rigRoot, rig, front, back: host.avatarRef?.backCanvas || playerAvatar?.backCanvas || null, profile, head, width, height, textureRoot: host.avatarRef?.textureRoot || playerAvatar?.group || rigRoot };
+    return { root, rigRoot, rig, front, back: body?.avatarBackCanvas || host.avatarRef?.backCanvas || playerAvatar?.backCanvas || null, profile, head, width, height, textureRoot: host.avatarRef?.textureRoot || playerAvatar?.group || rigRoot };
   }
 
   function headWorld(host, state, out) {
@@ -332,7 +334,7 @@
       ctx.clearRect(x1, y0, w - x1, y1 - y0);
       ctx.clearRect(0, y1, w, h - y1);
     }
-    if (active.get(state.attacker) !== state || state.disposed) return;
+    if ((!state.shown && active.get(state.attacker) !== state) || state.disposed) return;
     state.art = { full, headArt, headless, headlessBack };
   }
 
@@ -360,7 +362,34 @@
       if (state.boneSession && !state.boneSession.stamp()) { state.poseRejected = true; return; }
     }
     createThrownHead(state);
+    window.CoopCombat?.noteMagic?.('head', state.attacker, [], state.host);
   }
+
+  // Co-op: a skyfall or a severed head in another window (js/combat/coop-combat.js). `attacker` is our copy.
+  function showMagic(kind, attacker, v, host) {
+    if (!attacker?.scene) return false;
+    const state = { attacker, host, shown: true, disposed: false };
+    const end = () => { state.disposed = true; removeLandingMarker(state); const c = state.headClone, b = state.blood;
+      if (c) { removeSceneObject(c.origin); c.geometry.dispose(); c.material.dispose(); c.texture.dispose(); }
+      if (b) { removeSceneObject(b.blood); b.bloodGeo.dispose(); b.bloodMat.dispose(); } };
+    const run = (seconds, step) => { // For as long as it lasts.
+      const id = 'headtaker-shown-' + ++shownCount, from = performance.now();
+      window.RuntimeFrameScheduler.register(id, () => { const t = (performance.now() - from) / 1000; if (t >= seconds || !attacker.scene) { window.RuntimeFrameScheduler.unregister(id); end(); } else step(t); },
+        { phase: 'pre-game', owner: 'MaskboundHeadtaker', description: 'A headtaker of another co-op window.', enabled: true });
+    };
+    if (kind === 'mark') {
+      state.landX = v[0]; state.landY = v[1];
+      createLandingMarker(state);
+      run(LEAP_S, t => { if (state.marker) state.marker.material.opacity = 0.40 + 0.25 * Math.sin(t * 13) ** 2; });
+      return true;
+    }
+    if (kind !== 'head' || !host) return false;
+    state.portrait = portrait(host);
+    if (!state.portrait?.front) return false;
+    prepareHeadArt(state).then(() => { if (!state.art) return; createThrownHead(state); run(THROW_S, t => animateHeadThrow(state, t)); }).catch(end);
+    return true;
+  }
+  let shownCount = 0;
 
   function createThrownHead(state) {
     const THREE = window.THREE, data = state.portrait, art = state.art;
@@ -591,7 +620,8 @@
       const fatal = window.PlayerDowned?.dieImmediately?.('maskbound-headtaker') === true; // Bypass Second Wind, defensive damage modifiers, and invulnerability on a completed grab only.
       if (fatal) telemetry.instantDeaths++;
       else d.damagePlayer?.(amount, state.attacker.x, state.attacker.y, 0, opts); // Workshop/legacy fallback when PlayerDowned is unavailable.
-    } else d.damageCreature?.(host, amount, state.attacker.x, state.attacker.y, 0, opts);
+    } else if (host.isNetworkPlayer) window.CoopCombat?.noteMagic?.('behead', state.attacker, [], host); // Their own window lets them die.
+    else d.damageCreature?.(host, amount, state.attacker.x, state.attacker.y, 0, opts);
     telemetry.finishes++;
   }
 
@@ -930,6 +960,7 @@
     }; // Fixed launch-time destination makes the circular AoE dodgeable.
     active.set(attacker, next);
     createLandingMarker(next);
+    window.CoopCombat?.noteMagic?.('mark', attacker, [next.landX, next.landY]);
     attacker.facing = Math.atan2(target.y - attacker.y, target.x - attacker.x);
     telemetry.begins++;
     telemetry.last = 'leaping';
@@ -985,7 +1016,7 @@
   }
 
   window.MaskboundHeadtaker = Object.freeze({
-    id: ID, install, update, cancel, isActive: attacker => { const state = active.get(attacker); return !!state && !state.disposed; }, // A committed leap/grapple keeps its clock even if gameplay AI temporarily switches from chase to searching.
+    id: ID, install, update, cancel, showMagic, isActive: attacker => { const state = active.get(attacker); return !!state && !state.disposed; }, // A committed leap/grapple keeps its clock even if gameplay AI temporarily switches from chase to searching.
     isDescending: attacker => { const state = active.get(attacker); return state?.stage === 'leap' && !!state.descending; }, // The world-space sky-to-portrait lerp currently owns this avatar's visible Y.
     headArtReady: attacker => active.get(attacker)?.artReady || Promise.resolve(false), // Awaitable portrait composite for deterministic, frame-independent workshop scrubbing.
     getDebug: () => ({ ...telemetry }),

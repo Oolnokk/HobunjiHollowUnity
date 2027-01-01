@@ -435,6 +435,7 @@
     debugSleepingLivestock,
     open,
     close,
+    refreshPanel: render, // Does nothing while it is closed.
     LIVESTOCK_SLEEP_SCALE_Y,
   };
 })();
@@ -447,8 +448,8 @@
 (() => {
   'use strict';
   if (window.LivestockNursery) return;
-  const nurserySrc = 'js/livestock-nursery.js?v=20261231h4bfae38';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261231hd4cb2b2';
+  const nurserySrc = 'js/livestock-nursery.js?v=20270101hc721ed2';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20270101h33a2b78';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);

@@ -41,10 +41,11 @@
     }
     if (!mind.members.some(c => fit(c) && HUNTING.has(c.state))) return { brake: true };
 
-    const px = deps.player.x / deps.TILE, pz = deps.player.y / deps.TILE;
+    const quarry = mind.members.find(c => fit(c) && HUNTING.has(c.state) && c.targetPlayer)?.targetPlayer || deps.player; // In co-op, perhaps another window's player.
+    const px = quarry.x / deps.TILE, pz = quarry.y / deps.TILE;
     const dist = Math.hypot(px - sim.x, pz - sim.z);
-    if (W.aboard) {
-      if (dist < LEAP) for (const c of fighters) if (wagon.leapToPlayer(c)) break;
+    if (quarry === deps.player ? W.aboard : quarry.coopSeat) {
+      if (dist < LEAP) for (const c of fighters) if (wagon.leapToPlayer(c, quarry)) break;
       const bearing = Math.atan2(pz - sim.z, px - sim.x);
       if (dist > 6 || !mind.side) mind.side = Math.sin(bearing - sim.heading) > 0 ? -1 : 1; // Pass on the side it is already on.
       return keepMoving(wagon, mind, dt, W.steerToward(sim, px - Math.sin(bearing) * ALONGSIDE * mind.side, pz + Math.cos(bearing) * ALONGSIDE * mind.side, 0.8));
@@ -70,6 +71,23 @@
     return input;
   }
 
+  function crewed(members) {
+    const mind = { members };
+    const entry = { wagon: null, members, drive: (w, dt) => decide(w, mind, dt), onGone: reason => {
+      live.delete(entry);
+      if (reason !== 'left' && reason !== 'rebuilt') return; // Otherwise they fight on where they stand.
+      for (const c of members) if (fit(c) && deps.hostileObjects.delete(c)) deps.despawnCreature(c);
+    } };
+    return entry;
+  }
+  // A wagon and its crew handed over by another co-op window (js/vehicles/coop-wagons.js).
+  function resume(wagon, members) {
+    const entry = crewed(members);
+    entry.wagon = wagon;
+    live.add(entry);
+    wagon.driveBy(entry.drive, entry.onGone);
+  }
+
   // Builds a crew of `fighters` plus a driver and puts them on a wagon near the player, or at `at` ({ x, z, heading }).
   // `tier` (0-7) is the bandits' and the wagon's: it carries every upgrade up to it. Resolves to the wagon, or null.
   // `aware` crews already know where the player is.
@@ -83,18 +101,13 @@
       zoneId: area, extra: { homeX: x, homeY: y, state: 'idle', ...(aware ? { isAmbushBandit: true, ruinWaveAwareness: true } : {}) } })))).filter(Boolean);
     const discard = () => { for (const c of made) window.BanditCombat.discardEntity?.(c); return null; };
     if (!made.length || deps.getCurrentArea() !== area) return discard(); // Portraits take a while: the player may have left.
-    const mind = { members: made };
+    const entry = crewed(made);
     const wagon = window.WagonPrototype.spawnDriven({
-      at, kind, distances: SPAWN_AT, drive: (w, dt) => decide(w, mind, dt),
+      at, kind, distances: SPAWN_AT, drive: entry.drive, onGone: entry.onGone,
       record: { upgrades: (window.WagonUpgrades?.CATALOG || []).filter(e => e.tier <= tier && e.stat !== 'jumpMul').map(e => e.id) },
-      onGone: reason => {
-        live.delete(entry);
-        if (reason !== 'left' && reason !== 'rebuilt') return; // Otherwise they fight on where they stand.
-        for (const c of made) if (fit(c) && deps.hostileObjects.delete(c)) deps.despawnCreature(c);
-      },
     });
     if (!wagon) return discard();
-    const entry = { wagon, members: made };
+    entry.wagon = wagon;
     live.add(entry);
     made.forEach((c, i) => {
       deps.hostileObjects.add(c);
@@ -131,5 +144,5 @@
     });
   }
 
-  window.EnemyWagons = { init, spawn, decide, encounterShare, startEncounter, get list() { return [...live].map(e => e.wagon); } };
+  window.EnemyWagons = { init, spawn, resume, decide, encounterShare, startEncounter, get list() { return [...live].map(e => e.wagon); } };
 })();

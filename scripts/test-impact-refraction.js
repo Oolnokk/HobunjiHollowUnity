@@ -265,6 +265,15 @@ const spawnAt = (api, x = 0) => api.spawn({ position: { x, y: 1, z: 2 }, normal:
   assert.equal(api.debugStats().active.impacts, 1, 'impact survives a hitch');
 }
 
+// A new area's first impact is not lost to the previous scene's render hook.
+{
+  const {api}=load(); const oldScene={}, newScene={}; const r=fakeRenderer();
+  api.spawn({position:[0,0,0],scene:oldScene}); api.renderPass(r,camera(),mainRT(),oldScene,10);
+  api.spawn({position:[1,0,0],scene:newScene});
+  assert.equal(api.debugStats().active.impacts,1);
+  assert.equal(api.renderPass(r,camera(),mainRT(),newScene,20),true);
+  assert.equal(api.debugStats().lastRenderResult,'drawn');
+}
 // --- Render pass: copy then draw, half/full scratch, state restore ---------
 {
   const reduced = load(); // Reduced by default.

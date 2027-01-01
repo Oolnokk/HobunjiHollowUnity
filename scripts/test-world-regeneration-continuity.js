@@ -29,7 +29,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   const resident={areaId:zone},sleeper={areaId:zone,_wildernessLodSleeping:true},cave={areaId:den},town={areaId:'town'},ruin={areaId:'map_i_ruin_1'},pet={areaId:zone,isCompanion:true};
   const hostileObjects=new Set([resident,sleeper,cave,town,ruin,pet]),corpse={areaId:zone},corpseObjects=new Set([corpse]),disposed=[],forgot=[];
   const local={areaId:den},guest={areaId:den}; // Exercise real actor identity and unknown-area protection.
-  const players=[local],oldLayout={toTownExit:{col:2,row:3}},newLayout={toTownExit:{col:8,row:9}},finalLayout={toTownExit:{col:4,row:5}};
+  const players=[local],oldLayout={toTownExit:{col:2,row:3}},newLayout={toTownExit:{col:8,row:9}},finalLayout={toTownExit:{col:4,row:5},tothalCycle:2};
   const _zoneLayouts=new Map([[zone,oldLayout]]),_zoneScenes=new Map([[zone,{generatedLayout:oldLayout}]]),EXTERIOR_ZONES={[zone]:{entryCol:2,entryRow:3}},stations=[],parkedNpcs=[];
   const window={ActorRegistry:{getPlayers:()=>players,areaOf:p=>p.areaId,isLocalPlayer:p=>p===local},WildlifeSpawn:{forgetZoneDenState:area=>forgot.push(area)},BanditCamps:{forgetZoneState(){}}};
   const ctx=vm.createContext({window,hostileObjects,corpseObjects,despawnCreature:c=>disposed.push(c),
@@ -52,6 +52,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   assert.equal(ctx.api.finish(zone),false,'unknown guest location cannot be assumed unoccupied');
   assert.equal(ctx.api.queue(zone,finalLayout,['latest']),false,'a subsequent shift replaces the staged candidate only');
   assert.strictEqual(_zoneLayouts.get(zone),oldLayout);
+  Object.assign(guest,{areaId:den,coopMapCycle:1});
+  assert.equal(ctx.api.occupied(zone),true,'a co-op player on the old map keeps it here too');
+  guest.coopMapCycle=2;
+  assert.equal(ctx.api.occupied(zone),false,'one already on the new map does not hold this window back');
   players.pop();
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.api.entry(zone,2,3,{col:2,row:3}))),{col:4,row:5},'an arriving player follows the gate of the newly published layout');
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.api.entry(zone,1,undefined,{col:4,row:5}))),{col:1,row:5},'an explicitly supplied coordinate remains explicit');

@@ -443,6 +443,7 @@
   }
 
   function wrapDeployment(original, itemKey, args) {
+    if (args[0]?.given) return original.call(window.FarmAnimals, itemKey, ...args); // A co-op guest's: no unit or lineage of this player's.
     const selection = args[0]?.inventoryVariant; // Optional exact stack selected in Pack; old Farm actions retain FIFO behavior.
     if (selection != null) {
       ensureLoaded();

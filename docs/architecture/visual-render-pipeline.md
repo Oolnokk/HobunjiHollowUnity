@@ -299,7 +299,7 @@ table (`CAPABILITIES` in `js/character-visuals.js`, keep it accurate):
 | held tool/weapon planes (`character-held-tools.js`) | player, NPC, enemy | holder's own mastery/metal; metal variants per appearance |
 | hat overflow plane (`hat-overflow-plane.js`) | player, NPC, enemy (split planes: `attachToPlanes`); resized adult head art past the square | — |
 | head size painted at assembly (`portrait-head-resize.js`) | player, adult NPCs, character creator, Full Character Scale | children, Longoran, split enemy cards and statues keep the scaled rig |
-| held bag-item plane (game.js) | player | NPCs never hold bag items |
+| held bag-item plane (game.js; `player-pose-stream.js` for other co-op players) | player, co-op players | NPCs never hold bag items |
 | held-item x-ray through grass/ground (`held-object-render-order.js`) | player, short species (porakaneki) | other NPCs/enemies: hands ordinary depth, feet within 6 tiles only, weapons/tools in the base pass by default (user decision, ~11 ms on a GTX 1060; Settings → Render optimizations restores weapon x-ray) |
 | procedural hands, pants, ground shadow, outline occlusion, rig layers | all humanoids (shadow/occlusion/rig: every kind) | — |
 | portrait life (blink/breath) | player, NPC | enemies keep static portraits |

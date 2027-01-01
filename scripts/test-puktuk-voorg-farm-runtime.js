@@ -18,7 +18,7 @@ assert.match(geneticsSource, /resources\[VOORG_ASS_KIND\]\s*=\s*\{\s*itemKey:\s*
 assert.match(geneticsSource, /if\s*\(puktukWool\)\s*puktukWool\.name\s*=\s*'Heavy Wool'/, 'Puktuk wool is presented to the player as Heavy Wool');
 assert.match(geneticsSource, /name:\s*'Light Wool'/, 'Voorg-Ass wool is presented to the player as Light Wool');
 
-assert.match(farmSource, /deps\.inventory\[resDef\.itemKey\]\s*=\s*\(deps\.inventory\[resDef\.itemKey\]\s*\|\|\s*0\)\s*\+\s*1;/, 'Generic harvest adds one resource after the full-stack guard');
+assert.match(farmSource, /deps\.inventory\[itemKey\]\s*=\s*\(deps\.inventory\[itemKey\]\s*\|\|\s*0\)\s*\+\s*1;/, 'Generic harvest adds one resource after the full-stack guard');
 assert.match(farmSource, /const\s+nextDays\s*=\s*resourceCooldown\(rec,\s*resDef\)/, 'Generic harvest uses the shared heart-adjusted cooldown');
 assert.match(farmSource, /const\s+resourceCooldown\s*=.*Math\.max\(1,\s*Math\.round\(def\.cooldownDays\s*\*\s*\(1\s*-\s*resourceHearts\(rec\)\s*\*\s*0\.08\)\)/, 'Shared cooldown preserves the heart adjustment');
 assert.match(farmSource, /else\s*\{\s*rec\.resourceReady\s*=\s*false;\s*rec\.daysUntilResource\s*=\s*nextDays;\s*\}/, 'Primary wool collection resets its own readiness and cooldown');

@@ -415,6 +415,7 @@
       if (!issues.length) break;
       window.__farmLog?.(`[mine-generation] ${seed}: ${issues.join('; ')}`, 'warn');
     }
+    floorSeeds.set(mapId, visitSeed); // Names this build of the floor for co-op windows (js/coop-indoors.js).
     const data = chosen.data; // Only the accepted layout may mutate persistent camp or BGM state.
     if (data.mineGenerationIssues.length) window.__farmLog?.(`[mine-generation] exhausted ${maxAttempts} attempts for ${visitSeed}; selected ${data.mineGenerationSeed}: ${data.mineGenerationIssues.join('; ')}`, 'warn', 'mine');
     else if (data.mineGenerationAttempt > 1) window.__farmLog?.(`[mine-generation] recovered ${visitSeed} on attempt ${data.mineGenerationAttempt} (${data.mineGenerationSeed})`, 'info', 'mine');
@@ -876,7 +877,9 @@
     return snapshot;
   }
 
+  const floorSeeds = new Map(); // mapId -> seed of the floor last built here
   window.TownMine = {
+    floorSeed: mapId => floorSeeds.get(mapId) ?? null,
     encounterPlan, // Per-floor humanoid/Skeeri mix (tests and diagnostics).
     init,
     loadConfig,

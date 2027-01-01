@@ -156,6 +156,7 @@
     if (diet === 'prey') return ['plantFodder'];
     return ['plantFodder', 'meatFodder'];
   }
+  const coopGuest = () => (window.CoopFarmAnimals?.isGuest() ? window.CoopFarmAnimals : null); // A co-op guest asks the host instead of changing its copy.
   const TROUGH_CAPACITY = 7; // "up to a week's feed in advance"
 
   // Lazily creates/resizes a barn's troughs array to match its tier's
@@ -189,7 +190,7 @@
 
   // Deposits up to `amount` held Plant/Meat Fodder into a specific barn
   // trough's empty slots (one unit per slot, never stacked) — called from
-  // the trough's in-world panel (see game.js's openTroughPanel).
+  // the trough's in-world panel (see game.js's openTroughPanel). source: 'bag', 'storage', or 'given' (by a co-op guest, from their own bag).
   function depositFeedToTrough(barnId, troughIndex, itemKey, amount = 1, source = 'bag') {
     if (!deps.hasFarmPermission('livestock')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can manage livestock." };
     if (itemKey !== 'plantFodder' && itemKey !== 'meatFodder') return { ok: false, message: 'Troughs only hold Plant Fodder or Meat Fodder.' };
@@ -201,20 +202,21 @@
     if (!trough) return { ok: false, message: 'No trough there.' };
     const storage = source === 'storage' ? window.FarmProduction?.familyStorageAccess?.() : null; // Family workers use farm fodder, never the player's held stack.
     if (source === 'storage' && !storage) return { ok: false, message: 'Storage permission required.' };
-    const stock = storage ? storage.load() : deps.inventory;
+    const given = source === 'given', stock = storage ? storage.load() : given ? { [itemKey]: amount } : deps.inventory;
     if (!Number.isSafeInteger(amount) || amount < 1) return { ok: false, message: 'Choose a positive whole quantity.' };
     const held = stock[itemKey] || 0;
     const empty = []; // Reserve slots without mutating the trough until storage commits.
     for (let i = 0; i < trough.slots.length && empty.length < amount && empty.length < held; i++) if (trough.slots[i] == null) empty.push(i);
     const moved = empty.length;
     if (moved <= 0) return { ok: false, message: troughTotal(trough) >= TROUGH_CAPACITY ? 'That trough is full.' : `No ${deps.ITEM_DEFS[itemKey]?.label || itemKey} to add.` };
+    if (source === 'bag' && coopGuest()) return coopGuest().feed(barnId, troughIndex, itemKey, moved);
     const originalStock = storage ? { ...stock } : null; // Retain original feed stock for a failed layout write.
     if (storage) {
       if (storage.save({ ...stock, [itemKey]: held - moved }) === false) return { ok: false, message: 'Could not save fodder withdrawal.' };
-    } else { stock[itemKey] -= moved; deps.clampInventoryStack(itemKey); }
+    } else if (!given) { stock[itemKey] -= moved; deps.clampInventoryStack(itemKey); }
     for (const index of empty) trough.slots[index] = itemKey;
     const layoutSaved = deps.saveFarmLayout() !== false;
-    const bagSaved = storage || (layoutSaved && deps.saveMemberWorldData?.() !== false);
+    const bagSaved = storage || given || (layoutSaved && deps.saveMemberWorldData?.() !== false);
     if (!layoutSaved || !bagSaved) {
       for (const index of empty) trough.slots[index] = null;
       if (storage) {
@@ -224,12 +226,12 @@
       return { ok: false, message: 'Could not save trough refill.' };
     }
     deps.refreshTroughVisual?.(barnId, troughIndex);
-    return { ok: true, message: `Added ${moved} ${deps.ITEM_DEFS[itemKey]?.label || itemKey} to the trough (${troughTotal(trough)}/${TROUGH_CAPACITY}).` };
+    return { ok: true, moved, message: `Added ${moved} ${deps.ITEM_DEFS[itemKey]?.label || itemKey} to the trough (${troughTotal(trough)}/${TROUGH_CAPACITY}).` };
   }
 
   // Takes one specific slot's fodder back out of a trough and returns it
   // to the player's bag — called from the trough panel's "Take" button.
-  function withdrawFeedFromTrough(barnId, troughIndex, slotIndex) {
+  function withdrawFeedFromTrough(barnId, troughIndex, slotIndex, guest = null) { // guest: { goods, left } receives it instead of this player's bag.
     if (!deps.hasFarmPermission('livestock')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can manage livestock." };
     const farmBuildings = deps.getFarmBuildings();
     const barn = farmBuildings.find(b => b.id === barnId && b.kind === 'barn');
@@ -238,19 +240,29 @@
     const trough = troughs[troughIndex];
     if (!trough) return { ok: false, message: 'No trough there.' };
     const indices = slotIndex == null ? trough.slots.map((_, i) => i) : [slotIndex]; // Null means take all that fits, in slot order.
+    if (coopGuest()) {
+      const room = {}; // By fodder, what this bag still takes.
+      for (const index of indices) { const key = trough.slots[index]; if (key) room[key] = Math.max(0, window.InventoryStacks.MAX_TOTAL - (deps.inventory[key] || 0)); }
+      if (!Object.values(room).some(count => count > 0)) return { ok: false, message: 'No fodder to take, or your bag is full.' };
+      return coopGuest().emptyTrough(barnId, troughIndex, slotIndex, room);
+    }
     const previous = {}; // Original counts for rollback if the layout write fails.
     const moved = [];
     for (const index of indices) {
       const key = trough.slots[index];
-      if (!key || (deps.inventory[key] || 0) >= window.InventoryStacks.MAX_TOTAL) continue;
-      if (!(key in previous)) previous[key] = deps.inventory[key];
-      deps.inventory[key] = (deps.inventory[key] || 0) + 1;
+      if (!key || (guest ? !(guest.left[key] > 0) : (deps.inventory[key] || 0) >= window.InventoryStacks.MAX_TOTAL)) continue;
+      if (guest) { guest.left[key]--; guest.goods[key] = (guest.goods[key] || 0) + 1; }
+      else {
+        if (!(key in previous)) previous[key] = deps.inventory[key];
+        deps.inventory[key] = (deps.inventory[key] || 0) + 1;
+      }
       trough.slots[index] = null;
       moved.push([index, key]);
     }
     if (!moved.length) return { ok: false, message: 'No fodder to take, or your bag is full.' };
     const layoutSaved = deps.saveFarmLayout() !== false;
-    if (!layoutSaved || deps.saveMemberWorldData?.() === false) {
+    if (!layoutSaved || (!guest && deps.saveMemberWorldData?.() === false)) {
+      if (guest) for (const key of Object.keys(guest.goods)) delete guest.goods[key];
       for (const [index, key] of moved) trough.slots[index] = key;
       for (const [key, count] of Object.entries(previous)) {
         if (count === undefined) delete deps.inventory[key]; else deps.inventory[key] = count;
@@ -492,6 +504,41 @@
     if (!night || !barn) return false; // no barn, or daytime — fall through to normal wander
     _farmAnimalStepTowardBarn(animal, barn);
     return true;
+  }
+
+  // ── Co-op: one window walks the livestock, the others follow it (js/coop-farm-objects.js) ──
+  let herdFollowed = false; // True while another window decides where these animals go.
+  function setHerdFollowed(followed) { herdFollowed = followed; }
+  const ownsTile = animal => deps.worldObjects.get(animal.col + ',' + animal.row) === animal;
+  function followTo(animal, col, row, home) { // Same walk as a local hop: the tile changes at once and update() walks there.
+    if (animal._vatWorkPose || animal._harvestFrozen || animal._dialogueFrozen || !deps.getGrid()[row]?.[col]) return;
+    const group = animal.avatarRef?.group, woke = animal._barnHome && !home;
+    if (home) {
+      if (animal._barnHome) return;
+      if (ownsTile(animal)) deps.worldObjects.delete(animal.col + ',' + animal.row);
+      animal._barnHome = true;
+      if (group) group.visible = false;
+      return;
+    }
+    if (!woke && animal.col === col && animal.row === row) return;
+    if (ownsTile(animal)) deps.worldObjects.delete(animal.col + ',' + animal.row);
+    const dx = col + 0.5 - animal.wx, dz = row + 0.5 - animal.wz;
+    if (woke || Math.hypot(dx, dz) > FOLLOW_SNAP_TILES) { animal.wx = col + 0.5; animal.wz = row + 0.5; }
+    else if (Math.hypot(dx, dz) > 0.05) animal.targetRot = -Math.atan2(dz, dx) + Math.PI / 2;
+    animal.col = animal.targetCol = animal.homeCol = col; animal.row = animal.targetRow = animal.homeRow = row;
+    animal.wanderTargetCol = animal.wanderTargetRow = animal._wanderPath = null; // Nothing stale to walk back to if this window takes over.
+    animal._barnHome = false;
+    if (woke && group) group.visible = true;
+    if (!deps.worldObjects.has(col + ',' + row)) deps.worldObjects.set(col + ',' + row, animal);
+  }
+  const FOLLOW_SNAP_TILES = 4;
+  function removeLive(livestockId) { // Only its body; the record is the caller's business.
+    for (const animal of deps.animalObjects) {
+      if (animal.livestockId !== livestockId) continue;
+      if (ownsTile(animal)) deps.worldObjects.delete(animal.col + ',' + animal.row);
+      deps.animalObjects.delete(animal);
+      animal.reset?.();
+    }
   }
 
   // Takes exactly one greedy tile-hop toward (targetCol,targetRow) —
@@ -936,7 +983,8 @@
     const rec = deps.loadWorldLivestock().find(l => l.id === animal.livestockId);
     const resDef = rec ? deps.LIVESTOCK_RESOURCE_DEFS[rec.kind] : null;
     const buttons = [];
-    let resourceReady = !!(rec?.resourceReady && resDef); // Includes any independently ready dairy product for the Talk action priority.
+    const mayCollect = !window.CoopFarmAnimals?.isGuest() || deps.hasFarmPermission?.('livestock') === true; // A co-op visitor may talk and pet.
+    let resourceReady = !!(rec?.resourceReady && resDef && mayCollect); // Includes any independently ready dairy product for the Talk action priority.
 
     // A ready product is Interact A and Talk is Interact B.
     // When the product is collected, Talk takes Interact A.
@@ -945,7 +993,7 @@
       const verb = resDef.verb || deps.LIVESTOCK_RESOURCE_VERB[rec.kind] || 'Collect';
       buttons.push({ icon: deps.ITEM_DEFS[resDef.itemKey]?.icon || icon, label: `${verb} ${itemLabel}`, action: 'obj_collect_' + animal.id, style: 'primary', allowed: true });
     }
-    if (rec) for (const extraDef of additionalResourceDefs(rec.kind)) {
+    if (rec && mayCollect) for (const extraDef of additionalResourceDefs(rec.kind)) {
       if (!rec.additionalResources?.[extraDef.itemKey]?.ready) continue;
       const itemLabel = deps.ITEM_DEFS[extraDef.itemKey]?.label || extraDef.itemKey;
       buttons.push({ icon: deps.ITEM_DEFS[extraDef.itemKey]?.icon || icon, label: `${extraDef.verb || 'Collect'} ${itemLabel}`,
@@ -980,12 +1028,7 @@
     }
     if (action === 'obj_alchemy_' + animal.id) return administerBreedingPotion(animal.livestockId, deps.getHeldItemKey?.());
     if (action === 'obj_pet_' + animal.id) {
-      const list = deps.loadWorldLivestock();
-      const rec = list.find(l => l.id === animal.livestockId);
-      if (rec && Number.isFinite(deps.calendar?.day)) {
-        rec.lastPettedDay = deps.calendar.day; // Read by livestockStatus (Perception Mode's "Petted today").
-        deps.saveWorldLivestock(list);
-      }
+      const rec = petAnimal(animal.livestockId);
       window.HobunjiActivityEvents?.emit('animal_petted', { farm: true, kind: rec?.kind || null, livestockId: animal.livestockId });
       window.HobunjiEmojiReactions?.trigger?.(animal.avatarRef?.group, 'love', { avatarRef: animal.avatarRef, height: animal.modelHeight, width: animal.modelWidth, creatureKind: animal.animalKey }); // Petting animates the animal rather than an unrelated HUD icon.
       return { ok: true, message: `🤚 You give ${rec?.name || 'them'} a good scratch. They lean right into it.` };
@@ -1008,7 +1051,32 @@
     return { ok: false, message: fallbackMessage };
   }
 
-  function administerBreedingPotion(livestockId, itemKey) {
+  function petAnimal(livestockId) { // Only the record; returns it.
+    const list = deps.loadWorldLivestock();
+    const rec = list.find(l => l.id === livestockId);
+    if (rec && Number.isFinite(deps.calendar?.day)) {
+      if (coopGuest()) { if (rec.lastPettedDay !== deps.calendar.day) coopGuest().pet(livestockId); return rec; }
+      rec.lastPettedDay = deps.calendar.day; // Read by livestockStatus (Perception Mode's "Petted today").
+      deps.saveWorldLivestock(list);
+    }
+    return rec;
+  }
+  function renameLivestock(livestockId, name) {
+    if (!deps.hasFarmPermission('livestock')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can manage livestock." };
+    const trimmed = String(name || '').trim().slice(0, 30);
+    const list = deps.loadWorldLivestock(), rec = list.find(l => l.id === livestockId);
+    if (!trimmed || !rec) return { ok: false, message: trimmed ? 'Livestock not found.' : 'Enter a name.' };
+    if (coopGuest()) return coopGuest().rename(livestockId, trimmed);
+    rec.name = trimmed;
+    deps.saveWorldLivestock(list);
+    return { ok: true, message: `Renamed to ${trimmed}.` };
+  }
+  function spendPotion(itemKey) {
+    deps.inventory[itemKey]--;
+    deps.clampInventoryStack(itemKey);
+  }
+
+  function administerBreedingPotion(livestockId, itemKey, given = false) { // given: a co-op guest already paid for it.
     const payload = window.AlchemySystem?.POTION_ITEMS?.[itemKey] || window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Permanent brewed potency payload.
     const definition = payload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Authoritative administration mode.
     if (definition?.useMode !== 'livestock') return { ok: false, message: 'That item cannot be administered to livestock.' };
@@ -1017,33 +1085,34 @@
       const ref = { source: 'world', id: livestockId }; // Farm-world parent reference used by existing breeding-pair identity checks.
       const pair = deps._loadWorldBreedingPairs().find(entry => refsEqual(entry.parentA, ref) || refsEqual(entry.parentB, ref));
       if (!pair) return { ok: false, message: 'That animal is not in an active breeding pair.' };
-      return administerFertilityPotion(pair.id, itemKey);
+      return administerFertilityPotion(pair.id, itemKey, given);
     }
     if (definition.application !== 'nextOffspringSize' || !Number.isFinite(definition.sizeShift)) return { ok: false, message: 'That item cannot be administered to livestock.' };
-    if ((deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'That potion is no longer in your bag.' };
+    if (!given && (deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'That potion is no longer in your bag.' };
     const list = deps.loadWorldLivestock();
     const rec = list.find(entry => entry.id === livestockId);
     if (!rec) return { ok: false, message: 'Livestock not found.' };
+    if (coopGuest()) return coopGuest().potion('potion', livestockId, itemKey);
     rec.pendingOffspringSizeShift = Math.sign(definition.sizeShift); // Exactly one pending next-offspring class shift.
-    deps.inventory[itemKey]--;
-    deps.clampInventoryStack(itemKey);
+    if (!given) spendPotion(itemKey);
     deps.saveWorldLivestock(list);
-    deps.saveMemberWorldData?.();
+    if (!given) deps.saveMemberWorldData?.();
     deps.refreshItemScroll?.();
     window.InventoryHeldOverride?.clearExhaustedBagHold?.(itemKey); // Release a spent Pack Hold immediately; do not disturb a remaining stack or ordinary wheel selection.
     deps.refreshActionBar?.();
     return { ok: true, message: `${definition.icon} ${definition.label} will affect ${rec.name || 'this animal'}'s next offspring.` };
   }
 
-  function administerFertilityPotion(pairId, itemKey) {
+  function administerFertilityPotion(pairId, itemKey, given = false) {
     const payload = window.AlchemySystem?.POTION_ITEMS?.[itemKey] || window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Stored recipe identity, not the bottle's display label.
     const definition = payload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Authored one-day effect shared by Farm UI and animal interaction.
     if (definition?.useMode !== 'livestock' || definition.application !== 'reduceBreedingDays' || !(definition.daysReduced > 0)) return { ok: false, message: 'Select a Potion of Fertility.' };
     if (deps.hasFarmPermission?.('livestock') === false) return { ok: false, message: 'You cannot manage breeding livestock on this farm.' };
-    if ((deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'That potion is no longer in your bag.' };
+    if (!given && (deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'That potion is no longer in your bag.' };
     const pairs = deps._loadWorldBreedingPairs();
     const pair = pairs.find(entry => entry.id === pairId);
     if (!pair) return { ok: false, message: 'That breeding pair is no longer active.' };
+    if (coopGuest()) return coopGuest().potion('fertility', pairId, itemKey); // The host knows both parents.
     const livestock = deps.loadWorldLivestock();
     const stableCache = new Map(); // Resolves mixed and Stable parents under the same ownership rules as hourly gestation.
     const resolveParent = window.FarmAnimals?.resolveBreedingParent || resolveBreedingParent; // Use the Nursery's installed adulthood guard, not the unwrapped private resolver.
@@ -1056,9 +1125,7 @@
     const dayProgress = (definition.daysReduced / LIVESTOCK_GESTATION_DAYS) * breedingSpeedMultiplier(avgHeart); // Equivalent to one full day of current heart-adjusted hourly ticks.
     pair.progress = Math.min(1, progress + dayProgress);
     deps._saveWorldBreedingPairs(pairs);
-    deps.inventory[itemKey]--;
-    deps.clampInventoryStack(itemKey);
-    deps.saveMemberWorldData?.();
+    if (!given) { spendPotion(itemKey); deps.saveMemberWorldData?.(); }
     deps.refreshItemScroll?.();
     if (pair.progress >= 1) window.FarmAnimals.tickBreedingProgress(0); // Immediate birth goes through Nursery's existing wrapper and baby registration.
     window.InventoryHeldOverride?.clearExhaustedBagHold?.(itemKey); // Farm tab and world administration share last-bottle cleanup.
@@ -1131,7 +1198,7 @@
         return _farmAnimalOnAction(this, action, "The uumkao’ii ignores you.");
       },
       tick(dt) {
-        if (this._vatWorkPose) return;
+        if (herdFollowed || this._vatWorkPose) return;
         if (this._harvestFrozen || this._dialogueFrozen) return;
         if (_farmAnimalBarnTick(this)) return;
         // Drops a persistent dew pile on whichever tile a station-wander
@@ -1142,7 +1209,7 @@
         _farmAnimalWanderTick(this, dt || 0, (oldCol, oldRow) => {
           const livestockList = deps.loadWorldLivestock();
           const rec = livestockList.find(l => l.id === this.livestockId);
-          if (rec?.dewReady && window.DewVats.drop(oldCol, oldRow, rec.dewColor || deps.UUMKAOII_DEFAULT_DEW_COLOR)) {
+          if (rec?.dewReady && !window.CoopWorld?.isGuest() && window.DewVats.drop(oldCol, oldRow, rec.dewColor || deps.UUMKAOII_DEFAULT_DEW_COLOR)) {
             rec.dewReady = false;
             rec.dewDaysUntil = deps.UUMKAOII_DEW_COOLDOWN_DAYS;
             rec.dewReadyStaleDays = 0;
@@ -1256,7 +1323,7 @@
         return _farmAnimalOnAction(this, action, `The ${label.toLowerCase()} ignores you.`);
       },
       tick(dt) {
-        if (this._vatWorkPose) return;
+        if (herdFollowed || this._vatWorkPose) return;
         if (this._harvestFrozen || this._dialogueFrozen) return;
         if (_farmAnimalBarnTick(this)) return;
         _farmAnimalWanderTick(this, dt || 0);
@@ -1363,11 +1430,12 @@
     if (!deps.hasFarmPermission('livestock')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can add livestock." };
     const kind = deps.LIVESTOCK_ITEM_KINDS[itemKey];
     if (!kind) return { ok: false, message: 'That item cannot be added to the farm.' };
-    if ((deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'None of that item in bag.' };
+    const given = options.given === true; // By a co-op guest, out of their own bag.
+    if (!given && (deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'None of that item in bag.' };
     if (options.inventoryVariant != null && !window.LivestockItemGenotypePersistence?.groupsFor(itemKey, deps.inventory[itemKey])?.some(group => group.variant === options.inventoryVariant && group.count > 0)) return { ok: false, message: 'That animal stack is no longer available.' };
     const genotype = (Object.prototype.hasOwnProperty.call(options, 'carriedGenotype') ? options.carriedGenotype : _consumeLivestockItemGenotype(itemKey)) || window.CreatureGenetics.makeDefaultGenotype(kind);
-    deps.inventory[itemKey]--;
-    deps.clampInventoryStack(itemKey);
+    if (!given) { deps.inventory[itemKey]--; deps.clampInventoryStack(itemKey); }
+    if (coopGuest()) return coopGuest().add(itemKey, genotype);
     // Livestock belongs to the world, not this character — persisted
     // separately from saveMemberWorldData() so it stays behind for
     // anyone who plays this world, not just whoever added it.
@@ -1473,21 +1541,37 @@
     return updated;
   }
 
-  // Gives the ready resource item and resets the cooldown — called from
-  // the animal's own "Collect" action button (see _farmAnimalOnAction).
-  function collectResource(livestockId, itemKey = null, workerId = null) {
+  function findReadyResource(livestockId, itemKey) { // { list, rec, resDef, extraState } or { error }.
     const list = deps.loadWorldLivestock();
     const rec = list.find(l => l.id === livestockId);
-    if (!rec) return { ok: false, message: 'Livestock not found.' };
+    if (!rec) return { error: { ok: false, message: 'Livestock not found.' } };
     const primary = deps.LIVESTOCK_RESOURCE_DEFS[rec.kind]; // Legacy primary product (Nazgraku eggs) keeps its save fields.
     const extra = itemKey && itemKey !== primary?.itemKey
       ? additionalResourceDefs(rec.kind).find(def => def.itemKey === itemKey) : null; // Secondary product (Nazgraku milk) has an independent saved cooldown.
-    if (itemKey && itemKey !== primary?.itemKey && !extra) return { ok: false, message: 'Unknown livestock resource.' };
+    if (itemKey && itemKey !== primary?.itemKey && !extra) return { error: { ok: false, message: 'Unknown livestock resource.' } };
     const resDef = extra || primary;
     const extraState = extra ? rec.additionalResources?.[extra.itemKey] : null;
-    if (!resDef || !(extra ? extraState?.ready : rec.resourceReady)) return { ok: false, message: 'Nothing to collect yet.' };
-    if (!workerId && (deps.inventory[resDef.itemKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Your bag is full.' };
-    const hearts = resourceHearts(rec);
+    if (!resDef || !(extra ? extraState?.ready : rec.resourceReady)) return { error: { ok: false, message: 'Nothing to collect yet.' } };
+    return { list, rec, resDef, extraState };
+  }
+  function startResourceCooldown({ list, rec, resDef, extraState }) {
+    // Higher hearts also shorten the regen cooldown — up to 40% faster at
+    // a full 5 hearts, never below 1 day.
+    const nextDays = resourceCooldown(rec, resDef); // Shared husbandry timing for both resource channels.
+    if (extraState) { extraState.ready = false; extraState.daysUntilResource = nextDays; }
+    else { rec.resourceReady = false; rec.daysUntilResource = nextDays; }
+    deps.saveWorldLivestock(list);
+  }
+  function takeReadyResource(livestockId, itemKey) { // Co-op host: a guest collects this; their own window puts it in their bag (receiveResource).
+    const found = findReadyResource(livestockId, itemKey);
+    if (found.error) return found.error;
+    const hearts = resourceHearts(found.rec);
+    startResourceCooldown(found);
+    return { ok: true, hearts };
+  }
+  function receiveResource(kind, itemKey, hearts) { // Into this player's bag, graded with their skills. hearts: the animal's.
+    const resDef = [deps.LIVESTOCK_RESOURCE_DEFS[kind], ...additionalResourceDefs(kind)].find(def => def?.itemKey === itemKey);
+    if (!resDef) return { ok: false, message: 'Unknown livestock resource.' };
     // A well-cared-for (well-fed, high-heart) animal nudges its own
     // product quality up on top of whatever Farming rolls — every full
     // heart above 2.5 (the "content" midpoint) is one extra guaranteed
@@ -1495,36 +1579,43 @@
     // Husbandry (Farming perk) makes that heart swing count for more
     // without replacing it — hearts stay relevant at every rank.
     const husbandryRank = window.PerkSystem?.rank('farming', 'husbandry') || 0; // 0-5
-    const heartStars = Math.round((hearts - 2.5) / (HEART_MAX / 2) * (1 + husbandryRank * 0.15));
-    const baseStars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : (deps.rollItemStars?.('farming') || 3);
-    const stars = workerId ? familyResourceQuality(rec, baseStars) : Math.max(1, Math.min(5, baseStars + heartStars)); // Family quality excludes player perks.
-    // Family usefulness is awarded only by the chore scheduler; manual collection retains personal Farming XP.
-    // Higher hearts also shorten the regen cooldown — up to 40% faster at
-    // a full 5 hearts, never below 1 day.
-    const nextDays = resourceCooldown(rec, resDef); // Shared husbandry timing for both resource channels.
-    if (workerId) {
-      const storage = window.FarmProduction?.familyStorageAccess?.(); // Requires the same world storage permission as processor loads.
-      if (!storage || !deps.hasFarmPermission?.('livestock')) return { ok: false, message: 'Storage or livestock permission required.' };
-      const stock = { ...storage.load() }; // Stage the exact grade in shared storage, independent of the player's Pack.
-      const updated = stageFamilyResource(rec, resDef.itemKey, stars, stock); // Do not mutate cached/live readiness until persistence succeeds.
-      if (!updated) return { ok: false, message: 'Could not stage livestock goods.' };
-      const nextList = list.map(entry => entry === rec ? updated : entry); // Only the collected animal changes.
-      if (!deps.saveLivestockAndStorage?.(nextList, stock)) return { ok: false, message: 'Could not deliver livestock goods to Farm Storage.' };
-      window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
-      window.FarmPanel?.refreshProductionViews?.();
-    } else {
-      deps.inventory[resDef.itemKey] = (deps.inventory[resDef.itemKey] || 0) + 1;
-      deps.recordItemQuality?.(resDef.itemKey, stars, 1);
-      deps.awardFarmingXp?.();
-      if (extraState) { extraState.ready = false; extraState.daysUntilResource = nextDays; }
-      else { rec.resourceReady = false; rec.daysUntilResource = nextDays; }
-      deps.saveWorldLivestock(list);
+    const heartStars = Math.round(((Number.isFinite(hearts) ? hearts : HEART_DEFAULT) - 2.5) / (HEART_MAX / 2) * (1 + husbandryRank * 0.15));
+    const stars = Math.max(1, Math.min(5, (deps.rollItemStars?.('farming') || 3) + heartStars));
+    deps.inventory[itemKey] = (deps.inventory[itemKey] || 0) + 1;
+    deps.recordItemQuality?.(itemKey, stars, 1);
+    deps.awardFarmingXp?.(); // Family usefulness is awarded only by the chore scheduler; manual collection retains personal Farming XP.
+    return { ok: true, message: `Collected ${deps.starRatingText?.(stars) || ''} 1 ${deps.ITEM_DEFS[itemKey]?.label || itemKey}.` };
+  }
+
+  // Gives the ready resource item and resets the cooldown — called from
+  // the animal's own "Collect" action button (see _farmAnimalOnAction).
+  function collectResource(livestockId, itemKey = null, workerId = null) {
+    const found = findReadyResource(livestockId, itemKey);
+    if (found.error) return found.error;
+    const { list, rec, resDef } = found;
+    if (!workerId) {
+      if ((deps.inventory[resDef.itemKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Your bag is full.' };
+      if (coopGuest()) return coopGuest().collect(livestockId, resDef.itemKey, rec.kind);
+      const result = receiveResource(rec.kind, resDef.itemKey, resourceHearts(rec));
+      startResourceCooldown(found);
+      return result;
     }
-    return { ok: true, message: `Collected ${deps.starRatingText?.(stars) || ''} 1 ${deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey}${workerId ? ' to Farm Storage' : ''}.` };
+    const stars = familyResourceQuality(rec, window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1); // Family quality excludes player perks.
+    const storage = window.FarmProduction?.familyStorageAccess?.(); // Requires the same world storage permission as processor loads.
+    if (!storage || !deps.hasFarmPermission?.('livestock')) return { ok: false, message: 'Storage or livestock permission required.' };
+    const stock = { ...storage.load() }; // Stage the exact grade in shared storage, independent of the player's Pack.
+    const updated = stageFamilyResource(rec, resDef.itemKey, stars, stock); // Do not mutate cached/live readiness until persistence succeeds.
+    if (!updated) return { ok: false, message: 'Could not stage livestock goods.' };
+    const nextList = list.map(entry => entry === rec ? updated : entry); // Only the collected animal changes.
+    if (!deps.saveLivestockAndStorage?.(nextList, stock)) return { ok: false, message: 'Could not deliver livestock goods to Farm Storage.' };
+    window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
+    window.FarmPanel?.refreshProductionViews?.();
+    return { ok: true, message: `Collected ${deps.starRatingText?.(stars) || ''} 1 ${deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey} to Farm Storage.` };
   }
 
   // Enumerate actionable jobs only on the existing half-second family planner, never the animal frame loop.
   function familyJobs(detached = null) {
+    if (!detached && coopGuest()) return []; // The household works in the host's window.
     if (!deps || !(detached ? detached.permissions.livestock : deps.hasFarmPermission?.('livestock'))) return [];
     const jobs = [], list = detached ? detached.list : deps.loadWorldLivestock();
     const barns = detached?.barns || new Map((deps.getFarmBuildings() || []).filter(b => b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery').map(b => [b.id, b]));
@@ -1977,9 +2068,11 @@
   // check sees the final tile state.
   function respawnWorldLivestock() {
     const farmBuildings = deps.getFarmBuildings();
+    const live = new Set(); // A second call only adds who is missing.
+    for (const animal of deps.animalObjects) live.add(animal.livestockId);
     for (const entry of deps.loadWorldLivestock()) {
       const factory = LIVESTOCK_FACTORIES[entry.kind];
-      if (!factory) continue;
+      if (!factory || live.has(entry.id)) continue;
       // Entries saved before barns existed have no 'barnId' property at
       // all (vs. the new stasis default of an explicit null) — treat
       // those as already-free-roaming and keep spawning them at their
@@ -2339,6 +2432,9 @@
   }
 
   window.FarmAnimals = {
+    setHerdFollowed, followTo, removeLive,
+    petAnimal, renameLivestock, takeReadyResource, receiveResource,
+    recordsOf: ids => deps.loadWorldLivestock().filter(record => ids.includes(record.id)),
     offspringProvenanceFor,
     init,
     aimedAnimal,

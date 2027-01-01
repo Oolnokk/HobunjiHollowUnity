@@ -981,6 +981,19 @@
       to: Object.freeze({ day: deps.calendar.day, time01: deps.calendar.time01 }),
       participants: Object.freeze(participants),
     });
+    return publishPassage(record);
+  }
+
+  // A co-op guest gets the host's finished passage (js/coop-session.js). Same record and consumers;
+  // only the id and who counts as `local` belong to this client. The clock itself came via restoreClock.
+  function receiveRemotePassage(remote, localPlayerId) {
+    return publishPassage(Object.freeze({
+      ...remote, id: ++_completionSeq,
+      participants: Object.freeze((remote.participants || []).map(p => Object.freeze({ ...p, local: p.playerId === localPlayerId }))),
+    }));
+  }
+
+  function publishPassage(record) {
     lastCompletion = record;
     restoreLocalSleeper(record);
     for (const listener of Array.from(completionListeners)) {
@@ -1182,6 +1195,7 @@
   }
 
   function delayMs(ms) {
+    if (window.CoopBackground) return window.CoopBackground.wait(ms); // On time in a hidden co-op window too.
     return new Promise(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
   }
 
@@ -1606,7 +1620,7 @@
     getRepresentedHour, // Continuous hour (24 = midnight); getHour() wraps to 0..24.
     advanceClock, tickNatural, restoreClock,
     registerClockHandlers, registerClockGate, onClockAdvance,
-    onPassageComplete, getLastPassageCompletion: () => lastCompletion, // The one Sleep/Wait/dev completion record (see "Passage completion").
+    onPassageComplete, receiveRemotePassage, getLastPassageCompletion: () => lastCompletion, // The one Sleep/Wait/dev completion record (see "Passage completion").
     setClockAuthority, getClockAuthority, getClockDebug,
     copyTimeDebug,
     timeDebugSnapshot,

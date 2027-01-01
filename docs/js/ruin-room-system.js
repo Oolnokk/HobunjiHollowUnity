@@ -270,6 +270,15 @@
       if(room)return 'room:'+room.id;
       return shaft&&inside(shaft,x,z)?'shaft':null; // Unowned corridors never activate unrelated glyphs.
     }
+    const occupied=new Set(); // Rooms some player stands in: ours and, in co-op, everyone else's.
+    function scanPlayers(){
+      occupied.clear();if(active)occupied.add(active.id);
+      for(const other of root.ActorRegistry?.getPlayers?.()||[]){
+        if(!other?.isNetworkPlayer||other.areaId!==mapId)continue;
+        const room=lookup(other.x/tile,other.y/tile,Number(other.physicalFeetY??getPlayerY?.()));
+        if(room)occupied.add(room.id);
+      }
+    }
     const sleepingArea=SLEEP_AREA+mapId;
     function wake(record){
       if(!record.sleeping)return;
@@ -286,8 +295,9 @@
     function scanHostiles(){
       const hostiles=getHostiles?.()||root.Combat?.deps?.hostileObjects;
       if(!hostiles)return;
+      scanPlayers();
       for(const enemy of hostiles){
-        if(!enemy||(Number(enemy.health)||0)<=0||ownership.has(enemy))continue;
+        if(!enemy||enemy.coopCopy||enemy.coopParked||(Number(enemy.health)||0)<=0||ownership.has(enemy))continue; // Another window runs those.
         if(enemy.areaId!==mapId&&enemy.zoneId!==mapId)continue;
         const x=Number(enemy.x)/tile,z=Number(enemy.y)/tile;
         const entityY=Number(enemy.surfaceYOverride?.()??enemy.avatarRef?.group?.position?.y??getPlayerY?.());
@@ -300,7 +310,8 @@
       }
       for(const [enemy,record] of ownership){
         if((Number(enemy.health)||0)<=0||!hostiles.has?.(enemy)){ownership.delete(enemy);continue;}
-        if(record.id===active?.id)wake(record);
+        if(enemy.coopCopy||enemy.coopParked)continue;
+        if(occupied.has(record.id))wake(record);
         else sleep(record);
       }
     }
@@ -343,6 +354,7 @@
       }, // Native V50 upper stories are registered after their meshes are mounted in the same scene.
       get activeRoomId(){return active?.id||null;},
       isRoomActive(id){return !!active&&active.id===id;},
+      restsHere(enemy){const record=ownership.get(enemy),room=record?record.id:lookup(Number(enemy.x)/tile,Number(enemy.y)/tile,Number(enemy.surfaceYOverride?.()??getPlayerY?.()))?.id;return !!room&&room!==active?.id;}, // In a room we are not in.
       ambient(){
         if(!active?.ambient)return null;
         let illumination=0; // Stable per-room illumination lift used only by the full-viewport darkness pass.
@@ -433,6 +445,7 @@
   return Object.freeze({DOOR_SPAN,WALL_HEIGHT,planRooms,v50Rooms,projectedFloorArea,floorAudit,wallAudit,makeShell,roomAt,doorNear,mount,
     mounted:()=>!!live,
     isRoomActive:id=>live?.isRoomActive(id)===true,
+    restsHere:enemy=>live?.restsHere(enemy)===true, // Co-op: js/coop-creatures.js.
     ambient:()=>live?.ambient()||null,
     glyphRegionAt:(x,y,z)=>live?.glyphRegionAt(x,y,z)||null,
     activeGlyphRegion:()=>live?.activeGlyphRegion()||null,

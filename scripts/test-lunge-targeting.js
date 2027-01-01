@@ -92,6 +92,14 @@ reset();
 assert.equal(LT.hasTargetInCone(cone),true);
 assert.equal(probes[0].opts.direction,cameraAim,'the hostile probe gets committed camera aim');
 assert.equal(impacts[4].direction,cameraAim,'the crate/burden AOE uses precisely the same aim direction');
+const frozenAim={x:1,y:0,z:0}; // The native probe must prefer the active lunge over the live aim callback.
+globalThis.HobunjiCombatCameraAlignment={activeLungeDirection:()=>frozenAim};
+player.lungeOriginMs=1008;
+reset();
+assert.equal(LT.hasTargetInCone(cone),true);
+assert.equal(probes[0].opts.direction,frozenAim);
+assert.equal(impacts[5].direction,frozenAim);
+delete globalThis.HobunjiCombatCameraAlignment;
 delete globalThis.Combat.deps;
 
 // Production's shared strike probe constructs one collider per contact query and retains roster order.
@@ -132,6 +140,9 @@ assert.equal(LT.hasTargetInCone(cone),true,'unrelated attacks keep their previou
 hostiles=[{id:'invulnerable',health:5,areaId:'mapA',hit:true,invulnUntil:Infinity},{id:'stationary',health:5,areaId:'mapA',hit:true}];reset();
 assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),true);
 assert.deepEqual(probes.map(p=>p.id),['stationary']);
+hostiles=[{id:'rolling',health:5,areaId:'mapA',hit:true,invulnUntil:Infinity}];reset();
+assert.equal(LT.hasTargetInCone(cone),false,'ordinary lunge must not halt on a target in dodge invulnerability');
+assert.equal(probes.length,0);
 delete globalThis.Combat.comboData;
 // Hook ownership excludes a captive from both ordinary and pursuit stop probes.
 const captive={id:'captive',health:5,areaId:'mapA',hit:true};

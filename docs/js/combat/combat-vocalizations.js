@@ -314,6 +314,7 @@
       || entity?.rec?.appearance
       || entity?.npcRecord?.appearance
       || entity?.appearance
+      || entity?.avatarProfile?.appearance // Another player (js/coop-session.js).
       || {};
   }
 
@@ -723,8 +724,9 @@
 
   function playPain(entity, kind, delta, atMs, cause = null) {
     if (hasSkeletonVoice(entity)) return; // Impacts and damage-over-time do not trigger an undead alarm.
-    const intensity = choosePainIntensity(entity);
+    const intensity = cause === 'co-op' ? delta : choosePainIntensity(entity);
     if (intensity == null) return;
+    window.CoopCombat?.noteVoice(entity, 'pain', [intensity, kind]);
     const played = playOneShot(
       entity,
       config.assets?.pain?.[intensity],
@@ -751,6 +753,7 @@
 
   function playDodge(entity = player()) {
     if (hasSkeletonVoice(entity)) return null; // Skeletons have no pain-style dodge vocal.
+    window.CoopCombat?.noteVoice(entity, 'dodge', []);
     const played = playOneShot( // Uses the same voice owner, modulation, and spatial routing as combat pain/breathing.
       entity,
       config.assets?.pain?.[1],
@@ -1240,6 +1243,7 @@ function beginCharge(options = {}) {
   }
 
   function playStrikeGrunt(entity, category, abilityId, durationS = 0, elapsedS = 0, preset = null, options = {}) {
+    window.CoopCombat?.noteVoice(entity, 'strike', [category, abilityId, Math.round(durationS * 1000) / 1000, options.shortSkeletonCombo === true]);
     const isCombo = category === 'combo';
     const shortSkeletonCombo = isCombo && options.shortSkeletonCombo === true && hasSkeletonVoice(entity); // Finisher metadata opts out; living NPCs retain their normal timing.
     const url = preset?.url || specialVoiceFor(entity, 'strike')?.url || pickStrikeGruntUrl(category);
@@ -1501,7 +1505,14 @@ function beginCharge(options = {}) {
   installBreathScheduler();
   const configPromise = loadConfig();
 
+  // What somebody in another co-op window uttered (js/combat/coop-combat.js). The recording is picked here.
+  function hear(entity, kind, args) {
+    if (kind === 'pain' && Number.isInteger(args[0]) && config.assets?.pain?.[args[0]]) playPain(entity, args[1] === 'dot' ? 'dot' : 'direct', args[0], nowMs(), 'co-op');
+    else if (kind === 'dodge') playDodge(entity);
+    else if (kind === 'strike' && typeof args[0] === 'string' && (args[1] == null || typeof args[1] === 'string')) playStrikeGrunt(entity, args[0], args[1], Math.min(5, Math.max(0, Number(args[2]) || 0)), 0, null, { shortSkeletonCombo: args[3] === true });
+  }
   window.CombatVocalizations = {
+    hear,
     version: VERSION,
     latestChange: 'Rootledoot pitch stays above the baby cap, including timed grunts; extended playback preserves duration with a filtered lower-rate buffer.',
     configPromise,

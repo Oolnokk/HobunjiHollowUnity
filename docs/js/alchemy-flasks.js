@@ -573,7 +573,7 @@
     record.disposables = [auraGeometry, auraMaterial]; // Released at impact with the projectile group.
     record.landingShadow = makeLandingShadow(record);
     const harmful = record.definition.application === 'blast' || record.definition.application === 'groundFire' || (record.definition.application === 'affliction' && window.ResourceSystem?.AFFLICTIONS?.[record.definition.afflictionId]?.family !== 'enhanced'); // Only offensive flasks can create a missed-attack opening.
-    if (harmful) record.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(record.sourceEntity); // Keep the thrower's committed attack unresolved until the actual splash.
+    if (harmful && !record.showOnly) record.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(record.sourceEntity); // Keep the thrower's committed attack unresolved until the actual splash.
     return record;
   }
 
@@ -638,6 +638,7 @@
       hasDelayedDrops=true;
       projectiles.splice(projectiles.length-1,0,projectile); // Keep the pair adjacent: reverse traversal resolves the immediate drop first.
     }else projectiles.push(projectile);
+    window.CoopCombat?.noteFlask(projectile);
     flaskCharges--; publishChargeUI(); // Consume exactly one shared charge when a projectile is committed, including a reserved delayed drop.
     deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
     if(releaseDelayS<=0)emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
@@ -739,7 +740,7 @@
     const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z);
     const durationS = landing?.timeS > 0 ? landing.timeS : flightDuration(distanceTiles); // Paces the landing cue.
     const safeTier = Math.max(0, Math.min(4, Math.floor(Number(potencyTier) || 0))); // Used to keep enemy potency inside the stored potion-tier range.
-    projectiles.push(makeProjectile({
+    const projectile = makeProjectile({
       itemKey: `npc_flask_${recipeId}_p${safeTier}`,
       payload: { recipeId, potencyTier: safeTier },
       definition,
@@ -755,9 +756,42 @@
       trailAccumulator: 0,
       origin,
       target,
-    }));
+    });
+    projectiles.push(projectile);
+    window.CoopCombat?.noteFlask(projectile);
     lastNpcThrow = { recipeId, potencyTier: safeTier, sourceId: sourceEntity.id || null, targetX: target.x * tile, targetY: target.z * tile, at: performance.now() }; // Mobile-safe proof of Flasker loadout use.
     emitSfx('release', { itemKey: `npc_flask_${recipeId}_p${safeTier}`, recipeId, x: origin.x, y: origin.y, z: origin.z, npc: true });
+    return true;
+  }
+
+  // ── Flasks of another co-op window (js/combat/coop-combat.js) ──
+  // Flies here as it does there, but only its own window says where it shatters.
+  function showFlight({ id, recipeId, tier, area, sourceEntity, origin, target, velocity, durationS, waitS, radius, playerOwned }) {
+    if (!deps?.THREE || area !== deps.getCurrentArea?.()) return false;
+    const definition = window.AlchemySystem.RECIPE_DEFS[recipeId];
+    const flight = velocity && window.RangedWeapons?.createThrownFlight?.({ origin, direction: velocity, owner: sourceEntity, team: playerOwned ? 'player' : 'enemy', areaId: area });
+    if (velocity && !flight) return false;
+    const projectile = makeProjectile({ showOnly: id, itemKey: `coop_flask_${recipeId}`, payload: { recipeId, potencyTier: Math.max(0, Math.min(4, Math.floor(Number(tier) || 0))) }, definition, area, flight, sourceEntity, playerOwned: false, groundDrop: !velocity,
+      flaskmasterRadius: radius, t: 0, durationS: Math.max(.05, durationS), distanceTiles: Math.hypot(target.x - origin.x, target.z - origin.z), trailAccumulator: 0, origin, target, releaseDelayS: waitS });
+    if (waitS > 0) { projectile.mesh.visible = false; if (projectile.landingShadow) projectile.landingShadow.mesh.visible = false; hasDelayedDrops = true; }
+    else emitSfx('release', { itemKey: projectile.itemKey, recipeId, x: origin.x, y: origin.y, z: origin.z, npc: true });
+    projectiles.push(projectile);
+    return true;
+  }
+  // It shattered there. Creatures were splashed by that window; what it does to our own player is ours to say.
+  function showBurst({ id, recipeId, tier, area, target, radiusTiles, factor, sourceEntity }) {
+    if (!deps || area !== deps.getCurrentArea?.()) return false;
+    const index = projectiles.findIndex(entry => entry.showOnly === id);
+    if (index >= 0) { disposeProjectile(projectiles[index]); projectiles.splice(index, 1); }
+    const definition = window.AlchemySystem.RECIPE_DEFS[recipeId], player = deps.getPlayer?.(), tile = deps.TILE || 64;
+    emitSfx('impact', { itemKey: `coop_flask_${recipeId}`, recipeId, x: target.x, y: target.y, z: target.z });
+    if (definition.application === 'blast') window.AudioSystem?.playObjectSfxKeyAt?.('shattercaskBlast', target.x, target.z, area, target.y, { earshotTiles: 12, volumeScale: .65, pitch: 1.2 });
+    spawnImpactEffect({ definition, area, target }, radiusTiles);
+    if (definition.application === 'blast' || !(player?.health > 0) || player._away || window.PlayerDowned?.isDowned?.()) return true; // A blast arrives by itself (Shattercasks.blastOwnPlayer).
+    const exact = window.ThrowCoverTrajectory?.actorDistance?.(player, target, tile);
+    const distance = exact ?? Math.hypot(player.x / tile - target.x, player.y / tile - target.z);
+    if (!Number.isFinite(distance) || distance > radiusTiles) return true;
+    window.AlchemySystem.applyRecipeToEntity(recipeId, window.AlchemySystem.potencyMultiplier(tier) * factor, player, { splash: true, potencyTier: tier, skipEmpower: true, responsibleActor: sourceEntity, killCreditAttacker: null });
     return true;
   }
 
@@ -804,6 +838,7 @@
     } else applySplash();
     if (deps.spawnImpactPresentation && Math.abs(projectile.target.y-groundAt(projectile.target.x,projectile.target.z))<.15) deps.spawnImpactPresentation({ x, y, radiusTiles, definition: projectile.definition }); // Legacy ground-only embellishment must not render below a wall blast.
     spawnImpactEffect(projectile, radiusTiles);
+    window.CoopCombat?.noteBurst(projectile, radiusTiles, (projectile.flaskmasterPower || 1) * (playerOwned ? window.AlchemySystem.empowerFactor?.(projectile.definition) ?? 1 : 1));
     lastImpact = { recipeId: projectile.definition.id, x, y, height:projectile.target.y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
     disposeProjectile(projectile);
   }
@@ -865,6 +900,7 @@
 
   // Flask splash visuals for other shattering sources (Shattershot ammo).
   function shatterBurst(recipeId, { area, x, y, z, radiusTiles } = {}) {
+    window.CoopCombat?.noteShatter(recipeId, { area, x, y, z, radiusTiles });
     const definition = window.AlchemySystem?.RECIPE_DEFS?.[recipeId];
     if (!definition || !deps?.THREE || area !== deps.getCurrentArea?.()) return false;
     return spawnImpactEffect({ definition, area, target: { x, y, z } }, radiusTiles);
@@ -944,6 +980,11 @@
       const projectile = projectiles[index]; // Active deterministic flight.
       if (deps.getCurrentArea?.() !== projectile.area) { disposeProjectile(projectile); projectiles.splice(index, 1); continue; } // Never render an old-area splash in the new scene.
       if(projectile.releaseDelayS>0)continue;
+      if(projectile.showOnly&&(projectile.spent||projectile.t>projectile.durationS+4)){ // Waiting at what it struck for its own window's word.
+        projectile.spent=(projectile.spent||0)+dt;projectile.mesh.visible=false;disposeLandingShadow(projectile);
+        if(projectile.spent>2){disposeProjectile(projectile);projectiles.splice(index,1);}
+        continue;
+      }
       const flightDt=dt-(projectile.releaseFrameOffsetS||0); // Advance only for the portion of the frame after release.
       if(projectile.releaseFrameOffsetS){projectile.releaseFrameOffsetS=0;if(flightDt===0)continue;}
       const before = Math.min(1, projectile.t / projectile.durationS); // Previous drop progress for the holster cover sweep.
@@ -951,17 +992,19 @@
       const ratio = Math.min(1, projectile.t / projectile.durationS);
       if (projectile.groundDrop) { // A holster drop is placed at the feet, not thrown: it keeps its short fall so the dodge can leave first.
         const next = groundDropPosition(projectile.origin, projectile.target, ratio);
-        const coverHit = window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition:groundDropPosition });
+        const coverHit = projectile.showOnly ? null : window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition:groundDropPosition });
         if (coverHit) {
           projectile.target = { x:coverHit.x, y:coverHit.y, z:coverHit.z };
           projectile.mesh?.position?.set?.(coverHit.x, coverHit.y, coverHit.z);
           impact(projectile); projectiles.splice(index, 1);
           continue;
         }
+        if (ratio >= 1 && projectile.showOnly) { projectile.spent = dt; continue; }
         if (ratio >= 1) { impact(projectile, true); projectiles.splice(index, 1); continue; }
         projectile.mesh?.position.set(next.x, next.y, next.z);
       } else {
         const contact = window.RangedWeapons.stepThrownFlight(projectile.flight, flightDt);
+        if (contact && projectile.showOnly) { projectile.spent = dt; continue; }
         if (contact) { // The splash sphere is centred on whatever was struck.
           const onCue = contact.kind === 'ground' && Math.hypot(contact.point.x - projectile.target.x, contact.point.z - projectile.target.z) < .25;
           projectile.target = contact.point;
@@ -1029,7 +1072,7 @@
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, showFlight, showBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

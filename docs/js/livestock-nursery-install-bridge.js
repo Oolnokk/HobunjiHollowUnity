@@ -11,8 +11,8 @@
     { globalKey: 'OutdoorLivestockWelfare', src: 'js/outdoor-livestock-welfare.js?v=20261205h102d8a7' },
     { globalKey: 'OutdoorLivestockPresence', src: 'js/outdoor-livestock-presence.js?v=20260916presence1' },
     { globalKey: 'ANIMAL_GROWTH_CONFIG', src: 'config/animal-growth-config.js?v=20261019hd965d6f' },
-    { globalKey: 'AnimalBabyArrival', src: 'js/animal-baby-arrival.js?v=20261125hourlyDanger3' },
-    { globalKey: 'AnimalGrowth', src: 'js/animal-growth.js?v=20261024naming1' },
+    { globalKey: 'AnimalBabyArrival', src: 'js/animal-baby-arrival.js?v=20270101h968d9e3' },
+    { globalKey: 'AnimalGrowth', src: 'js/animal-growth.js?v=20270101hc4b014b' },
     { globalKey: 'StableAnimalProgression', src: 'js/stable-animal-progression.js?v=20261220h22653d9' },
     { globalKey: 'StableAnimalPerkAdjustments', src: 'js/stable-animal-perk-adjustments.js?v=20261206vaultAim3' },
     { globalKey: 'CompanionResilience', src: 'js/stable-companion-resilience.js?v=20261225h0008397' }, // Appends offense/defense/revival perks to the tree perk-adjustments just replaced.
@@ -21,10 +21,10 @@
     { globalKey: 'StableAnimalXpEvents', src: 'js/stable-animal-xp-events.js?v=20261231h66a4efa' },
     { globalKey: 'JubmirDabinggiHounds', src: 'js/jubmir-dabinggi-hounds.js?v=20261222hd0179b8' },
     { globalKey: 'BARN_INCUBATOR_CONFIG', src: 'config/barn-incubator-config.js?v=20261012h24b6e66' },
-    { globalKey: 'BarnIncubator', src: 'js/barn-incubator.js?v=20261224hb37383c' },
+    { globalKey: 'BarnIncubator', src: 'js/barn-incubator.js?v=20270101hbd7d59e' },
     { globalKey: 'FarmMenuLayout', src: 'js/farm-menu-layout.js?v=20261223h1a79610' },
     { globalKey: 'FarmGlancePalette', src: 'js/farm-glance-palette.js?v=20261218h9727714' },
-    { globalKey: 'LivestockNurseryGrid', src: 'js/livestock-nursery-grid.js?v=20261122cancelAnimal2' },
+    { globalKey: 'LivestockNurseryGrid', src: 'js/livestock-nursery-grid.js?v=20270101h215a173' },
     { globalKey: 'LivestockNurseryInventoryPaging', src: 'js/livestock-nursery-inventory-paging.js?v=20260916nurserypage6' },
     { globalKey: 'LivestockNurseryGridUiFix', src: 'js/livestock-nursery-grid-ui-fix.js?v=20261122cancelAnimal1' },
   ];

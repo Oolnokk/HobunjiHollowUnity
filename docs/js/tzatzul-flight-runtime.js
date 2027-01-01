@@ -179,7 +179,12 @@
       if (!viable(bird, other) || distance(other, roost) > TERRITORY_TILES * tile()) continue;
       const d = distance(other, bird);
       if (d < best) { best = d; target = other; }
-    } // Only the player, bandits and barbarian/tribal hunters count as food for the cave.
+    } // Only players, bandits and barbarian/tribal hunters count as food for the cave.
+    if (canCarryPlayers(bird)) for (const other of window.ActorRegistry?.getPlayers?.() || []) { // Players of other co-op windows.
+      if (!isRemote(other) || other.areaId !== bird.areaId || !(other.health > 0) || other._downed || other.tzatzulCapturedBy || distance(other, roost) > TERRITORY_TILES * tile()) continue;
+      const d = distance(other, bird);
+      if (d < best) { best = d; target = other; }
+    }
     return target;
   }
   function hitboxSize(bird) {
@@ -237,6 +242,72 @@
     }
     return entry <= 1 && exit >= 0 ? entry : null;
   }
+  // ── Players of other co-op windows (js/combat/coop-combat.js) ──
+  // The bird flies in the window that runs it. A player it carries hangs on that window's copy of the bird in their own.
+  const isRemote = player => player !== deps?.player && window.CoopCreatures?.simulatesFor?.(player) === true;
+  const canCarryPlayers = bird => !!bird?._tzFlight?.wandering || (!!bird?.tzatzulNestMapId && window.TzatzulNestInterior?.isNestMap?.(bird.tzatzulNestMapId) === true);
+  function liftRemote(bird, player) { // Their window says they hang.
+    const state = bird?._tzFlight;
+    if (!state || !isRemote(player) || state.captive || captured.has(player) || !bird.onPerch || !(bird.health > 0) || !canCarryPlayers(bird)) return false;
+    captured.set(player, { bird, player: false, remote: true, nestMapId: bird.tzatzulNestMapId, areaId: bird.areaId, state: player.state });
+    state.captive = player; bird.tzatzulCarrying = true; player.tzatzulCapturedBy = state.identity.id;
+    stats.captures++; stats.lastCapture = { event: 'captured', prey: 'guest' };
+    mark(bird, 'captured visible prey');
+    if (state.phase !== 'swoop' || !state.segment) returnHome(bird); // The dive was over before their answer came.
+    return true;
+  }
+  function releaseRemote(prey, record, reason) {
+    const bird = record.bird, state = bird?._tzFlight;
+    captured.delete(prey);
+    prey.tzatzulCapturedBy = null;
+    if (bird) bird.tzatzulCarrying = false;
+    if (state?.captive === prey) { state.captive = null; state.delivered = false; if (reason === 'hunting drop') state.huntRecoveryS = DROP_RECOVERY_SECONDS; }
+    if (reason !== 'slipped') window.CoopCombat?.noteTalonsOpen?.(bird, prey, reason, record.nestMapId);
+    stats.releases++; stats.lastCapture = { event: 'released', reason, prey: 'guest' };
+    return true;
+  }
+  // Our own player on a bird that another window flies.
+  const talonPerch = { id: 'co-op-talons', dimension: 0, x: 0, y: 0, worldY: 0 };
+  function hangOnCopy(bird) {
+    const player = deps?.player;
+    if (!player || !bird?.coopCopy || !(player.health > 0) || player.tzatzulCapturedBy || captured.has(player) || window.PlayerDowned?.isDowned?.() || window.AttackReadiness?.activityFor?.(player)) return false;
+    const pickupX = n(player.x), pickupY = n(player.y);
+    captured.set(player, { bird, player: true, foreign: bird.coopOwner, nestMapId: null, pickupX, pickupY, areaId: bird.areaId, state: player.state });
+    window.WagonPrototype?.forceLeave?.(); window.Mounts?.forceDismount?.();
+    stabilizeCaptive(player);
+    window.KnockbackCollisionImpact?.cancel?.(player);
+    player.tzatzulCapturedBy = bird.coopId || 'co-op';
+    player.onBranch = { id: talonPerch.id, perchSupport: true, nativeBranch: null, baseX: player.x, baseY: player.y, baseWorldY: 0, tipX: player.x, tipY: player.y, tipWorldY: 0, length: 1e-6 };
+    carryByCopy(player, captured.get(player));
+    stats.captures++;
+    return true;
+  }
+  function carryByCopy(player, record) {
+    const bird = record.bird, group = bird.avatarRef?.group;
+    if (!bird.coopCopy?.c || !deps.hostileObjects.has(bird) || deps.getCurrentArea?.() !== record.areaId || !(player.health > 0) || !group) { dropFromCopy(record.foreign, 'carrier died', null); return; }
+    stabilizeCaptive(player);
+    player.x = bird.x; player.y = bird.y;
+    player.branchT = 0; player.state = 'tzatzul-carried';
+    player.branchSurfaceY = Math.max(surface(player.x, player.y) + .1, group.position.y - n(bird.groundLift, n(bird.halfHeight)) - .46);
+    const branch = player.onBranch;
+    if (branch) { branch.baseX = branch.tipX = player.x; branch.baseY = branch.tipY = player.y; branch.baseWorldY = branch.tipWorldY = player.branchSurfaceY; }
+  }
+  function dropFromCopy(author, reason, nestMapId) {
+    const player = deps?.player, record = captured.get(player);
+    if (!record?.foreign || record.foreign !== author) return false;
+    captured.delete(player);
+    const height = n(player.branchSurfaceY), here = deps.getCurrentArea?.() === record.areaId;
+    player.tzatzulCapturedBy = null; player.onBranch = null; player.branchT = 0; player.branchSurfaceY = 0; player.state = record.state; player.vx = player.vy = 0;
+    stats.releases++;
+    if (!here || !(player.health > 0)) return true;
+    if (reason === 'returned to roost' && nestMapId && window.TzatzulNestInterior?.isNestMap?.(nestMapId) && typeof deps.enterBuilding === 'function') {
+      const landing = safeExteriorReturn(player, record);
+      player.x = landing.x; player.y = landing.y;
+      try { deps.enterBuilding(nestMapId, undefined, undefined, 'tzatzul_delivery'); stats.nestEntries++; } catch (error) { player.x = record.pickupX; player.y = record.pickupY; stats.failedNestEntries++; }
+    } else if (['hunting drop', 'carrier died', 'fled carrying prey', 'carrier knocked from perch', 'knocked prone midair'].includes(reason)) deps.beginTzatzulDrop?.(player, height);
+    else { player.x = record.pickupX; player.y = record.pickupY; }
+    return true;
+  }
   function canAbductPlayer(bird) {
     const mapId = bird?.tzatzulNestMapId;
     if (bird?._tzFlight?.wandering) return deps.getCurrentArea?.() === bird.areaId;
@@ -261,6 +332,8 @@
   function releaseCaptive(prey, reason) {
     const record = captured.get(prey);
     if (!record) return false;
+    if (record.remote) return releaseRemote(prey, record, reason);
+    if (record.foreign) { window.CoopCombat?.noteSlipped?.(record.bird); return dropFromCopy(record.foreign, reason, null); } // We shook ourselves loose.
     captured.delete(prey);
     for (const hook of record.renderHooks || []) {
       if (hook.mesh.onAfterRender === hook.after) hook.mesh.onAfterRender = hook.previous;
@@ -321,6 +394,10 @@
     const prey = flight?.captive;
     if (!prey) return false;
     const record = captured.get(prey); // Reused for validation and nest delivery observation.
+    if (record?.remote) {
+      if (bird.health > 0 && prey.health > 0 && !prey._downed && isRemote(prey) && prey.areaId === bird.areaId && deps.hostileObjects.has(bird)) return true; // Their window keeps them on the bird.
+      releaseCaptive(prey, !(bird.health > 0) ? 'carrier died' : 'owner or prey unavailable'); return false;
+    }
     if (!(bird.health > 0) || !(prey.health > 0)
       || (prey === deps.player ? deps.getCurrentArea?.() !== bird.areaId : prey.areaId !== bird.areaId)
       || !deps.hostileObjects.has(bird) || record?.bird !== bird) {
@@ -373,6 +450,7 @@
     return size === 'small' || size === 'medium'; // Attacks can hit large creatures, but talons cannot lift them.
   }
   function capture(bird, prey) {
+    if (prey && isRemote(prey)) { if (!playerNeedsTime(bird, prey) && !bird?._tzFlight?.captive && canCarryPlayers(bird)) window.CoopCombat?.noteTalons?.(bird, prey); return false; } // Their window decides.
     const isPlayer = prey === deps?.player; // Only the actual player can use native nest entry, not an arbitrary isPlayer actor.
     if (!prey || (!isPlayer && prey.isPlayer) || !(prey.health > 0)
       || (isPlayer ? !canAbductPlayer(bird) || window.PlayerDowned?.isDowned?.() : !canCarry(prey))
@@ -620,7 +698,7 @@
       || target.creatureKey === 'tzatzul' || target.creatureKey === 'tzatzul-hatchling'
       || target._denHidden || target.state === 'dying') return false;
     if (!bird._tzNestMother && target === deps.player && nestExit?.area === bird.areaId) return false; // Also reject dives already committed before the player went inside.
-    if (target === deps.player && (playerNeedsTime(bird, target) || state.readyingReleaseArmed)) return false; // Late-started minigames suppress both hit and talon capture, even on committed swept dives.
+    if ((target === deps.player || isRemote(target)) && (playerNeedsTime(bird, target) || state.readyingReleaseArmed)) return false; // Late-started minigames suppress both hit and talon capture, even on committed swept dives.
     const entry = sweptBodyHit(previous, current, state.segment.half, targetBox(target));
     if (entry === null) return false; // No pre-timed hit: only actual 3D torso/body overlap can deal damage.
     state.struck = true; // One collision/attack per committed swoop, even across long frames.
@@ -645,7 +723,7 @@
       sweptFraction: +entry.toFixed(3), phase: state.phase, collider: 'body' };
     if (applied) { stats.hits++; mark(bird, 'headfirst body dive hit');
       if (state.wandering && target.health <= 0 && target !== deps.player && !target._downed) state.meal = target;
-      if (!bird._tzNestMother && target.health > 0 && target.health < beforeHealth) capture(bird, target); } // Exterior birds abduct; boss mother attacks without restarting the cave transition.
+      if (!bird._tzNestMother && target.health > 0 && (target.health < beforeHealth || isRemote(target))) capture(bird, target); } // Exterior birds abduct; boss mother attacks without restarting the cave transition.
     else { stats.misses++; mark(bird, 'body contact (damage unavailable)'); }
     return applied;
   }
@@ -709,7 +787,7 @@
       return;
     }
     if (state.phase === 'swoop') {
-      if (state.readyingReleaseArmed && state.target === deps.player) {
+      if (state.readyingReleaseArmed && (state.target === deps.player || isRemote(state.target))) {
         // Even if a temporary obstruction prevented the mid-dive diversion, the old attack must
         // not turn into a surprise post-interaction hit or restart another immediate dive.
         if (!startCombatOrbit(bird, 'readying', state.target)) returnHome(bird);
@@ -946,6 +1024,8 @@
     TERRITORY_TILES, // Audio uses the outdoor hunting extent; Tzatzul are populated per zone, not by player distance.
     hasCaptives: () => captured.size > 0, // Gate the wildlife draw hook without scanning the roster.
     releaseProneCaptive: prey => releaseCaptive(prey, 'knocked prone midair'), // Called only by the shared prone transition; preserves position for physical descent.
+    carryOwn: () => { const own = captured.size ? captured.get(deps.player) : null; if (own?.foreign) carryByCopy(deps.player, own); }, // Every frame, from js/combat/coop-combat.js: a follower's wildlife does not tick.
+    liftRemote, hangOnCopy, dropFromCopy, remoteSlipped: bird => { const prey = bird?._tzFlight?.captive; return !!captured.get(prey)?.remote && releaseCaptive(prey, 'slipped'); },
     carrierOf: prey => captured.get(prey)?.bird || null, // Direct lookup for player draw placement.
     forEachCaptive: visit => { for (const [prey, record] of captured) visit(prey, record.bird); },
     owns: bird => !!(actors.has(bird) || window.TzatzulNestEncounter?.owns?.(bird)) && !!bird._tzFlight && bird.health > 0 && (!!bird.onPerch || bird._tzFlight.wandering) && !bird._knockbackLedgeFall && !bird._knockbackLedgeAir && !bird.prone && (!(bird.knockbackT > 0) || (bird._tzFlight.captive && bird.health > n(bird.maxHealth, 1) * .3)), // Indoor mothers share the canonical flight/body owner; no competing ground movement.

@@ -92,8 +92,10 @@
         position: { x: pointPx.x / tile, y: (Number.isFinite(height) ? height : 0.6) + (ground ? 0.05 : 0.35), z: pointPx.y / tile },
         normal: ground || !dirLen ? { x: 0, y: 1, z: 0 } : { x: -dirX + 0, y: 0, z: -dirY + 0 },
         tangent: ground || !dirLen ? { x: 1, y: 0, z: 0 } : { x: -dirY + 0, y: 0, z: dirX },
-        radius: Math.min(2.5, Math.max(0.35, radiusPx / tile + strengthTiles * 0.45)),
-        strength: Math.min(1, 0.35 + strengthTiles * 0.45),
+        radius: Math.min(2.5, Math.max(0.65, radiusPx / tile + strengthTiles * 0.65)),
+        strength: Math.min(1, 0.65 + strengthTiles * 0.45),
+        life: 0.55, // Readable ripple without increasing the pooled quad or scratch resolution caps.
+        scene: window.WorldRenderPipeline?.getActiveScene?.(),
       });
     } catch (_) { /* Presentation failure cannot interrupt the collision. */ }
   }

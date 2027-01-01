@@ -29,7 +29,7 @@ assert.match(dewVatSource,
   /function retargetAssignments[\s\S]{0,500}rec\.assignedVatId = newVatId[\s\S]{0,300}saveWorldLivestock/,
   'moving or removing a squeezing vat updates persistent livestock assignments');
 assert.match(farmEditorSource,
-  /layout\.furniture\.push\(\{ key: obj\.furnitureKey, col: obj\.col, row: obj\.row, rotYDeg: obj\.rotYDeg \|\| 0/,
+  /function furnitureRecords[\s\S]{0,600}records\.push\(\{ key: obj\.furnitureKey, col: obj\.col, row: obj\.row, rotYDeg: obj\.rotYDeg \|\| 0/,
   'processor rotation is serialized into farm saves');
 assert.match(farmEditorSource,
   /savedProcessing\.forEach\(\(saved, index\) => \{[\s\S]{0,380}const \{ key, col, row, job, rotYDeg \} = saved \|\| \{\};[\s\S]{0,480}makeProcessingFurniture\(col, row, key, job, rotYDeg \|\| 0\)/,

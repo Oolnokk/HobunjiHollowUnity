@@ -53,7 +53,7 @@ const ClothingWeavingSystem = {
 
 const Combat = {
   currentPlayerMeleeThreat() { return activeThreat; },
-  isStaggered(entity) { return !!entity.staggered?.active && now < entity.staggered.endsAt; },
+  // Bind the real shared stagger implementation below, retaining this fixture's threat provider.
 };
 
 const ResourceSystem = {
@@ -62,6 +62,13 @@ const ResourceSystem = {
 
 const windowStub = { BanditCombat, ClothingWeavingSystem, Combat, ResourceSystem, CombatVocalizations: { playDodge: entity => dodgeVoices.push(entity) } };
 const context = vm.createContext({ window: windowStub, performance: { now: () => now }, Date, Math, console });
+const coreSource = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8');
+const coreContext = vm.createContext({window:windowStub,performance:{now:()=>now},THREE:{MathUtils:{degToRad:d=>d*Math.PI/180}},console});
+vm.runInContext(coreSource.slice(0,coreSource.indexOf("\n})();")+6), coreContext); // Load the real combat owner without its later resource extensions.
+const realCombat=windowStub.Combat;
+realCombat.init({player});
+Object.assign(Combat,{isStaggered:realCombat.isStaggered,beginStagger:realCombat.beginStagger,dodgeStaminaCost:realCombat.dodgeStaminaCost,escapeStaggerWithDodge:realCombat.escapeStaggerWithDodge});
+windowStub.Combat=Combat;
 vm.runInContext(fs.readFileSync('docs/js/combat/combat-enemy-dodge.js', 'utf8'), context, { filename: 'combat-enemy-dodge.js' });
 
 const deps = {
@@ -113,17 +120,18 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
     lungePx: 0, yaw: 0, timeToImpactS: 0.2, source: 'Forehand Swing',
   }; // A genuine player windup whose cone currently contains this enemy.
 
-  enemy.staggered = { active: true, endsAt: now + 75 };
-  windowStub.BanditCombat.updateCombatAI(enemy, .016, player, 70);
-  assert(!enemy.dodging && !enemy._enemyDodgePending, 'stagger cannot start or queue a dodge');
-  assert.equal(staminaSpent, 0);
-  assert.equal(enemy.staggered.endsAt, now + 75, 'dodge attempt cannot clear the stagger');
-  now += 75;
-  const start = windowStub.BanditCombat.updateCombatAI(enemy, 0.016, player, 70); // First frame commits the rank-based reaction.
+  Combat.beginStagger(enemy, 'front', .075);
+  enemy.knockbackT=.05;enemy.knockbackVX=20;enemy.knockbackVY=0;
+  const start = windowStub.BanditCombat.updateCombatAI(enemy, .016, player, 70);
+  assert.equal(Combat.isStaggered(enemy),false,'an accepted roll clears a standing stagger before natural recovery');
+  assert.equal(enemy.knockbackT,0,'accepted escape relinquishes standing shove movement');
+  assert.equal(dodge.debugSnapshot().lastEvent.escapedStagger,true);
+  assert.equal(dodge.debugSnapshot().lastEvent.threat,'stagger-escape');
   assert.equal(start.moving, true);
   assert.equal(enemy.dodging, true);
   assert.deepEqual(dodgeVoices, [enemy], 'successful enemy dodge vocalizes exactly once');
-  assert.equal(staminaSpent, 18, 'enemy dodge spends the configured shared Stamina cost');
+  assert.equal(staminaSpent, 36, 'escaping stagger spends twice the configured dodge cost');
+  assert.equal(dodge.debugSnapshot().lastEvent.dodgeCost,36);
   assert(Math.abs(enemy.dodgeT - 0.17) < 1e-12, 'six weight units reduce enemy dodge duration/travel to 85%');
   assert.equal(enemy.invulnUntil, now + 340, 'enemy iframe duration uses the same 85% outfit efficacy');
 
@@ -144,6 +152,35 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(enemy.def.moveSpeed, 100, 'authored movement speed is restored after the wrapped frame');
   assert.equal(enemy.def.chaseSpeed, 200, 'authored chase speed cannot compound across frames');
 
+  // Ordinary NPC dodge still costs 18; a staggered NPC with only 18 cannot escape.
+  const ordinary=await windowStub.BanditCombat.makeEntity();
+  activeThreat={id:90,attacker:player,rangePx:100,halfConeRad:Math.PI/4,yaw:0,timeToImpactS:.2};
+  const beforeOrdinary=staminaSpent; // Compare one accepted normal roll against the doubled escape payment.
+  assert(dodge.update(ordinary,.016,player).handled);
+  assert.equal(staminaSpent-beforeOrdinary,18);
+  dodge.cancel(ordinary);
+  const short=await windowStub.BanditCombat.makeEntity();
+  short.stamina=35;
+  Combat.beginStagger(short,'front',.075);
+  const beforeShort=staminaSpent; // Failed affordability must not spend any stamina or clear the stagger.
+  assert.equal(dodge.update(short,.016,player),null);
+  assert(Combat.isStaggered(short));
+  assert.equal(staminaSpent,beforeShort);
+  short.stamina=36;
+  assert(dodge.update(short,.016,player).handled);
+  assert.equal(staminaSpent-beforeShort,36);
+  dodge.cancel(short);
+  activeThreat=null;
+
+  // A standing player uses the same settlement path, but downed/prone or
+  // ledge-falling actors cannot use it to cancel physical recovery.
+  Combat.beginStagger(player,'front',.075);player.knockbackT=.1;
+  assert.equal(Combat.dodgeStaminaCost(player,18),36);
+  assert(Combat.escapeStaggerWithDodge(player));assert(!Combat.isStaggered(player));assert.equal(player.knockbackT,0);
+  Combat.beginStagger(player,'front',.075);player.prone=true;
+  assert.equal(Combat.dodgeStaminaCost(player,18),18);
+  assert.equal(Combat.escapeStaggerWithDodge(player),false);player.prone=false;
+  player._knockbackLedgeFall=true;assert.equal(Combat.escapeStaggerWithDodge(player),false);delete player._knockbackLedgeFall;
   const priorDodgeVoices = dodgeVoices.length; // Held-charge preparation is an active melee pose, not a new opportunity for a dodge roll.
   const priorStaminaSpent = staminaSpent;
   enemy._banditPreparedCharge = { target: player, t: 0.25, duration: 0.6, action: { windupS: 0.6 } };
@@ -174,6 +211,16 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   activeThreat = null;
   delete windowStub.FeyIllusions;
 
+  const noEscape=await windowStub.BanditCombat.makeEntity();
+  windowStub.EnemyDodge.applyConfig({chanceByRank:{captain:0}});
+  Combat.beginStagger(noEscape,'front',.075);
+  assert.equal(dodge.update(noEscape,.016,player),null);
+  windowStub.EnemyDodge.applyConfig({chanceByRank:{captain:1}});
+  assert.equal(dodge.update(noEscape,.016,player),null,'declined escape does not reroll every frame');
+  Combat.beginStagger(noEscape,'front',.075);noEscape.prone=true;
+  assert.equal(dodge.update(noEscape,.016,player),null,'prone cannot escape by moving dodge');
+  noEscape.prone=false;noEscape._knockbackLedgeFall=true;
+  assert.equal(dodge.update(noEscape,.016,player),null,'ledge falls cannot escape');
   const offAxis = windowStub.EnemyDodge.threatStatus(enemy, { id: 2, attacker: player, rangePx: 200, halfConeRad: 0.2, yaw: Math.PI, lungePx: 0 }); // Opposite-facing attack must not trigger psychic evasion.
   assert.equal(offAxis.exposed, false);
   assert.equal(windowStub.EnemyDodge.debugSnapshot().enemies[0].weightUnits, 6, 'mobile diagnostic exposes each enemy outfit and armor result');

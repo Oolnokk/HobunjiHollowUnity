@@ -1,10 +1,9 @@
 # Multiplayer intent & architecture review
 
-Status: **aspirational / not implemented.** No networking code exists anywhere in
-this repo today (`docs/game.js` and `docs/js/combat/*.js` are single-process,
-single-browser-tab, `localStorage`-only). This document exists so the intended
-shape of multiplayer isn't lost, and to track what in the current codebase
-already lines up with it versus what will actively fight it.
+Status: **two windows on one computer can see each other (stage 1, below); the shared world is not implemented.**
+There is no online play and no server. Creatures, NPCs, crops, items and combat are still simulated separately by
+each window. This document tracks the intended shape of multiplayer, what already lines up with it, and what will
+fight it.
 
 ## Target: 4-player co-op, built single-player-first
 
@@ -219,6 +218,267 @@ nearest-player tile position, so a camp beside a guest stays awake on the host a
 player in another zone does not hold it awake. **Purely visual LOD** (wildlife
 avatar hiding, NPC leg suppression, tree/brick/grass LOD, outline budget) stays
 keyed to the *local* player/camera on purpose — each client renders for itself.
+
+### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 4
+
+Play-test co-op on one computer, before anything goes online. Settings → **Co-op (test, two windows)** (developer
+mode) has *Host* and *Open second window*; the same by URL:
+
+| URL | Window |
+| --- | --- |
+| `index.html?coop=host` | hosts, on the real saves |
+| `index.html?coop=join` | joins, on a private copy of the saves |
+| `&coopRoom=name` | separate rooms |
+| `&coopLag=80&coopJitter=40&coopLoss=0.1` | delay/drop what this window sends (ms, ms, 0..1) |
+
+In the second window load the **same world with a different farmer**. Either window may be hidden
+(see "Hidden windows" below).
+
+| Module | Owns |
+| --- | --- |
+| `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
+| `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
+| `js/coop-indoors.js` | the same ruin, mine floor and cave for everybody: seeds, mined rocks, solved puzzles, levers, gates, doors |
+| `js/coop-creatures.js` | one set of creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
+| `js/coop-farm-objects.js` | furniture, buildings, land and animals, live from the host to the guests |
+| `js/coop-farm-animals.js` | a guest tending the host's animals: what it asks, and what the host runs for it |
+| `js/coop-farm-buildings.js` | a guest working the larger farm buildings, the same way |
+| `js/coop-world.js` | the shared farm, storage, wilderness ground, townspeople and weather, and saving the guest's farmer |
+| `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
+| `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
+| `js/storage-isolation.js` | the storage stand-ins, shared with `precreator-arena.js` |
+| `js/coop-ui.js` | status badge, Settings buttons, start from the URL |
+
+- **Star, not mesh.** Guests talk only to the host and the host relays, although a BroadcastChannel would allow more.
+- **One window runs an area's creatures** (farm, town, wilderness zones, dev arena): the host when they are there,
+  otherwise the guest there with the lowest id. Nothing changes in that window: its own AI, spawners and deaths. The
+  others follow: their own creatures there are parked (hidden, area id set aside), their spawners wait, and they show
+  copies. Ruins, mines, caves and buildings work the same way; see "Ruins, mines and caves" below.
+- **Handing over.** When the runner leaves, the next one takes over the very creatures on screen (`settle()` in
+  `coop-creatures.js`): same bodies, health, statuses and target, with their den, herd or camp ids (`HOME`) so its own
+  spawners count them. Somebody better placed who walks in follows for about a second and then takes over the same way.
+  `coopId` names a creature for the whole session: a window that ran it before lends its own entity as the copy, and removes
+  it without corpse or loot if it died while somebody else ran it. Camp hunters and flyers keep their own per-window driver
+  and only take over the health. A new per-creature id that a spawner counts by belongs in `HOME`.
+- **A copy is a real creature entity** in `hostileObjects`/`companionObjects` with `coopCopy` set, so aiming, lock-on,
+  vitals and projectiles work on it. Code that *changes* a creature must go through `damageCreature` or `ResourceSystem`
+  (`addAffliction`, `applyTimedDebuff`, `bleedOut`, `spendFooting`, `applyHealthRecovery`), which send it to the window that
+  runs it. Writing to a copy directly does nothing: the next position update overwrites it.
+- **Hits.** Hitting a copy applies the attacker's own bonuses, then sends the hit; guard, resistance, stagger, knockback
+  and death are decided where the creature runs. The attacker's copy loses the estimated Health at once
+  (`estimateHealthLoss`), because Spirit Heal, Mirrored and the like read "damage dealt" off it; the real number follows.
+  A creature hitting another window's player
+  (`RemotePlayerState.applyHit`) is sent to that window, which judges dodge, counter and damage. The runner says when a
+  creature died and where its body comes to rest (a random roll, `deathRestAt`); each window then makes its own corpse, loot and XP.
+- **Companions and mounts** are run by their owner's window everywhere and copied to the others, where enemies can attack them.
+- **Shots** are redrawn in the other windows with `showOnly`: they hit nothing there.
+- **What creatures know of another window's player:** place, Health, Stamina, prone, riding, rolling (and whether the roll was
+  fully paid, which shakes off grips) and brief invulnerability travel with the position (`bodyFlags` in `coop-session.js`).
+  Anything else enemy AI reads off a player must be added there.
+- **Presence only.** `presenceOnly` is a function: a remote player is a target here only while this window runs the
+  creatures their window shows (`CoopCreatures.simulatesFor`).
+- **Poses are copied, not replayed.** Each window reads its own player right after drawing them (body height, yaw and
+  lean, both hands, the planes of the held weapon or bag item) and the others put that on their body for that player. So
+  every swing, combo, stance, aim, jump, dodge and crawl is carried without sending what the player *did* and without a
+  second copy of any pose math. Read `matrixWorld` as drawn; do not refresh it (weapon stances live in the tool holder's
+  own `updateMatrixWorld`).
+- **Downed and revive.** A player's own window owns their health and bleed-out. Others mirror it
+  (`RemotePlayerState.mirrorDowned`), which gives the normal Hold to Revive prompt; the pulses go to the owner's window,
+  which checks distance and applies them.
+- **Chat.** Sent from `PlayerChat`, relayed by the host, shown in the log and over the speaker's head (a toast when they
+  are in another area).
+- **Clock.** The guest runs `setClockAuthority('guest')` and gets the host's time four times a second through
+  `restoreClock`. That runs no day/hour effects: crops and weather come from the host, and `onGuestMorning` runs the few
+  personal ones (orders, regrowth).
+- **Sleep/Wait.** A guest's vote joins the host's `TimeConsensus`; the host advances the clock and sends the finished
+  passage back, which the guest replays with `CalendarSystem.receiveRemotePassage`.
+- **The farm is the host's grid.** The host compares it with what it last sent four times a second and sends the changed
+  tiles, whoever changed them. A guest sends only its player's own edits: code that changes a farm tile for a player's
+  tool, seed or harvest must call `CoopWorld.noteFarmEdit(col, row)`, or the change is undone a second later. The host
+  refuses an edit when the tile is no longer what the guest saw, or without the farmhand grant.
+- **What a guest may do on the farm** is `GUEST_MAY` in `coop-world.js`: plant, harvest, storage and tool work
+  (`alterSoil`, the `alterFarm` grant without buildings), `ownHome`, `stations` and `livestock`. Outdoor furniture,
+  farm buildings and expansion are the host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
+- **Furniture, buildings and animals** (`coop-farm-objects.js`) go from the host to the guests, as the records the save
+  uses (`FarmEditor.placedRecords`), compared about once a second by id. A guest rebuilds only the pieces whose record
+  changed, and its private copy of the save gets the same records. Anything new that can be placed on the farm must be in
+  `placedRecords`, or guests only see it after rejoining. Nothing on that path may pay out, refund or save. The batches in
+  processors are shown to guests but worked out by the host only (`FarmProduction.tick` does nothing for a guest).
+  The animals stand where the window that runs the farm says (`w:herd`); `FarmAnimals.followTo` walks the others there.
+  A player a building lands on is moved to free ground; one inside a barn that changes is shown out.
+- **A guest's own cabin.** A farmhand furnishes their built cabin by the single-player rules (no grant needed). The change
+  happens in their window first; the layout save at the end of every furniture edit (`FarmEditor.saveFarmLayout`) makes
+  `coop-farm-objects.js` send the pieces that differ (`w:home`). The host checks each piece belongs to that farmer's home,
+  puts it on the real farm, saves, tells everyone and answers. Until the answer the guest's own version is left alone;
+  afterwards the host's farm decides and the bag follows, so an item is never both placed and carried. Walls, doors and
+  windows are still the host's.
+- **Processing stations.** Any farmhand may use them. Loading one takes the ingredient and shows the batch in the guest's
+  window at once, rolled with the guest's own skills; the request (`w:work`, with an id) goes to the host, which starts the
+  real batch on its own clock or refuses, and then the ingredient goes back. Finished batches go to Farm Storage on the
+  host. One that cannot (no storage grant, hides, potions) carries `job.coopOwner` and waits for that farmer's own window to
+  collect it. The host remembers answers, so asking again after a lost connection runs nothing twice. A guest's window
+  never finishes a batch that is not its own: code that completes a job must ask `ownBatch()` first.
+- **Tending the animals** (`coop-farm-animals.js`). Everyone may pet; a farmhand with the livestock grant may collect, feed
+  and empty troughs, house, assign vats, add animals from the bag, grow up, rename, pair and give potions. A guest's window
+  never changes an animal, trough or pair: it asks over the same `w:work` messages and the host runs the single-player
+  function. What the guest gives leaves their bag when they ask and returns if the host refuses; what they receive comes
+  with the host's yes, graded with the guest's skills. Functions the host runs for a guest take `given` and then must not
+  touch the host's bag. A new way to change an animal must ask through this module or refuse guests.
+- **The larger farm buildings** (`coop-farm-buildings.js`: mills, smokehouse, jerky house, compost bin, Seed Maker). A farmhand
+  with the storage grant may queue, collect and deliver, and with the planting grant spread compost. Same rule as the animals:
+  `farm-production.js` changes nothing in a guest's window and asks the host. Ingredients leave the guest's bag with their
+  exact grades and return with them if refused; ready goods leave the building only as far as the guest's bag had room.
+  `FarmProduction.familyStorageAccess()` is null for a guest: family chores and deliveries run in the host's window.
+  The record of which crosses were observed stays in the host's world; a guest sees it after rejoining.
+- **Storage and world records** (`SHARED_FIELDS`: storage, crafting mastery, museum, map discoveries, key items) travel as
+  what was added or taken, never as the whole value.
+- **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
+  goes; digging is caught in `recordWildernessChunkTileDelta`.
+- **The Tothal Shift.** Every window rebuilds the maps itself from the same seed. The host's clock handlers start it there;
+  a guest has none, so `CoopWorld` starts it when the host's time enters a new cycle. Edits that arrive while the maps are
+  being replaced wait for them. A zone somebody stands in keeps its old map in every window until it is empty: players
+  tell each other which cycle's map they stand on (`coopMapCycle`), so one who is already on the new map holds nobody back.
+- **Changing a wagon is the host's.** A guest cannot order, paint, name or upgrade one. Driving, riding, cargo and
+  repairs are shared: see "Wagons" below.
+- **Loot is per player, on purpose:** corpses, chests, dig spots, berries, herbs, and progress inside ruins. Do not
+  share their state. The shipping box and supply orders are per player too (`member.coopPrivate`).
+- **Townspeople** run everywhere; the window that runs an area (same rule as creatures, indoors too) sends where they
+  are and the others pull theirs there. Whoever follows, romances or guides one player stays that player's.
+- **The guest's farmer is saved by the host** into the real save: at joining, then at most every 30 seconds, and when the
+  guest leaves. World-level fields always stay the host's. The farmer who owns the world can only host it.
+
+**Not done yet:** Guests see outdoor furniture, buildings, processors and animals change but cannot place
+or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
+incubators or Honeyfuzzle Houses, and cannot change
+the walls of their cabin. Farm plot plans are not
+sent live.
+
+#### Ruins, mines and caves (`js/coop-indoors.js`, `window.CoopIndoors`)
+
+Messages start with `i:`. A place that is built afresh per visit must first be **the same build** in every window:
+
+- **Seeds.** Whoever goes in second asks `CoopIndoors.seedFor(mapId)` and builds with the seed of the player already there.
+  The area name on the wire carries the build (`area#seed`, `instanceOf()`); two players on different builds of one place
+  are not in the same area, so nothing of one appears inside the walls of the other. `link.areaOf(id)` gives the plain name
+  only when the builds match, `link.netArea(area)` the name on the wire.
+- **Shared:** creatures, sanctum bosses and their coffins, mined rocks, the hole down, solved puzzles, lit shafts, levers,
+  gates, opened entrances. Each goes out once from the function that does it (`noteRock`, `noteSolved`, ...) and is applied by
+  a quiet `take*` function of the same module. Whoever walks in is told what has already happened.
+- **Per player, on purpose:** chests, loot and what was already looted.
+- **On arrival** the player stands in a place before it is built; messages about it wait until its grid exists. Creatures a
+  place spawns late (mine birds: `SkeeriRuins.hatchFlock`) must still be made by a follower, or they double at a handover.
+- **Who is who.** Every window builds the same creatures itself, so they are named by place, kind, rank and home tile
+  (`nameIndoors`), and a window taking over uses its own. Creatures the runner never reported are offered to it
+  (`claimArea`) instead of vanishing. A ruin room stays awake while any player is in it.
+
+Not shared: loose casks and fruit, jug consecration, burned camps. Two players entering a fresh mine floor within the same
+few hundredths of a second can get different floors; they then do not see each other until one re-enters.
+
+#### What a fight leaves lying around (`js/combat/coop-combat.js`, `window.CoopCombat`)
+
+Messages start with `c:`. The rule: **everything stands, burns and flies in every window of the area, but each window
+only acts on what it runs itself** (its player, its pets, its creatures), so nothing happens twice. Code that burns,
+splashes or catches actors asks `CoopCombat.runsElsewhere(actor)` (or `c.coopCopy`) and leaves those alone.
+
+Boss magic (`c:magic`, `noteMagic` / `seeMagic`) follows it too: lich bolts, erupting earth, pillars, icicles, the plasm trail
+and shockwave, the radial throw, the guardian's stage, and a headtaker's landing mark and thrown head. The caster's window sends the cast, the
+others perform it with their copy as the caster. A new boss spell needs a line in `MAGIC` and a show function.
+
+- **Traps and barricades** (`battle-tactics.js`, `battle-barricades.js`): the window that runs a creature springs the trap;
+  every window counts all hits on a barricade. A barricade is named by its tile. Charges are paid by whoever placed it.
+- **Flasks** fly in all windows and shatter where the thrower's does. **Blasts** hit creatures from the window that set
+  them off; every other window decides for its own player (`blastOwnPlayer`).
+- **Hooks:** the hooking window places the creature; its runner holds it still and follows (`holdForOther`). If the runner
+  says no (`c:grab-no`) or hears nothing for 1.2 s, it lets go. The landing's damage is an ordinary hit.
+- **A Tzatzul carrying a guest:** the bird flies in its runner's window; the guest's window hangs its player on the copy of
+  the bird (`hangOnCopy`), and only after the dive really hurt them. The guest enters the nest in their own window.
+- **Swing trails, lunge stamps, sounds and voices** are only for show and may be lost. A sound that every window already
+  makes for itself must be wrapped in `CoopCombat.quietly(...)`, or it is heard twice.
+- **Shoulder pets** (`js/coop-shoulder-pets.js`): the profile says which animal it is; each window builds and seats it.
+- Whoever walks in is told what stands and burns (`greet`).
+
+#### Wagons (`js/vehicles/coop-wagons.js`, `window.CoopWagons`)
+
+- **One window runs the farm's wagon**, its *owner*; the others place theirs where it was 120 ms ago, the same delay as
+  players and creatures have. Taking the reins, calling the wagon or sending it home makes you the owner. If the owner
+  leaves the area, the best-ranked window still there takes over. Every change raises `epoch`, and the higher one wins,
+  so two players grabbing the reins at once cannot both keep them. `parkedWagon` goes to everybody, wherever they are.
+- **Riders say where they stand in the wagon**, not in the world (`k` in a player's state, and in a creature's), and each
+  window puts them on the wagon it draws. Seats taken by others are taken. Nobody can send a wagon home from under
+  somebody.
+- **Roads:** when the driver reaches a road's end, everybody aboard makes the same journey and gets their place back once
+  the wagon has arrived. Who cannot go there (a story gate) stays behind.
+- **Garage and cargo are the host's record.** A guest's load, unload or repair shows at once and is checked by the host;
+  if two reach for one load, the later one has to let go. A blast is told to whoever runs the wagon, so it hurts once.
+  Wild things a guest loads stay gone from that guest's own maps (`coopPrivate.cargoOrigins`).
+- **Enemy wagons follow the creatures** (`js/coop-creatures.js`): whoever runs those drives them, the others show a
+  `mirror`. When the creatures change hands, the mirror becomes the real wagon where it stands, crew and riders aboard,
+  and the former runner's becomes a mirror. Crews chase, board and leap at any player.
+- **A hidden window** holds its player but keeps a followed wagon rolling. If the player at the reins hides their window,
+  the wagon stops, and somebody else can only take the reins once that seat is free.
+
+### Online co-op (`js/coop-online.js`, `coop.html`): stage 5
+
+The same session over a direct WebRTC connection between two computers. There is no game server and no lobby service.
+
+1. Host: Settings → **Play online with a friend** → *Invite*, and sends the link (`coop.html#<code>`) to one friend.
+2. Friend: opens it, gets a reply code, sends that back.
+3. Host pastes the code. The friend's page gets the world, starts the game and they pick or make a farmer.
+
+| Module | Owns |
+| --- | --- |
+| `js/coop-webrtc.js` (`CoopRtc`) | the connection, invite/reply codes, cutting up big messages, `clean()` |
+| `js/coop-online.js` (`CoopOnline`) | host: invites, the hub that adds connected computers to the two-window channel, `packWorld` |
+| `coop.html` + `js/coop-join-page.js` (`HobunjiOnlineJoin`) | guest: holds the connection and **frames** `index.html?coop=join`, so the game may reload without losing it |
+| `CoopTransport.create(role)` | picks: two windows, the framed game's link to its page, or the host's hub |
+
+- **The guest's copy of the world.** `packWorld` sends the world record, every stored value that belongs to this world id and
+  the names and looks of its members, but not other members' packs. `install()` puts that in the guest's sandbox *in place of*
+  their own worlds. New per-world storage travels by itself if its key contains the world id or it is an object keyed by it.
+- **Saving.** The host saves the guest's farmer as in two-window co-op. The join page also writes the farmer (not the world)
+  into the guest's own saves, so it can be used elsewhere. Online the guest saves at least once a minute.
+- **Identity.** A farmer's `playerId` is its secret: it is never sent to other players, a stored member record is only given to
+  a computer that knows it, and a save for a known farmer is refused without it. The hub ties one connection to one player id.
+- **Everything received goes through `CoopRtc.clean()`**: plain data, finite numbers, no markup characters, no web addresses
+  except embedded PNG/JPEG/WebP. Messages travel as JSON, so do not send `undefined`, `NaN`, Maps or typed arrays.
+- **Losing the connection** keeps the guest's game open; a new invite link pasted there continues it. A host reload ends
+  every connection.
+- **Limits.** Without a server in between, some networks (strict company or mobile networks) cannot connect; then use the
+  host's own server (next section). Each invite is for one
+  friend, up to three. Google's and Cloudflare's public STUN servers are asked for the computer's public address.
+
+#### Your own server (`server/hobunji-server.js`, `js/coop-relay.js`)
+
+A program on the host's computer that passes messages between the host's game and the friends' join pages; players' steps are
+in `server/README.md`. The world still runs in the host's browser. One link for everybody, no reply codes, automatic reconnect.
+
+- `server/hobunji-server.js` is one file without dependencies. It listens on 127.0.0.1, starts `cloudflared` for a public
+  https address (or takes `--public`), and never reads game messages. The **key** (server code) makes a client the host, the
+  **token** (in the link) makes it a friend.
+- `CoopRelay.host/join` produce links of the same shape as `CoopRtc`, so `js/coop-online.js` treats a friend at the server as one
+  more connection, with the same identity rules and `clean()`.
+- When the host's game goes, friends stay at the server and are told; a reloaded host tab goes back to hosting by itself
+  (`sessionStorage`), friends say hello again and go on. When the server goes, both sides keep trying.
+- Kind `f` messages (positions) are dropped when a receiver falls behind; everything else is delivered in order.
+- Not for a friend's computer to trust blindly: a link can point to any https server, like any web link.
+
+### Hidden windows (`js/coop-background.js`, `CoopBackground`)
+
+Browsers stop `requestAnimationFrame` in hidden tabs and minimised or covered windows. While a co-op window with company is
+hidden, a worker beats every 33 ms and answers every waiting `requestAnimationFrame`, so the whole game goes on in its normal
+frame order. Single-player still pauses when hidden.
+
+- `CoopBackground.running()` is the one question to ask. `game.js` then skips drawing (but updates the scene's matrices, which
+  hit checks read, and runs the before-render clients that move ruin doors, lifts and bosses' endings) and holds the local player exactly as an open menu does in co-op (`localPaused`).
+- That player is **away**: `player._away`, also on the other windows' copies. Enemies ignore them, `damagePlayer` refuses, and
+  `TimeConsensus` does not wait for them at bedtime. They cannot be hurt for two seconds after coming back.
+- Nothing may wait for a click in a hidden window: the midnight Day Review counts as read. New blocking dialogs need the same.
+- Timers in a hidden tab are rounded to a second, later to a minute. Use `CoopBackground.wait(ms)` for delays the world
+  depends on, or count in the frame loop.
+- Phones that switch app and sleeping computers stop the page entirely; the others then lose the connection.
+- Testing: Playwright pages never become hidden. Use Chrome's new headless mode over plain CDP and bring another tab to the front.
+
+Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-coop-indoors.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)
 

@@ -13,7 +13,6 @@
   let panelDeps = null; // Used for Stable role setters and Stable panel rendering.
   let installed = false; // Used to keep all wrappers and the capture listener idempotent.
   let nurseryGrowWrapped = false; // Used to avoid wrapping LivestockNursery.growBaby more than once.
-  let nurseryUiGateInstalled = false; // Used by the capture-phase gate for the Nursery's private Grow Up callback.
   let decoratingStable = false; // Used to avoid recursive Stable panel decoration.
 
   const original = {
@@ -352,6 +351,7 @@
     nurseryGrowWrapped = true;
     original.nurseryGrow = nursery.growBaby;
     nursery.growBaby = function growthTonicNurseryGrow(...args) {
+      if (args[1]?.given) return original.nurseryGrow.apply(this, args); // A co-op guest paid with their own tonic.
       if (growthTonicCount() < 1) {
         return { ok: false, message: `You need a ${CONFIG.item.label} to grow a Nursery baby.` };
       }
@@ -362,39 +362,6 @@
       }
       return result;
     };
-    return true;
-  }
-
-  function nurseryBabyIds() {
-    const babies = window.LivestockNursery?.debugSnapshot?.()?.babies || [];
-    return new Set(babies.map(entry => entry.id));
-  }
-
-  // LivestockNursery's own Grow Up button closes over its private growBaby()
-  // rather than calling the exported method. Capture the click before that
-  // private callback: block it without tonic, or verify the baby actually
-  // left the Nursery before consuming one. This keeps failures non-consuming.
-  function installNurseryUiGate() {
-    if (nurseryUiGateInstalled || typeof document === 'undefined') return false;
-    nurseryUiGateInstalled = true;
-    document.addEventListener('click', event => {
-      const button = event.target?.closest?.('#livestockNurserySection button');
-      if (!button || String(button.textContent || '').trim() !== 'Grow Up') return;
-
-      if (growthTonicCount() < 1) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        depsForInventory()?.showToast?.(`You need a ${CONFIG.item.label} to grow a Nursery baby.`, false);
-        return;
-      }
-
-      const before = nurseryBabyIds();
-      queueMicrotask(() => {
-        const after = nurseryBabyIds();
-        const matured = [...before].some(id => !after.has(id));
-        if (matured) consumeGrowthTonic();
-      });
-    }, true);
     return true;
   }
 
@@ -422,7 +389,6 @@
     wrapFarmAnimals(window.FarmAnimals);
     wrapFarmPanel(window.FarmPanel);
     wrapNurseryGrow();
-    installNurseryUiGate();
     installed = true;
     return true;
   }

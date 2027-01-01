@@ -191,8 +191,11 @@
     };
   }
 
-  function applyLegs(legs) {
-    if (!legs?.applyRecordedLegPose || !isActive()) return false;
+  function applyLegs(legs) { return isActive() && poseLegs(legs, phase, activity, blend); }
+
+  // Also used for another player's crawl, whose phase/activity/blend come from their window (js/remote-player-avatar.js).
+  function poseLegs(legs, phase, activity, blend) {
+    if (!legs?.applyRecordedLegPose) return false;
     const clip = window.ImpactBlendLibrary?.getClip?.('breakThrow', 'front');
     const recorded = clip?.frames?.[0]?.ragdoll?.ik?.left?.upperLength;
     if (recorded > 0) legLength = recorded;
@@ -336,7 +339,7 @@
     isCrawling,
     step,
     update,
-    applyLegs, poseNpc, clearNpc,
+    applyLegs, poseLegs, poseNpc, clearNpc,
     heading: () => heading,
     // Test/diagnostic hook: freezes the animation at a cycle phase (0..1) so poses can be inspected as stills.
     debugHoldPhase: (p, act = 1) => {
