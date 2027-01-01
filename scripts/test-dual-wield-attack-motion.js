@@ -141,4 +141,32 @@ assert.equal(api.debugSnapshot().parallelAttack,false,'NPC sampling does not alt
 npc.body.userData.proceduralHandAnimationGrip=sample(1);
 current=api.syncNow(record);
 assert.equal(current.mirrorOffhand,true);
+// Vertical aim can turn the sprite past edge-on to the body's lateral axis while the
+// blend is part-way. Neither the offhand weapon nor its wrist may jump there.
+delete window.BattleTactics;
+const turn = (axis,deg) => new THREE.Quaternion().setFromAxisAngle(axis,deg*Math.PI/180);
+p.visual.scale.x=1;
+p.plane.rotation.x=-Math.PI/2; // The real held sprite basis: its normal is holder +Y.
+handRecord.rig.copyGripWristBasis=(hand,out)=>{ out.identity(); return true; };
+let clock=1000;
+for(const progress of [.1,.9]){ // Windup and recovery, both part-way blended.
+  for(const roll of [-150,-80,0,90]){
+    let previous=null;
+    for(let deg=-70;deg<=70;deg+=.5){ // The sprite normal's lateral component runs from -0.94 to +0.94.
+      p.holder.quaternion.copy(p.body.quaternion).multiply(turn(vec(0,0,1),-deg)).multiply(turn(vec(0,1,0),roll));
+      current=step(progress,clock+=100); step(progress,clock+=100); current=step(progress,clock+=100); // Let the main-hand lag settle.
+      assert.ok(current.attackMirrorBlend>0&&current.attackMirrorBlend<1);
+      const solve={};
+      const socket=hand=>api.transformSocketForHand(handRecord,hand,{position:wpos(p.plane),quaternion:p.plane.getWorldQuaternion(new THREE.Quaternion())},solve);
+      const main=socket('right'), off=socket('left');
+      api.mirrorPairedWristOrientation(handRecord,solve,main.quaternion,off.quaternion);
+      const now={corner:wpos(current.offMesh,vec(.5,.5)),wrist:off.quaternion.clone()};
+      if(previous){
+        assert.ok(previous.corner.distanceTo(now.corner)<.05,`offhand jumps at ${progress}/${roll}/${deg}: ${previous.corner.distanceTo(now.corner)}`);
+        assert.ok(previous.wrist.angleTo(now.wrist)<.1,`wrist jumps at ${progress}/${roll}/${deg}: ${previous.wrist.angleTo(now.wrist)}`);
+      }
+      previous=now;
+    }
+  }
+}
 console.log('dual wield attack motion: exact neutral reflection, planar blend, clone lag, recovery, Quick Throw and per-actor parity PASS');

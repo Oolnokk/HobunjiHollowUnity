@@ -261,6 +261,7 @@
       reflection: m(), mirrorLocal: m(), mirrorX: m().makeScale(-1,1,1), // Reused by the reflected weapon and socket.
       mirrorNormal: m().makeScale(1,1,-1), // Equivalent proper rotation for a planar reflected sprite during attack blends.
       currentPose: { position: v(), quaternion: q() },
+      mirrorTargetWorld: m(), mirrorTargetQuaternion: q(), mirrorTargetPosition: v(), wristOffset: q(), // Attack-blend wrist correction.
     };
     return current.frameScratch;
   }
@@ -467,7 +468,15 @@
     reflected.multiply(s.mirrorLocal.copy(current.offMesh.matrix).invert());
     if(attackBlend){
       reflected.decompose(s.offTargetPosition,s.offTargetQuaternion,s.ignoredScale);
-      setRootToward(root,s.offTargetPosition,s.offTargetQuaternion,current.attackMirrorBlend);
+      // q and -q are the same pose but opposite arcs from the parallel clone. Pick
+      // the sign by how the sprite faces (a = body lateral axis in plane space), so
+      // the arc stays continuous while the facing swings past edge-on.
+      const a=s.bodyRight.setFromMatrixColumn(s.targetHolderWorld,0).transformDirection(s.inversePlaneWorld);
+      const t=s.offTargetQuaternion;
+      if(t.y*a.x-t.x*a.y+t.w*a.z<0)t.set(-t.x,-t.y,-t.z,-t.w);
+      // The fully mirrored offhand's world matrix; the wrist measures its correction against it.
+      s.mirrorTargetWorld.compose(s.offTargetPosition,t,s.unitScale).premultiply(current.plane.matrixWorld).multiply(current.offMesh.matrix);
+      setRootAlongArc(root,s.offTargetPosition,t,current.attackMirrorBlend);
       return;
     }
     root.matrix.copy(reflected);
@@ -520,6 +529,20 @@
   function setRootToward(root, targetPosition, targetQuaternion, influence) {
     root.position.copy(targetPosition).multiplyScalar(influence);
     root.quaternion.identity().slerp(targetQuaternion, influence);
+    root.scale.set(1, 1, 1);
+    root.updateMatrix?.();
+  }
+
+  // Like setRootToward, but follows the quaternion's sign: a negative w turns the
+  // long way round instead of jumping to whichever arc is currently shorter.
+  function setRootAlongArc(root, targetPosition, targetQuaternion, influence) {
+    const { x, y, z, w } = targetQuaternion;
+    const length = Math.hypot(x, y, z);
+    root.position.copy(targetPosition).multiplyScalar(influence);
+    if (length > 1e-9) {
+      const half = Math.atan2(length, w) * influence, scale = Math.sin(half) / length;
+      root.quaternion.set(x * scale, y * scale, z * scale, Math.cos(half));
+    } else root.quaternion.identity();
     root.scale.set(1, 1, 1);
     root.updateMatrix?.();
   }
@@ -750,7 +773,22 @@
     s.mirrorWristInverse.copy(s.mirrorWristLeftBasis).invert();
     const mirrored=s.mirrorWristRightBasis.copy(s.bodyQuaternion).multiply(s.mirrorWristLocal).multiply(s.mirrorWristInverse).normalize();
     if(current.mirrorOffhand)out.copy(mirrored);
-    else out.slerp(mirrored,current.attackMirrorBlend).normalize(); // Keep the neutral wrist continuous while the weapon pair separates.
+    else if(solve.mirrorTargetHand){
+      // `out` already turns with the weapon. Blend only the grip-local offset
+      // from the mirrored hand, which the swing does not change. Slerping `out`
+      // straight toward `mirrored` would flip arcs whenever they pass 180 deg apart.
+      const d=s.wristOffset.copy(solve.mirrorTargetHand).invert().multiply(mirrored).normalize();
+      let lead=d.w;
+      if(Math.abs(lead)<0.1){ // A half turn: either arc is shortest, so choose by the axis, not by noise in w.
+        lead=Math.abs(d.x)>=Math.abs(d.y)&&Math.abs(d.x)>=Math.abs(d.z)?d.x:Math.abs(d.y)>=Math.abs(d.z)?d.y:d.z;
+      }
+      if(lead<0)d.set(-d.x,-d.y,-d.z,-d.w);
+      const length=Math.hypot(d.x,d.y,d.z);
+      if(length>1e-9){
+        const half=Math.atan2(length,d.w)*current.attackMirrorBlend,scale=Math.sin(half)/length;
+        out.multiply(d.set(d.x*scale,d.y*scale,d.z*scale,Math.cos(half))).normalize();
+      }
+    }
     return true;
   }
 
@@ -801,6 +839,11 @@
     if (mirroredChild && !current.invisible) {
       // Correct the half-turn on the visible offhand's local grip X axis. The grip point and weapon pose already match.
       childLocalQ.multiply(planeLocalQ.set(1, 0, 0, 0));
+    }
+    if(side==='left'&&solve&&current.attackMirrorBlend>ACTIVE_EPSILON){
+      const s=frameScratch(current); // Same grip frame, on the fully mirrored weapon.
+      s.mirrorTargetWorld.decompose(s.mirrorTargetPosition,s.mirrorTargetQuaternion,s.ignoredScale);
+      solve.mirrorTargetHand=s.mirrorTargetQuaternion.multiply(childLocalQ).normalize();
     }
     const quaternion = weaponWorldQ.multiply(childLocalQ).normalize();
 
