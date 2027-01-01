@@ -5,6 +5,7 @@ const vm = require('node:vm'); // Runs deterministic interactions without a rend
 const read = name => fs.readFileSync(name, 'utf8'); // Shared source reader for the integration harness.
 let day = 1; // Advances the real Rapport midnight gate.
 let roll = 0.99; // Selects bundles by default; lower values force animal or unique returns.
+let rolls = []; // Ordered rolls isolate the unique gate from the item selection.
 let heldTraits = []; // Controls preference scores independently of item quality.
 let held = { kind: 'bagItem', key: 'gift', def: { label: 'Gift' }, quality: 0 }; // The player's actual held gift.
 let pools = { herbs: ['herb'], fish: ['fish'], meat: ['meat'], animals: [{ itemKey: 'baby', kind: 'grehlr' }] }; // Region-native return pools.
@@ -35,9 +36,9 @@ windowStub.CreatureGenetics.init({ CREATURE_DB: { grehlr: { defaultSizeClass: 'm
 vm.runInContext(read('docs/js/npc-gifting.js'), context);
 windowStub.NpcGifting.init({
   getHeldGiftItem: () => held,
-  getItemDefs: () => ({ gift: held.def, herb: { label: 'Herb' }, fish: { label: 'Fish' }, meat: { label: 'Meat' }, baby: { label: 'Grehlr Baby' } }),
+  getItemDefs: () => ({ gift: held.def, herb: { label: 'Herb' }, fish: { label: 'Fish' }, meat: { label: 'Meat' }, baby: { label: 'Grehlr Baby' }, tnakatong: { label: "T'nakatong" } }),
   getNpcRecordById: id => id === chief.id ? chief : null,
-  getPorakanekiRewardPools: () => pools, inventory, random: () => roll,
+  getPorakanekiRewardPools: () => pools, inventory, random: () => rolls.length ? rolls.shift() : roll,
   getInventoryMax: () => 99,
   saveMemberWorldData: () => saves.push({ giftDay: relation(chief.id).lastGiftDay, items: { ...inventory } }),
 });
@@ -88,8 +89,14 @@ assert(gifting.offerGift(hunterB));
 assert.deepEqual(trinkets, ['engravedWhistle'], 'the highest current Favor gain can award the whistle');
 
 day++;
+rolls = [0, 0.75]; // Pass the shared 20% gate, then choose the second unique.
+assert(gifting.offerGift(hunterA));
+assert.equal(inventory.tnakatong, 1, 'ordinary high-favor barter can award the instrument');
+assert.deepEqual(trinkets, ['engravedWhistle']);
+day++;
 heldTraits = ['warm'];
 assert(gifting.offerGift(hunterA));
+assert.equal(inventory.tnakatong, 1, 'medium-favor barter cannot award the instrument');
 assert.equal(queuedGenes.length, 1);
 assert.equal(inventory.baby, 1);
 assert.equal(queuedGenes[0].key, 'baby');

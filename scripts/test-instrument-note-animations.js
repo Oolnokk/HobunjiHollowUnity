@@ -174,7 +174,7 @@ const heldTransform={ // Three.js transform facade: the game must update the hol
 let speciesPoseOptions=null; // A species/gender-specific authored orbit must pass unchanged to the shared editor scaler.
 window.HobunjiSpeciesPoseScale={transformPosePoint:(_point,options)=>{speciesPoseOptions=options;}};
 const gameSource=fs.readFileSync('docs/game.js','utf8'); // Executes the real player's isKurraya held-item branch rather than a duplicated transform.
-const branchStart=gameSource.indexOf('        if (isKurraya) {\n          // The Attack Editor');
+const branchStart=gameSource.indexOf('if (isKurraya) {\n          // The Attack Editor');
 const branchEnd=gameSource.indexOf('        } else if (isThrowFlaskItem(item)',branchStart);
 assert(branchStart>=0&&branchEnd>branchStart,'game must delegate the held Kurraya pose to the shared instrument owner');
 const playerFacing=Math.PI/3, playerMesh={rotation:{y:0}}; // World-facing player with a real held-item parent.
@@ -240,6 +240,7 @@ const routeHeldItem=vm.runInNewContext(handDriver.slice(itemRouteBegin,itemRoute
   inAttackEditor:()=>false,
   gameDeps:{playerMesh:routePlayer,toolHolder:{visible:false},getHeldItemHandTarget:()=>routeBag},
   playerKurrayaActive:()=>false,
+  playerTnakatongTarget:()=>null,
   playerKurrayaTarget:()=>routeCarryingKurraya?{holder:{visible:true}}:null,
   global:{KurrayaInstrument:{fluteDiagnostics:()=>({active:false})},NpcDrinkInteraction:{heldItemTarget:()=>null}},
   window:{Shattercasks:{heldHandTarget:()=>null}},
@@ -432,7 +433,7 @@ api.endPlayerKurraya();
 // The runtime must use the actual mouth-mounted flute and its Ranged grip rather than the last equipped weapon.
 assert(equipment.includes("isInstrument:true, heldAnimationKey:'flutePlayNote'"), 'flute item still references the blowgun animation');
 assert.equal(typeof api.fluteHandTarget,'function','live flute mount must expose a hand target');
-const bridgeStart=handDriver.indexOf('  function playerFluteTarget(record)');
+const bridgeStart=handDriver.indexOf('  function playerTnakatongTarget(record)');
 const bridgeEnd=handDriver.indexOf('  // Bag items',bridgeStart);
 assert(bridgeStart>=0&&bridgeEnd>bridgeStart,'live flute hand bridge absent');
 const avatarRoot={}; // Only the local player should route to the mouth-mounted flute.

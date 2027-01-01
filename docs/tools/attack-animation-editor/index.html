@@ -122,7 +122,7 @@ canvas{display:block;width:100%;height:100%}
   .compactGrid{grid-template-columns:1fr}
 }
 </style>
-<script src="../../js/panel-ui.js?v=20261231hcf7241e"></script>
+<script src="../../js/panel-ui.js?v=20261231h66d4d27"></script>
 <script src="../../config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script>
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../js/tool-metal-recolor.js?v=20261227h5ef416d"></script>
@@ -384,7 +384,7 @@ canvas{display:block;width:100%;height:100%}
 </div>
 </div>
 <script src="../../js/local-db-overrides.js?v=20261228h7480eb8"></script>
-<script src="../../config/scratchbones-config.js?v=20261231h5cbf1be"></script>
+<script src="../../config/scratchbones-config.js?v=20261231h739bc08"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
 <script src="../../config/character-rig-scale-defaults.js?v=20261230had1a7c2"></script>
 <script src="../../js/character-rig-scale.js?v=20261230h29cb39c"></script>
@@ -415,8 +415,9 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20270101hd64ca64"></script>
-<script src="../../js/kurraya-instrument.js?v=20261225h723fe70"></script>
+<script src="../../js/held-action-animations.js?v=20270101h0b8ce35"></script>
+<script src="../../js/kurraya-instrument.js?v=20270101h70c64a6"></script>
+<script src="../../js/tnakatong-instrument.js?v=20270101h58700c5"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
@@ -1407,6 +1408,9 @@ transformControls.addEventListener('objectChange', () => {
 function readHandRelativeHolderPose(p, holder, preserveGrip = false) {
   const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
   const angles = {pitch:THREE.MathUtils.radToDeg(e.x),yaw:THREE.MathUtils.radToDeg(e.y),roll:THREE.MathUtils.radToDeg(e.z)};
+  if(currentToolKey==='tnakatong'&&holder.parent===kurrayaGameMount&&!anim.posteriorRelative){
+    Object.assign(p,angles,{x:holder.position.x,y:holder.position.y,z:holder.position.z}); return;
+  }
   if (anim.posteriorRelative && holder.parent === kurrayaGameMount) { // Exact inverse of placeFromPosterior.
     Object.assign(p, angles, { x: holder.position.x, y: (holder.position.y - editorLegs.standingPosteriorY) / window.KurrayaInstrument.spineLengthIn(holder.parent, avatarModel), z: holder.position.z });
     return;
@@ -1501,6 +1505,7 @@ const TOOL_SPRITE_DEFS = {
   harlyaoLongsword: { label: 'Harlyao Longsword (sweep)', sprite: '../../assets/toolsprites/harlyao_longsword.png', animStyle: 'sweep', usesWeaponStanceBasis: true },
   harlyaoBroadsword: { label: 'Harlyao Broadsword (sweep)', sprite: '../../assets/toolsprites/harlyao_broadsword.png', animStyle: 'sweep', usesWeaponStanceBasis: true },
   flute:        { label: 'Flute (mouth-held, play note)', sprite: '../../assets/toolsprites/flute.png', animStyle: 'ranged' },
+  tnakatong: { label: "T'nakatong (native 3D tubes)", animStyle:'thrust' },
   kurraya:      { label: 'Kurraya (two-plane, pluck note)', sprite: '../../assets/toolsprites/kurraya_front.png', animStyle: 'thrust' },
   bottle:       { label: 'Wine bottle (drink)',    sprite: '../../assets/objectsprites/bottle_wine.png',       animStyle: 'drink', scale: 0.5, flip: true },
   crossbow:     { label: 'Crossbow (unloaded)',    sprite: '../../assets/toolsprites/ranged_crossbow.png',      animStyle: 'ranged' },
@@ -1512,12 +1517,22 @@ const toolTexLoader = new THREE.TextureLoader();
 let toolPlaneMesh = null;
 let currentToolKey = null;
 function disposeToolPlaneMesh(g) {
+  if(g.userData.tnakatongAssembly){window.TnakatongInstrument.dispose(g);return;}
   g.traverse(child => {
     if (child.geometry) child.geometry.dispose();
     if (child.material) { child.material.map?.dispose(); child.material.dispose(); }
   });
 }
 function buildToolPlaneMesh(toolKey) {
+  if(toolKey==='tnakatong') return (async()=>{
+    window.__hobunjiFurnitureAssetBase='../../assets/';
+    window.__hobunjiFurnitureConfigBase='../../config/furniture-authored/';
+    // Lazy import: procedural furniture requires global THREE, which this module installed.
+    await import('../../js/procedural-furniture.js?v=20270101hd097cd6');
+    await import('../../js/furniture-surface-png-runtime.js?v=20270101hffb8469');
+    await import('../../js/authored-furniture-runtime.js?v=20261231tn1');
+    return window.TnakatongInstrument.buildAssembly(THREE);
+  })().catch(error=>{logDebug("T'nakatong preview: "+error.message);return null;});
   return new Promise(resolve => {
     const def = TOOL_SPRITE_DEFS[toolKey];
     if (!def) { resolve(null); return; }
@@ -2143,7 +2158,7 @@ $('headRelative').onchange = () => convertHeadRelative($('headRelative').checked
 $('posteriorRelative').onchange = () => {
   const next = $('posteriorRelative').checked;
   if (next === anim.posteriorRelative) return;
-  if (!avatarModel?.parent || !toolPlaneMesh || anim.headRelative || currentActionId !== 'kurraya_play_note' || handCalibrationPresentationActive ||
+  if (!avatarModel?.parent || !toolPlaneMesh || anim.headRelative || !['kurraya_play_note','tnakatong_play_left','tnakatong_play_right'].includes(currentActionId) || handCalibrationPresentationActive ||
       transformControls.dragging || !Number.isFinite(editorLegs?.standingPosteriorY)) { $('posteriorRelative').checked = anim.posteriorRelative === true; return; }
   const poses = [...Object.values(anim.poses), anim.returnNeutral].filter(Boolean);
   const placed = pose => { // Holder position in the game mount's frame, before ground clearance.
@@ -2160,6 +2175,10 @@ $('posteriorRelative').onchange = () => {
   const solved = poses.map((pose, i) => {
     const out = { ...pose, posteriorRelative: next }, target = targets[i];
     delete out.gripXPercent; delete out.gripYPercent; delete out.gripZPercent; delete out.posteriorHandOrigin;
+    if(currentToolKey==='tnakatong'){
+      out.x=target.x;out.y=next?(target.y-editorLegs.standingPosteriorY)/spine:target.y;out.z=target.z;
+      return out; // Native holder coordinates are direct; no Kurraya grip orbit to invert.
+    }
     if (next) {
       out.x = target.x; out.y = (target.y - editorLegs.standingPosteriorY) / spine; out.z = target.z;
       const anchor = { x: -0.205, y: 0.132, z: 0 }; // KurrayaInstrument's hand anchor: keeps the free hand on the same strings.
@@ -2176,7 +2195,7 @@ $('posteriorRelative').onchange = () => {
   });
   anim.posteriorRelative = next;
   poses.forEach((pose, i) => { delete pose.gripXPercent; delete pose.gripYPercent; delete pose.gripZPercent; delete pose.posteriorHandOrigin; Object.assign(pose, solved[i]); });
-  $('headRelative').disabled = next;
+  $('headRelative').disabled = next || currentToolKey==='tnakatong';
   applyPoseToRig(anim.poses[editPhase]); syncPosePanelFromState(editPhase); refreshJsonView();
 };
 
@@ -2185,6 +2204,7 @@ $('posteriorRelative').onchange = () => {
 function convertHeadRelative(next) {
   const previous = anim.headRelative === true;
   if (next === previous) return;
+  if(currentToolKey==='tnakatong'){ $('headRelative').checked=previous; return; } // Not a mouth-mounted instrument.
   if (!avatarModel || !toolPlaneMesh || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging ||
       currentSpeciesId !== $('avatarSpecies').value || currentGender !== $('avatarGender').value || currentToolKey !== $('toolSpriteSelect').value) {
     $('headRelative').checked = previous;
@@ -2321,9 +2341,9 @@ $('shoulderLead').addEventListener('input', () => {
 });
 function syncToolEndFlipUi() {
   $('headRelative').checked = anim.headRelative === true;
-  $('headRelative').disabled = anim.posteriorRelative === true;
+  $('headRelative').disabled = anim.posteriorRelative === true || ['tnakatong_play_left','tnakatong_play_right'].includes(currentActionId);
   $('posteriorRelative').checked = anim.posteriorRelative === true;
-  $('posteriorRelative').disabled = currentActionId !== 'kurraya_play_note' || anim.headRelative === true;
+  $('posteriorRelative').disabled = !['kurraya_play_note','tnakatong_play_left','tnakatong_play_right'].includes(currentActionId) || anim.headRelative === true;
   syncShoulderRestedUi();
   const btn = $('toolEndFlipBtn');
   if (!btn) return;
@@ -2824,6 +2844,23 @@ function applyPoseToRig(pose) {
     }
   }
   lastAuthoredPose.x = Number(pose.x) || 0; lastAuthoredPose.y = Number(pose.y) || 0; lastAuthoredPose.z = Number(pose.z) || 0;
+  if(currentToolKey==='tnakatong' && toolPlaneMesh?.userData?.tnakatongAssembly){
+    kurrayaGameView=false; // The native prop has its own mount, not the crossed Kurraya PNG view.
+    $('kurrayaGameViewNote').hidden=true;
+    kurrayaGameMount.position.copy(characterBodyScaleRoot.position);
+    kurrayaGameMount.quaternion.copy(characterBodyScaleRoot.quaternion);
+    kurrayaGameMount.scale.copy(characterBodyScaleRoot.scale);
+    if(toolHolder.parent!==kurrayaGameMount)kurrayaGameMount.add(toolHolder);
+    if(gizmoProxy.parent!==kurrayaGameMount)kurrayaGameMount.add(gizmoProxy);
+    window.TnakatongInstrument.applyPose(toolHolder,{...pose,scale:safeNum(anim.poses.neutral.scale,1)},avatarModel,editorLegs?.standingPosteriorY,anim.posteriorRelative);
+    toolHolder.updateWorldMatrix(true,false);
+    toolHolder.getWorldPosition(poseWorldDebugScratch);
+    Object.assign(lastScaledWorldPose,poseWorldDebugScratch);
+    rig.worldToLocal(poseWorldDebugScratch);
+    Object.assign(lastScaledRigPose,poseWorldDebugScratch);
+    window.HeldGroundPose?.skip?.('tnakatong-native-preview');
+    return;
+  }
   if (applyKurrayaGameView(pose)) {
     window.HobunjiSpeciesPoseScale?.clearGripProjection?.(toolHolder.position);
     toolHolder.updateWorldMatrix(true, false);
@@ -2941,6 +2978,8 @@ const ACTION_DEFS = [
   { id: 'scatterbow_load', group: 'Non-attack held actions', label: 'Scatterbow — Load', statsPath: ['rangedWeapons','scatterbow'], templateId: 'scatterbow_load', practical: false },
   { id: 'blowgun_ready', group: 'Non-attack held actions', label: "B'shuakauitl — Loaded", heldAnimationKey: 'blowgunReady', practical: false, toolKey: 'bshuakauitl' },
   { id: 'flute_play_note', group: 'Musical instrument actions', label: 'Flute — Play Note', heldAnimationKey: 'flutePlayNote', practical: false, toolKey: 'flute' },
+  { id:'tnakatong_play_left', group:'Musical instrument actions', label:"T'nakatong — Left palm", heldAnimationKey:'tnakatongPlayLeft', practical:false, toolKey:'tnakatong' },
+  { id:'tnakatong_play_right', group:'Musical instrument actions', label:"T'nakatong — Right palm", heldAnimationKey:'tnakatongPlayRight', practical:false, toolKey:'tnakatong' },
   { id: 'kurraya_play_note', group: 'Musical instrument actions', label: 'Kurraya — Play Note', heldAnimationKey: 'kurrayaPlayNote', practical: false, toolKey: 'kurraya' },
   { id: 'held_item_small', group: 'Non-attack held actions', label: 'Small Held Item — Idle (Pick-Shovel basis)', heldAnimationKey: 'heldItemSmall', practical: false, toolKey: 'bottle' },
   { id: 'drink', group: 'Non-attack held actions', label: 'Drink', heldAnimationKey: 'drink', practical: false, toolKey: 'bottle' },
@@ -3465,6 +3504,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   renderer,
   camera,
   get toolHolder() { return toolHolder; },
+  tnakatongPreview:()=>currentToolKey==='tnakatong'?{assembly:toolPlaneMesh,side:currentActionId.endsWith('left')?'left':'right',progress:currentActionId.startsWith('tnakatong_play_')?previewT:0,animation:currentActionId.startsWith('tnakatong_play_')?anim:null}:null,
   activateHeavyIdlePreview() {
     // Sidebar preview/edit must select the real Heavy action, not just copy
     // its coordinates into an unrelated attack's Neutral.

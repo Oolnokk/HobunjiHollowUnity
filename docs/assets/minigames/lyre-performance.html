@@ -1491,6 +1491,8 @@
       state.pluckInputMode = state.autoPickSlots[state.leftStickSector] || DEFAULT_AUTO_PICK_SLOTS[0];
     } catch (_) { /* Same-origin host may be unavailable in standalone previews. */ }
   }
+  const HOSTED_TNAKATONG = GAME_INSTRUMENT_KEY === 'tnakatong'; // Uses its own recording, never the Kurraya's persisted PCM.
+  const TNAKATONG_SAMPLE_ROOT_MIDI = 47; // Bundled Kurraya recording's stable analyzer result (44.1/48 kHz); authored hit uses the same tuning.
   const HOSTED_FLUTE_PERFORMANCE = /(?:[?&])instrument=flute(?:&|$)/.test(window.location?.search || ''); // The game's instrument slot selects the performance timbre without changing chords, controls or song scheduling.
   const state = {
     audioContext:null,
@@ -3690,12 +3692,29 @@
     return total;
   }
 
+  function tnakatongTubeIndex(midi) {
+    const delta = midi - state.tonicMidi; // The first eight scale degrees correspond to the physical tubes, including the upper octave.
+    const pitchClass = ((delta % 12) + 12) % 12;
+    const intervals = scalePitchClasses();
+    const degreeInOctave = Math.min(intervals.length-1,intervals.filter(p => p < pitchClass).length);
+    const degree = Math.floor(delta/12)*intervals.length + degreeInOctave;
+    return degree >= 0 && degree < 8 ? degree : degreeInOctave; // Extra performance-bank octaves reuse the corresponding tube.
+  }
+
+  function tnakatongNoteEvent(voice) {
+    const now = performance.timeOrigin + performance.now();
+    const offset = voice.kind === 'webaudio' && Number.isFinite(voice.startedAt)
+      && Number.isFinite(state.audioContext?.currentTime) ? (voice.startedAt-state.audioContext.currentTime)*1000 : 0;
+    return {noteIndex:tnakatongTubeIndex(Number(voice.midi)),strikeAtEpochMs:now+offset}; // Lookahead notes animate at the scheduled attack, not at the JS registration time.
+  }
+
   function reportSoundedNote(voiceKey, voice) {
     try {
       parent.postMessage({
         source:'hobunji-music-minigame',
         type:'sounded-note',
         midi:Number(voice.midi),
+        ...(HOSTED_TNAKATONG ? tnakatongNoteEvent(voice) : {}),
         voiceKey:String(voiceKey || ''),
         automatic:/fretted-pluck|automatic|demo-auto/.test(String(voiceKey || '')),
         performer:state.game.backupAccompaniment && /^demo-/.test(String(voiceKey || '')) ? 'lead' : (state.game.backupAccompaniment ? 'backup' : 'lead'),
@@ -5139,6 +5158,7 @@
   }
 
   async function persistCurrentSampleToIndexedDB() {
+    if (HOSTED_TNAKATONG) return; // Direct bridge imports must not overwrite the Kurraya PCM either.
     const record = sampleRecordFromCurrentBuffer();
     if (!record) return;
     state.sampleCacheStatus = 'saving';
@@ -5155,7 +5175,7 @@
 
   function schedulePersistImportedSample(delay = 650) {
     clearTimeout(state.samplePersistTimer);
-    if (!state.sampleImported || HOSTED_FLUTE_PERFORMANCE) return; // A gameplay flute recording must never replace the Music Lab's saved Kurraya sample.
+    if (!state.sampleImported || HOSTED_FLUTE_PERFORMANCE || HOSTED_TNAKATONG) return; // A gameplay flute recording must never replace the Music Lab's saved Kurraya sample.
     state.samplePersistTimer = setTimeout(() => scheduleIdleTask(() => persistCurrentSampleToIndexedDB(), 900), delay);
   }
 
@@ -5203,7 +5223,7 @@
   }
 
   async function restoreLastSampleFromIndexedDB() {
-    if (HOSTED_FLUTE_PERFORMANCE) { state.sampleCacheStatus = 'flute-isolated'; return; } // A cached Kurraya pluck must not override the flute's own fallback or later flute recording.
+    if (HOSTED_FLUTE_PERFORMANCE || HOSTED_TNAKATONG) { state.sampleCacheStatus = HOSTED_TNAKATONG ? 'tnakatong-isolated' : 'flute-isolated'; return; } // A cached Kurraya pluck must not override the flute's own fallback or later flute recording.
     state.sampleCacheStatus = 'loading';
     try {
       const record = await readLastCachedSample();
@@ -5349,6 +5369,7 @@
       state.pendingCachedSample = null; // Prevents a slower startup-cache read from replacing this newly selected file.
       state.buffer = normalized;
       state.sampleName = file.name;
+      if (HOSTED_TNAKATONG) state.sampleRootMidi = TNAKATONG_SAMPLE_ROOT_MIDI; // Set the known root before publishing Ready; deferred analysis may be skipped during fast input.
       state.sampleImported = true;
       state.playMode = 'pedal'; // Every new import defaults to layered piano-pedal ring-out.
       state.playbackEngine = 'webaudio'; // Marks the source playable before WAV conversion, waveform work, analysis, or pitch preparation.
@@ -5364,7 +5385,7 @@
       log('Audio ready immediately', `${file.name}, ${normalized.duration.toFixed(2)} s, ${state.sourceChannels} source ch → mono (${state.monoStrategy}), normalized ×${state.sampleNormalizationGain.toFixed(2)}`);
       toast('Sample ready — notes layer and ring out');
       refs.analysisReadout.textContent = `Ready: ${file.name}. Web Audio can play now with piano-pedal ring-out polyphony. Waveform, root analysis, offline persistence, and the temporary 20-note pitch cache continue without blocking input.`;
-      if (markAsCustomKurraya) {
+      if (markAsCustomKurraya && !HOSTED_TNAKATONG) {
         try { localStorage.setItem('hobunji.kurrayaCustomSample.v1', JSON.stringify({name:file.name,savedAt:Date.now()})); } catch {} // Lets the gameplay host distinguish an explicitly chosen Kurraya replacement from unrelated sampler experiments.
       }
       saveSettings();
@@ -5373,7 +5394,7 @@
         state.paused = false;
         log('Stale free-play pause cleared', 'audio import returned from the mobile file picker');
       }
-      if (preview) setTimeout(() => previewImportedRoot(), 80);
+      if (preview && !HOSTED_TNAKATONG) setTimeout(() => previewImportedRoot(), 80); // Entering performance must not strike the tubes by itself.
       return {name:file.name,duration:normalized.duration,rootMidi:state.sampleRootMidi};
     } catch (error) {
       log('Import failed', `${error.name}: ${error.message}`);
@@ -5481,7 +5502,9 @@
       if (rms > bestRms) { bestRms = rms; bestFrameStart = start; }
     }
     const pitch = estimatePitch(data.slice(bestFrameStart, bestFrameStart + frameSize), sampleRate);
-    if (pitch) {
+    if (HOSTED_TNAKATONG) {
+      state.sampleRootMidi = TNAKATONG_SAMPLE_ROOT_MIDI; refs.sampleRoot.value = String(TNAKATONG_SAMPLE_ROOT_MIDI); // Percussion autocorrelation is unreliable; match the bundled pluck instead.
+    } else if (pitch) {
       const midi = Math.round(69 + 12 * Math.log2(pitch.frequency / 440));
       state.sampleRootMidi = clamp(midi, 24, 96);
       refs.sampleRoot.value = String(state.sampleRootMidi);
@@ -5930,6 +5953,10 @@
     if (GAME_OVERWORLD_MUSIC) {
       try {
         const previous = JSON.parse(localStorage.getItem('musicSystemDemoSettingsV13') || 'null'); // NPC/player iframe saves must not overwrite the legacy Music Lab auto-pick preset.
+        if (HOSTED_TNAKATONG) {
+          if (Number.isFinite(previous?.sampleRootMidi)) serializable.sampleRootMidi = previous.sampleRootMidi;
+          else delete serializable.sampleRootMidi; // The shared Music Lab settings retain the user's original sample tuning.
+        }
         if (Array.isArray(previous?.autoPickSlots)) serializable.autoPickSlots = previous.autoPickSlots;
         else delete serializable.autoPickSlots;
         if (!gameMusicDevMode()) {
@@ -7793,6 +7820,7 @@
 
   function init() {
     loadSettings();
+    if (HOSTED_TNAKATONG) state.sampleRootMidi = 60;
     enforceGameMusicKey(); // Runs after restoring the previous user's key; avoids any non-C audio at startup.
     applyGameInstrumentSlots(); // Per-character instrument patterns override the old global preset only for the player's frame.
     restoreLastSampleFromIndexedDB();
@@ -7938,7 +7966,7 @@
       const result = await importMainSampleFile(file,{preview,markAsCustomKurraya:custom});
       autoAnalyze(true); // Music Lab imports need their detected root/markers committed before the tool can hand off to gameplay.
       await persistCurrentSampleToIndexedDB(); // Guarantees a custom Kurraya choice is already restorable if the user launches the game immediately.
-      if (!custom) {
+      if (!custom && !HOSTED_TNAKATONG) {
         try { localStorage.removeItem('hobunji.kurrayaCustomSample.v1'); } catch {}
       }
       return {...musicLabMixState(),imported:{...result,rootMidi:state.sampleRootMidi}};

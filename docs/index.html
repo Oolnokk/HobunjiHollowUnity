@@ -344,7 +344,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261231h682d63c"></script>
-  <script src="config/scratchbones-config.js?v=20261231h5cbf1be"></script>
+  <script src="config/scratchbones-config.js?v=20261231h739bc08"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -388,7 +388,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20270101hd64ca64"></script>
+  <script src="js/held-action-animations.js?v=20270101h0b8ce35"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261230h8e8197c"></script>
@@ -458,7 +458,7 @@
   <script src="js/roadside-koma-hedges.js?v=20261231h52046cf"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261229hdc65611"></script>
+  <script src="js/procedural-furniture.js?v=20270101hd097cd6"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261223h153edab"></script>
   <script src="js/game-feel.js?v=20261229h3b1b5bd"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261227h532e909"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
@@ -471,7 +471,7 @@
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
   <script src="js/furniture-table-system.js?v=20261231h622418c"></script>
-  <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
+  <script src="js/furniture-surface-png-runtime.js?v=20270101hffb8469"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
   <script src="js/authored-furniture-runtime.js?v=20261231hbb73f7b"></script>
   <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
@@ -3400,7 +3400,8 @@
   <!-- Kurraya hold-assembly + reactive-twitch visuals (window.KurrayaInstrument)
        — must load before game.js, which calls window.KurrayaInstrument.init(...)
        during its own setup, mirroring window.Fishing above. -->
-  <script src="js/kurraya-instrument.js?v=20261225h723fe70"></script>
+  <script src="js/kurraya-instrument.js?v=20270101h70c64a6"></script>
+  <script src="js/tnakatong-instrument.js?v=20270101h58700c5"></script>
   <!-- Music (Lyre) performance minigame (window.MusicMinigame) — must
        load before game.js, which calls window.MusicMinigame.init(...)
        during its own setup, mirroring window.Fishing above. -->
@@ -3408,7 +3409,7 @@
   <script src="js/picking-patterns.js?v=20261224howl1"></script>
   <script src="js/picking-pattern-game-ui.js?v=20261226h8b1ed97"></script>
   <script src="js/instrument-pattern-loadout.js?v=20261224howl1"></script>
-  <script src="js/music-minigame.js?v=20261231hd704682"></script>
+  <script src="js/music-minigame.js?v=20270101hc50f2ce"></script>
   <!-- NPC Agenda + Activity Planner redesign (window.NpcAgenda/
        NpcActivities/NpcSocialStimuli/NpcActivityPlanner) — flexible agenda
        beats + a free-time/fallback planner that replaces "freeze if an
@@ -3518,7 +3519,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h2b1fe0d"></script>
+  <script src="game.js?v=20270101hcad5222"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

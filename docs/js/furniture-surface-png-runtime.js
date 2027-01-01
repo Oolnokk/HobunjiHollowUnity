@@ -90,7 +90,7 @@
     // The gameplay sphere/torus, GLB and liquid builders do not share the Furniture Editor's triangle indexing.
     // Never apply author face indices to an incompatible geometry: that can texture unrelated faces or hide a puzzle surface.
     const compatibleKinds = ['box','beam','legSquare','legRound','cylinder','disc','barrel','cup'];
-    if (!compatibleKinds.includes(part.kind)) return false;
+    if (!compatibleKinds.includes(part.kind) && !(part.kind === 'hoop' && part.hoopProfile === 'hollow')) return false;
     const candidates = (data?.recognizedSurfaces || []).filter(surface => {
       const settings = data.surfaceSettings?.[surface.id]?.texture || surface.texture;
       return surface.partId === part.id && Number(settings?.version) >= 2 && !!settings.source && Array.isArray(surface.faceIndices) && Array.isArray(surface.basisU) && Array.isArray(surface.basisV);
