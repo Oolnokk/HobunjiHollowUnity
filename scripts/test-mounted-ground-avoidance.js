@@ -74,6 +74,7 @@ window.Mounts.updateMountRide(0.1);
 window.Mounts.updateMountRide(1);
 assert.equal(window.Mounts.rideState, 'mounted', 'mount reaches steady ride state');
 const mount = window.Mounts.rideEntity;
+const pathFrameBudget = Math.ceil(60 * 12 * TILE / window.Mounts.mountedMinimumSpeedPxS()); // Allow a 12-tile travel budget at the real precision crawl, including detours.
 mount.x = player.x; mount.y = player.y; // Start east of free terrain and west of one obstructing rock.
 input.x = 1;
 window.Mounts.updateMountedMovement(1 / 60); // Command the bearing, then let go: only released reins plan a route.
@@ -82,7 +83,7 @@ const headingAtRelease = window.Mounts.ridingDebug.cruiseHeadingDeg; // Remember
 input.x = 0;
 let redirected = false; // Checks real mount angular response to a route-bearing change.
 let clearedRock = false; // Checks forward progress after a lateral path segment.
-for (let frame = 0; frame < 360; frame++) {
+for (let frame = 0; frame < pathFrameBudget; frame++) {
   window.Mounts.updateMountedMovement(1 / 60);
   assert(free(mount.x, mount.y), 'carrier never overlaps the rock or map boundary');
   assert.equal(player.x, mount.x, 'the player follows the final obstacle-corrected carrier X');
@@ -140,7 +141,7 @@ window.Mounts.updateMountedMovement(1/60);
   const az0 = azimuthOffsetDeg;
   let maxDeflection = 0;
   input.y = 0; // Release forward: full mount pathing only runs hands-free.
-  for (let frame = 0; frame < 240 && mount.x < 9 * TILE; frame++) {
+  for (let frame = 0; frame < pathFrameBudget && mount.x < 9 * TILE; frame++) {
     window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60);
     maxDeflection = Math.max(maxDeflection, Math.abs(deps.angleDiff(window.Mounts.heading, intent0)));
     assert(Math.abs(deps.angleDiff(window.Mounts.intendedHeading, intent0)) < 1e-12, 'a detour never changes the intended heading');
@@ -156,7 +157,7 @@ window.Mounts.updateMountedMovement(1/60);
   const facingBeforeForward = window.Mounts.heading;
   const startY = mount.y;
   input.y = -1;
-  for (let frame = 0; frame < 240 && mount.x < 8 * TILE; frame++) {
+  for (let frame = 0; frame < pathFrameBudget && mount.x < 8 * TILE; frame++) {
     window.Mounts.updateMountedMovement(1 / 60);
     assert(free(mount.x, mount.y), 'the nudged carrier never overlaps the rock');
     assert(Math.abs(deps.angleDiff(window.Mounts.heading, facingBeforeForward)) < 0.05, 'the nudge never rotates the mount');

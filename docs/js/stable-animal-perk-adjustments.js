@@ -42,7 +42,7 @@
     { id: 'keenSenses', name: 'Keen Senses', maxRank: 5, desc: '+10% camp/den discovery range per rank. Companion-only.' },
   ]);
   replaceTree('mount', [
-    { id: 'mountSpeed', name: 'Fleet Stride', maxRank: 5, desc: '+4% base riding speed per rank.' },
+    { id: 'mountSpeed', name: 'Fleet Stride', maxRank: 5, desc: '+4% trained riding speed (including the six-wheat peak) per rank; precision crawl is unchanged.' },
     { id: 'mountAcceleration', name: 'Quick Start', maxRank: 5, desc: '+10% riding acceleration per rank.' },
     { id: 'mountManeuverability', name: 'Sure Turning', maxRank: 5, desc: '+8% mounted turning rate per rank.' },
     { id: 'mountCliffClimb', name: 'Cliff Runner', maxRank: 5, desc: '+10% camera-directed vault impulse per rank, including vertical aim.' },

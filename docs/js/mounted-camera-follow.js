@@ -5,9 +5,8 @@
   //
   // The intended heading (Mounts.intendedHeading) is where the mount is trying to
   // go: left/right reins rotate it, and the obstacle pathing steers the body
-  // toward it. The camera yaw is advanced by exactly the intended heading's
-  // change, so a turn is seen as a turn, while an automatic detour around an
-  // obstacle (the body deviating from the intent) never swings the view.
+  // toward it. Camera yaw follows deliberate rein turns only. Automatic
+  // route bends and obstacle detours never rotate the player's view.
   //
   // * Never reads pngRot/groupRot or the body's own angle, so neither the
   //   billboard deadzone nor a detour can rotate the view.
@@ -57,7 +56,9 @@
       return;
     }
     if (entity === carrier && lastHeading !== null) {
-      pendingRad += deps.angleDiff(heading, lastHeading); // Shortest intent change since the last sample; survives the +-PI seam.
+      if (wagon || mounts.cameraFollowManualSteering === true) {
+        pendingRad += deps.angleDiff(heading, lastHeading); // Only rider-directed turns enter the camera easing queue.
+      } // Always sample the new heading below so autonomous turns never catch up later.
     } else {
       pendingRad = 0; // First sample of this ride (or after a camera handoff) establishes the baseline only.
     }

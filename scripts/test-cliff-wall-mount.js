@@ -233,6 +233,21 @@ function enterWall(w) {
   assert(w.state.toasts.length > 0, 'blocked dismount explained');
 }
 
+// An interrupted climb still advances the independent ground boost and charge clocks.
+{
+  const w = setup();
+  assert(w.api.accelerateMount());
+  enterWall(w);
+  const beforeFall = w.api.ridingDebug.boostSeconds;
+  w.mount._cliffWall = null; // Same state split as CreatureCliffClimb.knockOff.
+  w.mount._cliffClimb = { mountWall: true, surfaceY: 1, surfaceEndY: 0 };
+  w.win.CreatureCliffClimb = { update() {} }; // Hold the falling owner active to isolate the resource clocks.
+  for(let i=0;i<35;i++) w.step(.1);
+  assert(Math.abs(w.api.ridingDebug.boostSeconds-(beforeFall-3.5))<1e-6, 'wall fall advances boost decay');
+  assert.equal(w.api.ridingDebug.wheatRemaining, 6, 'wall fall advances charge recovery');
+  assert.equal(w.api.cameraFollowManualSteering, false, 'wall fall never supplies a manual camera turn');
+}
+
 // --- Lifecycle cleanup -------------------------------------------------------
 {
   const w = setup();
