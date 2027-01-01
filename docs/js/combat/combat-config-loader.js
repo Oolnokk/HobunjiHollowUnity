@@ -108,7 +108,7 @@
     ['js/alcohol-gameplay-bridge.js?v=20261230he0f1db9', () => !!window.HobunjiDrunkGameplayBridge],
     ['config/npcs/food-gift-preferences.js?v=20261001foodgift1', () => Number(window.HobunjiNpcFoodGiftPreferences?.version) >= 1],
     ['js/npc-food-gift-preferences.js?v=20261001foodgift2', () => Number(window.NpcFoodGiftPreferences?.version) >= 1],
-    ['js/npc-gifting.js?v=20261231h1d06539', () => !!window.NpcGifting],
+    ['js/npc-gifting.js?v=20261231hbcea1db', () => !!window.NpcGifting],
     ['js/favor-heart-balance.js?v=20261122tribalHeldMerge1', () => Number(window.NpcFavorBalance?.version) >= 1],
     ['config/npcs/clothing-patterns.js?v=20260924npcweave1', () => Number(window.HobunjiNpcClothingPatterns?.version) >= 1],
     ['js/npc-wardrobe.js?v=20261227hf34a6e7', () => !!window.NpcWardrobe],

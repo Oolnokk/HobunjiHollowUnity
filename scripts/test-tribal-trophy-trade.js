@@ -18,6 +18,7 @@ let day = 1; // Civil game day drives the ordinary NPC Rapport gift limit.
 let held = { kind: 'item', key: 'omgurkuHorn' }; // Current item in hand.
 let distance = 1; // FurnitureTableSystem interaction distance in tiles.
 let atChiefCamp = true; // Real runtime supplies this from the active seasonal chief camp.
+let rolls = []; // Optional deterministic multi-roll gift path.
 let roll = 0.999; // Deterministic return-gift pool selector.
 let rewardPools = { herbs: ['herb'], fish: ['fish'], meat: ['meat'], animals: [] }; // Existing regional pool definitions.
 let qualityConsumes = 0; // Currency must not consume regular gifted-item quality buckets.
@@ -74,7 +75,7 @@ vm.runInContext(read('docs/js/favor-heart-balance.js'), context); // Real gift-s
 windowStub.NpcGifting.init({
   getHeldGiftItem: () => held, getItemDefs: () => definitions, inventoryItems: itemCatalog, inventory,
   getPorakanekiRewardPools: () => rewardPools,
-  getInventoryMax: () => 999, getNpcRecordById: () => ({ gifts: { loved: ['loved_trait'], liked: ['liked_trait'] } }), random: () => roll,
+  getInventoryMax: () => 999, getNpcRecordById: () => ({ gifts: { loved: ['loved_trait'], liked: ['liked_trait'] } }), random: () => rolls.length ? rolls.shift() : roll,
   saveMemberWorldData: () => saves.push({ ...inventory }),
   clampInventoryStack() {}, showToast(message) { toasts.push(message); },
   refreshItemScroll() {}, buildInventoryGrid() {}, refreshActionBar() {},
@@ -307,6 +308,29 @@ held = { kind: 'item', key: 'omgurkuHorn' };
 inventory.omgurkuHorn = 7;
 assert.equal(gifting.exchangeTribalTrophy(omgurku, 3, null, 'animals'), false, 'recipient tribe rank must independently unlock targeted pools');
 assert.equal(inventory.omgurkuHorn, 7);
+
+// The T'nakatong belongs exclusively to Porakaneki, including both exchange paths.
+windowStub.DialogueContent.adjustNpcFavor('omgurku_chief', 240-windowStub.NpcFavorBalance.factionPoints('faction:omgurku'), 'rank_test', false, true);
+assert.equal(gifting.trophyTradingRank('omgurku'), 3);
+held = { kind: 'item', key: 'porakanekiQuill' };
+inventory.porakanekiQuill = 7;
+assert.equal(gifting.offerGift(omgurku), true);
+chooseCategory(3, 'unique');
+assert.equal(inventory.porakanekiQuill, 0);
+assert.equal(inventory.tnakatong, 1, 'rival trophy exchange cannot grant a T\'nakatong');
+assert.equal(recordedRewards.at(-1), 'engravedWhistle', 'whistle remains shared');
+day++;
+inventory.gift = 2;
+definitions.gift.qualityStars = 5;
+held = { kind: 'bagItem', key: 'gift', def: definitions.gift };
+windowStub.ItemTraits.computeItemTraits = key => key === 'gift' ? ['loved_trait'] : [];
+rolls = [0, .999];
+assert.equal(gifting.offerGift(omgurku), true);
+assert.equal(inventory.tnakatong, 1, 'rival ordinary gift cannot grant the instrument');
+rolls = [0, .999];
+assert.equal(gifting.offerGift(porakaneki), true);
+assert.equal(inventory.tnakatong, 2, 'Porakaneki still award the instrument from ordinary gifts');
+rolls = [];
 
 // Validate the live great-camp guard with two different coordinate systems, not a mocked always-true camp.
 const campSource = read('docs/js/porakaneki-camps-runtime.js'); // Source of the exported guard for both tribes.

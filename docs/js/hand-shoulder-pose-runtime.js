@@ -328,6 +328,7 @@
       return rangedWeights(freeLeft, owned.proceduralHandRangedAction || null, itemKey) || restingBowWeights(freeLeft, itemKey);
     }
     const instrument = playingInstrumentFor(avatarRoot, side);
+    if(instrument?.key==='tnakatong')return weightsAt(instrument.progress,instrument.action,instrument.action.poses,instrument.action.sequence); // Both palms own their contact frames, even without weapon secondary-grip metadata.
     if (instrument) return applyLeftIdleRule(freeLeft, instrument.key,
       weightsAt(instrument.progress, instrument.action, instrument.action.poses, instrument.action.sequence)); // No weapon/throw stance override while playing.
     const weights = gameWeights(freeLeft, avatarRoot);

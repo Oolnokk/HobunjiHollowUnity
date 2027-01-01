@@ -28,7 +28,7 @@ window.SCRATCHBONES_CONFIG = {
         "animalChance": 0.35,
         "uniqueChance": 0.20,
         // Add itemKey or trinketId entries here to extend the high-favor return pool.
-        "uniqueRewards": [{ "trinketId": "engravedWhistle", "minFavor": 10 }, { "itemKey": "tnakatong", "minFavor": 10 }]
+        "uniqueRewards": [{ "trinketId": "engravedWhistle", "minFavor": 10 }, { "itemKey": "tnakatong", "minFavor": 10, "tribeId": "porakaneki" }]
       }
     },
     // Shared presentation settings for the Character Studio avatar editor.

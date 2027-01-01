@@ -384,7 +384,7 @@ canvas{display:block;width:100%;height:100%}
 </div>
 </div>
 <script src="../../js/local-db-overrides.js?v=20261228h7480eb8"></script>
-<script src="../../config/scratchbones-config.js?v=20261231h216c95d"></script>
+<script src="../../config/scratchbones-config.js?v=20261231h739bc08"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
 <script src="../../config/character-rig-scale-defaults.js?v=20261230had1a7c2"></script>
 <script src="../../js/character-rig-scale.js?v=20261230h29cb39c"></script>
@@ -1408,6 +1408,9 @@ transformControls.addEventListener('objectChange', () => {
 function readHandRelativeHolderPose(p, holder, preserveGrip = false) {
   const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
   const angles = {pitch:THREE.MathUtils.radToDeg(e.x),yaw:THREE.MathUtils.radToDeg(e.y),roll:THREE.MathUtils.radToDeg(e.z)};
+  if(currentToolKey==='tnakatong'&&holder.parent===kurrayaGameMount&&!anim.posteriorRelative){
+    Object.assign(p,angles,{x:holder.position.x,y:holder.position.y,z:holder.position.z}); return;
+  }
   if (anim.posteriorRelative && holder.parent === kurrayaGameMount) { // Exact inverse of placeFromPosterior.
     Object.assign(p, angles, { x: holder.position.x, y: (holder.position.y - editorLegs.standingPosteriorY) / window.KurrayaInstrument.spineLengthIn(holder.parent, avatarModel), z: holder.position.z });
     return;
@@ -2155,7 +2158,7 @@ $('headRelative').onchange = () => convertHeadRelative($('headRelative').checked
 $('posteriorRelative').onchange = () => {
   const next = $('posteriorRelative').checked;
   if (next === anim.posteriorRelative) return;
-  if (!avatarModel?.parent || !toolPlaneMesh || anim.headRelative || currentActionId !== 'kurraya_play_note' || handCalibrationPresentationActive ||
+  if (!avatarModel?.parent || !toolPlaneMesh || anim.headRelative || !['kurraya_play_note','tnakatong_play_left','tnakatong_play_right'].includes(currentActionId) || handCalibrationPresentationActive ||
       transformControls.dragging || !Number.isFinite(editorLegs?.standingPosteriorY)) { $('posteriorRelative').checked = anim.posteriorRelative === true; return; }
   const poses = [...Object.values(anim.poses), anim.returnNeutral].filter(Boolean);
   const placed = pose => { // Holder position in the game mount's frame, before ground clearance.
@@ -2172,6 +2175,10 @@ $('posteriorRelative').onchange = () => {
   const solved = poses.map((pose, i) => {
     const out = { ...pose, posteriorRelative: next }, target = targets[i];
     delete out.gripXPercent; delete out.gripYPercent; delete out.gripZPercent; delete out.posteriorHandOrigin;
+    if(currentToolKey==='tnakatong'){
+      out.x=target.x;out.y=next?(target.y-editorLegs.standingPosteriorY)/spine:target.y;out.z=target.z;
+      return out; // Native holder coordinates are direct; no Kurraya grip orbit to invert.
+    }
     if (next) {
       out.x = target.x; out.y = (target.y - editorLegs.standingPosteriorY) / spine; out.z = target.z;
       const anchor = { x: -0.205, y: 0.132, z: 0 }; // KurrayaInstrument's hand anchor: keeps the free hand on the same strings.
@@ -2188,7 +2195,7 @@ $('posteriorRelative').onchange = () => {
   });
   anim.posteriorRelative = next;
   poses.forEach((pose, i) => { delete pose.gripXPercent; delete pose.gripYPercent; delete pose.gripZPercent; delete pose.posteriorHandOrigin; Object.assign(pose, solved[i]); });
-  $('headRelative').disabled = next;
+  $('headRelative').disabled = next || currentToolKey==='tnakatong';
   applyPoseToRig(anim.poses[editPhase]); syncPosePanelFromState(editPhase); refreshJsonView();
 };
 
@@ -2197,6 +2204,7 @@ $('posteriorRelative').onchange = () => {
 function convertHeadRelative(next) {
   const previous = anim.headRelative === true;
   if (next === previous) return;
+  if(currentToolKey==='tnakatong'){ $('headRelative').checked=previous; return; } // Not a mouth-mounted instrument.
   if (!avatarModel || !toolPlaneMesh || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging ||
       currentSpeciesId !== $('avatarSpecies').value || currentGender !== $('avatarGender').value || currentToolKey !== $('toolSpriteSelect').value) {
     $('headRelative').checked = previous;
@@ -2333,7 +2341,7 @@ $('shoulderLead').addEventListener('input', () => {
 });
 function syncToolEndFlipUi() {
   $('headRelative').checked = anim.headRelative === true;
-  $('headRelative').disabled = anim.posteriorRelative === true;
+  $('headRelative').disabled = anim.posteriorRelative === true || ['tnakatong_play_left','tnakatong_play_right'].includes(currentActionId);
   $('posteriorRelative').checked = anim.posteriorRelative === true;
   $('posteriorRelative').disabled = !['kurraya_play_note','tnakatong_play_left','tnakatong_play_right'].includes(currentActionId) || anim.headRelative === true;
   syncShoulderRestedUi();
@@ -2837,14 +2845,20 @@ function applyPoseToRig(pose) {
   }
   lastAuthoredPose.x = Number(pose.x) || 0; lastAuthoredPose.y = Number(pose.y) || 0; lastAuthoredPose.z = Number(pose.z) || 0;
   if(currentToolKey==='tnakatong' && toolPlaneMesh?.userData?.tnakatongAssembly){
+    kurrayaGameView=false; // The native prop has its own mount, not the crossed Kurraya PNG view.
+    $('kurrayaGameViewNote').hidden=true;
     kurrayaGameMount.position.copy(characterBodyScaleRoot.position);
     kurrayaGameMount.quaternion.copy(characterBodyScaleRoot.quaternion);
     kurrayaGameMount.scale.copy(characterBodyScaleRoot.scale);
     if(toolHolder.parent!==kurrayaGameMount)kurrayaGameMount.add(toolHolder);
     if(gizmoProxy.parent!==kurrayaGameMount)kurrayaGameMount.add(gizmoProxy);
-    toolHolder.rotation.set(pose.pitch*Math.PI/180,pose.yaw*Math.PI/180,pose.roll*Math.PI/180,'YXZ');
-    toolHolder.position.set(pose.x,anim.posteriorRelative ? .53 : pose.y,pose.z);
-    if(anim.posteriorRelative) window.KurrayaInstrument.placeFromPosterior(toolHolder,avatarModel,pose,editorLegs?.standingPosteriorY);
+    window.TnakatongInstrument.applyPose(toolHolder,{...pose,scale:safeNum(anim.poses.neutral.scale,1)},avatarModel,editorLegs?.standingPosteriorY,anim.posteriorRelative);
+    toolHolder.updateWorldMatrix(true,false);
+    toolHolder.getWorldPosition(poseWorldDebugScratch);
+    Object.assign(lastScaledWorldPose,poseWorldDebugScratch);
+    rig.worldToLocal(poseWorldDebugScratch);
+    Object.assign(lastScaledRigPose,poseWorldDebugScratch);
+    window.HeldGroundPose?.skip?.('tnakatong-native-preview');
     return;
   }
   if (applyKurrayaGameView(pose)) {
@@ -3490,7 +3504,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   renderer,
   camera,
   get toolHolder() { return toolHolder; },
-  tnakatongPreview:()=>currentToolKey==='tnakatong'?{assembly:toolPlaneMesh,side:currentActionId.endsWith('left')?'left':'right',progress:previewT,animation:anim}:null,
+  tnakatongPreview:()=>currentToolKey==='tnakatong'?{assembly:toolPlaneMesh,side:currentActionId.endsWith('left')?'left':'right',progress:currentActionId.startsWith('tnakatong_play_')?previewT:0,animation:currentActionId.startsWith('tnakatong_play_')?anim:null}:null,
   activateHeavyIdlePreview() {
     // Sidebar preview/edit must select the real Heavy action, not just copy
     // its coordinates into an unrelated attack's Neutral.

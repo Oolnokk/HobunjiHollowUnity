@@ -31,7 +31,7 @@
     group.name = 'tnakatong_assembly';
     group.userData.tnakatongAssembly = true;
     group.userData.mouths = [];
-    root.AuthoredFurniture.load(KEY).then(data => {
+    Promise.resolve().then(()=>root.AuthoredFurniture.load(KEY)).then(data => {
       if (group.userData.disposed) return;
       if (!data?.parts?.length) throw new Error('T\'nakatong furniture export missing');
       const model = root.AuthoredFurniture.buildGroup(data); // Native hollow-hoop geometry + authored surface colors.
@@ -47,7 +47,11 @@
       });
       root.WorldRenderPipeline?.markShellOutline?.(model); // Real curved 3D tubes, never PNG outline replay.
       if (root.HobunjiRenderLayers?.SHELL_OUTLINE != null && !root.WorldRenderPipeline) model.traverse(m=>{if(m.isMesh)m.layers.enable(root.HobunjiRenderLayers.SHELL_OUTLINE);});
-    }).catch(error => { state.error=String(error.message||error); root.__farmLog?.('[T\'nakatong] '+state.error,'warn'); });
+    }).catch(error => {
+      if(group.userData.disposed)return;
+      group.userData.loadError=String(error.message||error);
+      state.error=group.userData.loadError; root.__farmLog?.('[T\'nakatong] '+state.error,'warn');
+    });
     return group;
   }
   function dispose(group) {
@@ -68,7 +72,10 @@
     const side=state.count++%2===0?'left':'right';
     state.side=side;
     const a=action(side); // The sounded note arrives on impact, not at windup.
-    pulses[side]={index,started:performance.now()-(a?.durationS||.24)*1000*(a?.strikeFrac||.42)};
+    const now=performance.now(), stamp=Number(data.strikeAtEpochMs); // Scheduled Web Audio strikes share an absolute clock across iframes.
+    const predicted=stamp-Number(performance.timeOrigin);
+    const strikeAt=Number.isFinite(predicted)&&Math.abs(predicted-now)<1000?predicted:now;
+    pulses[side]={index,started:strikeAt-(a?.durationS||.24)*1000*(a?.strikeFrac??.42)};
   }
   function action(side){return root.HeldActionAnimations?.[side==='left'?'tnakatongPlayLeft':'tnakatongPlayRight'];}
   function applyHolder(holder, assembly, avatar, posteriorY, now=performance.now()){
@@ -78,45 +85,68 @@
     const pose=root.KurrayaInstrument?.notePoseAt?.(a,t)||a?.poses?.neutral;
     if(!pose)return;
     state.pose=pose; // Shared with the body stance composer.
-    holder.position.set(pose.x,a?.posteriorRelative ? .53 : pose.y,pose.z);
-    holder.rotation.set(pose.pitch*Math.PI/180,pose.yaw*Math.PI/180,pose.roll*Math.PI/180,'YXZ');
-    holder.scale.setScalar(pose.scale||1);
-    // Posterior-relative height follows different species instead of scaling the pipes themselves.
-    if (a?.posteriorRelative && Number.isFinite(posteriorY)) root.KurrayaInstrument?.placeFromPosterior?.(holder,avatar,pose,posteriorY);
+    applyPose(holder,pose,avatar,posteriorY,a?.posteriorRelative);
+  }
+  // Shared by gameplay and the editor: no weapon grip-pivot offset on volumetric pipes.
+  function applyPose(holder,pose,avatar,posteriorY,posteriorRelative){
+    const n=v=>Number.isFinite(Number(v))?Number(v):0;
+    holder.position.set(n(pose.x),posteriorRelative? .53 : n(pose.y),n(pose.z));
+    holder.rotation.set(n(pose.pitch)*Math.PI/180,n(pose.yaw)*Math.PI/180,n(pose.roll)*Math.PI/180,'YXZ');
+    holder.scale.setScalar(Math.max(.01,n(pose.scale)||1));
+    if(posteriorRelative&&Number.isFinite(posteriorY)) root.KurrayaInstrument?.placeFromPosterior?.(holder,avatar,pose,posteriorY);
   }
   function target(){
     handTarget.holder=state.holder?.visible && state.assembly?.parent===state.holder ? state.holder : null;
     return handTarget.holder?handTarget:null;
   }
   // Geometry-derived contact points, shared by gameplay and the Attack Editor.
-  function placeHands(record,holder,calibration,preview=null){
+  function placeHands(record,holder,calibration,preview=null,handHeight=.108){
     const assembly=preview?.assembly || state.assembly;
     const mouths=assembly?.userData?.mouths;
-    if(!mouths?.length)return false;
+    if(!mouths?.length||assembly.parent!==holder||!record.rig?.placeHandWorld)return false;
     const T=record.THREE;
-    const scratch=record._tnakatongHands ||= {point:new T.Vector3(),rotation:new T.Quaternion(),normal:new T.Vector3(),axis:new T.Vector3(0,1,0),world:new T.Quaternion()};
+    const scratch=record._tnakatongHands ||= {point:new T.Vector3(),rotation:new T.Quaternion(),normal:new T.Vector3(),up:new T.Vector3(),right:new T.Vector3(),shoulder:new T.Vector3(),scale:new T.Vector3(),normalMatrix:new T.Matrix3(),basis:new T.Matrix4()}; // Single reusable contact frame.
     assembly.updateWorldMatrix(true,false);
-    assembly.getWorldQuaternion(scratch.world);
+    scratch.normalMatrix.getNormalMatrix(assembly.matrixWorld);
     const now=performance.now();
+    const rig=record.rig;
+    const socketParent=rig.group; // Hand socket's actual parent; only its world scale affects the palm landmark.
+    if(socketParent)socketParent.getWorldScale(scratch.scale); else scratch.scale.set(1,1,1);
+    const palmToWrist=.23*Math.max(0,Number(handHeight)||0)*Math.abs(scratch.scale.y); // Canonical paper-hand palm centre is local -0.23 hand heights.
     for(const side of SIDES){
       const pulse=preview? (preview.side===side?{index:side==='left'?1:6,progress:preview.progress,animation:preview.animation}:null):pulses[side];
-      const a=pulse?.animation||action(side), t=pulse?.progress ?? (pulse?Math.min(1,Math.max(0,(now-pulse.started)/((a?.durationS||.24)*1000))):0);
+      const a=pulse?.animation||action(side),t=pulse?.progress??(pulse?Math.min(1,Math.max(0,(now-pulse.started)/((a?.durationS||.24)*1000))):0);
       if(!preview&&pulse&&t>=1)pulses[side]=null;
-      const mouth=mouths[(pulse && t<1) ? pulse.index : (side==='left'?1:6)]||mouths[0];
-      const windup=a?.windupFrac||.22,strike=a?.strikeFrac||.42,hold=a?.holdFrac||.50;
-      const idle=.065,peak=.14; // World-local approach distances above the rim; palm rests clear between notes.
-      const offset=!pulse||t>=1?idle:t<windup?idle+(peak-idle)*t/windup:t<strike?peak*(strike-t)/(strike-windup):t<hold?0:idle*(t-hold)/(1-hold);
+      const mouth=mouths[(pulse&&t<1)?pulse.index:(side==='left'?1:6)]||mouths[0];
+      const windup=Math.max(.001,a?.windupFrac??.22),strike=Math.max(windup+.001,a?.strikeFrac??.42),hold=Math.max(strike,a?.holdFrac??.50);
+      const idle=.065,peak=.14; // Distances above the rim; palm rests clear between notes.
+      const offset=!pulse||t>=1?idle:t<windup?idle+(peak-idle)*t/windup:t<strike?peak*(strike-t)/(strike-windup):t<hold?0:idle*(t-hold)/Math.max(.001,1-hold);
       scratch.point.copy(mouth.centre).addScaledVector(mouth.normal,offset);
       assembly.localToWorld(scratch.point);
-      scratch.normal.copy(mouth.normal).applyQuaternion(scratch.world).normalize();
-      scratch.rotation.setFromUnitVectors(scratch.axis,scratch.normal);
-      record.rig.placeHandWorld?.(side,scratch.point,scratch.rotation,calibration);
+      // The hand model's directed palm normal is -Z, NOT the +Y wrist axis.
+      // Aim +Z out of the pipe so the actual palm faces inward at impact.
+      scratch.normal.copy(mouth.normal).applyMatrix3(scratch.normalMatrix).normalize();
+      if(socketParent&&rig.copySolvedShoulderForPreview?.(side,scratch.shoulder)){
+        socketParent.localToWorld(scratch.shoulder);
+        scratch.up.copy(scratch.shoulder).sub(scratch.point);
+      }else scratch.up.set(0,1,0);
+      scratch.up.addScaledVector(scratch.normal,-scratch.up.dot(scratch.normal));
+      if(scratch.up.lengthSq()<1e-8){
+        scratch.up.set(1,0,0).addScaledVector(scratch.normal,-scratch.normal.x);
+        if(scratch.up.lengthSq()<1e-8)scratch.up.set(0,0,1).addScaledVector(scratch.normal,-scratch.normal.z);
+      }
+      scratch.up.normalize();
+      scratch.right.crossVectors(scratch.up,scratch.normal).normalize();
+      scratch.basis.makeBasis(scratch.right,scratch.up,scratch.normal);
+      scratch.rotation.setFromRotationMatrix(scratch.basis);
+      scratch.point.addScaledVector(scratch.up,palmToWrist); // Keep the palm centre, not the wrist, on the rim.
+      rig.placeHandWorld(side,scratch.point,scratch.rotation,calibration);
     }
     return true;
   }
-  root.TnakatongInstrument={buildAssembly,dispose,begin,end,note,applyHolder,target,placeHands,
+  root.TnakatongInstrument={buildAssembly,dispose,begin,end,note,applyHolder,applyPose,target,placeHands,
     isActive:()=>state.active,
     bodyPose:()=>state.active?state.pose:null,
     handProgress:side=>{const p=pulses[side],a=action(side);return p?Math.min(1,Math.max(0,(performance.now()-p.started)/((a?.durationS||.24)*1000))):0;},
-    diagnostics:()=>({active:state.active,modelReady:!!state.assembly?.userData?.mouths?.length,notes:state.count,left:!!pulses.left,right:!!pulses.right,error:state.error})};
+    diagnostics:()=>({active:state.active,modelReady:!!state.assembly?.userData?.mouths?.length,notes:state.count,left:!!pulses.left,right:!!pulses.right,error:state.assembly?.userData?.loadError||state.error})};
 })(window);

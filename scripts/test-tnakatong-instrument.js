@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('n
 const read=p=>fs.readFileSync(p,'utf8');
 const data=JSON.parse(read('docs/config/furniture-authored/tnakatong.json')); // Actual author export.
 let now=1000; // Deterministic sounded-note timestamps.
-const ctx={console,URL,location:{href:'https://example.test/docs/index.html',pathname:'/docs/index.html'},document:{readyState:'loading',currentScript:{src:'https://example.test/docs/js/held-action-animations.js'},write(){}},performance:{now:()=>now},fetch:async url=>({ok:url.includes('tnakatong.json'),json:async()=>data})};
+const ctx={console,URL,location:{href:'https://example.test/docs/index.html',pathname:'/docs/index.html'},document:{readyState:'loading',currentScript:{src:'https://example.test/docs/js/held-action-animations.js'},write(){}},performance:{now:()=>now,timeOrigin:123456000},fetch:async url=>({ok:url.includes('tnakatong.json'),json:async()=>data})};
 ctx.window=ctx;vm.createContext(ctx);
 for(const file of ['docs/vendor/three/three.global.min.js','docs/js/held-action-animations.js'])vm.runInContext(read(file),ctx);
 const T=ctx.THREE;
@@ -37,15 +37,32 @@ const api=ctx.TnakatongInstrument;
   const rig={THREE:T,rig:{placeHandWorld(side,point,rotation){placed[side]={point:point.clone(),rotation:rotation.clone()};}}};
   api.begin();api.applyHolder(holder,assembly,avatar,null);
   api.note({noteIndex:0});api.placeHands(rig,holder,null);
+  const palmCentre=side=>new T.Vector3(0,-.23*.108,0).applyQuaternion(placed[side].rotation).add(placed[side].point); // Actual palm landmark, not the wrist.
+  const assertPalm=(side,index)=>{
+    const target=assembly.userData.mouths[index];
+    assert(palmCentre(side).distanceTo(assembly.localToWorld(target.centre.clone()))<1e-6);
+    const inward=target.normal.clone().applyMatrix3(new T.Matrix3().getNormalMatrix(assembly.matrixWorld)).normalize().negate();
+    assert(new T.Vector3(0,0,-1).applyQuaternion(placed[side].rotation).dot(inward)>.999999,'palm faces directly into the tube');
+  };
   const mouth=assembly.localToWorld(assembly.userData.mouths[0].centre.clone());
-  assert(placed.left.point.distanceTo(mouth)<1e-6,'first palm reaches the lowest tube at audio impact');
+  assert(palmCentre('left').distanceTo(mouth)<1e-6,'first palm reaches the lowest tube at audio impact');
+  assertPalm('left',0);
   now+=10;api.note({noteIndex:7});api.placeHands(rig,holder,null);
   const high=assembly.localToWorld(assembly.userData.mouths[7].centre.clone());
-  assert(placed.right.point.distanceTo(high)<1e-6,'second palm reaches highest tube without canceling first');
+  assert(palmCentre('right').distanceTo(high)<1e-6,'second palm reaches highest tube without canceling first');
+  assertPalm('right',7);
+  assertPalm('left',0);
   assert.equal(api.diagnostics().notes,2);
   now+=1000;api.placeHands(rig,holder,null);
   assert.equal(api.diagnostics().left,false);assert.equal(api.diagnostics().right,false);
   api.end();assert.equal(api.target(),null);
+  api.begin();api.applyHolder(holder,assembly,avatar,null);
+  root.rotation.set(.2,.5,-.15);root.scale.set(1.2,.8,1.4);
+  api.note({noteIndex:3,strikeAtEpochMs:ctx.performance.timeOrigin+now+100});
+  api.placeHands(rig,holder,null);
+  assert(api.handProgress('left')<.42,'lookahead does not strike early');
+  now+=100;api.placeHands(rig,holder,null);assertPalm('left',3);
+  api.end();
   const abandoned=api.buildAssembly(T);api.dispose(abandoned);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(abandoned.children.length,0,'late model load never resurrects disposed preview');

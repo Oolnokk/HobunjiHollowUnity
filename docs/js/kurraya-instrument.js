@@ -316,7 +316,7 @@
     const importText = readout.textContent || ''; // Used to distinguish a successful ready state from the import handler's visible failure state.
     if (!imported || importText.startsWith('Import failed:')) throw new Error(importText || 'sample import timed out');
 
-    await waitForAnalysisText( // Root analysis updates sampleRootMidi; waiting here keeps the first ambient/player notes correctly pitched.
+    if (audioAsset !== TNAKATONG_AUDIO_ASSET) await waitForAnalysisText( // Root analysis updates sampleRootMidi; waiting here keeps the first ambient/player notes correctly pitched.
       readout,
       text => text.startsWith('Analyzed '),
       KURRAYA_SAMPLE_ANALYSIS_WAIT_MS

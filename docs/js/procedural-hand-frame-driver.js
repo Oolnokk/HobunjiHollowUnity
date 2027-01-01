@@ -888,13 +888,14 @@
       const toolKey = currentToolKey(record);
       if(toolKey==='tnakatong'){
         const preview=inAttackEditor()?global.HobunjiAttackEditorToolContext?.tnakatongPreview?.():null;
-        if(global.TnakatongInstrument?.placeHands(record,toolHolder,modelCalibrationForRecord(record),preview)){
+        if(global.TnakatongInstrument?.placeHands(record,toolHolder,modelCalibrationForRecord(record),preview,handHeightForRecord(record))){
           record.secondaryActive=true;
           record.lastToolKey=toolKey;
+          record.lastVisualGripBasis=null; // Never retain the former weapon's grip basis.
           const owners=ensureFallbackState(record).owners; owners.left=owners.right='tnakatong-palm';
           return diagnostic?{direct:true,toolVisible:true,secondaryActive:true}:null;
         }
-        applyFallbackBoth(record); return null; // Model loading: never grab a stale weapon.
+        applyFallbackBoth(record); record.secondaryActive=false; record.lastToolKey=null; record.lastVisualGripBasis=null; return null; // Model loading: never grab a stale weapon.
       }
       const gripContext = currentGripContext(record);
       const scaleIdentity = { speciesId: record.speciesId, gender: record.gender, rigScaleY: Number(record.avatarRoot?.userData?.proceduralHandRigScaleY) || null }; // Authored per-enemy body height (Maskbound troops), so grip targets match the resized weapon. Used by grip targets so they expand with the same calculated-height weapon scale as the visible item.
