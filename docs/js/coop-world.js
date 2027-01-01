@@ -24,7 +24,7 @@
   const NPC_MS = 100, NPC_ROSTER_MS = 1000, NPC_MOVED_MS = 4000, NPC_SNAP_TILES = 4, NPC_PULL = 8, TALK_MS = 1000, TALK_LOCK_MS = 2500;
   const GUEST_SAVE_MS = 10000, HOST_WRITE_MS = 30000, JOIN_RETRY_MS = 2000;
   const MAX_LIST = 20000, MAX_SAVE = 1500000, ONLINE_SAVE_MS = 60000, HOME_SAVE_MS = 3000;
-  const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil', 'ownHome']); // ownHome: furnishing their own cabin. Everything else on the farm would only change the guest's copy.
+  const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil', 'ownHome', 'stations']); // ownHome: furnishing their own cabin. stations: processing stations, farmhands only. Everything else on the farm would only change the guest's copy.
   const HOST_MEMBER_FIELDS = ['residence', 'visiting', 'departure']; // The world's side of a membership: a guest's copy never replaces it.
 
   let deps = null;                // See init() in game.js.
@@ -484,6 +484,7 @@
       if (message.k === 'w:edit') return onGuestEdit(author, message);
       if (message.k === 'w:save') return onGuestSave(author, message);
       if (message.k === 'w:home') return farmObjects()?.takeHome(author, builtHomeOf(author), message);
+      if (message.k === 'w:work') return farmObjects()?.takeWork(author, grantOf(link.profileOf(author)?.characterId)?.characterId || null, message);
     } else if (author === link.hostId) {
       if (message.k === 'w:sync') return onSync(message);
       if (!synced) return;
@@ -493,6 +494,7 @@
       if (message.k === 'w:weather') return applyWeather(message.value);
       if (message.k === 'w:grant') return applyGrant(message);
       if (message.k === 'w:homeDone') return farmObjects()?.onHomeDone(message);
+      if (message.k === 'w:workDone') return farmObjects()?.onWorkDone(message);
       if (message.k === 'w:saved') return setSaveState(message.ok ? 'saved' : 'refused');
     }
     if (!open()) return;
@@ -510,7 +512,7 @@
       if (!link.hostId) { synced = false; return; }
       if (!synced) { if (at - askedAt >= JOIN_RETRY_MS) { askedAt = at; link.send({ k: 'w:join' }, link.hostId); } return; }
       if (at - restoreAt >= RESTORE_MS) { restoreAt = at; restoreFarm(); }
-      const homeSave = at - forcedAt >= HOME_SAVE_MS && farmObjects()?.takeSaveRequest() === true; // A piece must not be both in the bag and in the cabin.
+      const homeSave = at - forcedAt >= HOME_SAVE_MS && farmObjects()?.takeSaveRequest() === true; // Nothing may be both in the bag and on the farm.
       if (homeSave || at - guestSaveAt >= GUEST_SAVE_MS) { guestSaveAt = at; const force = sentSave === '' || homeSave || (window.HobunjiCoopGuest?.online && at - forcedAt >= ONLINE_SAVE_MS); if (force) forcedAt = at; sendSave(force, homeSave); } // The first one makes sure this world knows the farmer.
       if (deps.calendar.day !== lastDay) { const later = deps.calendar.day > lastDay; lastDay = deps.calendar.day; if (later) deps.onGuestMorning(); } // The host's clock runs no day effects here.
     } else {

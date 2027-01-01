@@ -12,7 +12,7 @@ let nowMs = 1000;
 
 function makeWindow(isHost) {
   const log = [], fields = {}, sent = [], worldObjects = new Map(), stations = new Set(), decor = [], animals = new Set(), player = { x: 5, y: 5, vx: 0, vy: 0 };
-  const t = { log, fields, sent, worldObjects, stations, decor, animals, player, barns: [], production: [], area: 'farm', whole: true, revision: 1, solid: () => false, inventory: 0, stored: null,
+  const t = { log, fields, sent, worldObjects, stations, decor, animals, player, barns: [], production: [], area: 'farm', whole: true, revision: 1, solid: () => false, inventory: 0, pack: {}, stored: null,
     house: { pieces: [{ id: 'house_starter', col: 1, row: 1 }], fixtures: [], partitions: null }, box: { col: 2, row: 2, w: 1, h: 1, moveTo(c, r) { this.col = c; this.row = r; } } };
   worldObjects.set('2,2', t.box);
   const sections = [{ id: 'home' }];
@@ -41,10 +41,13 @@ function makeWindow(isHost) {
   };
   const ctx = { window: w, performance: { now: () => nowMs }, console, structuredClone };
   vm.createContext(ctx); vm.runInContext(source, ctx);
-  t.station = (key, col, row, rot = 0, job = null) => ({ id: 'processor_' + key, furnitureKey: key, col, row, rot, job, setSharedJob(next) { this.job = next; log.push('batch'); }, reset: () => log.push('-' + key) });
+  t.station = (key, col, row, rot = 0, job = null) => ({ id: 'processor_' + key, furnitureKey: key, col, row, rot, job, setSharedJob(next) { this.job = next; log.push('batch'); }, getJob() { return this.job; },
+    takeGuestLoad({ itemKey, work, characterId, job: sent }) { if (this.job) return { ok: false, message: 'busy' }; this.job = { inputStars: sent.inputStars, outputs: [{ key: itemKey + 'Flour' }], work, ...(sent.coopOwner ? { coopOwner: characterId } : {}) }; return { ok: true }; },
+    takeGuestCollect({ characterId, emptied }) { if (!this.job || (emptied && this.job.coopOwner !== characterId)) return { ok: false, message: 'no' }; this.job = null; t.delivered = (t.delivered || 0) + (emptied ? 0 : 1); return { ok: true, message: emptied ? '' : 'stored' }; }, reset: () => log.push('-' + key) });
   w.CoopFarmObjects.init({
     TILE: 10, worldObjects, processingFurnitureObjects: stations, interiorFurnitureObjects: decor, animalObjects: animals, PROCESSING_FURNITURE_DEFS: { vat: {}, mill: {} }, DECORATIVE_FURNITURE_DEFS: { stool: {}, lamp: {} },
-    furnitureHomeId: record => record.ownerPieceId || null, giveFurniture: (key, count) => { t.bag = t.bag || {}; t.bag[key] = (t.bag[key] || 0) + count; },
+    furnitureHomeId: record => record.ownerPieceId || null, giveIngredient: (key, stars) => { t.pack[key + stars] = (t.pack[key + stars] || 0) + 1; }, takeGoods: (key, stars, count) => { t.pack[key + stars] = (t.pack[key + stars] || 0) - count; },
+    giveFurniture: (key, count) => { t.bag = t.bag || {}; t.bag[key] = (t.bag[key] || 0) + count; },
     getPlayer: () => player, getCurrentArea: () => t.area, getFarmBuildings: () => t.barns, getShippingBox: () => t.box, getSupplyBox: () => null, setSupplyBox() {},
     makeProcessingFurniture: (col, row, key, job, rot) => { log.push('+' + key); return t.station(key, col, row, rot, job); },
     disposeDecorativeFurniture: (obj, refund) => { decor.splice(decor.indexOf(obj), 1); if (refund) t.inventory++; log.push('-' + obj.id); },
@@ -150,6 +153,37 @@ same(ids(guest), ids(host)); same(guest.bag, { stool: 1 }); assert.equal(guest.a
 
 // The host's farm is loading: the change waits.
 change(d => d.push(cabin('wait'))); host.whole = false; answer(); assert.ok(!ids(host).includes('wait1')); host.whole = true; host.api.frame(nowMs += 20, true); answer(); assert.ok(ids(host).includes('wait1')); assert.equal(guest.api.debug().pending, 0);
+
+// A guest at a processing station. load/empty are what js/game.js does before it tells this module.
+host.stations.clear(); host.stations.add(host.station('mill', 20, 20)); tick();
+const at = t => [...t.stations].find(s => s.col === 20 || s.col === 21), load = (key, extra = {}) => { at(guest).job = { inputStars: 4, outputs: [{ key: key + 'Flour' }], ...extra }; guest.api.stationLoaded(at(guest), key); };
+let farmhand = 'bo';
+const talk = (drop = 0) => { // drop 1: the request is lost, 2: the answer is.
+  const asked = guest.sent.splice(0); if (drop === 1) return;
+  for (const m of asked) if (m.k === 'w:work') host.api.takeWork('bo', farmhand, m);
+  for (const m of host.sent.splice(0)) { if (m.k === 'w:farm') guest.api.receive(m); else if (m.k === 'w:workDone' && drop !== 2) guest.api.onWorkDone(m); }
+};
+const reconnect = () => { guest.api.end(); guest.api.begin({ isHost: false, hostId: 'h', peers: () => [].values(), areaOf: () => null, send: body => guest.sent.push(structuredClone(body)) }); guest.api.receive(JSON.parse(JSON.stringify(host.api.everything()))); host.sent.length = 0; };
+load('corn'); assert.ok(at(guest).job.work); tick(); assert.ok(at(guest).job, 'still shown while the host has not answered');
+talk(); assert.equal(at(host).job.work, at(guest).job.work); assert.equal(at(host).job.inputStars, 4); same(guest.pack, {}); assert.equal(guest.api.debug().asked, 0); assert.equal(guest.api.takeSaveRequest(), true);
+
+// Ready: the host delivers it once, also after the station was moved and however often it is asked for.
+at(host).col = 21; tick(); assert.equal(at(guest).col, 21);
+guest.api.askStationDelivery(at(guest)); guest.api.askStationDelivery(at(guest)); talk(2); reconnect(); talk();
+assert.equal(host.delivered, 1); assert.equal(at(host).job, null); assert.ok(!at(guest).job); assert.equal(guest.toast, 'stored');
+
+// Refused: somebody was faster, or not a farmhand. The ingredient goes back once and the host's batch is shown.
+at(host).job = { outputs: [{ key: 'wine' }], inputStars: 2 }; load('corn'); talk(); same(guest.pack, { corn4: 1 }); assert.equal(at(guest).job.outputs[0].key, 'wine');
+at(host).job = null; tick(); farmhand = null; load('corn'); talk(); same(guest.pack, { corn4: 2 }); assert.ok(!at(guest).job); assert.equal(at(host).job, null); farmhand = 'bo';
+
+// The connection drops with the request, or with the answer: it is asked again and runs once.
+load('oat'); talk(1); reconnect(); assert.ok(at(guest).job); talk(); assert.equal(at(host).job.outputs[0].key, 'oatFlour'); at(host).job = null; tick();
+load('rye'); talk(2); const running = at(host).job; reconnect(); talk(); assert.equal(at(host).job, running); same(guest.pack, { corn4: 2 }); assert.equal(at(guest).job.outputs[0].key, 'ryeFlour');
+at(host).job = null; reconnect(); tick();
+
+// A batch for their own bag: only they empty it. If it was gone, the goods go too.
+load('hide', { coopOwner: 'bo' }); talk(); const mineNow = at(guest).job; at(guest).job = null; guest.api.stationEmptied(at(guest), mineNow); tick(); assert.ok(!at(guest).job, 'not refilled meanwhile'); talk(); assert.equal(at(host).job, null); same(guest.pack, { corn4: 2 });
+load('hide', { coopOwner: 'bo' }); talk(); const gone = at(guest).job; at(host).job = null; at(guest).job = null; guest.api.stationEmptied(at(guest), gone); talk(); same(guest.pack, { corn4: 2, hideFlour4: -1 });
 
 // A broken record does not stop the others.
 const warn = console.warn; console.warn = () => {};

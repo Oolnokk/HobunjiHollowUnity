@@ -284,8 +284,8 @@ In the second window load the **same world with a different farmer**. Either win
   tool, seed or harvest must call `CoopWorld.noteFarmEdit(col, row)`, or the change is undone a second later. The host
   refuses an edit when the tile is no longer what the guest saw, or without the farmhand grant.
 - **What a guest may do on the farm** is `GUEST_MAY` in `coop-world.js`: plant, harvest, storage and tool work
-  (`alterSoil`, the `alterFarm` grant without buildings), and `ownHome`. Outdoor furniture, livestock, processors and expansion are the
-  host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
+  (`alterSoil`, the `alterFarm` grant without buildings), `ownHome`, and `stations`. Outdoor furniture,
+  livestock, farm buildings and expansion are the host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
 - **Furniture, buildings and animals** (`coop-farm-objects.js`) go from the host to the guests, as the records the save
   uses (`FarmEditor.placedRecords`), compared about once a second by id. A guest rebuilds only the pieces whose record
   changed, and its private copy of the save gets the same records. Anything new that can be placed on the farm must be in
@@ -299,6 +299,12 @@ In the second window load the **same world with a different farmer**. Either win
   puts it on the real farm, saves, tells everyone and answers. Until the answer the guest's own version is left alone;
   afterwards the host's farm decides and the bag follows, so an item is never both placed and carried. Walls, doors and
   windows are still the host's.
+- **Processing stations.** Any farmhand may use them. Loading one takes the ingredient and shows the batch in the guest's
+  window at once, rolled with the guest's own skills; the request (`w:work`, with an id) goes to the host, which starts the
+  real batch on its own clock or refuses, and then the ingredient goes back. Finished batches go to Farm Storage on the
+  host. One that cannot (no storage grant, hides, potions) carries `job.coopOwner` and waits for that farmer's own window to
+  collect it. The host remembers answers, so asking again after a lost connection runs nothing twice. A guest's window
+  never finishes a batch that is not its own: code that completes a job must ask `ownBatch()` first.
 - **Storage and world records** (`SHARED_FIELDS`: storage, crafting mastery, museum, map discoveries, key items) travel as
   what was added or taken, never as the whole value.
 - **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
@@ -313,8 +319,9 @@ In the second window load the **same world with a different farmer**. Either win
 **Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
 captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
 pose. Ruins, mines and caves
-are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place, build,
-load or tend them themselves, and cannot change the walls of their cabin. Farm plot plans and hitched wagons are not
+are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place, build
+or tend them themselves, cannot use the larger farm buildings (mill, smokehouse, seed maker and so on), and cannot change
+the walls of their cabin. Farm plot plans and hitched wagons are not
 sent live.
 
 ### Online co-op (`js/coop-online.js`, `coop.html`): stage 5

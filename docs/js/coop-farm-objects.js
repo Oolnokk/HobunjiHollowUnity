@@ -12,11 +12,16 @@
 //                    which sends the pieces that changed. The host checks that they belong to that farmer's home, puts
 //                    them on the real farm and answers; the guest's own list (`pending`) is left alone until then. What the
 //                    host does not have afterwards goes back into the guest's bag, and what it still has is set again.
+//   A guest's batch  what a guest puts into a processing station leaves their bag and shows in their window at once, and goes
+//                    to the host with an id. The host starts the real batch, or refuses and the ingredient goes back. When
+//                    done it goes to Farm Storage on the host; one meant for their own bag waits for them. A request can be
+//                    sent twice (after a lost connection): the host remembers its answers.
 //   The herd         where each animal stands: one window walks them (the same rule as the townspeople), others follow.
 //
 // Messages: 'w:farm' {full, set: {list: [record]}, gone: {list: [id]}, whole: {name: value}} from the host,
 //           'w:herd' {list: [[livestock id, col, row, in the barn]]} from whoever runs the farm,
-//           'w:home' {seq, set: [decor record], gone: [id]} from a guest, answered with 'w:homeDone' {seq, refused}.
+//           'w:home' {seq, set: [decor record], gone: [id]} from a guest, answered with 'w:homeDone' {seq, refused},
+//           'w:work' {id, op: load | collect | emptied, station, work, itemKey, job} from a guest, answered with 'w:workDone' {id, ok, message}.
 (() => {
   'use strict';
 
@@ -39,9 +44,12 @@
   let mine = new Map(), mineHome = null, homeEdited = false, homeSaveDue = false; // Guest: id -> JSON of the pieces at home when last compared.
   let homeSeq = 0, lostLink = false;
   const pending = new Map();        // Guest: id -> number of the message that told the host about it. Outlives a lost connection.
-  let homeQueue = [];               // Host: changes to guests' homes not yet on the farm.
+  let homeQueue = [];               // Host: changes to guests' homes and stations not yet on the farm.
+  const work = new Map();           // Guest: id -> what was asked of a station and is not answered yet. Outlives a lost connection.
+  const answers = new Map();        // Host: id of such a request -> the answer.
+  const MAX_ANSWERS = 1000;
   const stuckIn = new Set();        // Areas whose solid things changed since the player was last checked there.
-  const stats = { sent: 0, taken: 0, rebuilt: 0, failed: 0, herd: 0, freed: 0, home: 0, refused: 0 };
+  const stats = { sent: 0, taken: 0, rebuilt: 0, failed: 0, herd: 0, freed: 0, home: 0, work: 0, refused: 0 };
 
   function emptyState() { return { lists: Object.fromEntries(LIST_NAMES.map(name => [name, new Map()])), whole: new Map() }; }
   const now = () => performance.now();
@@ -127,7 +135,7 @@
       const records = readPlaced();
       shown = emptyState();
       if (records) noteDifferences(shown, readWorldFields(records));
-      if (lostLink) { lostLink = false; settleHome(Infinity); } // No answer will come for what was sent before.
+      if (lostLink) { lostLink = false; settleHome(Infinity); for (const entry of work.values()) tellWork(entry); } // No answer will come for what was sent before; the stations are asked again.
     }
     waiting = true;
     showHostFarm();
@@ -147,6 +155,7 @@
     for (const name of LIST_NAMES) {
       const have = shown.lists[name], truth = new Map(known.lists[name]), set = [], gone = [];
       if (name === 'decor') for (const id of pending.keys()) { if (have.has(id)) truth.set(id, have.get(id)); else truth.delete(id); } // The host has not answered yet.
+      if (name === 'furniture') for (const { body } of work.values()) if (body.op !== 'collect') { if (have.has(body.station)) truth.set(body.station, have.get(body.station)); else truth.delete(body.station); }
       for (const [id, json] of truth) if (have.get(id) !== json) set.push({ id, record: JSON.parse(json), was: have.has(id) ? JSON.parse(have.get(id)) : null });
       for (const id of have.keys()) if (!truth.has(id)) gone.push(id);
       change[name] = { set, gone };
@@ -332,7 +341,8 @@
     while (homeQueue.length) {
       const placed = readPlaced();
       if (!placed) return; // Loading; frame() comes back to it.
-      const { author, homeId, message } = homeQueue.shift();
+      const { author, homeId, message, characterId, isWork } = homeQueue.shift();
+      if (isWork) { doWork(author, characterId, message); continue; }
       const now = new Map(placed.decor.map(record => [String(record.id), record]));
       const theirs = record => !!homeId && !isWindow(record.key) && deps.furnitureHomeId(record) === homeId;
       const asked = Array.isArray(message.set) ? message.set.slice(0, MAX_HOME_EDITS) : [], askedGone = Array.isArray(message.gone) ? message.gone.slice(0, MAX_HOME_EDITS).map(String) : [];
@@ -350,6 +360,80 @@
       tellChanges(false); // Everyone, and before the answer: the guest compares with this.
       link.send({ k: 'w:homeDone', seq: Number(message.seq) || 0, refused }, author);
     }
+  }
+
+  // ── A guest at a processing station ───────────────────────────────────
+  const newId = () => (window.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const tellWork = entry => { if (link) link.send({ k: 'w:work', ...entry.body }, link.hostId); };
+  function askWork(body, more) {
+    const entry = { body: { id: newId(), ...body }, ...more };
+    work.set(entry.body.id, entry); stats.work++;
+    tellWork(entry);
+  }
+  function rememberStation(station) { // What this window shows there is already right.
+    const record = readPlaced()?.furniture.find(one => LISTS.furniture(one) === station);
+    if (record) shown.lists.furniture.set(station, JSON.stringify(record));
+  }
+  function stationLoaded(obj, itemKey) { // `itemKey` left this player's bag, and the station shows the batch.
+    const job = obj.getJob(), station = stationId(obj);
+    job.work = newId();
+    homeSaveDue = true;
+    rememberStation(station);
+    askWork({ op: 'load', station, work: job.work, itemKey, job: JSON.parse(JSON.stringify(job)) }, { stars: job.inputStars });
+  }
+  function stationEmptied(obj, job) { // Its goods are in this player's bag.
+    const station = stationId(obj);
+    homeSaveDue = true;
+    rememberStation(station);
+    askWork({ op: 'emptied', station, work: job.work }, { goods: job.outputs.map(output => ({ key: output.key, stars: job.collectionPlan?.stars || job.inputStars, count: job.collectionPlan?.units || 1 })) });
+  }
+  function askStationDelivery(obj) { // To Farm Storage, by the host.
+    const station = stationId(obj);
+    for (const { body } of work.values()) if (body.op === 'collect' && body.station === station) return { ok: true, message: 'Already on its way to Farm Storage.' };
+    askWork({ op: 'collect', station, work: obj.getJob()?.work || null });
+    return { ok: true, message: 'Taking it to Farm Storage…' };
+  }
+  function onWorkDone(message) {
+    const entry = work.get(message.id);
+    if (!entry) return;
+    work.delete(message.id);
+    const { op, itemKey } = entry.body;
+    if (!message.ok) {
+      if (op === 'load') deps.giveIngredient(itemKey, entry.stars);
+      if (op === 'emptied') for (const { key, stars, count } of entry.goods) deps.takeGoods(key, stars, count);
+      if (op !== 'collect') homeSaveDue = true;
+    }
+    if (typeof message.message === 'string' && message.message) deps.showToast(message.message, message.ok === true);
+    waiting = true;
+    showHostFarm();
+  }
+  function takeWork(author, characterId, message) { homeQueue.push({ author, characterId, message, isWork: true }); placeHomes(); } // Host. characterId: null unless they are a farmhand.
+  function doWork(author, characterId, message) {
+    const id = typeof message.id === 'string' && message.id.length <= 100 ? message.id : null;
+    if (!id) return;
+    let answer = answers.get(id);
+    if (!answer) {
+      answer = attempt('station', () => runWork(characterId, message)) || { ok: false, message: 'The station could not do that.' };
+      answers.set(id, answer);
+      if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value);
+      stats.work++; if (!answer.ok) stats.refused++;
+      tellChanges(false); // Before the answer: the guest compares with this.
+    }
+    link.send({ k: 'w:workDone', id, ok: answer.ok === true, message: answer.message || '' }, author);
+  }
+  function runWork(characterId, { op, station, work: batch, itemKey, job }) {
+    if (!characterId) return { ok: false, message: 'Only the farm’s owner and farmhands can use this.' };
+    const stations = Array.from(deps.processingFurnitureObjects);
+    const holding = typeof batch === 'string' && batch ? stations.find(obj => obj.getJob?.()?.work === batch) : null; // Found again after it was moved.
+    if (op === 'load') {
+      if (holding) return { ok: true };
+      const obj = stations.find(one => stationId(one) === station);
+      if (!obj || typeof itemKey !== 'string' || typeof batch !== 'string') return { ok: false, message: 'That station is not there any more.' };
+      return obj.takeGuestLoad({ itemKey, job, work: batch, characterId });
+    }
+    const obj = holding || (op === 'collect' && !batch ? stations.find(one => stationId(one) === station) : null);
+    if (!obj) return { ok: false, message: 'That batch was already collected.' };
+    return obj.takeGuestCollect({ characterId, emptied: op === 'emptied' });
   }
 
   // ── The player, when something is built where they are ────────────────
@@ -431,7 +515,7 @@
   }
   function begin(nextLink) {
     link = nextLink;
-    lostLink = pending.size > 0 || homeEdited; homeQueue = [];
+    lostLink = pending.size > 0 || homeEdited || work.size > 0; homeQueue = [];
     known = emptyState(); shown = emptyState(); waiting = barnRoomsStale = bodiesDue = false; stuckIn.clear();
     scanAt = herdAt = herdSentAt = herdSeenAt = -Infinity; herdSent = ''; herdList = null; seenRevision = undefined; seenBounds = window.FarmExpansion?.bounds;
   }
@@ -440,8 +524,9 @@
   window.CoopFarmObjects = Object.freeze({
     init(injected) { deps = injected; },
     begin, end, frame, beforeTiles, everything, receive, onHerd, takeHome, onHomeDone,
+    takeWork, onWorkDone, stationLoaded, stationEmptied, askStationDelivery,
     noteLayoutSaved() { if (link && !link.isHost) homeEdited = true; }, // From FarmEditor: every change to furniture ends in a save.
     takeSaveRequest() { const due = homeSaveDue; homeSaveDue = false; return due; }, // Their bag must be saved together with their home.
-    debug: () => ({ waiting, pending: pending.size, lists: Object.fromEntries(LIST_NAMES.map(name => [name, known.lists[name].size])), ...stats }),
+    debug: () => ({ waiting, pending: pending.size, asked: work.size, lists: Object.fromEntries(LIST_NAMES.map(name => [name, known.lists[name].size])), ...stats }),
   });
 })();

@@ -2880,12 +2880,27 @@
         let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
         // Every batch goes to Farm Storage, however it was loaded. The Pack is only the fallback for a player without
         // storage permission, or an output the shared ledger cannot hold.
+        // Co-op: a guest's window shows the host's batches. What a guest loads runs on the host's farm (js/coop-farm-objects.js);
+        // job.work names that request, and job.coopOwner the farmer whose bag it is for when Farm Storage is not an option.
+        const coopGuest = () => window.CoopWorld?.isGuest() === true;
+        const mayUseStation = () => !coopGuest() || (window.CoopWorld.guestMay('stations') && window.FarmAccess.membershipRole() === 'farmhand');
+        const GUEST_ONLY_FARMHANDS = 'Only the farm’s owner and farmhands can use this.';
+        const ownBatch = () => !job?.coopOwner || job.coopOwner === _playerData?.characterId;
+        const outputsFitStorage = outputs => !!outputs?.length && !outputs.some(output => window.AlchemySystem?.parseBrewedItemKey?.(output.key) || window.AnimalHides?.isHide?.(output.key));
+        function shareLoadedJob(itemKey) { // Guest: the ingredient is out of the bag and `job` is set here; the host starts the real batch.
+          job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier); // With the skills of whoever loaded it.
+          if (!hasFarmPermission('storage') || !outputsFitStorage(job.outputs)) job.coopOwner = _playerData?.characterId;
+          window.CoopFarmObjects.stationLoaded(obj, itemKey);
+        }
         function usesSharedOutput() {
+          if (job?.coopOwner) return false;
+          if (coopGuest()) return !!job?.sharedDelivery || outputsFitStorage(job?.outputs); // Only says where the host will put it.
           if (job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore') return true;
           return !!job?.outputs?.length && !!window.FarmProduction?.familyStorageAccess?.()
-            && !job.outputs.some(output => window.AlchemySystem?.parseBrewedItemKey?.(output.key) || window.AnimalHides?.isHide?.(output.key));
+            && outputsFitStorage(job.outputs);
         }
         function finishSharedJob(notify = true) {
+          if (coopGuest()) return { ok: false, message: 'The host’s farm delivers this batch.' };
           if (!job || !hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
           const production = window.FarmProduction;
           if (!production?.createSharedDelivery || !production?.creditSharedDelivery) return { ok: false, message: 'Farm Storage is not ready.' };
@@ -2946,6 +2961,7 @@
           }
           const finished = job;
           job = null;
+          if (coopGuest()) window.CoopFarmObjects.stationEmptied(obj, finished);
           if (finished.source === 'family-chore' && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; } // Do not grant goods for a batch that is still saved as ready.
           const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore', finished.collectionPlan);
           window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
@@ -2959,7 +2975,8 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (usesSharedOutput()) collectAutomaticFamilyOutput(); // Also runs from FarmProduction's tick while you are away from the farm.
+          if (job && (coopGuest() ? !job.coopOwner || !ownBatch() || !mayUseStation() : !ownBatch())) { /* Finished by the host, or collected by the farmer it is for. */ }
+          else if (usesSharedOutput()) collectAutomaticFamilyOutput(); // Also runs from FarmProduction's tick while you are away from the farm.
           else if (job?.kind === 'timed' && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
@@ -2999,6 +3016,36 @@
           startTimedJob({ outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat } = {}) { return startTimedJob(outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat); }, // Used by assigned livestock without coupling dew-vats.js to timeline internals.
           getJob() { return job; }, // read by saveFarmLayout
           setSharedJob(next) { job = next ? { ...next } : null; }, // A co-op guest shows the host's batch.
+          // Host: start what a guest put in. Returns { ok, message }.
+          takeGuestLoad({ itemKey, job: sent, work, characterId }) {
+            if (def.specialMode || job) return { ok: false, message: `${def.name} is already working on a batch.` };
+            if (!obj.familyCanLoad()) return { ok: false, message: 'Assign housed Small livestock to this squeezing vat before starting it.' };
+            const plain = value => !!value && typeof value.key === 'string' && !!value.key && typeof value.label === 'string';
+            const outputs = window.ItemProcessing.getProcessingOutputs(def.method, itemKey)
+              || (Array.isArray(sent?.outputs) && sent.outputs.length <= 4 && sent.outputs.every(plain) ? sent.outputs : null); // An ingredient only the guest's game has a definition for.
+            const stars = Math.max(1, Math.min(5, Math.round(Number(sent?.inputStars)) || 3)), plan = sent?.collectionPlan;
+            const record = processingJobRecord(outputs, stars, ITEM_DEFS[itemKey]?.label || String(sent?.inputLabel || 'Batch').slice(0, 80), 'manual', 1, isAging);
+            if (!record) return { ok: false, message: 'This station cannot process that.' };
+            record.collectionPlan = { stars: Math.max(1, Math.min(5, Math.round(Number(plan?.stars)) || stars)), units: Number(plan?.units) === 2 ? 2 : 1 };
+            record.work = work;
+            if (sent?.coopOwner || !outputsFitStorage(outputs)) record.coopOwner = characterId;
+            for (const output of outputs) window.ItemProcessing.ensureProcessedItemDef(output);
+            job = record; nextFamilyDeliveryHour = -Infinity;
+            if (window.FarmEditor.saveFarmLayout() === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; }
+            triggerBurst();
+            return { ok: true };
+          },
+          // Host: a guest asks for a ready batch. `emptied`: it was theirs and is in their bag now; otherwise it goes to Farm Storage.
+          takeGuestCollect({ characterId, emptied }) {
+            if (!job || jobRemainingHours() > (emptied ? 0.5 : 0)) return { ok: false, message: job ? `${def.name} is still working.` : 'That batch was already collected.' };
+            if (!emptied) return usesSharedOutput() ? finishSharedJob(false) : { ok: false, message: 'That batch is for somebody else’s bag.' };
+            if (job.coopOwner !== characterId) return { ok: false, message: 'That batch is for somebody else’s bag.' };
+            const finished = job;
+            job = null;
+            if (window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
+            window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
+            return { ok: true };
+          },
           familyRecipe(itemKey) {
             // Tea is a three-herb recipe UI, not a single-ingredient processor.
             if (def.specialMode) return null;
@@ -3010,12 +3057,12 @@
             const worker = window.DewVats?.assignedWorkerForVat?.(obj.id); // A loader may supply a vat, but may not bypass its dedicated stomper requirement.
             return !!worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id));
           },
-          familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
+          familyReady() { return !!job && !job.coopOwner && !!job.outputs?.length && jobRemainingHours() <= 0; },
           storesToFarm: usesSharedOutput, // The Farm panel labels its collect button with the real destination.
           collectAutomaticFamilyOutput,
           // Detached planning never consults the loaded character's storage grant or performs a save.
           inactiveFamilyJobKind() {
-            if (!obj.familyEligible || job?.sharedDelivery) return null;
+            if (!obj.familyEligible || job?.sharedDelivery || job?.coopOwner) return null;
             if (!job) return 'processingLoad';
             const hour = window.ItemProcessing?.gameHour?.(); // Do not mutate a legacy clock during detached planning.
             return job.outputs?.length && Number.isFinite(hour) && Number.isFinite(job.readyAtGameHour) && job.readyAtGameHour <= hour
@@ -3083,6 +3130,7 @@
                 return [{ icon: '⏳', label: `${isAging ? 'Aging' : 'Processing'}… ${window.ItemProcessing.formatProcessHours(remainingHours)} left`, action: 'obj_process_' + furnitureKey, style: 'secondary', allowed: false }];
               }
               const outDef = job.outputs?.[0] || {};
+              if (coopGuest() && (!ownBatch() || (!job.coopOwner && !usesSharedOutput()))) return [{ icon: outDef.icon || def.icon, label: `${outDef.label || 'Finished batch'} (somebody else’s)`, action: 'obj_process_' + furnitureKey, style: 'secondary', allowed: false }];
               return [{ icon: outDef.icon || def.icon, label: `${usesSharedOutput() ? 'Store' : 'Collect'} ${outDef.label || 'finished batch'}`, action: 'obj_process_' + furnitureKey, style: 'primary', allowed: true }];
             }
             // Insertion eligibility requires the ingredient to actually be
@@ -3107,11 +3155,13 @@
           },
           onAction(action) {
             if (action !== 'obj_process_' + furnitureKey) return { ok: false, message: 'Unknown processor action.' };
-            if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use this for now.' }; // Its job is not shared yet, so the ingredients would be lost.
             if (def.specialMode === 'teaGrinder') return window.TeaGrinder?.open?.() || { ok: false, message: 'Tea Grinder failed to initialize.' }; // Uses the processor's normal world interaction while delegating three-herb recipe UI/state.
+            if (!mayUseStation()) return { ok: false, message: GUEST_ONLY_FARMHANDS };
             if (job) {
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
+              if (coopGuest() && !job.coopOwner) return window.CoopFarmObjects.askStationDelivery(obj);
+              if (coopGuest() && !ownBatch()) return { ok: false, message: 'That batch is for somebody else’s bag.' };
               if (usesSharedOutput()) return finishSharedJob(false);
               if (job.kind === 'timed') return finishTimedJob(false);
               if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
@@ -3120,6 +3170,7 @@
               const fixedFamilyQuality = familyBatch();
               const finished = job; // Retain the ready aging batch if persistence refuses to clear it.
               job = null;
+              if (coopGuest()) window.CoopFarmObjects.stationEmptied(obj, finished);
               if (fixedFamilyQuality && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
               const outputStars = addProcessedOutputs(outputs, inputStars, def.method, finished.yieldMultiplier, fixedFamilyQuality, finished.collectionPlan);
               if (!fixedFamilyQuality) window.FarmEditor.saveFarmLayout();
@@ -3144,11 +3195,13 @@
             const durationHours = baseProcessingHours(def.method); // Manual, unmodified duration; never affected by skill/perks.
             if (isAging) {
               job = { kind: 'aging', outputs, readyAtGameHour: now + durationHours, durationHours, inputStars, inputLabel };
+              if (coopGuest()) shareLoadedJob(active.key);
               window.FarmEditor.saveFarmLayout();
               window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processStart);
               return { ok: true, message: `${def.icon} Set ${inputLabel} to age for ${window.ItemProcessing.formatProcessHours(durationHours)}.` };
             }
             const started = startTimedJob(outputs, inputStars, inputLabel);
+            if (started.ok && coopGuest()) shareLoadedJob(active.key);
             return started.ok
               ? { ok: true, message: `${def.icon} Started processing 1 ${inputLabel}; ready in ${window.ItemProcessing.formatProcessHours(started.durationHours)}.` }
               : started;
@@ -3160,7 +3213,7 @@
           // re-validates everything itself (held item, job state, and the
           // ItemProcessing result) from scratch rather than trusting this.
           beginHeldInsertion() {
-            if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use this for now.' };
+            if (!mayUseStation()) return { ok: false, message: GUEST_ONLY_FARMHANDS };
             if (def.specialMode === 'teaGrinder') return { ok: false, message: 'Use the Tea Grinder interaction to choose three herbs.' }; // Tea Grinder never consumes a single held item through the generic drink-style insertion animation.
             if (job) return { ok: false, message: `${def.name} is busy right now.` };
             if (heldMode !== 'item') return { ok: false, message: def.name + ' needs a held ingredient.' };
@@ -15369,6 +15422,15 @@
           const itemKey = DECORATIVE_FURNITURE_DEFS[key]?.itemKey;
           if (!itemKey) return;
           inventory[itemKey] = Math.max(0, (inventory[itemKey] || 0) + count); clampInventoryStack(itemKey); window.HudUpdate.refreshItemScroll();
+        },
+        giveIngredient: (key, stars) => { // Back into a guest's bag: the host's station did not take it.
+          if (window.CookingSystem?.isFarmFoodStock?.({}, key) && window.CookingSystem.addQualityStock) window.CookingSystem.addQualityStock(key, stars, 1);
+          else { inventory[key] = (inventory[key] || 0) + 1; clampInventoryStack(key); }
+          window.HudUpdate.refreshItemScroll();
+        },
+        takeGoods: (key, stars, count) => { // Out of it again: the host's station no longer had them.
+          for (let i = 0; i < count && (inventory[key] || 0) > 0; i++) if (!window.CookingSystem?.consumeQuality?.(key, stars, 1)) { inventory[key]--; clampInventoryStack(key); }
+          window.HudUpdate.refreshItemScroll();
         },
         getPlayer: () => player, getCurrentArea: () => currentArea, getFarmBuildings: () => farmBuildings,
         getShippingBox: () => shippingBoxObject,
