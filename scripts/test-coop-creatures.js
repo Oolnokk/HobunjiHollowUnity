@@ -43,7 +43,7 @@ function makeWindow(name, { guest = false, area = 'map_a' } = {}) {
   w.CoopCreatures.init({
     TILE: 55, hostileObjects: t.hostiles, companionObjects: t.companions, getPlayer: () => me, getCurrentArea: () => t.area, isSharedArea: a => a.startsWith('map_'),
     makeCreatureEntity: make, despawnCreature: c => t.despawned.push(c), damageCreature, estimateLoss: (c, amount, opts, guarding) => w.ResourceSystem.estimateHealthLoss(c, amount * (guarding ? 0.3 : 1), opts), floorYAt: () => 0, updateVisualLod: () => false, updateCreatureMesh() {}, updateCreatureAnimFrame() {}, showLeapFrame() {},
-    transitionCreatureToDeath: c => { assert.equal(c.coopCopy, null); t.hostiles.delete(c); t.dead.push(c); return true; },
+    transitionCreatureToDeath: (c, fromX, fromY) => { t.fall = { rest: c.deathRestAt, from: [fromX, fromY] }; assert.equal(c.coopCopy, null); t.hostiles.delete(c); t.dead.push(c); return true; },
   });
   Object.assign(t, {
     add: (key, x, y, opts) => { const c = make(key, x, y, opts); t.hostiles.add(c); return c; },
@@ -142,7 +142,10 @@ const beat = windows => { nowMs += 1000; windows.forEach(t => t.beat()); };
   // Death is announced once, and becomes the guest's own corpse.
   guest.w.DamageAuthority.hit(copy, 500, 100, 100, 0, { attacker: guest.me });
   assert.equal(guest.dead.length, 0);
+  wolf.deathTargetX = wolf.x + 50; wolf.deathTargetY = wolf.y - 20; wolf.deathHadImpulse = true; wolf.deathAwayAngle = 0; // What js/creature-death.js rolled in the host's window.
   await run(all);
+  assert.ok(Math.hypot(guest.fall.rest.x - wolf.deathTargetX, guest.fall.rest.y - wolf.deathTargetY) < 0.2, 'the body lies in the same place in both windows');
+  assert.ok(guest.fall.from[0] < copy.x && Math.abs(guest.fall.from[1] - copy.y) < 0.01, 'and was thrown the same way'); assert.equal(copy.deathRestAt, null);
   assert.equal(guest.dead.length, 1); assert.equal(guest.dead[0], copy); assert.equal(copy.health, 0);
   assert.equal(guest.copies().filter(c => c.creatureKey === 'wolf').length, 0, 'not raised again');
 

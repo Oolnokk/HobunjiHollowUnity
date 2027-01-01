@@ -460,12 +460,13 @@
     const isDamageOverTime = /^(bleedingHealth|poisonedHealth|burningHealth|kindlingHealth)$/.test(String(c._lethalDamageCause || ''));
     const hasImpactImpulse = sourceIsDistant && !isDamageOverTime; // Used to prevent ambient/DoT deaths from skidding across a tile arbitrarily.
     const awayAngle = hasImpactImpulse ? Math.atan2(c.y - fromY, c.x - fromX) : (Number(c.facing) || 0);
-    const rest = hasImpactImpulse ? _findRestTile(c, awayAngle) : {
-      x: c.x, y: c.y,
-      col: deps.clamp(Math.floor(c.x / deps.TILE), 0, (c.areaCols || deps.COLS) - 1),
-      row: deps.clamp(Math.floor(c.y / deps.TILE), 0, (c.areaRows || deps.ROWS) - 1),
+    const still = c.deathRestAt || c; // deathRestAt: where the co-op window that ran it has the body (js/coop-creatures.js).
+    const rest = hasImpactImpulse && !c.deathRestAt ? _findRestTile(c, awayAngle) : {
+      x: still.x, y: still.y,
+      col: deps.clamp(Math.floor(still.x / deps.TILE), 0, (c.areaCols || deps.COLS) - 1),
+      row: deps.clamp(Math.floor(still.y / deps.TILE), 0, (c.areaRows || deps.ROWS) - 1),
     }; // Bleeding, poison, burning and unforced deaths collapse where they stood.
-    c.deathTargetSurfaceY=Number.isFinite(c.deathSurfaceY)&&hasImpactImpulse?(sameStorySupport(c,rest.x,rest.y)??c.deathSurfaceY):c.deathSurfaceY; // Sample once, not every animation frame.
+    c.deathTargetSurfaceY=Number.isFinite(c.deathSurfaceY)&&(hasImpactImpulse||c.deathRestAt)?(sameStorySupport(c,rest.x,rest.y)??c.deathSurfaceY):c.deathSurfaceY; // Sample once, not every animation frame.
     c.deathDirection = _impactDirection(c, fromX, fromY);
     c.deathAwayAngle = awayAngle;
     c.deathHadImpulse = hasImpactImpulse; // Mobile-readable proof of whether the corpse actually received a horizontal hit.

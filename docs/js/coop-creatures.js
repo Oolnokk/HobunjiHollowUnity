@@ -384,7 +384,8 @@
     for (const c of deps.companionObjects) if (c.areaId === area && !c.coopCopy && (c.health > 0 || c._downed) && c.master === local && !c.banditCompanion && !isPrivate(c)) add(c);
     const died = [];
     for (const [c, rec] of mine) if (!rec.seen) {
-      if ((!c.isCompanion || c.banditCompanion) && (c._deathTransitionStarted || c.health <= 0)) died.push({ n: rec.num, u: c.coopId || null, x: r1(num(c.x)), y: r1(num(c.y)), cause: String(c._lethalDamageCause || '').slice(0, 40) });
+      if ((!c.isCompanion || c.banditCompanion) && (c._deathTransitionStarted || c.health <= 0)) died.push({ n: rec.num, u: c.coopId || null, cause: String(c._lethalDamageCause || '').slice(0, 40),
+        ...(c._deathTransitionStarted && finite(c.deathTargetX) && finite(c.deathTargetY) ? { x: r1(c.deathTargetX), y: r1(c.deathTargetY), ...(c.deathHadImpulse ? { a: r3(num(c.deathAwayAngle)) } : {}) } : {}) }); // Where the body comes to rest and which way the blow threw it: a random roll.
       mine.delete(c); byNum.delete(rec.num);
     }
     if (died.length) link.send({ k: 'died', area, list: died });
@@ -601,7 +602,10 @@
     if (window.TownMineDescent && !c._mineDescentDeathRolled) { c._mineDescentDeathRolled = true; if (copy.original) window.TownMineDescent.countOthers?.(deps.getCurrentArea(), 0, 1); } // Its own window rolled for the hole.
     c.vx = c.vy = 0; c.health = 0; if (entry.cause) c._lethalDamageCause = String(entry.cause).slice(0, 40);
     stats.died++;
-    deps.transitionCreatureToDeath(c, finite(entry.x) ? entry.x : c.x, finite(entry.y) ? entry.y : c.y);
+    const tile = deps.TILE, thrown = finite(entry.a); // Falls from where it is drawn here to where the runner's body lies.
+    c.deathRestAt = finite(entry.x) && finite(entry.y) && Math.hypot(entry.x - c.x, entry.y - c.y) < SNAP_TILES * 2 * tile ? { x: entry.x, y: entry.y } : null;
+    deps.transitionCreatureToDeath(c, thrown ? c.x - Math.cos(entry.a) * tile : c.x, thrown ? c.y - Math.sin(entry.a) * tile : c.y);
+    c.deathRestAt = null;
   }
 
   function onDied(author, message) {

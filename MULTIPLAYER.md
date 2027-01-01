@@ -269,7 +269,7 @@ In the second window load the **same world with a different farmer**. Either win
   (`estimateHealthLoss`), because Spirit Heal, Mirrored and the like read "damage dealt" off it; the real number follows.
   A creature hitting another window's player
   (`RemotePlayerState.applyHit`) is sent to that window, which judges dodge, counter and damage. The runner says when a
-  creature died; each window then makes its own corpse, loot and XP.
+  creature died and where its body comes to rest (a random roll, `deathRestAt`); each window then makes its own corpse, loot and XP.
 - **Companions and mounts** are run by their owner's window everywhere and copied to the others, where enemies can attack them.
 - **Shots** are redrawn in the other windows with `showOnly`: they hit nothing there.
 - **What creatures know of another window's player:** place, Health, Stamina, prone, riding, rolling (and whether the roll was
