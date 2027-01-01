@@ -23,8 +23,8 @@
   const SCAN_MS = 250, WATER_MS = 2000, RESTORE_MS = 1000, SHARED_MS = 500, SLOW_MS = 2000;
   const NPC_MS = 100, NPC_ROSTER_MS = 1000, NPC_MOVED_MS = 4000, NPC_SNAP_TILES = 4, NPC_PULL = 8, TALK_MS = 1000, TALK_LOCK_MS = 2500;
   const GUEST_SAVE_MS = 10000, HOST_WRITE_MS = 30000, JOIN_RETRY_MS = 2000;
-  const MAX_LIST = 20000, MAX_SAVE = 1500000, ONLINE_SAVE_MS = 60000;
-  const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil']); // Everything else on the farm would only change the guest's copy.
+  const MAX_LIST = 20000, MAX_SAVE = 1500000, ONLINE_SAVE_MS = 60000, HOME_SAVE_MS = 3000;
+  const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil', 'ownHome']); // ownHome: furnishing their own cabin. Everything else on the farm would only change the guest's copy.
   const HOST_MEMBER_FIELDS = ['residence', 'visiting', 'departure']; // The world's side of a membership: a guest's copy never replaces it.
 
   let deps = null;                // See init() in game.js.
@@ -357,21 +357,32 @@
     Object.assign(deps.calendar, { weather: value.weather, nextRainWindows: clone(value.nextRainWindows), lastRainDay: value.lastRainDay });
     window.WeatherFX?.updateRainState?.();
   }
-  function applyGrant(grant) { // The owner can accept or change a farmhand while they are playing.
+  function applyGrant({ grant, residence }) { // The owner can accept or change a farmhand while they are playing.
     const profile = window.__hobunjiPlayerProfile;
     if (!profile || profile.isWorldOwner) return;
     const had = profile.membershipRole === 'farmhand';
     profile.membershipRole = grant ? 'farmhand' : 'visitor';
     profile.farmhandPermissions = { ...window.FarmMembership?.permissions?.(null, null), ...(grant?.permissions || {}) };
+    if (JSON.stringify(profile.residence || null) !== JSON.stringify(residence || null)) { profile.residence = residence || null; window.FarmAccess?.invalidateOtherHouseholds?.(); }
     window.WorldMetaStore?.saveField?.(worldId(), 'farmhands', (field('farmhands') || []).filter(entry => entry?.characterId !== profile.characterId).concat(grant ? [grant] : []));
     if (grant && !had) deps.showToast('You are a farmhand here now.', true);
+  }
+
+  // What the owner decided about a farmer: the grant, and which cabin is theirs.
+  function standing(author) {
+    const id = link.profileOf(author)?.characterId, grant = grantOf(id);
+    return { grant, residence: (grant && field('members')?.[id]?.residence) || null };
+  }
+  function builtHomeOf(author) {
+    const home = standing(author).residence?.id;
+    return home && window.HousePieces?.cabinForHome?.(home)?.stage === 'built' ? home : null;
   }
 
   // ── The guest's farmer ────────────────────────────────────────────────
   const readMeta = () => JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
   const isPlainId = id => typeof id === 'string' && !!id && id !== '__proto__' && id.length < 200;
 
-  function sendSave(force) { // Guest.
+  function sendSave(force, urgent = false) { // Guest.
     if (!synced) return;
     try {
       if (force) { deps.saveMember(); window.CharacterMetaSave?.flush?.(); }
@@ -382,7 +393,7 @@
       const json = JSON.stringify(body);
       if (json === sentSave) return;
       sentSave = json; stats.saves++;
-      link.send({ k: 'w:save', ...body }, link.hostId, { immediate: !!force });
+      link.send({ k: 'w:save', ...body, ...(urgent ? { now: true } : {}) }, link.hostId, { immediate: !!force });
     } catch (error) { setSaveState('failed'); console.warn('[coop] could not send this farmer to the host', error); }
   }
   function setSaveState(next) { if (saveState === next) return; saveState = next; link?.changed?.(); }
@@ -393,6 +404,7 @@
     if (!guestSaves.has(author)) writeAt = -Infinity; // The first one goes in at once: the owner may want to accept a new farmer.
     const known = readMeta()?.characters?.find(entry => entry.id === id)?.playerId; // Only the farmer's own computer knows their playerId.
     if ((known && known !== message.character.playerId) || JSON.stringify([message.character, message.member, message.own]).length > MAX_SAVE) { link.send({ k: 'w:saved', ok: false }, author); return; }
+    if (message.now === true) writeAt = -Infinity; // Their home is already in the host's save.
     guestSaves.set(author, { id, character: message.character, member: message.member, own: message.own || null, dirty: true });
   }
   function writeGuests() {
@@ -429,8 +441,8 @@
     pollShared(true); // So nothing in the full copy is also sent as a change afterwards.
     const cuts = [];
     for (const [zone, log] of zoneLog) for (const [col, row] of log.values()) cuts.push(['cut', zone, col, row, null]);
-    lastGrants.set(author, JSON.stringify(grantOf(characterId)));
-    link.send({ k: 'w:sync', farm, tiles, shared: sharedShadow, ruins: field('ruinProgress') || null, terrain: deps.serializeTerrain(), cuts, weather: weather(), grant: grantOf(characterId),
+    lastGrants.set(author, JSON.stringify(standing(author)));
+    link.send({ k: 'w:sync', farm, tiles, shared: sharedShadow, ruins: field('ruinProgress') || null, terrain: deps.serializeTerrain(), cuts, weather: weather(), ...standing(author),
       own: isPlainId(characterId) ? field('members')?.[characterId]?.coopPrivate || null : null }, author);
   }
   function onSync(message) { // Guest.
@@ -440,7 +452,7 @@
     onTiles({ list: message.tiles });
     setAllShared(message.shared);
     applyWeather(message.weather);
-    applyGrant(message.grant);
+    applyGrant(message);
     if (isMap(message.terrain)) {
       deps.restoreTerrain(message.terrain);
       for (const edit of terrainEdits(message.terrain)) if (deps.zoneScenes.get(edit[1])?.grid) applyZoneEdit(edit);
@@ -471,6 +483,7 @@
       if (message.k === 'w:join') return onJoin(author);
       if (message.k === 'w:edit') return onGuestEdit(author, message);
       if (message.k === 'w:save') return onGuestSave(author, message);
+      if (message.k === 'w:home') return farmObjects()?.takeHome(author, builtHomeOf(author), message);
     } else if (author === link.hostId) {
       if (message.k === 'w:sync') return onSync(message);
       if (!synced) return;
@@ -478,7 +491,8 @@
       if (message.k === 'w:farm') return farmObjects()?.receive(message);
       if (message.k === 'w:sharedAll') return setAllShared(message.values);
       if (message.k === 'w:weather') return applyWeather(message.value);
-      if (message.k === 'w:grant') return applyGrant(message.grant);
+      if (message.k === 'w:grant') return applyGrant(message);
+      if (message.k === 'w:homeDone') return farmObjects()?.onHomeDone(message);
       if (message.k === 'w:saved') return setSaveState(message.ok ? 'saved' : 'refused');
     }
     if (!open()) return;
@@ -496,7 +510,8 @@
       if (!link.hostId) { synced = false; return; }
       if (!synced) { if (at - askedAt >= JOIN_RETRY_MS) { askedAt = at; link.send({ k: 'w:join' }, link.hostId); } return; }
       if (at - restoreAt >= RESTORE_MS) { restoreAt = at; restoreFarm(); }
-      if (at - guestSaveAt >= GUEST_SAVE_MS) { guestSaveAt = at; const force = sentSave === '' || (window.HobunjiCoopGuest?.online && at - forcedAt >= ONLINE_SAVE_MS); if (force) forcedAt = at; sendSave(force); } // The first one makes sure this world knows the farmer.
+      const homeSave = at - forcedAt >= HOME_SAVE_MS && farmObjects()?.takeSaveRequest() === true; // A piece must not be both in the bag and in the cabin.
+      if (homeSave || at - guestSaveAt >= GUEST_SAVE_MS) { guestSaveAt = at; const force = sentSave === '' || homeSave || (window.HobunjiCoopGuest?.online && at - forcedAt >= ONLINE_SAVE_MS); if (force) forcedAt = at; sendSave(force, homeSave); } // The first one makes sure this world knows the farmer.
       if (deps.calendar.day !== lastDay) { const later = deps.calendar.day > lastDay; lastDay = deps.calendar.day; if (later) deps.onGuestMorning(); } // The host's clock runs no day effects here.
     } else {
       if (at - writeAt >= HOST_WRITE_MS) writeGuests();
@@ -507,8 +522,8 @@
         const sky = JSON.stringify(weather());
         if (sky !== lastWeather) { lastWeather = sky; link.send({ k: 'w:weather', value: weather() }); }
         for (const id of link.peers()) {
-          const grant = grantOf(link.profileOf(id)?.characterId), json = JSON.stringify(grant);
-          if (lastGrants.has(id) && lastGrants.get(id) !== json) { lastGrants.set(id, json); link.send({ k: 'w:grant', grant }, id); }
+          const mine = standing(id), json = JSON.stringify(mine);
+          if (lastGrants.has(id) && lastGrants.get(id) !== json) { lastGrants.set(id, json); link.send({ k: 'w:grant', ...mine }, id); }
         }
       }
     }

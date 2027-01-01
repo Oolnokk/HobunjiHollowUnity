@@ -8,14 +8,19 @@
 //   Lists, by id     furniture (processing stations), decor, buildings (barns, nursery), production, livestock
 //   Whole values     house (rooms, doors, walls), objects (shipping box, supply box, bird coop), breeding pairs,
 //                    incubators, building colors, land expansions
+//   A guest's home   decor only, the other way: a guest furnishes their own cabin by the usual rules in their own window,
+//                    which sends the pieces that changed. The host checks that they belong to that farmer's home, puts
+//                    them on the real farm and answers; the guest's own list (`pending`) is left alone until then. What the
+//                    host does not have afterwards goes back into the guest's bag, and what it still has is set again.
 //   The herd         where each animal stands: one window walks them (the same rule as the townspeople), others follow.
 //
 // Messages: 'w:farm' {full, set: {list: [record]}, gone: {list: [id]}, whole: {name: value}} from the host,
-//           'w:herd' {list: [[livestock id, col, row, in the barn]]} from whoever runs the farm.
+//           'w:herd' {list: [[livestock id, col, row, in the barn]]} from whoever runs the farm,
+//           'w:home' {seq, set: [decor record], gone: [id]} from a guest, answered with 'w:homeDone' {seq, refused}.
 (() => {
   'use strict';
 
-  const SCAN_MS = 1000, HERD_MS = 200, HERD_REPEAT_MS = 1000, HERD_STALE_MS = 3000, MAX_RECORDS = 5000, FREE_TILE_RADIUS = 12;
+  const SCAN_MS = 1000, HERD_MS = 200, HERD_REPEAT_MS = 1000, HERD_STALE_MS = 3000, MAX_RECORDS = 5000, MAX_HOME_EDITS = 400, FREE_TILE_RADIUS = 12;
   const LISTS = Object.freeze({
     furniture: record => record.key + '_' + record.col + '_' + record.row, // A station's id is where it stands.
     decor: record => record.id, buildings: record => record.id, production: record => record.id, livestock: record => record.id,
@@ -31,8 +36,12 @@
   let scanAt = -Infinity, seenBounds = null, seenRevision;
   let herdAt = -Infinity, herdSentAt = -Infinity, herdSent = '', herdSeenAt = -Infinity, herdList = null;
   let barnRoomsStale = false, bodiesDue = false; // bodiesDue: animals were added while this player was elsewhere, where some cannot be placed.
+  let mine = new Map(), mineHome = null, homeEdited = false, homeSaveDue = false; // Guest: id -> JSON of the pieces at home when last compared.
+  let homeSeq = 0, lostLink = false;
+  const pending = new Map();        // Guest: id -> number of the message that told the host about it. Outlives a lost connection.
+  let homeQueue = [];               // Host: changes to guests' homes not yet on the farm.
   const stuckIn = new Set();        // Areas whose solid things changed since the player was last checked there.
-  const stats = { sent: 0, taken: 0, rebuilt: 0, failed: 0, herd: 0, freed: 0 };
+  const stats = { sent: 0, taken: 0, rebuilt: 0, failed: 0, herd: 0, freed: 0, home: 0, refused: 0 };
 
   function emptyState() { return { lists: Object.fromEntries(LIST_NAMES.map(name => [name, new Map()])), whole: new Map() }; }
   const now = () => performance.now();
@@ -107,7 +116,7 @@
   function receive(message) {
     if (!deps || !isMap(message)) return;
     stats.taken++;
-    if (message.full) known = emptyState();
+    if (message.full) { noteOwnHome(false); known = emptyState(); }
     for (const name of LIST_NAMES) {
       const list = known.lists[name], set = message.set?.[name], gone = message.gone?.[name];
       if (Array.isArray(gone)) for (const id of gone) list.delete(String(id));
@@ -118,6 +127,7 @@
       const records = readPlaced();
       shown = emptyState();
       if (records) noteDifferences(shown, readWorldFields(records));
+      if (lostLink) { lostLink = false; settleHome(Infinity); } // No answer will come for what was sent before.
     }
     waiting = true;
     showHostFarm();
@@ -130,16 +140,18 @@
 
   function showHostFarm() {
     if (!waiting || window.__hobunjiGameStarted !== true || editor()?.isRestoringLayout?.()) return;
+    noteOwnHome(true); // Before the host's word is laid over this farm.
     waiting = false;
     const change = {}, whole = {};
     let any = false;
     for (const name of LIST_NAMES) {
-      const truth = known.lists[name], mine = shown.lists[name], set = [], gone = [];
-      for (const [id, json] of truth) if (mine.get(id) !== json) set.push({ id, record: JSON.parse(json), was: mine.has(id) ? JSON.parse(mine.get(id)) : null });
-      for (const id of mine.keys()) if (!truth.has(id)) gone.push(id);
+      const have = shown.lists[name], truth = new Map(known.lists[name]), set = [], gone = [];
+      if (name === 'decor') for (const id of pending.keys()) { if (have.has(id)) truth.set(id, have.get(id)); else truth.delete(id); } // The host has not answered yet.
+      for (const [id, json] of truth) if (have.get(id) !== json) set.push({ id, record: JSON.parse(json), was: have.has(id) ? JSON.parse(have.get(id)) : null });
+      for (const id of have.keys()) if (!truth.has(id)) gone.push(id);
       change[name] = { set, gone };
       any ||= set.length > 0 || gone.length > 0;
-      shown.lists[name] = new Map(truth);
+      shown.lists[name] = truth;
     }
     for (const [name, json] of known.whole) if (shown.whole.get(name) !== json) { whole[name] = JSON.parse(json); shown.whole.set(name, json); any = true; }
     if (!any) return;
@@ -151,11 +163,12 @@
     if (whole.colors) attempt('building colors', () => window.FarmWorldSettings?.refreshStructures?.());
     attempt('animals', () => showLivestock(change.livestock));
     if (change.decor.set.some(({ record }) => record.wallPlacement?.houseWindowLink)) attempt('windows', () => window.HouseWindowLinkage?.restorePairs?.()?.catch?.(() => {}));
+    rememberHome();
     deps.refreshActionBar();
   }
 
   function store(whole) { // This window's own copy of the save, so its saves and reloads agree with what it shows.
-    const list = name => Array.from(known.lists[name].values(), json => JSON.parse(json)), value = name => (known.whole.has(name) ? JSON.parse(known.whole.get(name)) : undefined);
+    const list = name => Array.from(shown.lists[name].values(), json => JSON.parse(json)), value = name => (known.whole.has(name) ? JSON.parse(known.whole.get(name)) : undefined);
     window.WorldMetaStore?.saveField?.(worldId(), 'livestock', list('livestock'));
     for (const [name, saved] of Object.entries(WORLD_FIELDS)) if (whole[name] !== undefined) window.WorldMetaStore?.saveField?.(worldId(), saved, whole[name]);
     editor().storePlaced({ furniture: list('furniture'), decor: list('decor'), buildings: list('buildings'), production: list('production'), house: value('house'), objects: value('objects') || {} });
@@ -169,7 +182,7 @@
 
   // Everything that changed comes down first, so a piece can take a place another one just left.
   function rebuild({ furniture, decor, buildings, production }, { house, objects }) {
-    const { worldObjects, processingFurnitureObjects: stations, interiorFurnitureObjects: pieces } = deps;
+    const { worldObjects, processingFurnitureObjects: stations } = deps;
     const moved = entry => { const { troughs: _a, ...a } = entry.record, { troughs: _b, ...b } = entry.was || {}; return JSON.stringify(a) !== JSON.stringify(b); };
     const barns = buildings.set.filter(moved), removedBarns = new Set([...buildings.gone, ...barns.map(entry => entry.id)]);
     const sameStation = entry => entry.was && (entry.was.rotYDeg || 0) === (entry.record.rotYDeg || 0);
@@ -187,17 +200,7 @@
       stations.delete(obj); obj.reset?.();
     });
 
-    // Taking a table away lets go of its chairs, so those are set again as well.
-    const newPieces = new Map(decor.set.map(entry => [entry.id, entry.record])), oldPieces = new Set([...decor.gone, ...newPieces.keys()]);
-    for (const [id, json] of known.lists.decor) {
-      if (newPieces.has(id)) continue;
-      const record = JSON.parse(json);
-      if (record.tableId && oldPieces.has(record.tableId)) { newPieces.set(id, record); oldPieces.add(id); }
-    }
-    for (const obj of pieces.filter(one => oldPieces.has(String(one.id)) && !one.derivedLinkedWindow)) attempt('furniture', () => {
-      if (!newPieces.get(String(obj.id))?.wallPlacement) deps.unregisterSavedWallMount(obj.id);
-      if (pieces.includes(obj)) deps.disposeDecorativeFurniture(obj, false);
-    });
+    const newPieces = takeDownDecor(decor.gone, decor.set.map(entry => entry.record), Array.from(shown.lists.decor.values(), json => JSON.parse(json)));
 
     for (const id of removedBarns) attempt('barn', () => window.FarmBuildings.removeShared(id));
     if (production.gone.length) attempt('farm building', () => window.FarmProduction.applyShared([], production.gone));
@@ -238,6 +241,20 @@
     if (house || newPieces.size) stuckIn.add('interior');
     return removedBarns.size > 0;
   }
+  // Removes these pieces and the old version of those to set; returns what to set afterwards, by id.
+  function takeDownDecor(goneIds, records, all) {
+    const pieces = deps.interiorFurnitureObjects;
+    const next = new Map(records.map(record => [String(record.id), record])), old = new Set([...goneIds, ...next.keys()]);
+    for (const record of all) { // Taking a table away lets go of its chairs, so those are set again as well.
+      const id = String(record.id);
+      if (!old.has(id) && record.tableId && old.has(record.tableId)) { next.set(id, record); old.add(id); }
+    }
+    for (const obj of pieces.filter(one => old.has(String(one.id)) && !one.derivedLinkedWindow)) attempt('furniture', () => {
+      if (!next.get(String(obj.id))?.wallPlacement) deps.unregisterSavedWallMount(obj.id);
+      if (pieces.includes(obj)) deps.disposeDecorativeFurniture(obj, false);
+    });
+    return next;
+  }
   const stationId = obj => obj.furnitureKey + '_' + obj.col + '_' + obj.row;
   function registerOutputs(job) { for (const output of job?.outputs || []) window.ItemProcessing?.ensureProcessedItemDef?.(output); }
 
@@ -266,6 +283,73 @@
     animals.respawnWorldLivestock(); // Adds only those without a body, by the usual rules.
     bodiesDue = deps.getCurrentArea() !== 'farm';
     followHerd(); // Straight to where the host's animals stand.
+  }
+
+  // ── A guest's own home ────────────────────────────────────────────────
+  const isWindow = key => window.HouseWindowLinkage?.isWindowKey?.(key) === true; // Windows belong to the outside of the house.
+  function ownPieces(records) {
+    const list = new Map();
+    for (const record of records.decor) if (!isWindow(record.key) && deps.furnitureHomeId(record) === mineHome) list.set(String(record.id), JSON.stringify(record));
+    return list;
+  }
+  function rememberHome() { // What stands there now is no edit.
+    mineHome = window.FarmAccess?.ownCabinHomeId?.() || null;
+    const records = mineHome && readPlaced();
+    mine = records ? ownPieces(records) : new Map();
+    if (mineHome && !records) mineHome = null; // Not ready: tried again by frame().
+  }
+  function noteOwnHome(tell) { // Guest: what this player changed at home since the last look.
+    if (!homeEdited || !mineHome) return;
+    const records = readPlaced();
+    if (!records) return;
+    homeEdited = false;
+    const before = mine, set = [], gone = [];
+    mine = ownPieces(records);
+    for (const [id, json] of mine) if (before.get(id) !== json) { set.push(JSON.parse(json)); shown.lists.decor.set(id, json); }
+    for (const id of before.keys()) if (!mine.has(id)) { gone.push(id); shown.lists.decor.delete(id); }
+    if (!set.length && !gone.length) return;
+    homeSeq++; stats.home++; homeSaveDue = true;
+    for (const record of set) pending.set(String(record.id), homeSeq);
+    for (const id of gone) pending.set(id, homeSeq);
+    if (tell) link.send({ k: 'w:home', seq: homeSeq, set, gone }, link.hostId);
+  }
+  function settleHome(seq) { // The host has answered: its farm decides, and the bag follows.
+    for (const [id, sentAs] of pending) {
+      if (sentAs > seq) continue;
+      pending.delete(id);
+      const here = shown.lists.decor.get(id), there = known.lists.decor.get(id);
+      if (!!here !== !!there) { deps.giveFurniture(JSON.parse(here || there).key, here ? 1 : -1); homeSaveDue = true; }
+    }
+    waiting = true;
+  }
+  function onHomeDone(message) {
+    settleHome(Number(message.seq) || 0);
+    if (message.refused) deps.showToast('The host’s farm did not take that change to your home.', false);
+    showHostFarm();
+  }
+  function takeHome(author, homeId, message) { homeQueue.push({ author, homeId, message }); placeHomes(); } // Host. homeId: that farmer's built cabin, or null.
+  function placeHomes() {
+    while (homeQueue.length) {
+      const placed = readPlaced();
+      if (!placed) return; // Loading; frame() comes back to it.
+      const { author, homeId, message } = homeQueue.shift();
+      const now = new Map(placed.decor.map(record => [String(record.id), record]));
+      const theirs = record => !!homeId && !isWindow(record.key) && deps.furnitureHomeId(record) === homeId;
+      const asked = Array.isArray(message.set) ? message.set.slice(0, MAX_HOME_EDITS) : [], askedGone = Array.isArray(message.gone) ? message.gone.slice(0, MAX_HOME_EDITS).map(String) : [];
+      const set = asked.filter(record => isMap(record) && typeof record.id === 'string' && !!record.id && record.id.length <= 100 && Object.hasOwn(deps.DECORATIVE_FURNITURE_DEFS, record.key)
+        && Number.isFinite(record.col) && Number.isFinite(record.row) && record.area === 'interior' && theirs(record) && (!now.has(record.id) || theirs(now.get(record.id))));
+      const gone = askedGone.filter(id => now.has(id) && theirs(now.get(id)));
+      const refused = asked.length - set.length + askedGone.filter(id => now.has(id)).length - gone.length;
+      if (set.length || gone.length) {
+        editor().whileRestoring(() => { for (const record of takeDownDecor(gone, set, placed.decor).values()) editor().restoreDecorRecord(record); });
+        editor().saveFarmLayout();
+        stuckIn.add('interior');
+        stats.home++;
+      }
+      stats.refused += refused;
+      tellChanges(false); // Everyone, and before the answer: the guest compares with this.
+      link.send({ k: 'w:homeDone', seq: Number(message.seq) || 0, refused }, author);
+    }
   }
 
   // ── The player, when something is built where they are ────────────────
@@ -330,8 +414,13 @@
   // ── Driven by CoopWorld ───────────────────────────────────────────────
   function frame(at, runsFarm) { // Only while the world is shared. runsFarm: this window walks the farm's animals.
     if (!deps || !link) return;
-    if (link.isHost) { if (at - scanAt >= SCAN_MS) { scanAt = at; tellChanges(false); } }
-    else {
+    if (link.isHost) {
+      if (homeQueue.length) placeHomes();
+      if (at - scanAt >= SCAN_MS) { scanAt = at; tellChanges(false); }
+      if (stuckIn.size) settlePlayer();
+    } else {
+      if ((window.FarmAccess?.ownCabinHomeId?.() || null) !== mineHome) rememberHome(); // Just accepted, or given another cabin.
+      if (homeEdited) noteOwnHome(true);
       if (waiting) showHostFarm();
       if (bodiesDue && deps.getCurrentArea() === 'farm' && !deps.isMovingBetweenAreas()) { bodiesDue = false; attempt('animals', () => window.FarmAnimals.respawnWorldLivestock()); }
       if (barnRoomsStale || stuckIn.size) settlePlayer();
@@ -342,6 +431,7 @@
   }
   function begin(nextLink) {
     link = nextLink;
+    lostLink = pending.size > 0 || homeEdited; homeQueue = [];
     known = emptyState(); shown = emptyState(); waiting = barnRoomsStale = bodiesDue = false; stuckIn.clear();
     scanAt = herdAt = herdSentAt = herdSeenAt = -Infinity; herdSent = ''; herdList = null; seenRevision = undefined; seenBounds = window.FarmExpansion?.bounds;
   }
@@ -349,7 +439,9 @@
 
   window.CoopFarmObjects = Object.freeze({
     init(injected) { deps = injected; },
-    begin, end, frame, beforeTiles, everything, receive, onHerd,
-    debug: () => ({ waiting, lists: Object.fromEntries(LIST_NAMES.map(name => [name, known.lists[name].size])), ...stats }),
+    begin, end, frame, beforeTiles, everything, receive, onHerd, takeHome, onHomeDone,
+    noteLayoutSaved() { if (link && !link.isHost) homeEdited = true; }, // From FarmEditor: every change to furniture ends in a save.
+    takeSaveRequest() { const due = homeSaveDue; homeSaveDue = false; return due; }, // Their bag must be saved together with their home.
+    debug: () => ({ waiting, pending: pending.size, lists: Object.fromEntries(LIST_NAMES.map(name => [name, known.lists[name].size])), ...stats }),
   });
 })();

@@ -88,6 +88,11 @@ const beat = windows => { nowMs += 1000; windows.forEach(t => t.beat()); };
   for (const action of ['alterFarm', 'placeFurniture', 'livestock']) assert.equal(bo.w.FarmAccess.hasFarmPermission(action), false, action);
   assert.equal(host.w.FarmAccess.hasFarmPermission('alterSoil'), true);
 
+  // Given a cabin while playing: they know it is theirs, and may furnish it.
+  const housed = JSON.parse(host.store.get('hobunjiSaveMeta')); housed.worlds[0].members.Bo.residence = { id: 'home:Bo', kind: 'cabin' };
+  host.w.localStorage.setItem('hobunjiSaveMeta', JSON.stringify(housed)); await run(all, 200);
+  same(bo.w.__hobunjiPlayerProfile.residence, { id: 'home:Bo', kind: 'cabin' }); assert.ok(!cy.w.__hobunjiPlayerProfile.residence); assert.equal(bo.w.CoopWorld.guestMay('ownHome'), true);
+
   // A guest's hoe and seed reach everyone; growth on the host comes back.
   bo.edit(1, 1, { type: 'tilled' }); bo.edit(1, 1, { crop: 'tuberooot' });
   await run(all);

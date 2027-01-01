@@ -176,7 +176,7 @@
     const placed = deps.getPlacedFurniture().filter(obj => !obj?.derivedLinkedWindow); // Synthetic interior window copies are display-only and never get Move/Remove controls.
     const armed = deps.getArmedFurniturePlacementKey();
     const moveArmedId = deps.getArmedFurnitureMoveId();
-    const roomPlanner = deps.getCurrentArea() === 'interior' ? window.FarmhouseRoomPlanner : null; // Farmhouse layout editing shares this furniture screen and reticle.
+    const roomPlanner = deps.getCurrentArea() === 'interior' && !window.CoopWorld?.isGuest() ? window.FarmhouseRoomPlanner : null; // Walls and doors are not shared from a co-op guest yet. // Farmhouse layout editing shares this furniture screen and reticle.
     if (hint && roomPlanner?.isArmed?.()) {
       hint.textContent = roomPlanner.stage() === 'second corner'
         ? 'First corner set. Aim at the opposite wall corner and press Action 1 (Action 2 cancels).'

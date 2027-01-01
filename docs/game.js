@@ -11085,8 +11085,8 @@
         defaultWorldMemberState, isFarmOwner,
       } = window.FarmAccess;
       function hasFarmPermission(action) {
-        if (action === 'placeFurniture' && currentArea === 'interior' && !window.CoopWorld?.isGuest()) {
-          return window.FarmAccess.ownsHome(playerCabinHomeId());
+        if (action === 'placeFurniture' && currentArea === 'interior') { // Everyone furnishes their own home; a co-op guest's goes to the host (js/coop-farm-objects.js).
+          return window.FarmAccess.ownsHome(playerCabinHomeId()) && (!window.CoopWorld?.isGuest() || window.CoopWorld.guestMay('ownHome'));
         }
         return window.FarmAccess.hasFarmPermission(action);
       }
@@ -15364,7 +15364,12 @@
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.CoopFarmObjects?.init({ // Furniture, buildings and animals the host changes, live (js/coop-farm-objects.js).
-        TILE, worldObjects, processingFurnitureObjects, interiorFurnitureObjects, animalObjects, PROCESSING_FURNITURE_DEFS,
+        TILE, worldObjects, processingFurnitureObjects, interiorFurnitureObjects, animalObjects, PROCESSING_FURNITURE_DEFS, DECORATIVE_FURNITURE_DEFS,
+        furnitureHomeId, giveFurniture: (key, count) => { // A guest's bag follows what the host's farm took.
+          const itemKey = DECORATIVE_FURNITURE_DEFS[key]?.itemKey;
+          if (!itemKey) return;
+          inventory[itemKey] = Math.max(0, (inventory[itemKey] || 0) + count); clampInventoryStack(itemKey); window.HudUpdate.refreshItemScroll();
+        },
         getPlayer: () => player, getCurrentArea: () => currentArea, getFarmBuildings: () => farmBuildings,
         getShippingBox: () => shippingBoxObject,
         getSupplyBox: () => supplyBoxObject, setSupplyBox: box => { supplyBoxObject = box; },
@@ -37312,7 +37317,7 @@
       window.FarmhouseRoomPlanner?.init({
         cabinInteriorRow: CABIN_INTERIOR_ROW,
         interiorCols: INTERIOR_COLS, interiorRows: INTERIOR_ROWS, // Fallback gap corridors cannot exceed the live indoor grid.
-        canEdit: () => currentArea === 'interior' && hasFarmPermission('placeFurniture'),
+        canEdit: () => currentArea === 'interior' && !window.CoopWorld?.isGuest() && hasFarmPermission('placeFurniture'), // Walls are the host's in co-op, for now.
         canEditHome: homeId => currentArea === 'interior' && playerCabinHomeId() === homeId && window.FarmAccess.ownsHome(homeId) && hasFarmPermission('placeFurniture'),
         canHostDoor: (c, r) => !interiorFurnitureObjects.some(o =>
           o.area === 'interior' && decorativeFurnitureClaimsInteriorCell(o, c, r)), // Attached chairs guard their actual positions.

@@ -24,7 +24,7 @@ function makeWindow(isHost) {
     FarmEditor: {
       placedRecords: () => (t.whole ? { furniture: [...stations].map(s => ({ key: s.furnitureKey, col: s.col, row: s.row, rotYDeg: s.rot, ...(s.job ? { job: s.job } : {}) })), decor: decor.map(d => d.record),
         buildings: t.barns.map(({ live, ...b }) => b), production: t.production, house: t.house, objects: { sellCrate: [t.box.col, t.box.row], supplyBox: null, birdCoop: null } } : null),
-      demolishedCabins: () => [], whileRestoring: work => work(), isRestoringLayout: () => false, storePlaced: records => { t.stored = structuredClone(records); },
+      demolishedCabins: () => [], saveFarmLayout: () => { t.saves = (t.saves || 0) + 1; }, whileRestoring: work => work(), isRestoringLayout: () => false, storePlaced: records => { t.stored = structuredClone(records); },
       restoreHousePieces: ({ housePieces }) => { t.house = { ...t.house, pieces: housePieces }; log.push('house'); }, rebuildInterior: () => log.push('rooms'),
       restoreDecorRecord: record => { decor.push({ id: record.id, record }); log.push('+' + record.id); },
     },
@@ -36,18 +36,20 @@ function makeWindow(isHost) {
       removeLive: id => { for (const a of animals) if (a.livestockId === id) { animals.delete(a); log.push('-' + id); } },
       respawnWorldLivestock: () => { for (const r of fields.livestock || []) if (r.barnId && ![...animals].some(a => a.livestockId === r.id)) { animals.add({ livestockId: r.id, col: 0, row: 0 }); log.push('+' + r.id); } },
     },
+    FarmAccess: { ownCabinHomeId: () => t.cabin || null },
     BarnIncubator: { reload: () => log.push('incubators') },
   };
   const ctx = { window: w, performance: { now: () => nowMs }, console, structuredClone };
   vm.createContext(ctx); vm.runInContext(source, ctx);
   t.station = (key, col, row, rot = 0, job = null) => ({ id: 'processor_' + key, furnitureKey: key, col, row, rot, job, setSharedJob(next) { this.job = next; log.push('batch'); }, reset: () => log.push('-' + key) });
   w.CoopFarmObjects.init({
-    TILE: 10, worldObjects, processingFurnitureObjects: stations, interiorFurnitureObjects: decor, animalObjects: animals, PROCESSING_FURNITURE_DEFS: { vat: {}, mill: {} },
+    TILE: 10, worldObjects, processingFurnitureObjects: stations, interiorFurnitureObjects: decor, animalObjects: animals, PROCESSING_FURNITURE_DEFS: { vat: {}, mill: {} }, DECORATIVE_FURNITURE_DEFS: { stool: {}, lamp: {} },
+    furnitureHomeId: record => record.ownerPieceId || null, giveFurniture: (key, count) => { t.bag = t.bag || {}; t.bag[key] = (t.bag[key] || 0) + count; },
     getPlayer: () => player, getCurrentArea: () => t.area, getFarmBuildings: () => t.barns, getShippingBox: () => t.box, getSupplyBox: () => null, setSupplyBox() {},
     makeProcessingFurniture: (col, row, key, job, rot) => { log.push('+' + key); return t.station(key, col, row, rot, job); },
     disposeDecorativeFurniture: (obj, refund) => { decor.splice(decor.indexOf(obj), 1); if (refund) t.inventory++; log.push('-' + obj.id); },
     unregisterSavedWallMount() {}, openFarmSection: section => log.push('open ' + section.id), canStandAt: (x, y) => !t.solid(Math.floor(x / 10), Math.floor(y / 10)),
-    isMovingBetweenAreas: () => false, leaveBuilding: () => { t.area = 'farm'; log.push('left'); }, leaveHouse() {}, discardBarnInteriors: () => log.push('barn rooms'), refreshActionBar() {}, showToast() {}, debugLog() {},
+    isMovingBetweenAreas: () => false, leaveBuilding: () => { t.area = 'farm'; log.push('left'); }, leaveHouse() {}, discardBarnInteriors: () => log.push('barn rooms'), refreshActionBar() {}, showToast: m => { t.toast = m; }, debugLog() {},
   });
   w.CoopFarmObjects.begin({ isHost, peers: () => new Map([['peer', 1]]).keys(), areaOf: () => 'farm', send: body => sent.push(structuredClone(body)) });
   return Object.assign(t, { api: w.CoopFarmObjects, w, save: (name, value) => w.WorldMetaStore.saveField('w1', name, value) });
@@ -116,8 +118,41 @@ host.api.beforeTiles(); assert.equal(host.sent[0]?.k, 'w:farm'); same(host.sent[
 // A host farm that is loading or not whole never reads as "everything was removed".
 host.whole = false; host.decor.length = 0; same(tick().filter(step => step.startsWith('-')), []); assert.equal(guest.decor.length, 3);
 
+// A guest's own cabin: what they place, move and take away reaches the host's farm and stays as they left it.
+host.whole = true; host.decor.length = 0; tick();
+const home = 'home:bo', cabin = (id, extra = {}) => piece(id, { key: 'stool', area: 'interior', ownerPieceId: home, ...extra });
+host.decor.push(cabin('bedside')); guest.cabin = home; tick(); tick();
+const change = work => { work(guest.decor); guest.api.noteLayoutSaved(); nowMs += 20; guest.api.frame(nowMs, false); };
+const answer = (builtHome = home) => {
+  for (const m of guest.sent.splice(0)) if (m.k === 'w:home') host.api.takeHome('bo', builtHome, m);
+  for (const m of host.sent.splice(0)) { if (m.k === 'w:homeDone') guest.api.onHomeDone(m); else if (m.k === 'w:farm') guest.api.receive(m); }
+};
+const ids = t => t.decor.map(d => d.id + d.record.col).sort(), put = (d, next) => { const i = d.findIndex(o => o.id === next.id); if (i < 0) d.push(next); else d[i] = next; };
+guest.api.noteLayoutSaved(); guest.api.frame(nowMs += 20, false); assert.equal(guest.sent.length, 0, 'a save without a change tells nothing');
+change(d => d.push(cabin('mine'))); guest.log.length = 0; answer();
+same(ids(host), ['bedside1', 'mine1']); assert.ok(host.saves >= 1); same(guest.log, [], 'the guest keeps the piece it built'); assert.equal(guest.api.debug().pending, 0); assert.equal(guest.api.takeSaveRequest(), true);
+change(d => { put(d, cabin('mine', { col: 5 })); d.splice(d.findIndex(o => o.id === 'bedside'), 1); }); answer(); same(ids(host), ['mine5']); same(ids(guest), ['mine5']); assert.equal(guest.bag, undefined, 'nothing is given twice');
+
+// Something else changes on the farm before the host has heard of it: the piece in between stays.
+change(d => d.push(cabin('late'))); host.decor.push(piece('lamp')); nowMs += 1100; host.api.frame(nowMs, true); deliver(); same(ids(guest), ['lamp1', 'late1', 'mine5']); answer(); same(ids(host), ['lamp1', 'late1', 'mine5']);
+
+// Not their home (any more), somebody else's piece, or not furniture: the host's farm stands and the bag follows.
+change(d => d.push(cabin('no'))); answer(null); same(ids(host), ['lamp1', 'late1', 'mine5']); same(ids(guest), ids(host)); same(guest.bag, { stool: 1 }); assert.ok(guest.toast);
+change(d => d.splice(d.findIndex(o => o.id === 'late'), 1)); answer(null); same(ids(guest), ids(host)); same(guest.bag, { stool: 0 }, 'a piece that stays is not in the bag as well');
+host.api.takeHome('bo', home, { seq: 9, gone: ['lamp'], set: [{ ...piece('lamp').record, key: 'stool', area: 'interior', ownerPieceId: home }, cabin('x', { key: 'toString' }).record, cabin('y', { ownerPieceId: 'home:cy' }).record, cabin('z', { col: 'a' }).record, null] });
+same(ids(host), ['lamp1', 'late1', 'mine5']); assert.equal(host.sent.at(-1).refused, 6); host.sent.length = 0;
+
+// The connection drops before the host heard: after coming back the piece is in the bag again.
+change(d => d.push(cabin('lost'))); guest.sent.length = 0; guest.api.end();
+guest.api.begin({ isHost: false, hostId: 'h', peers: () => [].values(), areaOf: () => null, send: body => guest.sent.push(structuredClone(body)) });
+guest.api.receive(JSON.parse(JSON.stringify(host.api.everything()))); host.sent.length = 0;
+same(ids(guest), ids(host)); same(guest.bag, { stool: 1 }); assert.equal(guest.api.debug().pending, 0);
+
+// The host's farm is loading: the change waits.
+change(d => d.push(cabin('wait'))); host.whole = false; answer(); assert.ok(!ids(host).includes('wait1')); host.whole = true; host.api.frame(nowMs += 20, true); answer(); assert.ok(ids(host).includes('wait1')); assert.equal(guest.api.debug().pending, 0);
+
 // A broken record does not stop the others.
 const warn = console.warn; console.warn = () => {};
 guest.api.receive({ set: { furniture: [{ key: '__proto__', col: 1, row: 1 }, null, 5, { key: 'vat', col: 12, row: 12 }], decor: 'x' }, gone: 7, whole: [] });
-console.warn = warn; assert.ok([...guest.stations].some(s => s.col === 12)); assert.equal(guest.decor.length, 3);
+console.warn = warn; assert.ok([...guest.stations].some(s => s.col === 12)); assert.equal(guest.decor.length, host.decor.length);
 console.log('coop farm objects: ok');

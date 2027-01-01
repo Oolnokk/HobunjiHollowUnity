@@ -698,6 +698,7 @@
         layout.retiredFamilyHarvestReceipts = [...new Set([...state.cleanup, ...retired.map(delivery => delivery.id)])]; // Durable cleanup intent survives failure after the primary write.
       }
       localStorage.setItem(key, JSON.stringify(layout));
+      window.CoopFarmObjects?.noteLayoutSaved(); // A co-op guest's furniture goes to the host's farm.
     } catch (error) {
       if (error?.hobunjiHydrationBlocked) {
         // Expected during startup/restore (e.g. Nursery seeding before the
