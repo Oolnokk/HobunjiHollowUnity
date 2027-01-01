@@ -38,9 +38,15 @@
     return window.StableAnimalProgression || null;
   }
 
-  function stableMaxLevel() {
-    const value = Number(progression()?.maxLevel);
+  function stableMaxLevel(entry) {
+    // Companions cap at 30 while mounts/shoulder pets cap at 10, so the
+    // altar gate is each animal's own role cap, never the bare global.
+    const value = Number((entry && progression()?.maxLevelForEntry?.(entry)) || progression()?.maxLevel);
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 10;
+  }
+
+  function roleCapText() {
+    return 'max level for its role (companion 30, mount/shoulder pet 10)';
   }
 
   function stableEntries() {
@@ -71,8 +77,7 @@
   }
 
   function eligibleStableAnimals() {
-    const cap = stableMaxLevel();
-    return stableEntries().filter(entry => Number(entry?.level) >= cap && entry?.genotype && regionsFor(entry).length);
+    return stableEntries().filter(entry => Number(entry?.level) >= stableMaxLevel(entry) && entry?.genotype && regionsFor(entry).length);
   }
 
   function ownedDyes() {
@@ -165,9 +170,38 @@
     const priorOverpass = paintPatternStack(paint)[1]; // A primary replacement retains its earned secondary motif.
     paint.patternLibraryId = libraryId;
     paint.pattern = snapshotPattern(libraryId); // Owns an independent motif snapshot after the library is altered.
+    const savedFused = Array.isArray(paint.pattern?.mergedPatterns) ? paint.pattern.mergedPatterns : null;
+    if (savedFused) {
+      // A saved fused pattern restores its whole same-ink group; the motifs
+      // live beside the primary, not inside it, so Apply data stays canonical.
+      paint.mergedPatterns = clone(savedFused).slice(0, MAX_FUSED_PATTERNS - 1);
+      delete paint.pattern.mergedPatterns;
+      delete paint.pattern.fusedPattern;
+    }
     if (priorOverpass) paint.patterns = [paint.pattern, priorOverpass];
     else delete paint.patterns;
   }
+
+  function fusedPatternData(regionId) {
+    const paint = paintDescriptor(regionId);
+    const primary = paintPatternStack(paint)[0];
+    const merged = (Array.isArray(paint?.mergedPatterns) ? paint.mergedPatterns : [])
+      .filter(pattern => pattern && typeof pattern === 'object').slice(0, MAX_FUSED_PATTERNS - 1);
+    if (!primary || !merged.length) return null;
+    const data = clone(primary);
+    delete data.inkColorHex; // Fused group ink is whichever dye the applying region chooses.
+    data.mergedPatterns = clone(merged);
+    data.fusedPattern = true;
+    return data;
+  }
+
+  function saveFusedPattern(regionId, label) {
+    const data = fusedPatternData(regionId);
+    if (!data || typeof window.PatternLibrary?.saveToLibrary !== 'function') return null;
+    const fallback = `${title(data.repoPatternId || data.label || data.id || 'Pattern')} fused`;
+    return window.PatternLibrary.saveToLibrary(String(label || '').trim() || fallback, data);
+  }
+
   function addFusedPattern(regionId, libraryId) {
     const paint = ensurePaint(regionId);
     const motif = snapshotPattern(libraryId);
@@ -232,7 +266,10 @@
       const mergedPatterns = (Array.isArray(paint.mergedPatterns) ? paint.mergedPatterns : []).filter(pattern => pattern && typeof pattern === 'object').slice(0, MAX_FUSED_PATTERNS - 1).map(clone); // Fused placements persist independently of overpasses.
       const secondary = overpassUnlocked() && stack[1] ? clone(stack[1]) : null;
       if (secondary) secondary.inkColorHex = paint.overpassDyeHex || window.DyeSystem?.getById?.(paint.overpassDyeId)?.hex || secondary.inkColorHex || dyeHex; // Preserve saved two-color paint even if dye catalog changes.
-      out[regionId] = { ...clone(paint), dyeHex, pattern: clone(pattern), patterns: secondary ? [clone(pattern), secondary] : [clone(pattern)], mergedPatterns }; // Existing single paint remains the default.
+      const primarySnapshot = clone(pattern);
+      delete primarySnapshot.mergedPatterns; // Fused motifs persist once, beside the primary.
+      delete primarySnapshot.fusedPattern;
+      out[regionId] = { ...clone(paint), dyeHex, pattern: primarySnapshot, patterns: secondary ? [clone(primarySnapshot), secondary] : [clone(primarySnapshot)], mergedPatterns }; // Existing single paint remains the default.
 
     }
     return out;
@@ -298,7 +335,7 @@
       const dw = sw * scale, dh = sh * scale;
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(source, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-      if (status) status.textContent = `${entry.name || entry.kind} · level ${entry.level}/${stableMaxLevel()} · ${regionsFor(entry).length} paintable genetic regions`;
+      if (status) status.textContent = `${entry.name || entry.kind} · level ${entry.level}/${stableMaxLevel(entry)} · ${regionsFor(entry).length} paintable genetic regions`;
       lastError = null;
       refreshDebug();
     } catch (error) {
@@ -314,7 +351,7 @@
     const entry = selectedEntry();
     const snapshot = {
       accessKey: ownsAccessKey(),
-      stableCap: stableMaxLevel(),
+      stableCap: entry ? stableMaxLevel(entry) : null,
       selectedStableId: entry?.id || null,
       kind: entry ? canonicalKind(entry) : null,
       eligibleCount: eligibleStableAnimals().length,
@@ -357,14 +394,14 @@
             <label>Pattern<select data-field="pattern">
               <option value="">No pattern</option>
               ${!patternKnown && patternId ? `<option value="${esc(patternId)}" selected>Saved snapshot (${esc(patternId)})</option>` : ''}
-              ${patterns.map(pattern => `<option value="${esc(pattern.id)}" ${patternId === pattern.id ? 'selected' : ''}>${esc(pattern.label || pattern.id)}</option>`).join('')}
+              ${patterns.map(pattern => `<option value="${esc(pattern.id)}" ${patternId === pattern.id ? 'selected' : ''}>${esc(pattern.label || pattern.id)}${pattern.fused ? ' (fused)' : ''}</option>`).join('')}
             </select></label>
           </div>
           ${overpassUnlocked() ? `<div class="cp-grid" style="margin-top:7px">
             <label>Overpass pattern<select data-field="overpass" ${paintPatternStack(paint)[0] ? '' : 'disabled'}>
               <option value="">No overpass</option>
               ${!overpassKnown && overpassId ? `<option value="${esc(overpassId)}" selected>Saved snapshot (${esc(overpassId)})</option>` : ''}
-              ${patterns.map(pattern => `<option value="${esc(pattern.id)}" ${overpassId === pattern.id ? 'selected' : ''}>${esc(pattern.label || pattern.id)}</option>`).join('')}
+              ${patterns.map(pattern => `<option value="${esc(pattern.id)}" ${overpassId === pattern.id ? 'selected' : ''}>${esc(pattern.label || pattern.id)}${pattern.fused ? ' (fused)' : ''}</option>`).join('')}
             </select></label>
             <label>Overpass ink<select data-field="overpass-dye" ${paintPatternStack(paint)[1] ? '' : 'disabled'}>
               ${dyes.map(dye => `<option value="${esc(dye.id)}" ${overpassDyeId === dye.id ? 'selected' : ''}>${esc(dye.label || dye.id)}</option>`).join('')}
@@ -376,8 +413,12 @@
             <button class="cp-btn secondary" type="button" data-act="remove-fused">Remove</button></div>
           </div>`).join('')}
           <div class="cp-row"><select class="cp-fused-select" data-field="add-fused" ${!paintPatternStack(paint)[0] || fused.length >= MAX_FUSED_PATTERNS - 1 ? 'disabled' : ''}>
-            ${patterns.map(pattern => `<option value="${esc(pattern.id)}">${esc(pattern.label || pattern.id)}</option>`).join('')}
+            ${patterns.map(pattern => `<option value="${esc(pattern.id)}">${esc(pattern.label || pattern.id)}${pattern.fused ? ' (fused)' : ''}</option>`).join('')}
           </select><button class="cp-btn secondary" type="button" data-act="add-fused" ${!paintPatternStack(paint)[0] || !patterns.length || fused.length >= MAX_FUSED_PATTERNS - 1 ? 'disabled' : ''}>Add fused motif</button></div>
+          ${fused.length ? `<div class="cp-row">
+            <input class="cp-fused-select" data-field="fused-name" maxlength="60" placeholder="Name this fused pattern" aria-label="Fused pattern name">
+            <button class="cp-btn secondary" type="button" data-act="save-fused">Save fused pattern</button>
+          </div>` : ''}
           <div class="cp-row">
             <button class="cp-btn secondary" type="button" data-act="edit">Author / edit pattern</button>
             <button class="cp-btn secondary" type="button" data-act="clear">Clear this region</button>
@@ -423,6 +464,16 @@
              if (setFusedPatternPlacement(regionId, index, pattern)) { drawPreview(); refreshDebug(); }
            },
          });
+       });
+       row.querySelector('[data-act="save-fused"]')?.addEventListener('click', () => {
+         const id = saveFusedPattern(regionId, row.querySelector('[data-field="fused-name"]')?.value);
+         if (id) {
+           deps.showToast?.('🎨 Saved fused pattern to your pattern library.', true);
+           renderRegions(); // The saved group now appears in every pattern picker.
+           refreshDebug();
+         } else {
+           deps.showToast?.('Could not save that fused pattern.', false);
+         }
        });
        row.querySelector('[data-act="clear"]')?.addEventListener('click', () => {
         delete draftLayers[regionId];
@@ -525,7 +576,7 @@
           <div>
             <div class="cp-card">
               <h3>Stable animal</h3>
-              ${animals.length ? '<select id="colorPoolsAnimalSelect" style="width:100%;background:#111b1c;color:#eef6f4;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:8px"></select>' : `<div class="cp-empty">Only max-level Stable animals can use the altar. Current cap: ${stableMaxLevel()}.</div>`}
+              ${animals.length ? '<select id="colorPoolsAnimalSelect" style="width:100%;background:#111b1c;color:#eef6f4;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:8px"></select>' : `<div class="cp-empty">Only Stable animals at ${roleCapText()} can use the altar.</div>`}
               <p class="cp-help" style="margin-top:8px">Choose each inherited body-color region separately. Pattern ink is clipped to that region, so paint cannot spill into a different genetic coat or body-pattern layer.</p>
             </div>
             <div class="cp-card"><h3>Region paint</h3><div id="colorPoolsRegions"></div></div>
@@ -581,7 +632,7 @@
       onAction(action) {
         if (action !== 'obj_color_pools') return { ok: false, message: 'Unknown action.' };
         const animals = eligibleStableAnimals();
-        if (!animals.length) return { ok: false, message: `Only a max-level Stable animal can be painted here (level ${stableMaxLevel()}).` };
+        if (!animals.length) return { ok: false, message: `Only a Stable animal at ${roleCapText()} can be painted here.` };
         open();
         return { ok: true, message: 'Opened the Color Pools altar.' };
       },
@@ -591,7 +642,7 @@
   function debugSnapshot() {
     return window.__colorPoolsDebug || {
       accessKey: ownsAccessKey(),
-      stableCap: stableMaxLevel(),
+      stableCap: null,
       eligibleCount: eligibleStableAnimals().length,
       selectedStableId,
       lastError,
@@ -610,7 +661,7 @@
     regionsFor,
     makeAltarInteractable,
     debugSnapshot,
-    __test: Object.freeze({ invalidateLiveAnimal, paintPatternStack, setLibraryPattern, addFusedPattern, removeFusedPattern, setFusedPatternPlacement, setOverpassPattern, setOverpassDye, setDye, cleanDraft, previewPrimaryPatternPaint }),
+    __test: Object.freeze({ invalidateLiveAnimal, paintPatternStack, setLibraryPattern, fusedPatternData, saveFusedPattern, addFusedPattern, removeFusedPattern, setFusedPatternPlacement, setOverpassPattern, setOverpassDye, setDye, cleanDraft, previewPrimaryPatternPaint }),
   });
 
   window.ColorPoolsSystem = api;

@@ -21,7 +21,7 @@
   "config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2",
   "js/weapon-sprite-assemblies.js?v=20261227h787996e",
   "js/motif-store.js?v=20261231hd4b0abf",
-  "js/pattern-library.js?v=20261026hPlayerDefaults5",
+  "js/pattern-library.js?v=20270101hf727959",
   "js/repo-pattern-library.js?v=20261111h873ccf1",
   "js/pattern-authoring.js?v=20261213h9617047",
   "js/furniture-pattern-surfaces.js?v=20261231h2484223",

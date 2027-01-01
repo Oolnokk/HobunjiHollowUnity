@@ -13,6 +13,7 @@ const stable = [
     id: 'maxed',
     name: 'Paintable',
     kind: 'gar-wolf-alpha',
+    stableRole: 'mount',
     level: 10,
     genotype: {
       base: { color: '#775533', copies: 2 },
@@ -21,14 +22,18 @@ const stable = [
       mitts: { color: '#332211', copies: 1, enabled: false },
     },
   },
-  { id: 'low', name: 'Too Low', kind: 'gar-wolf', level: 9, genotype: { base: { color: '#777777', copies: 2 } } },
+  { id: 'low', name: 'Too Low', kind: 'gar-wolf', stableRole: 'companion', level: 29, genotype: { base: { color: '#777777', copies: 2 } } },
+  { id: 'companion-max', name: 'Companion Max', kind: 'gar-wolf', stableRole: 'companion', level: 30, genotype: { base: { color: '#777777', copies: 2 } } },
+  { id: 'shoulder-max', name: 'Shoulder Max', kind: 'gar-wolf', stableRole: 'shoulderPet', level: 10, genotype: { base: { color: '#777777', copies: 2 } } },
+  { id: 'shoulder-low', name: 'Shoulder Low', kind: 'gar-wolf', stableRole: 'shoulderPet', level: 9, genotype: { base: { color: '#777777', copies: 2 } } },
+  { id: 'mount-low', name: 'Mount Low', kind: 'gar-wolf', stableRole: 'mount', level: 9, genotype: { base: { color: '#777777', copies: 2 } } },
 ];
 
 const context = {
   console,
   window: null,
   KeyItemSystem: { has: id => id === 'color_pools_key' },
-  StableAnimalProgression: { maxLevel: 10, stableEntries: () => stable, saveStable() {} },
+  StableAnimalProgression: { maxLevel: 30, maxLevelForEntry: entry => entry.stableRole === 'companion' ? 30 : 10, stableEntries: () => stable, saveStable() {} },
   CreatureGenetics: { SPECIES_ALIAS: { 'gar-wolf-alpha': 'gar-wolf' } },
   CreatureGeneticsRender: { SPECIES: { 'gar-wolf': { patterns: ['colorpoint', 'foxtail', 'mitts'] } } },
   Combat: { deps: { companionObjects: [] } },
@@ -65,7 +70,8 @@ const grehlrEntry = { kind: 'grehlr', genotype: {
 } };
 assert.deepEqual(JSON.parse(JSON.stringify(api.regionsFor(grehlrEntry).map(region => region.id))),
   ['base', 'coloredstripe'], 'Grehlr beard is painted with base coat and never exposed as a separate dye region');
-assert.equal(api.stableMaxLevel(), 10, 'Color Pools reads the live refined Stable level cap');
+assert.equal(api.stableMaxLevel(stable[0]), 10, 'mount cap is its role cap, not the companion global');
+assert.equal(api.stableMaxLevel(stable[2]), 30, 'companion cap remains 30');
 assert.equal(api.overpassUnlocked(), false, 'unfinished Quest 2 cannot add an overpass');
 assert.equal(api.__test.setOverpassPattern('base', 'overpass'), false, 'direct call cannot bypass quest gate');
 const banubuState = { stage: 2, status: 'active' }; // Uses the real Banubu quest progression state shape.
@@ -105,6 +111,23 @@ assert.equal(api.__test.cleanDraft().base.mergedPatterns.length, 1, 'only the se
 assert.equal(api.__test.removeFusedPattern('base', 0), true, 'last fused motif can be removed');
 assert.equal(api.__test.cleanDraft().base.patterns[1].inkColorHex, '#cc7722', 'removing fused motifs retains the original overpass');
 api.__test.setOverpassPattern('base', '');
+// Saving a fused group from the Color Pools menu stores primary + merged
+// motifs as one library pattern and selecting it restores the whole group.
+api.__test.addFusedPattern('base', 'fuse-a');
+api.__test.setFusedPatternPlacement('base', 0, { repoPatternId: 'fuse-a', usageOffsetX: 7 });
+const savedFused = {};
+context.PatternLibrary.saveToLibrary = (label, data) => { savedFused.label = label; savedFused.data = JSON.parse(JSON.stringify(data)); return 'lib_fused'; };
+assert.equal(api.__test.saveFusedPattern('base', 'My Fused Coat'), 'lib_fused', 'fused group saves from Color Pools');
+assert.equal(savedFused.label, 'My Fused Coat');
+assert.equal(savedFused.data.fusedPattern, true);
+assert.equal(savedFused.data.mergedPatterns[0].usageOffsetX, 7, 'saved fused pattern keeps motif placement');
+api.__test.setLibraryPattern('base', '');
+assert.equal(api.__test.cleanDraft().base, undefined, 'clearing primary clears the region before restore');
+context.PatternLibrary.getById = id => id === 'lib_fused' ? JSON.parse(JSON.stringify(savedFused.data)) : ({ motifDataUrl: 'data:image/png;base64,AA==', repoPatternId: id });
+api.__test.setLibraryPattern('base', 'lib_fused');
+api.__test.setDye('base', 'primary-dye');
+assert.equal(api.__test.cleanDraft().base.mergedPatterns[0].usageOffsetX, 7, 'selecting a saved fused pattern restores its motifs');
+assert.equal(api.__test.cleanDraft().base.pattern.mergedPatterns, undefined, 'Apply data stores fused motifs once, beside the primary');
 const previewSource = { dyeHex:'#225588', pattern:{ repoPatternId:'old' }, patterns:[
   { repoPatternId:'old' }, { repoPatternId:'overpass', inkColorHex:'#cc7722' }
 ] }; // Simulates Color Pools' saved two-color paint before opening PatternAuthoring.
@@ -116,7 +139,8 @@ assert.equal(previewSource.patterns[0].repoPatternId,'old','preview never mutate
 
 assert.match(read('docs/js/banubu-questline.js'), /state\.stage = 3;/, 'real Banubu second turn-in owns the saved reward state');
 
-assert.deepEqual(api.eligibleStableAnimals().map(entry => entry.id), ['maxed'], 'only max-level Stable animals are eligible');
+assert.deepEqual(api.eligibleStableAnimals().map(entry => entry.id), ['maxed', 'companion-max', 'shoulder-max'],
+  'each role is paintable at its own max level and not below it');
 assert.deepEqual(
   JSON.parse(JSON.stringify(api.regionsFor(stable[0]))).map(region => region.id),
   ['base', 'colorpoint'],
@@ -278,6 +302,8 @@ assert.deepEqual(Array.from(merged.combinedMask), [1,1,1,0], 'overlapping same-i
 assert.deepEqual(Array.from(merged.combinedSeparator), [0,0,1,0], 'fusion removes the internal overlap seam but retains outer motif separators');
 assert(colorPoolsSource.includes('.cp-preview-column{position:sticky'), 'Color Pools preview remains pinned while scrolling many regions');
 assert(colorPoolsSource.includes('data-act="add-fused"'), 'Color Pools exposes additive pattern picker and per-entry remove controls');
+assert(colorPoolsSource.includes('data-act="save-fused"'), 'Color Pools menu itself can save a fused pattern');
+assert(!colorPoolsSource.includes('Current cap:'), 'empty state no longer claims one global cap for every role');
 assert(weaving.includes('.loomcraft-preview-column{position:sticky'), 'loom pattern editing keeps the shared preview in sight');
 assert(weaving.includes('applyPatternStackToTintedImage, // Shared primary+overpass and opt-in fused-primary compositor'), 'the shared compositor remains public for Color Pools/NPC reuse');
 assert(weaving.includes('pattern.motifDataUrl || pattern.motifUrl'), 'shared stack compositor also accepts repo-authored motif URLs');

@@ -48,7 +48,7 @@
   function saveToLibrary(label, patternData) {
     ensureCollection();
     const gear = gearInventory();
-    if (!gear || !patternData?.motifDataUrl) return null;
+    if (!gear || !(patternData?.motifDataUrl || patternData?.motifUrl || patternData?.repoPatternId || patternData?.customMotifId)) return null; // Repo/custom motifs save by reference, fused groups included.
     const entry = {
       id: 'lib_' + Date.now() + '_' + Math.floor(Math.random() * 1e6),
       label: String(label || 'Untitled pattern').trim().slice(0, 60) || 'Untitled pattern',
@@ -192,7 +192,7 @@
   // Both kinds are equally "patterns you have" from the editor's point of
   // view — the only difference exposed is whether the player can delete it.
   function listAvailable() {
-    const saved = listSaved().map(entry => ({ id: entry.id, label: entry.label, source: 'saved', removable: true }));
+    const saved = listSaved().map(entry => ({ id: entry.id, label: entry.label, source: 'saved', removable: true, fused: Array.isArray(entry.pattern?.mergedPatterns) && entry.pattern.mergedPatterns.length > 0 }));
     const unlocked = unlockedCatalogEntries().map(entry => ({ id: entry.id, label: entry.label, source: 'catalog', removable: false }));
     const defaults = (window.RepoPatternLibrary?.listCached?.() || [])
       .filter(entry => entry.availableByDefault === true && !entry.collectible)
