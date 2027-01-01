@@ -17,7 +17,7 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 4;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 5;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
   const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
@@ -164,9 +164,9 @@
     const at = now - peer.offset - INTERPOLATION_MS;
     while (samples.length > 2 && samples[1].t <= at) samples.shift();
     const a = samples[0], b = samples[1];
-    let x = a.x, y = a.y, angle = a.a, from = a, pose = a.p || null;
+    let x = a.x, y = a.y, angle = a.a, from = a, pose = a.p || null, k = 0;
     if (b && at > a.t) {
-      const k = Math.min(1, (at - a.t) / (b.t - a.t));
+      k = Math.min(1, (at - a.t) / (b.t - a.t));
       if (a.area !== b.area || Math.hypot(b.x - a.x, b.y - a.y) > SNAP_PX) { if (k >= 1) { x = b.x; y = b.y; angle = b.a; from = b; pose = b.p || null; } }
       else {
         x += (b.x - a.x) * k; y += (b.y - a.y) * k;
@@ -192,6 +192,7 @@
     if (finite(from.sm)) entity.maxStamina = from.sm;
     if (finite(from.h)) entity.health = from.h;
     if (finite(from.mh)) entity.maxHealth = from.mh;
+    window.CoopWagons?.carry(entity, a.k, b?.k, k, from.k); // Aboard a wagon: where they stand in it, on our copy of it.
     const down = Array.isArray(from.d) && finite(from.d[0]) && finite(from.d[1]) ? from.d : null;
     if (down || entity._downed) window.RemotePlayerState?.mirrorDowned?.(entity, down && { remainingS: down[0], totalS: down[1] }, pulses => sendRevive(peer.id, pulses));
   }
@@ -237,7 +238,7 @@
   };
   const receiveWorld = message => { // false: refused, so a host does not pass it on.
     if (!message.m || message.by === selfId || (message.for && message.for !== selfId)) return;
-    try { return (String(message.m.k).startsWith('w:') ? window.CoopWorld : window.CoopCreatures)?.receive(message.by, message.m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
+    try { return (({ w: window.CoopWorld, g: window.CoopWagons })[/^([wg]):/.exec(message.m.k)?.[1]] || window.CoopCreatures)?.receive(message.by, message.m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
   };
 
   // ── Host ──────────────────────────────────────────────────────────────
@@ -290,7 +291,7 @@
         if (receiveWorld(message) === false || message.for === selfId) return;
         for (const other of peers.values()) { // Positions only concern whoever is in that area.
           if (other === known || (message.for && message.for !== other.id) || (message.m?.area && other.entity?.areaId !== message.m.area)) continue;
-          send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: !['move', 'shot', 'w:npc'].includes(message.m?.k) });
+          send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: !['move', 'shot', 'w:npc', 'g:farm', 'g:driven'].includes(message.m?.k) });
         }
         return;
       }
@@ -391,7 +392,8 @@
 
   function sendState(pose) {
     if (role === 'off' || !peers.size || !ready()) return;
-    const own = localState(pose);
+    const aboard = window.CoopWagons?.localSpot(pose), own = localState(pose || (aboard && window.CoopWagons.heldPose()));
+    if (aboard) own.k = aboard; // Their place in a wagon.
     if (role === 'join') { send('state', { s: own }, { reliable: false }); return; }
     const players = [{ id: selfId, s: own }];
     for (const peer of peers.values()) { const s = peer.samples[peer.samples.length - 1]; if (s) players.push({ id: peer.id, s }); }
@@ -411,6 +413,7 @@
     noteAway(now);
     for (const peer of peers.values()) applySamples(peer, now);
     window.CoopCreatures?.frame();
+    window.CoopWagons?.frame();
     window.CoopWorld?.frame();
     if (!peers.size) return;
     if (now - lastStateAt >= sendInterval()) {
@@ -458,6 +461,7 @@
     window.addEventListener('hobunji-player-chat-send', onLocalChat);
     detachers.push(() => window.removeEventListener('hobunji-player-chat-send', onLocalChat));
     window.CoopCreatures?.begin(creatureLink);
+    window.CoopWagons?.begin(creatureLink);
     window.CoopWorld?.begin(creatureLink);
     beatTimer = setInterval(beat, BEAT_MS);
     setPhase('loading');
@@ -475,6 +479,7 @@
     window.RuntimeFrameScheduler.unregister?.(FRAME_ID);
     window.PlayerPoseStream?.cancel();
     window.CoopCreatures?.end();
+    window.CoopWagons?.end();
     window.CoopWorld?.end();
     for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
     if (role === 'join') window.CalendarSystem?.setClockAuthority?.('host');

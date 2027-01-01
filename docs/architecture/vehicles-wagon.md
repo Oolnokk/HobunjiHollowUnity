@@ -13,7 +13,7 @@ called, when it comes to rest and every few seconds on a long drive; it is rebui
 Utilities → Travel to Wagon takes anyone there from anywhere. Calling it and sending it home need the world owner or a
 farmhand with the `wagon` permission (Farm → Farmhands → Call wagon); sitting and taking the reins are open to
 everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Each owned wagon also saves its own cargo slots in its garage record across reloads,
-recalls, and sending it home. The developer wagon remains unsaved. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
+recalls, and sending it home. The developer wagon remains unsaved. In co-op, one window runs it and the others follow: see "Wagons" in `MULTIPLAYER.md`.
 
 **Unstuck.** Whoever holds the reins has it on the Action 3 wheel: the rig hops to nearby clear ground, turned toward
 the longest open run.

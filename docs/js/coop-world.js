@@ -409,7 +409,7 @@
       const meta = readMeta(), id = ownCharacter();
       const character = meta?.characters?.find(entry => entry.id === id), member = meta?.worlds?.find(entry => entry.id === worldId())?.members?.[id];
       if (!character || !member) return;
-      const body = { character, member, own: { shipping: window.FarmCrates?.serializeShipping?.() || null, orders: clone(deps.getPendingOrders()), ruins: field('ruinProgress') || null } };
+      const body = { character, member, own: { shipping: window.FarmCrates?.serializeShipping?.() || null, orders: clone(deps.getPendingOrders()), ruins: field('ruinProgress') || null, cargoOrigins: field('wagonCargoOrigins') || null } }; // cargoOrigins: wild things they put on a wagon, gone from their maps.
       const json = JSON.stringify(body);
       if (json === sentSave) return;
       sentSave = json; stats.saves++;
@@ -481,6 +481,7 @@
     if (!everSynced) { // This farmer's own box and orders, not a copy of the host's.
       everSynced = true;
       window.FarmCrates?.restoreShipping?.(message.own?.shipping || null);
+      window.WorldMetaStore?.saveField?.(worldId(), 'wagonCargoOrigins', message.own?.cargoOrigins || null);
       window.WorldMetaStore?.saveField?.(worldId(), 'ruinProgress', ownRuins(message.ruins, message.own?.ruins));
       const orders = deps.getPendingOrders();
       orders.splice(0, orders.length, ...(Array.isArray(message.own?.orders) ? message.own.orders : []));

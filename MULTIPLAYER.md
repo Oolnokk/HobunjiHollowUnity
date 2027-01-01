@@ -338,8 +338,8 @@ In the second window load the **same world with a different farmer**. Either win
   a guest has none, so `CoopWorld` starts it when the host's time enters a new cycle. Edits that arrive while the maps are
   being replaced wait for them. A zone somebody stands in keeps its old map in every window until it is empty: players
   tell each other which cycle's map they stand on (`coopMapCycle`), so one who is already on the new map holds nobody back.
-- **Wagons are the host's.** A guest cannot order, change, upgrade or repair one: each window still has its own copy of a
-  wagon, so the price would be lost.
+- **Changing a wagon is the host's.** A guest cannot order, paint, name or upgrade one. Driving, riding, cargo and
+  repairs are shared: see "Wagons" below.
 - **Loot is per player, on purpose:** corpses, chests, dig spots, berries, herbs, and progress inside ruins. Do not
   share their state. The shipping box and supply orders are per player too (`member.coopPrivate`).
 - **Townspeople** run everywhere; the window that runs an area (same rule as creatures, indoors too) sends where they
@@ -353,8 +353,28 @@ pose. Ruins, mines and caves
 are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place
 or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
 incubators or Honeyfuzzle Houses, and cannot change
-the walls of their cabin. Farm plot plans and hitched wagons are not
+the walls of their cabin. Farm plot plans are not
 sent live.
+
+#### Wagons (`js/vehicles/coop-wagons.js`, `window.CoopWagons`)
+
+- **One window runs the farm's wagon**, its *owner*; the others place theirs where it was 120 ms ago, the same delay as
+  players and creatures have. Taking the reins, calling the wagon or sending it home makes you the owner. If the owner
+  leaves the area, the best-ranked window still there takes over. Every change raises `epoch`, and the higher one wins,
+  so two players grabbing the reins at once cannot both keep them. `parkedWagon` goes to everybody, wherever they are.
+- **Riders say where they stand in the wagon**, not in the world (`k` in a player's state, and in a creature's), and each
+  window puts them on the wagon it draws. Seats taken by others are taken. Nobody can send a wagon home from under
+  somebody.
+- **Roads:** when the driver reaches a road's end, everybody aboard makes the same journey and gets their place back once
+  the wagon has arrived. Who cannot go there (a story gate) stays behind.
+- **Garage and cargo are the host's record.** A guest's load, unload or repair shows at once and is checked by the host;
+  if two reach for one load, the later one has to let go. A blast is told to whoever runs the wagon, so it hurts once.
+  Wild things a guest loads stay gone from that guest's own maps (`coopPrivate.cargoOrigins`).
+- **Enemy wagons follow the creatures** (`js/coop-creatures.js`): whoever runs those drives them, the others show a
+  `mirror`. When the creatures change hands, the mirror becomes the real wagon where it stands, crew and riders aboard,
+  and the former runner's becomes a mirror. Crews chase, board and leap at any player.
+- **A hidden window** holds its player but keeps a followed wagon rolling. If the player at the reins hides their window,
+  the wagon stops, and somebody else can only take the reins once that seat is free.
 
 ### Online co-op (`js/coop-online.js`, `coop.html`): stage 5
 

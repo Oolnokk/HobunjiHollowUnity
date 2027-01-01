@@ -248,6 +248,7 @@
     if (!wagon) return fail('That wagon is gone.');
     Object.assign(wagon, fields);
     if (!deps.saveWagons(wagons)) return fail('The change could not be saved.');
+    window.CoopWagons?.noteHealth(id, fields);
     return { ok: true, wagon };
   }
   function init(injected) { deps = injected; }

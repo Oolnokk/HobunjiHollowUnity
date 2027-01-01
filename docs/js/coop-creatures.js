@@ -138,7 +138,7 @@
 
   function release(c, copy) { // No longer a copy: an ordinary creature of this window, mid-stride.
     copies.delete(copy.key); copy.c = null;
-    c.coopCopy = null; c.coopOwner = null; delete c.surfaceYOverride;
+    c.coopCopy = null; c.coopOwner = null; delete c.surfaceYOverride; window.CoopWagons?.leaveWagon(c);
     c.vx = c.vy = 0; c.telegraphState = null; c._banditAction = null; c._banditLunging = false; c._banditLungeHopCurrent = 0; c._animalSleeping = false; c.scaleY = 1;
     if (c.footing > 0) c.prone = false;
     const group = c.avatarRef?.group; if (group) group.rotation.x = group.rotation.z = 0;
@@ -159,18 +159,21 @@
 
   // The runner is gone, or hands over to us: what we see becomes ours.
   function settle(area) {
-    const author = following, taken = new Set(), groups = new Set();
+    const author = following, taken = new Set(), groups = new Set(), riders = [];
     for (const copy of Array.from(copies.values())) {
       if (copy.author !== author || copy.pet) continue;
       const c = copy.c, own = copy.original ? null : parkedWith(copy.spec?.u);
       if (!c || copy.missingAt || copy.area !== area || !deps.hostileObjects.has(c)) { drop(copy); continue; }
       if (own && hasOwnDriver(own) || !copy.original && (c.isPorakanekiHunter || c.isTribeHunter)) { if (own) own.health = Math.max(0.1, c.health); drop(copy); continue; }
+      const aboard = copy.samples[copy.samples.length - 1].k;
       adopt(copy);
+      if (aboard) riders.push([c, aboard]);
       if (c.coopId) taken.add(c.coopId);
       if (!copy.original && groupOf(c)) groups.add(groupOf(c)); // Ours of the same den or camp would be that pack a second time.
     }
     for (const [c, was] of Array.from(parked)) if (was.area === area && (taken.has(c.coopId) || (!c.coopId && groups.has(groupOf(c))))) discard(c);
     following = null; takingOver = false; runningSince = now() - Math.max(SETTLED_MS + GRACE_MS, followedAge); // We carry on an old run.
+    window.CoopWagons?.takeOver(author, riders);
     unparkAll();
   }
 
@@ -248,6 +251,7 @@
     const flags = (c.prone ? FLAG.PRONE : 0) | (c._downed ? FLAG.DOWNED : 0) | (c._rangedMode ? FLAG.RANGED : 0) | (c._banditFlaskActionActive ? FLAG.FLASK : 0)
       | (c._rangedLoaded ? FLAG.LOADED : 0) | (leaping ? FLAG.LEAP_FRAME : 0) | (c._animalSleeping ? FLAG.SLEEPING : 0) | (c._banditLunging ? FLAG.LUNGING : 0) | (c._banditGuardUntil > performance.now() ? FLAG.GUARDING : 0);
     if (flags) state.f = flags;
+    const aboard = c._wagonAboard && window.CoopWagons?.spotOfCreature(c); if (aboard) state.k = aboard; // Its place in a wagon (js/vehicles/coop-wagons.js).
     const scaleY = num(c.scaleY, 1); if (Math.abs(scaleY - 1) > 0.01) state.q = r3(scaleY);
     const hop = num(c._banditLungeHopCurrent) + num(c._warningHopY); if (hop > 0.01) state.j = r3(hop);
     const group = c.avatarRef?.group;
@@ -330,6 +334,7 @@
 
   const validState = s => !!s && Number.isSafeInteger(s.n) && finite(s.x) && finite(s.y) && finite(s.a) && finite(s.h) && finite(s.hm)
     && (!s.w || (Array.isArray(s.w) && s.w.length === 10 && s.w.every(Number.isFinite))) && (!s.db || (Array.isArray(s.db) && s.db.length <= 60 && s.db.every(e => Array.isArray(e) && typeof e[0] === 'string' && finite(e[1]) && finite(e[2]) && finite(e[3]))))
+    && (!s.k || (Array.isArray(s.k) && s.k.length === 6 && typeof s.k[0] === 'string' && s.k.slice(1).every(Number.isFinite)))
     && (!s.g || (Array.isArray(s.g) && s.g.length === 2 && s.g.every(Number.isFinite)));
 
   function onMove(author, message) {
@@ -414,7 +419,7 @@
     const jump = b && Math.hypot(b.x - a.x, b.y - a.y) > SNAP_TILES * deps.TILE;
     if (jump && k < 1) k = 0;
     const near = k >= 0.5 ? b : a, c2 = b || a;
-    out.near = near;
+    out.near = near; out.ka = a.k; out.kb = c2.k; out.k = k;
     out.x = mix(a.x, c2.x, k); out.y = mix(a.y, c2.y, k); out.a = turn(a.a, c2.a, k);
     out.speed = b && k > 0 && k < 1 && !jump ? Math.hypot(b.x - a.x, b.y - a.y) / ((b.t - a.t) / 1000) : 0;
     out.q = mix(num(a.q, 1), num(c2.q, 1), k); out.j = mix(num(a.j), num(c2.j), k); out.p = mix(num(a.p), num(c2.p), k);
@@ -441,6 +446,8 @@
     const copy = c.coopCopy;
     if (!link || !copy?.samples.length) return;
     const s = sampleAt(copy), near = s.near, flags = near.f || 0;
+    const aboard = near.k || c.coopSeat ? window.CoopWagons?.placeCopy(c, near.k ? s.ka || near.k : null, s.kb, s.k) : null;
+    if (aboard) { s.x = aboard.x * deps.TILE; s.y = aboard.z * deps.TILE; s.u = aboard.y; s.speed = 0; } // Carried by our copy of the wagon.
     const moving = s.speed > 5, heading = moving ? Math.atan2(s.y - c.y, s.x - c.x) : 0;
     c.vx = moving ? Math.cos(heading) * s.speed : 0; c.vy = moving ? Math.sin(heading) * s.speed : 0;
     c.x = s.x; c.y = s.y; c.facing = s.a; c.scaleY = s.q; c.state = near.st; c._banditLungeHopCurrent = s.j;
@@ -457,7 +464,8 @@
       if (near.db) { const at = now() - num(link.offsetOf(copy.author)); window.ResourceSystem?.mirrorTimedDebuffs?.(c, near.db.map(([id, stacks, power, ends]) => [id, stacks, power, (ends - at) / 1000])); }
     }
     const support = finite(s.u) ? s.u : deps.floorYAt(c.x, c.y);
-    if (finite(support)) copy.surf = finite(copy.surf) && Math.abs(support - copy.surf) < 2 ? copy.surf + (support - copy.surf) * Math.min(1, dt * 12) : support;
+    if (aboard) copy.surf = support;
+    else if (finite(support)) copy.surf = finite(copy.surf) && Math.abs(support - copy.surf) < 2 ? copy.surf + (support - copy.surf) * Math.min(1, dt * 12) : support;
 
     window.AnimalVocalizations?.tickCreature?.(c, dt);
     if (deps.updateVisualLod(c)) return;
@@ -497,7 +505,7 @@
     copies.delete(key);
     const c = copy.c; copy.c = null;
     if (!c || !deps.hostileObjects.has(c)) return;
-    c.coopCopy = null; c.coopOwner = null; delete c.surfaceYOverride; // From here on it is this window's own corpse.
+    c.coopCopy = null; c.coopOwner = null; delete c.surfaceYOverride; window.CoopWagons?.leaveWagon(c); // From here on it is this window's own corpse.
     c.vx = c.vy = 0; c.health = 0; if (entry.cause) c._lethalDamageCause = String(entry.cause).slice(0, 40);
     stats.died++;
     deps.transitionCreatureToDeath(c, finite(entry.x) ? entry.x : c.x, finite(entry.y) ? entry.y : c.y);
