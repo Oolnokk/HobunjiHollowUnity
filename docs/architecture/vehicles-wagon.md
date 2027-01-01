@@ -419,5 +419,7 @@ player stands in a bed.
 
 **Blows and the sides.** Melee never registers through the side boards, or over them from the floor of the bed: whoever
 stands in it must be at the top of the peek on that side (or lunging above it), and can then be hit from there too.
-Enemies do not peek. Seated riders sit above the sides; anyone mounted or in the air reaches over. `stopsSwing` in
-`wagon-prototype.js` decides, asked by `js/combat/melee-cover.js`, which also cuts a swing short at a fence.
+Bandits peek too:
+a fighter after someone outside goes to that side (`peekBoarder`) to strike or, with a ranged weapon, shoot over it, and
+can be hit there; whoever drives does not. Seated riders sit above the sides; anyone mounted or in the air reaches over. `stopsSwing` in
+`wagon-prototype.js` decides, asked by `js/combat/melee-cover.js`, which also cuts a swing short at fences and at whatever stops shots (`RangedWeapons.swingBlocked`).

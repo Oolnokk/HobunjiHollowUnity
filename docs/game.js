@@ -9179,13 +9179,13 @@
               aimAngle = result.aimAngle;
               moving = result.moving;
             } else {
-              moving = moveRunningChargePursuit(c, targetPlayer, distToPlayer, entityDt);
+              const shutOut = !!window.MeleeCover?.shutOut(c, targetPlayer, TILE); moving = shutOut ? travelCreatureToward(c, targetPlayer.x, targetPlayer.y, def.chaseSpeed, entityDt) : moveRunningChargePursuit(c, targetPlayer, distToPlayer, entityDt); // Round a wall or fence, not at it.
               // Pounce-capable creatures commit once the target enters their
               // forward aim collider (always pointed straight at the target
               // via aimAngle above) rather than the bite's short flat range.
               const pounceCapable = def.attacks?.includes('pounce');
               const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : Math.max(def.attackRangePx, Number(def.chargeEngageRangePx) || 0); // A running charge may commit before entering its actual hit cone.
-              if (!c._battleTrapHeld&&!c.dodging&&distToPlayer <= triggerRangePx && runningChargeCanCommit(c, distToPlayer) && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
+              if (!shutOut&&!c._battleTrapHeld&&!c.dodging&&distToPlayer <= triggerRangePx && runningChargeCanCommit(c, distToPlayer) && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
                 const alignment = enemyAttackAlignment(c, targetPlayer, entityDt); // Same transient pre-windup alignment used by bandits and the player.
                 if (!alignment.eligible || !alignment.aligned) {
                   if (alignment.eligible) { c.facing = alignment.nextFacing; aimAngle = alignment.nextFacing; }
@@ -35547,7 +35547,7 @@
         sweptMove,
         canOccupyAt,
         angleDiff,
-        moveCreatureToward,
+        moveCreatureToward, travelCreatureToward,
         creatureCanEnterTile,
         isCreatureSwimming,
         tickCreatureLungeTrail,

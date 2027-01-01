@@ -2306,8 +2306,40 @@
   }
   // Keep one boarder in the bed after its ordinary AI moved it: clamp to the bed, step round
   // cargo, ride the wagon's motion. Knockback slides to a board and impacts there; prone launches
-  // over the side (below). Enemy lunges are contained the same way — enemies do not peek, and a
-  // lunge aimed at an occupant never clears the far board, so there is no enemy exit exception.
+  // over the side (below). Enemy lunges are contained the same way: one aimed at an occupant never clears the far
+  // board, so there is no enemy exit exception.
+  // A bandit who is after someone outside goes to the side facing them and rises as the player does (sideClimb), to
+  // strike or shoot over it, and is in reach while up there. Not whoever holds the reins.
+  const PEEK_STEP = 1.8, PEEK_MELEE = 2.8, PEEK_SHOT = 12; // Tiles a second across the bed; how near the quarry has to be.
+  function peekSide(entry) {
+    const c = entry.c, quarry = c.targetPlayer || deps.player;
+    if (!c.isBandit || entry.reins || c.state !== 'chase' || c.knockbackT > 0 || cart().wallTravel || Math.abs(rig.sim.roll) > 0.3) return 0;
+    if (!(quarry.health > 0) || bedUnder(quarry) === rig) return 0;
+    const to = localOf(quarry.x / deps.TILE, quarry.y / deps.TILE), dist = Math.hypot(to.u - entry.spot.u, to.w - entry.spot.w);
+    const shoots = !!c.def?.rangedWeaponKey;
+    if (dist > (shoots ? PEEK_SHOT : PEEK_MELEE)) return 0;
+    if (Math.abs(to.w) <= sideBoards().inner) return shoots ? Math.sign(entry.peekSide || to.w || 1) : 0; // Off an end: no side to lean over, but up there a shot clears the boards.
+    return Math.sign(to.w);
+  }
+  // Moves `at` and returns how far up this body is.
+  function peekBoarder(entry, at, dt) {
+    const side = peekSide(entry), bed = window.WagonDeck.BED, ramp = Math.min(SIDE_RAMP, bed.halfW);
+    if (side) { // Feet planted along the bed.
+      const want = side * bed.halfW, step = PEEK_STEP * dt;
+      at.u = entry.spot.u;
+      at.w = entry.spot.w + clamp(want - entry.spot.w, -step, step);
+    }
+    entry.peekSide = side;
+    const share = side && at.w * side > 0 ? clamp((Math.abs(at.w) - (bed.halfW - ramp)) / ramp, 0, 1) : 0;
+    entry.peek = share > (entry.peek || 0) ? share : Math.max(share, (entry.peek || 0) - dt * 5); // Up with the climb, down in a moment.
+    const c = entry.c, hips = (Number(c.avatarRef?.legs?.standingPosteriorY) || 0.3) * (Number(c.avatarRef?.group?.scale?.y) || 1);
+    return clamp(rig.parts.wagon.position.y + sideBoards().top + HIPS_OVER - hips - bedY(), 0, SIDE_RISE) * entry.peek;
+  }
+  function peekEntry(c) {
+    if (!c?._wagonAboard) return null;
+    const w = bedUnder(c);
+    return w?.cart.boarders.find(entry => entry.c === c && entry.peekSide && entry.peek >= combat().PEEK_MAX_SHARE) || null;
+  }
   function pinBoarder(entry, dt) {
     const c = entry.c, bed = window.WagonDeck.BED;
     if (cart().wallTravel) { // Ride the staged bed exactly; no AI delta, knockback slide or prone launch off a face.
@@ -2349,6 +2381,7 @@
         if (c.prone && c.health > 0) { entry.spot = at; launchProneBoarder(entry); return; } // Impact broke Footing: rule 5 takes over.
       }
     }
+    const rise = c.health > 0 && !c._downed ? peekBoarder(entry, at, dt) : 0;
     at.u = clamp(at.u, bed.minU, bed.maxU);
     at.w = clamp(at.w, -bed.halfW, bed.halfW);
     CARGO.forEach((load, i) => { // Step round cargo; bodies and seats may be jostled.
@@ -2367,7 +2400,7 @@
     const world = worldOf(at.u, at.w);
     entry.pinX = world.x; entry.pinZ = world.z; // Anchor for next frame's own-movement delta.
     c.x = world.x * deps.TILE; c.y = world.z * deps.TILE;
-    c.shaftSupportY = bedY();
+    c.shaftSupportY = bedY() + rise;
     deps.updateCreatureMesh?.(c, dt, c.facing); // Re-pose after the clamp so the mesh never draws past a board.
     restBoarderWeapon(c);
   }
@@ -2587,11 +2620,12 @@
     if (!rig?.parts) return false;
     const pose = bodyPose(), { top, inner } = sideBoards();
     if (other.y > pose.y + top) return false;
-    if (inside !== deps.player) return true;
+    const across = window.WagonBody.local(pose, other.x, other.z).w;
+    if (inside !== deps.player) return !(peekEntry(inside)?.peekSide * across > inner);
     if (seated()) return false;
     const rise = pose.y + top - bedY();
     if (lungeLift > rise) return false;
-    const across = window.WagonBody.local(pose, other.x, other.z).w, side = Math.sign(deck?.w || 0);
+    const side = Math.sign(deck?.w || 0);
     return !((sideClimb()?.share || 0) >= combat().PEEK_MAX_SHARE && across * side > inner);
   }
 
@@ -3372,6 +3406,12 @@
     get standing() { return standingNow(); },
     get anyOut() { return !!ownWagon() || driven.size > 0; },
     stopsSwing,
+    peeking: c => !!peekEntry(c), // A bandit up over the side of the bed they ride in.
+    withoutSides(work) { // Ask the world something with no wagon in it.
+      const carts = [ownWagon()?.cart, ...[...driven].map(w => w.cart)].filter(Boolean);
+      for (const one of carts) one.selfQuery++;
+      try { return work(); } finally { for (const one of carts) one.selfQuery--; }
+    },
     get standingFloorY() { return standingNow() ? floorNow() : null; }, // The planks under the player, or null.
     restPlayerWeapon: underPlayer(restWeapon),
     get draftOverrideId() { return rig?.draftOverride?.stableId || null; },

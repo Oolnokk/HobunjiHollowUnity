@@ -3094,7 +3094,7 @@
     const closing = c._raidBoarder === true && !c._wagonAboard && !(c._banditFlaskCharges > 0); // Flasks gone: ride up beside the wagon instead of shooting (js/barrel-raiders.js).
     const flaskResult = c._wagonAboard || c._banditPreparedCharge || c._banditAction ? null : updateBanditFlaskAI(c, dt, targetPlayer, distToPlayer); // Aboard the wagon bed it is melee only. // Do not let a flask throw interrupt a held or committed melee windup.
     if (flaskResult?.handled) { releaseBanditApproach(c); return flaskResult; }
-    const rangedResult = c._wagonAboard || (closing && !c._rangedAction) || c._banditPreparedCharge || c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
+    const rangedResult = (c._wagonAboard && !c._rangedAction && !window.WagonPrototype?.peeking?.(c)) || (closing && !c._rangedAction) || c._banditPreparedCharge || c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
     if (rangedResult?.handled) { releaseBanditApproach(c); return rangedResult; }
     if (c._banditHold1CdT > 0) c._banditHold1CdT = Math.max(0, c._banditHold1CdT - dt);
     if (c._banditChargeDecisionCdS > 0) c._banditChargeDecisionCdS = Math.max(0, c._banditChargeDecisionCdS - dt); // One random charge decision per short interval, never every frame.
@@ -3256,6 +3256,10 @@
     const canStartSpecial = continuingCombo || c.stamina >= def.attackStaminaCost; // Preserve the existing mid-combo overspend exception, without making fresh specials cheaper.
     const readyToStrike = distToPlayer <= engageRangePx && !!slot && inSector && attackPermission && c.attackCooldownT <= 0
       && (continuingCombo || c.stamina >= comboOpeningCost);
+    if (!continuingCombo && deps.travelCreatureToward && window.MeleeCover?.shutOut(c, targetPlayer, deps.TILE)) { // Round the wall, not through it.
+      c._banditTactic = 'going-round';
+      return { aimAngle: towardAngle, moving: deps.travelCreatureToward(c, targetPlayer.x, targetPlayer.y, def.chaseSpeed, dt) };
+    }
     if (!readyToStrike) {
       // One unified ring formula for the whole waiting state (slot-
       // holder-on-cooldown, stamina-short, or genuinely queued alike),

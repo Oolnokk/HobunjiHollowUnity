@@ -209,3 +209,27 @@ test('blows cross the side of a wagon only from the top of the peek', async () =
   assert.equal(W.stopsSwing(g.player, acrossFoe, inBed(), at(across)), true, 'not over the other');
   assert.equal(W.stopsSwing(g.player, foe, inBed(), at(behind)), true, 'nor off the end');
 });
+
+test('fighters climb the side facing their quarry to reach over it; the driver does not', async () => {
+  const g = setup(), w = await g.bandits(), W = g.W, [driver, ...fighters] = w.crew;
+  const c = fighters[0], h = w.sim.wagonHeading, axle = g.axle(w.sim), T = g.context.THREE;
+  const local = v => ({ x: axle.x - v * Math.sin(h), z: axle.z + v * Math.cos(h) });
+  const settle = (s = 1) => { for (let i = 0; i < s * 60; i++) { for (const m of w.crew) { m.state = 'chase'; } W.pinBoarders(1 / 60); } };
+  const put = v => { const p = local(v); g.player.x = p.x; g.player.y = p.z; return { x: p.x, y: 0.4, z: p.z }; };
+  const at = (m, y = 1) => ({ x: m.x, y, z: m.y });
+  for (const side of [1, -1]) {
+    const road = put(1.6 * side), floor = driver.shaftSupportY;
+    settle();
+    assert.equal(W.peeking(c), true, `up on side ${side}`);
+    assert.ok(c.shaftSupportY > driver.shaftSupportY + 0.15, 'raised');
+    assert.equal(W.stopsSwing(c, g.player, at(c), road), false, 'strikes down over it');
+    assert.equal(W.stopsSwing(g.player, c, road, at(c)), false, 'and can be struck there');
+    assert.equal(W.peeking(driver), false); assert.equal(W.stopsSwing(g.player, driver, road, at(driver)), true, 'the driver stays behind the boards');
+  }
+  put(7); settle(); assert.equal(W.peeking(c), false, 'too far off for a blade');
+  c.def.rangedWeaponKey = 'crossbow'; settle(); assert.equal(W.peeking(c), true, 'not for a shot');
+  const ahead = { x: axle.x + 7 * Math.cos(h), z: axle.z + 7 * Math.sin(h) }; g.player.x = ahead.x; g.player.y = ahead.z;
+  settle(); assert.equal(W.peeking(c), true, 'nor off the end');
+  g.jumpInto(w.sim); settle(); assert.equal(W.peeking(c), false, 'down again once the quarry is in the bed');
+  assert.ok(Math.abs(c.shaftSupportY - driver.shaftSupportY) < 0.01);
+});
