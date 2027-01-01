@@ -146,4 +146,21 @@ assert.equal(walls(guest).length, 1); assert.equal(guest.w.AlchemyFlasks.diagnos
   sync();
   assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['trail', true, true, 0xff0000], ['stamp', 3, 255], ['pain', true, 2], ['slash', null, 2, true], ['hit', 'blunt', AREA, 1.5]]);
 }
+
+// What a lich or headtaker of ours casts is cast by its copy in the other window; numbers are checked there.
+{
+  const lich = { num: 21, x: 9 * TILE, y: 9 * TILE, areaId: AREA, health: 50 }, copy = { coopCopy: { num: 21, author: 'host' }, coopOwner: 'host', n: 21, areaId: AREA, health: 50, x: 11 * TILE, y: 10.5 * TILE, maskboundTroop: 'headtaker' };
+  guest.hostiles.push(copy);
+  const seen = [], C = host.w.CoopCombat, prey = { isNetworkPlayer: true, coopOwner: 'guest' };
+  guest.w.HarlyaoLichCombat = { allowArea() {}, showSpell: (kind, caster, victim, v) => seen.push([kind, caster === copy, victim === guest.player, v.length]) };
+  guest.w.SpecialHarlyaoLiches = { showMagic: (kind, caster, v) => seen.push([kind, v[0]]) };
+  guest.w.MaskboundHeadtaker = { showMagic: (kind, caster, v, victim) => seen.push([kind, victim === guest.player]) };
+  guest.w.PlayerDowned = { dieImmediately: why => seen.push(['dead', why]) };
+  C.noteMagic('bolt', lich, [1, 2, 3, 4, 5, 6], prey); C.noteMagic('stage', lich, [2]); C.noteMagic('head', lich, [], prey); C.noteMagic('behead', lich, [], prey); sync();
+  assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['bolt', true, true, 6], ['stage', 2], ['head', true], ['dead', 'maskbound-headtaker']]);
+  seen.length = 0;
+  C.noteMagic('bolt', lich, [1, 2, 3], prey); C.noteMagic('pillar', lich, [1, NaN]); C.noteMagic('constructor', lich, []); C.noteMagic('bolt', { coopCopy: {} }, [1, 2, 3, 4, 5, 6]); copy.x = 30 * TILE; C.noteMagic('behead', lich, [], prey); sync();
+  assert.equal(seen.length, 0);
+  guest.hostiles.pop();
+}
 console.log('co-op combat test passed');

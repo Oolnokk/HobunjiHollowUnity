@@ -276,6 +276,20 @@
   function stopBossBlizzard(boss) {
     if (world?.bossIcicleEmitter?.boss === boss) world.bossIcicleEmitter = null; // A finished or interrupted kneel leaves no stale emitter.
   }
+  function showBossMagic(kind,boss,v) { // Co-op: cast in another window (js/combat/coop-combat.js); `boss` is our copy.
+    if(!world||!boss)return false;
+    if(kind==='ice'){
+      const kept=world.bossIcicleEmitter;
+      world.bossIcicleEmitter={boss,x:v[0],z:v[1],sequence:Math.abs(Math.trunc(v[2]))};
+      try{return triggerBossBlizzard(boss)>0;}finally{world.bossIcicleEmitter=kept;}
+    }
+    if(kind!=='pillar'||world.theme!=='hronal')return false;
+    const ground=floorY(world.kit,v[0],v[1]),height=Math.min(4.4,world.ceilingY-ground);
+    if(height<1.7||world.pillars.some(p=>p.phase!=='spent'&&Math.hypot(p.x-v[0],p.z-v[1])<.5))return false;
+    makeExplodingPillar(world.kit,v[0],v[1],ground,height,'boss-seen-'+world.bossPillarSequence++,{boss});
+    window.DevRandomRuinTileOccupancy?.refresh?.();
+    return true;
+  }
   function triggerBossBlizzard(boss) {
     if (!world || world.theme !== 'tothal' || !boss?.isSpecialLich || boss.lichType !== 'tothal') return 0;
     const emitter = world.bossIcicleEmitter, kit = world.kit; // Nanahi's tracked ceiling location is the ONLY origin for this release.
@@ -289,6 +303,7 @@
     mesh.name = 'tothal_boss_falling_icicle';
     world.group.add(mesh);
     world.icicles.push({x,z,ground,mesh,deepest:shape.deepest,phase:'falling',speed:1.1+emitter.sequence%3*.2,owner:boss,temporary:true,attackOutcome:window.ResourceSystem?.createAttackOutcome?.(boss)}); // Released icicles keep their original impact location as the emitter moves on.
+    if(!boss.coopCopy)window.CoopCombat?.noteMagic?.('ice',boss,[x,z,emitter.sequence]);
     emitter.sequence++;
     playRockPulse(.8,2);
     lastEvent = 'tothal:boss-targeted-icicle-'+emitter.sequence;
@@ -695,6 +710,7 @@
       const height=Math.min(4.4,world.ceilingY-ground);
       if(height<1.7)continue;
       makeExplodingPillar(world.kit,px,pz,ground,height,'boss-'+sequence+'-'+k,{boss});
+      if(!world.isTestingArena)window.CoopCombat?.noteMagic?.('pillar',boss,[px,pz]);
       window.DevRandomRuinTileOccupancy?.refresh?.();lastEvent='hronal:azgarlu-pillar-rising';
       return 1;
     }
@@ -772,7 +788,7 @@
       emitShards(pillar.x, pillar.y + pillar.height * .45, pillar.z, 0x726359, PILLAR_RADIUS, 64, pillar.height, pillar.width || .62);
       emitShards(pillar.x, pillar.y + pillar.height * .5, pillar.z, 0xff6419, PILLAR_RADIUS * .85, 24);
       for (const actor of actors) {
-        if (inBlast(kit, actor, pillar)) {
+        if (!actor.coopCopy && inBlast(kit, actor, pillar)) { // A co-op copy is hurt in the window that runs it.
           const rs=window.ResourceSystem; // Preserve original affliction/Footing amounts and separate caster responsibility from the hazard's reward rules.
           const added=rs?.addAffliction?.(actor, 'burningHealth', 25);
           const lost=rs?.spendFooting?.(actor, 22, 'Hronal exploding pillar');
@@ -804,7 +820,7 @@
         spike.mesh.visible = false; spike.phase = 'done';
         playRockImpact();
         emitShards(spike.x, spike.ground + .1, spike.z, 0xaad9ff, 2, 28);
-        for (const actor of actors) if (actor !== spike.owner && !(actor.isSpecialLich && actor.lichType === 'tothal') && distance(pointOf(actor, kit.deps.TILE), spike) < 2) { // Nanahi is immune to every icicle in her sanctum; her skeleton minions are not.
+        for (const actor of actors) if (actor !== spike.owner && !actor.coopCopy && !(actor.isSpecialLich && actor.lichType === 'tothal') && distance(pointOf(actor, kit.deps.TILE), spike) < 2) { // Nanahi is immune to every icicle in her sanctum; her skeleton minions are not.
           const rs=window.ResourceSystem; // Static icicles stay environmental; boss-launched ones retain their caster.
           const added=rs?.addAffliction?.(actor, 'shatteredStamina', 13);
           const lost=rs?.spendFooting?.(actor, 10, 'falling icicle');
@@ -1402,7 +1418,7 @@
     movementPhysicsAt:(x,z)=>world?.theme==='tothal'&&(world.iceTiles.has(tileKey(x,z))||window.RuinJumpShaft?.isIceAt?.(x,z,window.DevRandomRuin?.getPlayerGroundSupportY?.()))?ICE_PHYSICS:null, // No allocations per game frame; jump-shaft ice platforms answer for their own height.
     addPlatformPillar,createPlasmPatch,createPlasmPuddle,createSkeletonPlasmTile,
     createSpellPlasm, // Lich drops share tile rendering, immersion and checkpoint recovery.
-    trackBossBlizzard,stopBossBlizzard,triggerBossBlizzard,resetBossHazards, // Nanahi tracks one spawn point and releases one icicle into the ordinary hit/shatter handlers each time.
+    showBossMagic,trackBossBlizzard,stopBossBlizzard,triggerBossBlizzard,resetBossHazards, // Nanahi tracks one spawn point and releases one icicle into the ordinary hit/shatter handlers each time.
     spawnBossPillar,updateArenaBossPillars,clearArenaBossPillars, // Testing Arena and the real ruin use the same preset-footprint pillar charge and explosion pipeline.
     plasmTexture:() => world?.plasmMaterial?.map || null, // Shared Kanthic material source for headless Imlao's temporary body retexture.
     isPlasmAt:(x,z)=>!!plasmPatchAt(x,z), // Exact stationary render/physics occupancy.

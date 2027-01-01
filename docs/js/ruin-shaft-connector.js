@@ -358,6 +358,20 @@
       nativeRuntime?.restoreProgress?.(previous.native);
       checkpointRuntime?.restore?.({...previous.travel,version:1,seed:ruin.seed});
     }
+    // Co-op: whoever is further along in a wing carries the others with them. Chests and the active checkpoint stay each player's own.
+    const stopSharing=root.CoopIndoors?.shareRuin({
+      seed:ruin.seed,
+      read:()=>{const travel=checkpointRuntime?.serializeProgress?.();return {layer:layerRuntime.serializeProgress?.()||{},native:nativeRuntime?.serializeProgress?.()||{},
+        shaft:{source:{solved:travel?.shaftLit?1:0,lit:travel?.shaftLit===true}}};},
+      merge:found=>{
+        if(found.layer)layerRuntime.restoreProgress?.(found.layer);
+        if(found.native)nativeRuntime?.restoreProgress?.(found.native);
+        if(found.shaft&&checkpointRuntime)checkpointRuntime.restore?.({...checkpointRuntime.serializeProgress(),shaftLit:true,version:1,seed:ruin.seed});
+        saveProgress();onMechanismStateChange();
+      },
+    });
+    const cleanup=ruin.shaftConnectorCleanup;
+    ruin.shaftConnectorCleanup=()=>{stopSharing?.();cleanup();};
     ruin.shaftStyleTick=()=>{styleCleanup?.tick?.();checkpointRuntime?.tick?.();}; // Reuse the existing render-frame hook instead of adding a new loop.
     const active=layerRuntime.getState();
     ruin.shaftConnection.wingsPlayable=active.wings;

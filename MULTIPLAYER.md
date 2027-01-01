@@ -238,7 +238,8 @@ In the second window load the **same world with a different farmer**. Either win
 | --- | --- |
 | `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
 | `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
-| `js/coop-creatures.js` | one set of outdoor creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
+| `js/coop-indoors.js` | the same ruin, mine floor and cave for everybody: seeds, mined rocks, solved puzzles, levers, gates, doors |
+| `js/coop-creatures.js` | one set of creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
 | `js/coop-farm-objects.js` | furniture, buildings, land and animals, live from the host to the guests |
 | `js/coop-farm-animals.js` | a guest tending the host's animals: what it asks, and what the host runs for it |
 | `js/coop-farm-buildings.js` | a guest working the larger farm buildings, the same way |
@@ -252,8 +253,7 @@ In the second window load the **same world with a different farmer**. Either win
 - **One window runs an area's creatures** (farm, town, wilderness zones, dev arena): the host when they are there,
   otherwise the guest there with the lowest id. Nothing changes in that window: its own AI, spawners and deaths. The
   others follow: their own creatures there are parked (hidden, area id set aside), their spawners wait, and they show
-  copies. Indoors
-  (ruins, mines, caverns, buildings) every window still runs its own.
+  copies. Ruins, mines, caves and buildings work the same way; see "Ruins, mines and caves" below.
 - **Handing over.** When the runner leaves, the next one takes over the very creatures on screen (`settle()` in
   `coop-creatures.js`): same bodies, health, statuses and target, with their den, herd or camp ids (`HOME`) so its own
   spawners count them. Somebody better placed who walks in follows for about a second and then takes over the same way.
@@ -347,18 +347,42 @@ In the second window load the **same world with a different farmer**. Either win
 - **The guest's farmer is saved by the host** into the real save: at joining, then at most every 30 seconds, and when the
   guest leaves. World-level fields always stay the host's. The farmer who owns the world can only host it.
 
-**Not done yet:** creatures inside buildings, ruins, mines and caves: those places
-are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place
+**Not done yet:** Guests see outdoor furniture, buildings, processors and animals change but cannot place
 or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
 incubators or Honeyfuzzle Houses, and cannot change
 the walls of their cabin. Farm plot plans are not
 sent live.
+
+#### Ruins, mines and caves (`js/coop-indoors.js`, `window.CoopIndoors`)
+
+Messages start with `i:`. A place that is built afresh per visit must first be **the same build** in every window:
+
+- **Seeds.** Whoever goes in second asks `CoopIndoors.seedFor(mapId)` and builds with the seed of the player already there.
+  The area name on the wire carries the build (`area#seed`, `instanceOf()`); two players on different builds of one place
+  are not in the same area, so nothing of one appears inside the walls of the other. `link.areaOf(id)` gives the plain name
+  only when the builds match, `link.netArea(area)` the name on the wire.
+- **Shared:** creatures, sanctum bosses and their coffins, mined rocks, the hole down, solved puzzles, lit shafts, levers,
+  gates, opened entrances. Each goes out once from the function that does it (`noteRock`, `noteSolved`, ...) and is applied by
+  a quiet `take*` function of the same module. Whoever walks in is told what has already happened.
+- **Per player, on purpose:** chests, loot and what was already looted.
+- **On arrival** the player stands in a place before it is built; messages about it wait until its grid exists. Creatures a
+  place spawns late (mine birds: `SkeeriRuins.hatchFlock`) must still be made by a follower, or they double at a handover.
+- **Who is who.** Every window builds the same creatures itself, so they are named by place, kind, rank and home tile
+  (`nameIndoors`), and a window taking over uses its own. Creatures the runner never reported are offered to it
+  (`claimArea`) instead of vanishing. A ruin room stays awake while any player is in it.
+
+Not shared: loose casks and fruit, jug consecration, burned camps. Two players entering a fresh mine floor within the same
+few hundredths of a second can get different floors; they then do not see each other until one re-enters.
 
 #### What a fight leaves lying around (`js/combat/coop-combat.js`, `window.CoopCombat`)
 
 Messages start with `c:`. The rule: **everything stands, burns and flies in every window of the area, but each window
 only acts on what it runs itself** (its player, its pets, its creatures), so nothing happens twice. Code that burns,
 splashes or catches actors asks `CoopCombat.runsElsewhere(actor)` (or `c.coopCopy`) and leaves those alone.
+
+Boss magic (`c:magic`, `noteMagic` / `seeMagic`) follows it too: lich bolts, erupting earth, pillars, icicles, the plasm trail
+and shockwave, the radial throw, the guardian's stage, and a headtaker's landing mark and thrown head. The caster's window sends the cast, the
+others perform it with their copy as the caster. A new boss spell needs a line in `MAGIC` and a show function.
 
 - **Traps and barricades** (`battle-tactics.js`, `battle-barricades.js`): the window that runs a creature springs the trap;
   every window counts all hits on a barricade. A barricade is named by its tile. Charges are paid by whoever placed it.
@@ -445,7 +469,7 @@ hidden, a worker beats every 33 ms and answers every waiting `requestAnimationFr
 frame order. Single-player still pauses when hidden.
 
 - `CoopBackground.running()` is the one question to ask. `game.js` then skips drawing (but updates the scene's matrices, which
-  hit checks read) and holds the local player exactly as an open menu does in co-op (`localPaused`).
+  hit checks read, and runs the before-render clients that move ruin doors, lifts and bosses' endings) and holds the local player exactly as an open menu does in co-op (`localPaused`).
 - That player is **away**: `player._away`, also on the other windows' copies. Enemies ignore them, `damagePlayer` refuses, and
   `TimeConsensus` does not wait for them at bedtime. They cannot be hurt for two seconds after coming back.
 - Nothing may wait for a click in a hidden window: the midnight Day Review counts as read. New blocking dialogs need the same.
@@ -454,7 +478,7 @@ frame order. Single-player still pauses when hidden.
 - Phones that switch app and sleeping computers stop the page entirely; the others then lose the connection.
 - Testing: Playwright pages never become hidden. Use Chrome's new headless mode over plain CDP and bring another tab to the front.
 
-Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
+Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-coop-indoors.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)
 

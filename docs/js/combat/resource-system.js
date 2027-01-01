@@ -1130,6 +1130,7 @@
   }
   function addAffliction(entity, id, amount, options) {
     id = LEGACY_AFFLICTION_IDS[id] || id;
+    if (entity?._away && !entity.coopOwner) return 0; // Our own player while the co-op window is hidden: nothing harms them.
     return applyAfflictionAmount(entity, id, amount, true, false, options); // Preserve the existing public three-argument contract and hit wrappers.
   }
 
@@ -1762,7 +1763,7 @@
   function spendFooting(entity, amount, reason = "hit", options = {}) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Newborns do not enter prone/footing damage from combat.
-    if (entity.prone) return 0;
+    if (entity.prone || (entity._away && !entity.coopOwner)) return 0;
     if (entity.coopOwner && window.CoopCreatures) return amount > 0 && window.CoopCreatures.sendEffect(entity, 'footing', { a: amount, why: reason }) ? round1(amount) : 0; // Taken in the co-op window that runs them.
     if (!(amount > 0) || !Number.isFinite(entity.footing)) return 0;
     if (!options.effectiveCost) {

@@ -130,12 +130,29 @@
     state.descentRevealed = true;
     state.descentCol = tile.col;
     state.descentRow = tile.row;
+    window.CoopIndoors?.noteHole(mapId, tile.col, tile.row);
+    return true;
+  }
+
+  // Co-op: rocks broken and enemies killed in another window count here without a roll of their own; the hole they find is ours too.
+  function countOthers(mapId, rocks, enemies) {
+    const state = deps?.runStates?.get(mapId);
+    if (!state) return;
+    state.remainingRocks = Math.max(0, state.remainingRocks - rocks);
+    state.rocksBrokenOnFloor = rockBreakCount(state) + rocks;
+    state.remainingEnemies = Math.max(0, state.remainingEnemies - enemies);
+  }
+  function takeHole(mapId, col, row) {
+    const state = deps?.runStates?.get(mapId);
+    if (!state || state.descentRevealed || !deps.buildingScenes.get(mapId)?.grid?.[row]?.[col] || !revealMineDescentVisual(mapId, col, row)) return false;
+    state.descentRevealed = true; state.descentCol = col; state.descentRow = row;
+    window.ToastNotifications?.showToast?.('A hole leading deeper has been found on this floor.', true);
     return true;
   }
 
   window.TownMineDescent = Object.freeze({
     init,
-    tryReveal: tryRevealMineDescent,
+    tryReveal: tryRevealMineDescent, countOthers, takeHole,
     revealVisual: revealMineDescentVisual,
     nearestWalkableHoleTile: nearestWalkableMineHoleTile,
     debugStatus,

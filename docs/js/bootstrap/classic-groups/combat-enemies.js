@@ -20,9 +20,9 @@
     "js/combat/combat-minion.js?v=20261223h1cb9966",
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
     "js/combat/combat-enemy-dodge.js?v=20261231hecf01cf",
-    "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
-    "js/combat/combat-lich.js?v=20261231h6fec402",
-    "js/combat/combat-special-liches.js?v=20261231h8eb07a1",
+    "js/combat/combat-maskbound-headtaker.js?v=20270101hdc0c858",
+    "js/combat/combat-lich.js?v=20270101h1fb18fe",
+    "js/combat/combat-special-liches.js?v=20270101h89b1a25",
     "js/enemy-target-gaze.js?v=script-85304fc8500df3a4"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

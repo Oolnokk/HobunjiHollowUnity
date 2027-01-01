@@ -113,6 +113,30 @@
   const noteTalonsOpen = (bird, player, reason, nestMapId) => { if (link && player?.coopOwner && !applying) link.send({ k: 'c:drop', area: bird.areaId, why: reason, nest: nestMapId || null }, player.coopOwner); };
   const noteSlipped = bird => tellRunner('c:slipped', bird);
 
+  // ── Liches and headtakers ───────────────────────────────────────────────
+  // js/combat/combat-lich.js, combat-special-liches.js and combat-maskbound-headtaker.js say what they cast. It flies, falls and bursts
+  // in every window, and hurts in each only that window's own player. [kind] -> how many numbers it takes.
+  const MAGIC = { bolt: 6, earth: 3, pillar: 2, ice: 3, stage: 1, trail: 3, stop: 2, mark: 2, head: 0, behead: 0, throw: 1 };
+  const victimRef = actor => (actor?.isNetworkPlayer ? actor.coopOwner : refOf(actor)); // A player's id, 0 our player, or the number of a creature of ours.
+  const victimOf = (author, ref) => (typeof ref === 'string' ? (ref === link.selfId ? me() : link.entityOf(ref)) : actorOf(author, ref));
+  function noteMagic(kind, caster, v, target) {
+    const by = caster?.coopCopy ? null : refOf(caster);
+    if (by) tell('c:magic', caster.areaId || here(), { kind, by, v: v.map(r3), to: target ? victimRef(target) : null });
+  }
+  function seeMagic(author, m) {
+    const caster = m.by ? actorOf(author, m.by) : null, victim = victimOf(author, m.to ?? null);
+    if (!caster || !Object.hasOwn(MAGIC, m.kind) || !Array.isArray(m.v) || m.v.length !== MAGIC[m.kind] || !all(...m.v)) return;
+    if (m.kind === 'behead') {
+      if (victim === me() && caster.maskboundTroop === 'headtaker' && Math.hypot(caster.x - victim.x, caster.y - victim.y) < 4 * tile()) window.PlayerDowned?.dieImmediately?.('maskbound-headtaker');
+    } else if (m.kind === 'mark' || m.kind === 'head') window.MaskboundHeadtaker?.showMagic(m.kind, caster, m.v, victim);
+    else if (m.kind === 'throw') window.BossRadialThrow?.showBurst?.(caster, m.v[0] ? 'lich' : 'veteran', deps());
+    else {
+      window.HarlyaoLichCombat?.allowArea?.(m.area);
+      if (m.kind === 'bolt' || m.kind === 'earth') window.HarlyaoLichCombat?.showSpell?.(m.kind, caster, victim, m.v);
+      else window.SpecialHarlyaoLiches?.showMagic?.(m.kind, caster, m.v, deps());
+    }
+  }
+
   // ── For show: swings, stamps, sounds, voices ──────────────────────────────
   const SHOW = { reliable: false };
   function noteTrail(actor, yaw, pitch, o) {
@@ -198,6 +222,7 @@
       window.Combat?.spawnMeleeTrail?.({ actor, yaw: m.a, pitch: m.up, rangePx: m.px, halfConeRad: m.cone, color: m.color ?? (m.by === 0 ? 0xffffff : undefined), holdS: m.hold, fadeS: m.fade, halfThickness: m.thick, archUnits: m.arch, debug: false, showOnly: true });
     },
     'c:stamp': (author, m) => isPoint(m.p) && Number.isInteger(m.color) && deps()?.stampLungeTrail?.(m.p[0], m.p[1], m.p[2], m.color),
+    'c:magic': seeMagic,
     'c:sound': hearSound,
     'c:voice': (author, m) => { const actor = actorOf(author, m.by); if (actor && Array.isArray(m.args)) window.CombatVocalizations?.hear?.(actor, String(m.kind), m.args); },
     'c:look': (author, m) => {
@@ -242,7 +267,7 @@
     begin, end, receive, frame, quietly,
     noteTrap, noteTrapShut, noteTrapGone, noteWall, noteWallHit, noteWallLit, noteWallGone, noteFire, noteDoused,
     noteFlask, noteBurst, noteShatter, noteBlast, noteLook, noteTrail, noteStamp, noteSound, noteVoice,
-    noteGrab, noteHeld, noteLetGo, noteTalons, noteTalonsOpen, noteSlipped,
+    noteMagic, noteGrab, noteHeld, noteLetGo, noteTalons, noteTalonsOpen, noteSlipped,
     // Another window runs this player or creature, and burns and splashes it.
     runsElsewhere: actor => !!link && !!actor?.coopOwner,
     debug: () => ({ ...stats }),

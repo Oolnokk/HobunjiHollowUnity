@@ -270,6 +270,8 @@
   // those whose id starts with it (one fort of several in a zone).
   function discard(area, prefix = '') { levers.set(area, (levers.get(area) || []).filter(lever => !String(lever.id).startsWith(prefix))); }
 
+  function takePulled(id) { for (const list of levers.values()) for (const lever of list) if (lever.id === id) lever.pulled = true; } // Pulled by another co-op player.
+
   function tick(area, dt) {
     for (const torch of torches.get(area) || []) torch.visual?.update(Math.min(0.05, dt));
     for (const lever of levers.get(area) || []) {
@@ -279,5 +281,5 @@
     }
   }
 
-  root.RuinedFortLocks = { buildLever, buildLadder, ladderFrame, buildOuterLadder, bakeTogether, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
+  root.RuinedFortLocks = { buildLever, buildLadder, ladderFrame, buildOuterLadder, bakeTogether, buildTorches, ladderClearance, wallSeat, buildHatch, discard, takePulled, tick };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -439,7 +439,7 @@
     const tile=deps?.TILE||TILE_FALLBACK;
     const radius=setting(actor,'blastRadiusTiles',2.4), baseDamage=setting(actor,'blastDamage',22); // Concussive blast tuning uses the same authored settings as the editor.
     for(const victim of [deps?.player,...(deps?.hostileObjects||[])]) {
-      if(!victim||victim===actor||Number(victim.health)<=0||victim.areaId && victim.areaId!==actor.areaId)continue;
+      if(!victim||victim===actor||victim.coopCopy||Number(victim.health)<=0||victim.areaId && victim.areaId!==actor.areaId)continue;
       const dist=Math.hypot(victim.x-actor.x,victim.y-actor.y);
       if(dist>tile*radius)continue;
       const damage=Math.max(1,Math.round(baseDamage*(1-dist/(tile*(radius+.6)))));
@@ -447,8 +447,28 @@
       if(victim===deps?.player)deps?.damagePlayer?.(damage,sx,actor.y,tile*12,{footingDamageMultiplier:2,attacker:actor});
       else deps?.damageCreature?.(victim,damage,sx,actor.y,tile*12,{footingDamageMultiplier:2,attacker:actor});
     }
+    if(!actor.coopCopy)window.CoopCombat?.noteMagic?.('stop',actor,[actor.x,actor.y]);
     window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',1,1,actor); // Imlao's concussive stop uses the actually configured blast and originates at the caster.
     lastEvent='imlao:concussive-stop';
+  }
+  // Co-op: what another window's guardian does, on our copy of it (js/combat/coop-combat.js). Stages only pose and dress it: nothing here thinks.
+  const STAGES=[null,'kneel','charge'];
+  function noteStage(actor) {
+    const kind=STAGES.indexOf(actor._specialStage?.kind||null);
+    if(actor.coopCopy||kind<0||actor._coopStage===kind)return;
+    if(actor._coopStage===undefined&&!kind)return;
+    actor._coopStage=kind;window.CoopCombat?.noteMagic?.('stage',actor,[kind]);
+  }
+  function showMagic(kind,actor,v,deps) {
+    if(!actor?.isSpecialLich)return false;
+    if(kind==='stage'){
+      const stage=STAGES[v[0]]||null;
+      actor._specialStage=stage&&{kind:stage,time:0,wave:0,travel:0,remaining:0};
+      if(actor.lichType==='kanthic')applyPlasmSkin(actor,stage==='charge');
+    }else if(kind==='trail')rememberPlasm(window.DevRandomRuinLichThemes?.createSpellPlasm?.(v[0],v[1]),Math.min(60,v[2]));
+    else if(kind==='stop')shockwave(actor,deps);
+    else return window.DevRandomRuinLichThemes?.showBossMagic?.(kind,actor,v)===true;
+    return true;
   }
   function rememberPlasm(handle,clock=12) {
     if(!handle)return;
@@ -475,7 +495,9 @@
       const tx=Math.floor(actor.x/tile),ty=Math.floor(actor.y/tile),key=tx+','+ty;
       if(key!==actor._specialPlasmLastTile) {
         actor._specialPlasmLastTile=key;
-        rememberPlasm(window.DevRandomRuinLichThemes?.createSpellPlasm?.(tx+.5,ty+.5),setting(actor,'plasmDurationSeconds',12));
+        const lasts=setting(actor,'plasmDurationSeconds',12);
+        rememberPlasm(window.DevRandomRuinLichThemes?.createSpellPlasm?.(tx+.5,ty+.5),lasts);
+        window.CoopCombat?.noteMagic?.('trail',actor,[tx+.5,ty+.5,lasts]);
       }
       return {aimAngle:direction,moving:!!moved,handled:true};
     }
@@ -771,6 +793,7 @@
   }
   function tick(actor,dt) {
     if(!actor?.isSpecialLich)return;
+    noteStage(actor);
     ensureHeadFire(actor);
     if(actor.lichType==='tothal') {
       const kneel=actor._specialStage?.kind==='kneel',avatar=actor.avatarRef;
@@ -815,6 +838,7 @@
   }
   window.SpecialHarlyaoLiches=Object.freeze({
     DATA,BOSS_DEFAULTS,patternFor,inverseRobeColor,kindFor,defFor,settingsFor,rigScaleFor,bodyColor3For,applyBodyColor3ToRoster,decoratePortraitProfile,prepareHeadFire,prepareKanthicFace,attachKanthicFace,disposeKanthicFace,ordinaryLichPatterns,colorInFamily,specialRoster,init,handleAI,tick,updateEffects,applyPlasmSkin,clear, // Workshop consumes the same readable defaults and battle stage constructors.
+    showMagic,
     releaseWarhammer, // Original weapon material is restored before scene teardown, without disposing shared art assets.
     onDefeat: actor => { // Named guardian defeat keeps key-stone rewards while cancelling Nanahi's ceiling emitter.
       if (!actor?.isSpecialLich) return false;

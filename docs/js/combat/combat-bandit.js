@@ -372,7 +372,8 @@
     return { placementRatio: .5 + gap, posteriorFraction: gap + height / 2, gaitReach, gap };
   }
 
-  async function buildBanditAvatar(roster, bakeOnly = false) {
+  async function buildBanditAvatar(roster, bakeOnly = false, { urgent = false } = {}) { // urgent: they already act in another co-op window, so their garments are not painted in the background.
+    const renderProfileToCanvas = (canvas, profile, options) => window.NpcAvatarPreview.renderProfileToCanvas(canvas, profile, urgent ? { ...options, weavingPixelPriority: 2 } : options);
     if (!window.NpcAvatarPreview || !window.PNGPlaneAvatar) throw new Error('Humanoid portrait modules are unavailable.');
     characterBuildStatus.stage = 'cosmetics';
     await window.NpcAvatarPreview.ensurePortraitCosmetics({ assetBase: './assets/', configBase: './config/' });
@@ -397,10 +398,10 @@
     if (roster.clothingPatterns?.forcedOverpassBySlot) { // Woven pattern config and motif composites are cold on a first spawn and its retry can miss them, leaving the garment plain; one throwaway render warms them before the real portraits.
       const warmCanvas = document.createElement('canvas');
       warmCanvas.width = warmCanvas.height = PORTRAIT_SIZE;
-      await window.NpcAvatarPreview.renderProfileToCanvas(warmCanvas, profile, { forceEyesOpen: true });
+      await renderProfileToCanvas(warmCanvas, profile, { forceEyesOpen: true });
     }
     if (roster.rootledoot) await window.Rootledoots.paintPortrait(frontCanvas);
-    else await window.NpcAvatarPreview.renderProfileToCanvas(frontCanvas, profile, { forceEyesOpen: true });
+    else await renderProfileToCanvas(frontCanvas, profile, { forceEyesOpen: true });
     const neutralFrontCanvas = document.createElement('canvas'); // Immutable neutral/resting source used to restore this enemy immediately when combat ends.
     neutralFrontCanvas.width = neutralFrontCanvas.height = PORTRAIT_SIZE;
     neutralFrontCanvas.getContext('2d').drawImage(frontCanvas, 0, 0);
@@ -408,7 +409,7 @@
     combatFrownCanvas.width = combatFrownCanvas.height = PORTRAIT_SIZE;
     characterBuildStatus.stage = 'combat-portrait';
     if (roster.rootledoot) combatFrownCanvas.getContext('2d').drawImage(frontCanvas,0,0);
-    else await window.NpcAvatarPreview.renderProfileToCanvas(combatFrownCanvas, profile, {
+    else await renderProfileToCanvas(combatFrownCanvas, profile, {
       forceEyesOpen: true,
       breathingComposer: COMBAT_FROWN_COMPOSER,
       seatId: 'bandit-combat-frown',
@@ -417,11 +418,11 @@
     backCanvas.width = backCanvas.height = PORTRAIT_SIZE;
     characterBuildStatus.stage = 'back-portrait';
     if (roster.rootledoot) await window.Rootledoots.paintPortrait(backCanvas,true);
-    else await window.NpcAvatarPreview.renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
+    else await renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
     let ruinRearTorsoCanvas=null; // Unobstructed authored torso, including pixels hidden by skull/hair in the composite.
     if(['hronal','tothal'].includes(roster.ruinSkeletonTheme)){
       ruinRearTorsoCanvas=document.createElement('canvas');ruinRearTorsoCanvas.width=backCanvas.width;ruinRearTorsoCanvas.height=backCanvas.height;
-      await window.NpcAvatarPreview.renderProfileToCanvas(ruinRearTorsoCanvas,profile,{portraitView:'behind',forceEyesOpen:true,onlyTorsoSprite:true});
+      await renderProfileToCanvas(ruinRearTorsoCanvas,profile,{portraitView:'behind',forceEyesOpen:true,onlyTorsoSprite:true});
     }
     const themedPantsOverlay=roster.ruinSkeletonTheme?await window.PantsGarmentRenderer?.buildOverlayMask?.(frontCanvas,profile,{forceEyesOpen:true})?.catch(error=>{window.__farmLog?.('[ruin skeleton pants mask] '+error.message,'warn','combat');return null;}):null; // Compare ORIGINAL art; frost/char/oil are not clothing occluders.
     if(roster.ruinSkeletonTheme)await window.MinionCombat?.paintRuinPortraits?.(roster,[frontCanvas,neutralFrontCanvas,combatFrownCanvas,backCanvas]);
@@ -431,7 +432,7 @@
     const transparentLichSkull = roster.specialLichId === 'imlao'; // Limits the headless render to this named boss.
     const headCanvas = document.createElement('canvas'); // Shared front head-only portrait also locates every humanoid's neck pivot.
     headCanvas.width = headCanvas.height = PORTRAIT_SIZE;
-    if (!roster.rootledoot) await window.NpcAvatarPreview.renderProfileToCanvas(headCanvas, profile, { forceEyesOpen: true, onlyHeadSprite: true });
+    if (!roster.rootledoot) await renderProfileToCanvas(headCanvas, profile, { forceEyesOpen: true, onlyHeadSprite: true });
     const originalHeadRigFront = transparentLichSkull ? document.createElement('canvas') : frontCanvas; // Skull-bearing pixels retain correct head-skin weights.
     const originalHeadRigBack = transparentLichSkull ? document.createElement('canvas') : backCanvas; // The rear neck shares the same true head proportions.
     if (transparentLichSkull) {
@@ -441,7 +442,7 @@
       }
       const redraw = async (canvas, options) => {
         canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
-        await window.NpcAvatarPreview.renderProfileToCanvas(canvas, profile, { forceEyesOpen: true, skipHeadSprite: true, ...options });
+        await renderProfileToCanvas(canvas, profile, { forceEyesOpen: true, skipHeadSprite: true, ...options });
       };
       await redraw(frontCanvas, {});
       const neutralContext = neutralFrontCanvas.getContext('2d');
@@ -4108,7 +4109,7 @@
       avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId, () => finishBanditAvatar(roster, baked));
       if (avatarRef && placement.valid && !placement.valid()) { avatarRef.dispose(); return null; } // Shelter or scene change during rig construction.
     } else {
-      avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId);
+      avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId, () => buildBanditAvatar(roster, false, { urgent: opts.exactCopy === true }));
     }
     if (avatarRef) applySpawnRigScale(avatarRef, roster, loadoutKind, opts.avatarRigScale);
     // Ghouls retain the shared unlit portrait and garment materials; the cave overlay supplies their lighting.

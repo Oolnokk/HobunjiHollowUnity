@@ -715,6 +715,13 @@
       }
     }
   }
+  function takeSolved(mapId,tier){ // Co-op: another player played the stone song or stood on the plate.
+    for(const state of areas.values())for(const portal of state.portals){
+      if(portal.mapId!==mapId||portal.disposed||portal.spent||portal.solved)continue;
+      portal.solved=true;portal.openWait=.95;portal.plateSignal?.setActive(true);
+    }
+    return root.CaveSiteSystem?.markExteriorPuzzleSolved?.(mapId,tier)===true;
+  }
   function forgetCave(mapId){
     for(const [area,state] of areas){
       if(!state.portals.some(p=>p.mapId===mapId))continue;
@@ -761,6 +768,6 @@
     return (areas.get(area)?.portals||[]).some(portal=>portal.requiresSong&&!!portal.session
       &&!portal.disposed&&!portal.solved&&playerOnPlate(portal,player,px,pz)); // No stale lastDown bit can permit a one-frame surprise grab.
   }
-  return Object.freeze({init,plan,mount,update,clear,forgetCave,hasPortal,senseTargets,activeScoreMeshes,
+  return Object.freeze({init,plan,mount,update,clear,forgetCave,takeSolved,hasPortal,senseTargets,activeScoreMeshes,
     isPlayerSolvingMelody,debugSnapshot});
 });

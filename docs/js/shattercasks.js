@@ -2631,6 +2631,7 @@
       if(Math.hypot(col+.5-x,dy,row+.5-z)>radius)continue;
       const priorType=tile.type;
       window.CoopWorld?.noteZoneEdit?.(kind,mapId,col,row);
+      if(kind==='rock')window.CoopIndoors?.noteRock?.(mapId,col,row);
       const oreKey=kind==='rock'?tile.oreKey||null:null; // Mine/zone ore nodes keep their ore in the rubble instead of vanishing.
       tile.type=types.GRASS||'grass';
       if(kind==='rock') {

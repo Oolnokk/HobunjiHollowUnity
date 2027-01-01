@@ -1112,6 +1112,12 @@
     snapshot.interruptedFlights++;return true;
   }
   function liveSessions() {return [owner,mineFlock].filter(Boolean);}
+  // Co-op, while another window runs this place (js/coop-creatures.js): our own birds still come into being at once, to be
+  // recognised as the ones already flying there. Created later, after a handover, they would be a second flock.
+  function hatchFlock() {
+    if(mineFlock&&!mineFlock.spawned&&isActive(mineFlock))spawnFlock(mineFlock);
+    if(owner&&!owner.bombersSpawned&&isActive(owner))spawnBombers(owner);
+  }
   function update(dt=0) {
     if(window.DevInspectTools?.enemiesFrozen?.())return; // Developer "Enemies off" holds hatches, flights and bomb runs.
     if(mineFlock&&isActive(mineFlock))updateFlock(mineFlock,dt);
@@ -1170,6 +1176,6 @@
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
   window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,EYES,loadEyeLayers,prepareEyeLayers,loadPerchSpline,register,init,prewarm,createRig,composeNestSleepFrame,createReadyRig,mount,update,
-    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,mountFlock,flockPalettes,alertFlock,NATURAL,isNatural,flightLandingY,genotypeKey,genotypeCacheSnapshot,
+    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,mountFlock,hatchFlock,flockPalettes,alertFlock,NATURAL,isNatural,flightLandingY,genotypeKey,genotypeCacheSnapshot,
     get active(){return owner;},get flock(){return mineFlock;}});
 })();

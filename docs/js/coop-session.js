@@ -17,7 +17,7 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 6;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 7;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
   const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
@@ -58,6 +58,11 @@
   }
   function setPhase(next, nextNote = '') { if (phase === next && note === nextNote) return; phase = next; note = nextNote; changed(); }
 
+  // Places built anew per visit or per site (mine floors, ruins) travel as "area#build": only windows standing in the same build of a
+  // map see each other there (js/coop-indoors.js). Peers' entities, and the messages handed to the modules, carry the plain name then.
+  const netArea = area => { const build = typeof area === 'string' ? window.CoopIndoors?.instanceOf?.(area) ?? null : null; return build === null ? area : `${area}#${build}`; };
+  const ownArea = area => { const cut = typeof area === 'string' ? area.indexOf('#') : -1; return cut > 0 && netArea(area.slice(0, cut)) === area ? area.slice(0, cut) : area; };
+
   function send(type, body, options) {
     transport?.send({ v: PROTOCOL, type, from: selfId, role, hidden: isHidden(), ...body }, options);
   }
@@ -71,7 +76,7 @@
   function localState(pose) {
     const me = localPlayer(), down = window.PlayerDowned?.bleedOut?.();
     return {
-      t: performance.now(), x: me.x, y: me.y, a: me.angle, area: registry().areaOf(me),
+      t: performance.now(), x: me.x, y: me.y, a: me.angle, area: netArea(registry().areaOf(me)),
       g: window.CoopWorld?.mapCycle?.(registry().areaOf(me)) ?? null, feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
       p: pose || null, f: window.CoopCreatures?.following() ?? null, w: isAway() ? 1 : 0,
       s: me.stamina, sm: me.maxStamina, v: bodyFlags(me), d: down ? [down.remainingS, down.totalS] : null,
@@ -142,7 +147,7 @@
     const entity = {
       x: s.x, y: s.y, vx: 0, vy: 0, angle: finite(s.a) ? s.a : 0, climbing: false,
       health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
-      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, coopPet: peer.profile.pet || null, netPose: null, isNetworkPlayer: true, coopOwner: peer.id, coopFollowing: null, coopMapCycle: s.g ?? null,
+      areaId: ownArea(s.area ?? null), physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, coopPet: peer.profile.pet || null, netPose: null, isNetworkPlayer: true, coopOwner: peer.id, coopFollowing: null, coopMapCycle: s.g ?? null,
     };
     if (!registry().registerPlayer(entity, { playerId: peer.id, presenceOnly: p => window.CoopCreatures?.simulatesFor(p) !== true })) return;
     peer.entity = entity;
@@ -181,7 +186,7 @@
     entity.x = x; entity.y = y;
     entity.netPose = pose;
     if (finite(angle)) entity.angle = angle;
-    entity.areaId = from.area ?? null;
+    peer.netArea = from.area ?? null; entity.areaId = ownArea(peer.netArea);
     entity.coopFollowing = from.f ?? null; // Whose creatures their window shows.
     entity.coopMapCycle = from.g ?? null; // Which Tothal cycle's map they stand on.
     entity._away = from.w === 1;
@@ -229,6 +234,7 @@
     rank: id => (id === (role === 'host' ? selfId : hostId) ? '' : id), // The host first, then guests by id.
     peers: () => peers.keys(),
     areaOf: id => peers.get(id)?.entity?.areaId ?? null,
+    netArea, areaNameOf: id => peers.get(id)?.netArea ?? null, // As it travels: with the build.
     offsetOf: id => peers.get(id)?.offset ?? 0,
     entityOf: id => peers.get(id)?.entity || null,
     isHidden: id => peers.get(id)?.hidden === true,
@@ -236,11 +242,16 @@
     get hostId() { return role === 'host' ? selfId : hostId; },
     profileOf: id => peers.get(id)?.profile || null,
     changed,
-    send(body, target, options) { if (peers.size) send('world', { by: selfId, for: target || null, m: body }, options); },
+    send(body, target, options) {
+      if (!peers.size) return;
+      const area = netArea(body.area);
+      send('world', { by: selfId, for: target || null, m: area === body.area ? body : { ...body, area } }, options);
+    },
   };
   const receiveWorld = message => { // false: refused, so a host does not pass it on.
     if (!message.m || message.by === selfId || (message.for && message.for !== selfId)) return;
-    try { return (({ w: window.CoopWorld, g: window.CoopWagons, c: window.CoopCombat })[/^([wgc]):/.exec(message.m.k)?.[1]] || window.CoopCreatures)?.receive(message.by, message.m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
+    const area = ownArea(message.m.area), m = area === message.m.area ? message.m : { ...message.m, area };
+    try { return (({ w: window.CoopWorld, g: window.CoopWagons, c: window.CoopCombat, i: window.CoopIndoors })[/^([wgci]):/.exec(m.k)?.[1]] || window.CoopCreatures)?.receive(message.by, m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
   };
 
   // ── Host ──────────────────────────────────────────────────────────────
@@ -292,7 +303,7 @@
         if (!known || message.by !== known.id) return;
         if (receiveWorld(message) === false || message.for === selfId) return;
         for (const other of peers.values()) { // Positions only concern whoever is in that area.
-          if (other === known || (message.for && message.for !== other.id) || (message.m?.area && other.entity?.areaId !== message.m.area)) continue;
+          if (other === known || (message.for && message.for !== other.id) || (message.m?.area && other.netArea !== message.m.area)) continue;
           send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: !['move', 'shot', 'w:npc', 'g:farm', 'g:driven', 'c:look', 'c:shatter', 'c:trail', 'c:stamp', 'c:sound', 'c:voice', 'c:held'].includes(message.m?.k) });
         }
         return;
@@ -414,6 +425,7 @@
     const now = performance.now();
     noteAway(now);
     for (const peer of peers.values()) applySamples(peer, now);
+    window.CoopIndoors?.frame();
     window.CoopCreatures?.frame();
     window.CoopWagons?.frame();
     window.CoopCombat?.frame();
@@ -463,6 +475,7 @@
     detachers = [window.TimeConsensus?.onEvent?.(onVote), window.CalendarSystem?.onPassageComplete?.(onHostPassage)].filter(Boolean);
     window.addEventListener('hobunji-player-chat-send', onLocalChat);
     detachers.push(() => window.removeEventListener('hobunji-player-chat-send', onLocalChat));
+    window.CoopIndoors?.begin(creatureLink);
     window.CoopCreatures?.begin(creatureLink);
     window.CoopWagons?.begin(creatureLink);
     window.CoopCombat?.begin(creatureLink);
@@ -482,6 +495,7 @@
     detachers = [];
     window.RuntimeFrameScheduler.unregister?.(FRAME_ID);
     window.PlayerPoseStream?.cancel();
+    window.CoopIndoors?.end();
     window.CoopCreatures?.end();
     window.CoopWagons?.end();
     window.CoopCombat?.end();

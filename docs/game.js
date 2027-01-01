@@ -15478,7 +15478,7 @@
       window.CoopCreatures?.init({ // One set of creatures for every co-op window in an area (js/coop-creatures.js).
         TILE, hostileObjects, companionObjects, makeCreatureEntity, despawnCreature, damageCreature, transitionCreatureToDeath, updateCreatureMesh, updateCreatureAnimFrame,
         getPlayer: () => player, getCurrentArea: () => currentArea,
-        isSharedArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
+        isSharedArea: area => area === 'farm' || area === 'town' || _isZoneArea(area) || _isBuildingArea(area), isIndoors: _isBuildingArea, isStacked: _isBuildingArea,
         floorYAt: (x, y) => { const floor = knockbackSurfaceAtPixel(x, y); return Number.isFinite(floor) ? floor + (window.RuinedForts?.floorHeightAt?.(currentArea, x / TILE, y / TILE) || 0) : null; },
         updateVisualLod: c => updateWildlifeVisualLod(c, Math.hypot(player.x - c.x, player.y - c.y) / TILE),
         estimateLoss: (c, amount, opts, guarding) => window.ResourceSystem?.estimateHealthLoss?.(c, hitResourceDamage(amount * (window.ResourceSystem.getProneAttackMultiplier?.(c) ?? 1), opts).health * (guarding ? 1 - window.BanditCombat.GUARD_DAMAGE_ABSORB : 1), opts) || 0,
@@ -15488,6 +15488,9 @@
           setCreatureFrame(c.avatarRef, url, c.genotype ? window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey : null, 'run1', renderGenotypeFor(c));
           c.currentFrameUrl = url;
         },
+      });
+      window.CoopIndoors?.init({ // Caves, mines, forts and ruins as one place for every co-op window in them (js/coop-indoors.js).
+        getCurrentArea: () => currentArea, isIndoors: _isBuildingArea, gridOf: area => _buildingScenes.get(area)?.grid, TileType, removeRockVisual: removeZoneMineableRockVisual,
       });
       window.CoopShoulderPets?.init({ // The animal on another co-op player's shoulder (js/coop-shoulder-pets.js).
         THREE, TILE, makeCreatureEntity, despawnCreature, updateCreatureMesh, updateCreatureAnimFrame, lookAround: _applyShoulderPetCuriosity,
@@ -17402,7 +17405,8 @@
           setGenerationLabel(true); // Synchronous carve: shown for every caller, since every caller freezes the game.
           try {
             await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-            mapData = await window.TownMine.synthesizeFloorMapData(mapId);
+            mapData = await window.TownMine.synthesizeFloorMapData(mapId, { seed: window.CoopIndoors?.seedFor(mapId) }); // Where a co-op player already is: the same floor.
+            window.CoopIndoors?.noteSeed(mapId, mapData?.mineGenerationRequestedSeed);
             window.TownMine.recordFloorReached(mapData?.mineFloor);
             loadSource = 'town-mine';
           } finally { setGenerationLabel(false); }
@@ -23933,7 +23937,7 @@
             _zoneMinedRockPersist.set(currentArea, _minedEntries);
             window.CoopWorld?.noteZoneEdit('rock', currentArea, col, row);
             invalidateHerdTerrain(currentArea);
-          }
+          } else window.CoopIndoors?.noteRock(currentArea, col, row);
           inventory.stone = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.stone || 0) + amount);
           let metalMessage = ''; // Used to append raw ore rewards without changing ordinary farm/wilderness rock messaging.
           if (minedOreKey && ORE_DEFS[minedOreKey]) {
@@ -30434,7 +30438,7 @@
             if (_pendingTothalZoneTurnovers.size && !_tothalShiftInFlight) finishUnoccupiedTothalTurnovers();
             window.WildlifeSpawn?.updateUnloadedHerds?.(dt); // Shared world simulation runs in town, farm and interiors as well as wilderness.
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
-              if (window.CoopCreatures?.isFollowing()) window.TzatzulLiveVisuals?.tick?.(dt, currentArea); // Another co-op window populates this area; only owned flyers still need their renderer.
+              if (window.CoopCreatures?.isFollowing()) window.SkeeriRuins?.hatchFlock?.(), window.TzatzulLiveVisuals?.tick?.(dt, currentArea); // Another co-op window populates this area; only owned flyers still need their renderer.
               else {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
               const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
@@ -30832,8 +30836,11 @@
         const menuSkipRender = menuThrottled && now - _lastMenuWorldRenderAt < MENU_OPEN_WORLD_RENDER_INTERVAL_MS;
         if (menuSkipRender) _menuWorldRendersSkipped++;
         else if (menuThrottled) _lastMenuWorldRenderAt = now;
-        if (windowAway) window.GridTileAccessors.getActiveScene()?.updateMatrixWorld?.(); // Drawing normally does this, and hit checks read it.
-        else if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
+        if (windowAway) { // Nothing is drawn, but what drawing does for the world still happens: ruin mechanisms, and the transforms hit checks read.
+          const unseenScene = window.GridTileAccessors.getActiveScene();
+          if (!worldCovered) window.DynamicSurfaces?.runBeforeRender?.(unseenScene, camera);
+          unseenScene?.updateMatrixWorld?.();
+        } else if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.

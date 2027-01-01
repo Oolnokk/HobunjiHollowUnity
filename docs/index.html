@@ -558,6 +558,7 @@
   <script src="js/coop-relay.js?v=1"></script> <!-- Co-op through the server program on the host's own computer. -->
   <script src="js/coop-online.js?v=1"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
+  <script src="js/coop-indoors.js?v=1"></script> <!-- Caves, mines, forts and ruins shared by the co-op windows in them: which build of a floor, rocks, holes, puzzles, levers. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-farm-objects.js?v=1"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
   <script src="js/coop-farm-animals.js?v=1"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
@@ -617,10 +618,10 @@
   <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261227h81753a6"></script>
-  <script src="js/ruined-fort-locks.js?v=20261227h31fb0ee"></script>
+  <script src="js/ruined-fort-locks.js?v=20270101hde5822e"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261228h53b01a3"></script>
-  <script src="js/ruined-forts.js?v=20261231h1d6c56c"></script>
+  <script src="js/ruined-forts.js?v=20270101he3b9980"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -863,7 +864,7 @@
   <script src="js/animal-shoulder-spline.js?v=20261220hdbef6b4"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
   <script src="js/tzatzul-registration.js?v=20261231h0585d28"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
-  <script src="js/skeeri-ruins.js?v=20261223haebf41b"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
+  <script src="js/skeeri-ruins.js?v=20270101hce34f48"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20270101h4a577e6"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
   <script src="js/tzatzul-flight-runtime.js?v=20270101hfc4a284"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
@@ -1147,14 +1148,14 @@
   <script src="js/mine-planar-environment.js?v=20261211mineGroundAudit2"></script>
   <script src="js/mine-skeeri-flock.js?v=20261211prConflictBundle1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
   <script src="js/mine-floor-encounters.js?v=20261210grehlrGenotype1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
-  <script src="js/town-mine.js?v=20261225hdde34c9"></script>
+  <script src="js/town-mine.js?v=20270101h97cd508"></script>
   <script src="js/work-budget.js?v=20261231h29e2846"></script>
   <script src="js/meal-prompt.js?v=0"></script>
   <script src="js/hearth-meal-pot.js?v=20261231h7c6f25b"></script>
   <script src="js/family-meals.js?v=20261231h783b216"></script>
   <script src="js/newcomer-arrival.js?v=20261231h03926ba"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
-  <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
+  <script src="js/town-mine-descent.js?v=20270101h7f3d97b"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other
        window.* system reads; must load before game.js, which calls

@@ -942,7 +942,22 @@
     if (!state || state.leversPulled?.includes(index)) return null;
     (state.leversPulled ||= []).push(index);
     save();
+    root.CoopIndoors?.noteLever(mapId, index);
     return barsLeft(mapId);
+  }
+  // Co-op: pulled, or set alight, in another window.
+  function takeLever(mapId, index) {
+    if (!(index >= 0 && index < leverCount(mapId)) || pullLever(mapId, index) === null) return false;
+    root.RuinedFortLocks?.takePulled?.(`fort-lever:${mapId}:${index}`);
+    return true;
+  }
+  function takeGate(mapId, how) {
+    const state = stateForMap(mapId), entry = [...meshes.values()].find(e => e.gate?.state === state);
+    if (!state || state.gateDestroyed) return false;
+    if (entry) return how === 'lit' ? igniteGate(entry) : (destroyGate(entry, how === 'burst'), true);
+    if (how === 'lit') state.gateBurning = true; else { state.gateDestroyed = true; delete state.gateBurning; }
+    save();
+    return true;
   }
 
   const alerted = c => c.state === 'chase' || c.state === 'searching' || c.state === 'return';
@@ -2054,6 +2069,7 @@
     if (!gate || gate.burnLeft !== null) return false;
     gate.burnLeft = seconds;
     gate.state.gateBurning = true;
+    root.CoopIndoors?.noteGate(gate.state.mapId, 'lit');
     for (let i = 0; i < 6; i++) {
       const anchor = new root.THREE.Group();
       anchor.position.set(gate.x0 + (gate.x1 - gate.x0) * (i + 0.5) / 6, gate.y + (i % 2 ? 0.9 : 0.15), gate.z + 0.12);
@@ -2085,6 +2101,7 @@
     }
     gate.state.gateDestroyed = true;
     delete gate.state.gateBurning;
+    root.CoopIndoors?.noteGate(gate.state.mapId, burst ? 'burst' : 'gone');
     delete entry.gate;
     root.NearbyVolumeCollision?.invalidate?.();
     save();
@@ -2288,7 +2305,7 @@
           height: c.avatarRef?.group?.position.y, los: c._rangedLosDebug ? (c._rangedLosDebug.clear ? 'clear' : c._rangedLosDebug.kind + ':' + c._rangedLosDebug.id) : null } : {}) })) }));
   }
 
-  root.RuinedForts = { saplingSite, preparingArrival,
+  root.RuinedForts = { takeLever, takeGate, saplingSite, preparingArrival,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
     _test: { batch, playerNear, hiddenChest, addBanners, leverSite, indoorLevers, roofLeverSites, planForMap, parapetFirePoints, sweepAbandoned, ABANDONED_DAYS, BLAZE_DAYS, blazeDay, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy, parapetProxy },
