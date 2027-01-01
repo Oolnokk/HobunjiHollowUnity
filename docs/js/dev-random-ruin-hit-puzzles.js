@@ -349,6 +349,10 @@
     return nearest;
   }
 
+  function cubeProjectileHit(start, end) {
+    return window.RuinCubeTargets?.nearest(start, end, window.DevRandomRuin?.getInteractionControls?.(), currentScene()) || null;
+  }
+
   function activateGlyph(target) {
     if (!target || target.active) return false;
     target.active = true;
@@ -398,6 +402,22 @@
       const ordinary = nativeSegmentHit.call(this, start, end, radiusWorld);
       if (projectileUpdateDepth <= 0 || currentArea() !== MAP_ID || !root) return ordinary;
       const glyph = glyphProjectileHit(start, end, radiusWorld);
+      const cube = cubeProjectileHit(start, end);
+      // The cube's box reaches out past the stone that houses it, so it is not held behind that stone's
+      // own cover volume: anything that ends up inside the box is the cube's compartment.
+      if (cube && (!glyph || cube.t < glyph.t)
+        && (!ordinary || finite(ordinary.t, Infinity) + 1e-6 >= cube.t)) {
+        return {
+          t:cube.t,
+          distanceWorld:start.distanceTo?.(end) * cube.t || 0,
+          object:cube.control.object,
+          kind:'ruinCube',
+          key:cube.control.kind,
+          consume:true, // An arrow left stuck in front of the sigil would hide it.
+          onImpact:projectile => window.RuinCubeTargets.strike(cube.control, projectile),
+          point:start.clone?.().lerp ? start.clone().lerp(end, cube.t) : null,
+        };
+      }
       if (!glyph || (ordinary && finite(ordinary.t, Infinity) <= glyph.t)) return ordinary;
       return {
         t:glyph.t,
@@ -579,6 +599,7 @@
     const dt = clamp((now-lastFrameMs)/1000, 0, .05);
     lastFrameMs = now;
     updateSignalState(dt);
+    window.RuinCubeTargets?.tick(now);
     updateInteractionSuppression();
   }
 

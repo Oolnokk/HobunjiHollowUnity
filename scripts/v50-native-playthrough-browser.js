@@ -101,7 +101,8 @@ module.exports=async function runNativeV50Playthrough(page){
       }).map(([x,z])=>key(x,z));
     }));
     const trigger=async (control,record,stage)=>{
-      if(!control||typeof control.onPress!=='function')fail('missing in-game interaction control',record,stage,control?.kind);
+      const shot=typeof control?.rangedHit==='function'; // Cubes and obelisk rings are shot, from any distance.
+      if(!control||!shot&&typeof control.onPress!=='function')fail('missing in-game interaction control',record,stage,control?.kind);
       const player=window.Combat?.deps?.player,tile=Number(window.Combat?.deps?.TILE)||0;
       const bounds=box(control.promptRoot||control.object);
       const reach=Number(control.range)||1.7;
@@ -109,10 +110,11 @@ module.exports=async function runNativeV50Playthrough(page){
       const x=player.x/tile,z=player.y/tile;
       const dx=Math.max(bounds.min.x-x,0,x-bounds.max.x),dz=Math.max(bounds.min.z-z,0,z-bounds.max.z);
       const physicalY=Number(game.getPlayerGroundSupportY?.());
-      if(Math.hypot(dx,dz)>reach+.15||control.floorY!=null&&Math.abs(physicalY-Number(control.floorY))>.95)
+      if(!shot&&(Math.hypot(dx,dz)>reach+.15||control.floorY!=null&&Math.abs(physicalY-Number(control.floorY))>.95))
         fail('in-game interaction would not be available at this position',record,stage,{
           kind:control.kind,distance:Math.hypot(dx,dz),range:reach,player:{x,z,y:physicalY},floorY:control.floorY});
-      const result=await control.onPress(); // Same closure that the ordinary keyboard/controller/mobile action bar executes.
+      // onPress is the action bar's closure; rangedHit is what a winning projectile sweep calls.
+      const result=shot?await control.rangedHit():await control.onPress();
       await sleep(65);
       return result;
     };

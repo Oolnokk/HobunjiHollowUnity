@@ -156,7 +156,7 @@
       if(!quiet)announce(options,obelisk?'The rings align — something rises beyond the obelisk.':'The stones agree — something rises between them.');
     }
     function turn(index){
-      if(rec.disposed||state.solved||!nearFloor(options,floor))return false;
+      if(rec.disposed||state.solved)return false;
       state.states=applyMove(state.states,index,1,links);show();
       root.RuinInteractionAudio?.mechanism?.(segments[index]);
       if(solvedStates(state.states))solve(false);
@@ -171,10 +171,12 @@
         const plane=rec.mesh('turning-stone-symbol',new THREE.PlaneGeometry(SYMBOL,SYMBOL),material,
           Math.sin(turnAngle)*half,CUBE/2,Math.cos(turnAngle)*half,segment);
         plane.rotation.y=turnAngle;
+        plane.userData.decalImagePath=ICON_BASE+ICONS[face]; // Lets the hit pulse light this sigil.
       });
       segments[index]=segment;
-      rec.control({kind:'ruinTurningStone',object:segment,promptRoot:segment,floorY:floor,range:2.05,priority:26,touchIcon:'↻',
-        label:()=>control,available:()=>!rec.disposed&&!state.solved,onPress:()=>turn(index)});
+      rec.control({kind:'ruinTurningStone',object:segment,promptRoot:segment,floorY:floor,
+        label:()=>control,available:()=>false, // Turned by shooting it (js/ruin-cube-targets.js).
+        rangedHit:()=>turn(index)});
     }
     const pillars=obelisk?[0]:[-HALF_SEPARATION,HALF_SEPARATION];
     pillars.forEach((v,pillar)=>{

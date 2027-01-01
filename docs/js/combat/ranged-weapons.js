@@ -2612,7 +2612,7 @@
       if (terrainImpact) {
         invalidateGrid();
         settleProjectileAttack(p);
-        hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
+        hit?.coverHit?.onImpact?.(p); // A cover target reacts only once the live sweep selects it as the impact.
         const fraction = THREE.MathUtils.clamp(Number(terrainImpact.t) || 0, 0, 1); // Collision fraction identifies the last real terrain impact in world coordinates.
         lastTerrainImpact = {
           team: p.team, kind: terrainImpact.kind, weapon: p.itemKey, area: p.areaId,
@@ -2629,7 +2629,7 @@
         }
         if (hit?.kind !== 'cover') playProjectileImpactSfx(p, terrainImpact.t, true);
         if (p.shatter) shatterProjectile(p, terrainImpact.t);
-        if (!embedProjectile(p, terrainImpact)) disposeProjectile(p);
+        if (hit?.coverHit?.consume || !embedProjectile(p, terrainImpact)) disposeProjectile(p);
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {

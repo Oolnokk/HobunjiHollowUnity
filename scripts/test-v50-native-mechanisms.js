@@ -124,14 +124,14 @@ assert.equal(otherDoor.progress,otherProgress,'unaccepted off-room puzzles remai
 const acceptedCollider=blockers.find(record=>record.id.includes('stone-door-'+acceptedDoor.id));
 assert.equal(acceptedCollider?.enabled?.(),false,'fully opened native door releases the original gameplay collision');
 assert(calls.some(entry=>entry.object===plateDoor&&entry.value===1),'the real V50 authored door mesh reaches its finished pose');
-controls.find(c=>c.kind==='v50NativeLinkedCube').onPress();
+controls.find(c=>c.kind==='v50NativeLinkedCube').rangedHit(); // Cubes are shot, not prompted.
 runtime.tick(.05);
 assert.equal(cubes.userData.lastTurn,0);
 assert(runtime.isSolved(cubeDoor.userData.mechanismId),'linked cubes retain their original V50 solver');
 assert.equal(runtime.acceptSolution(cubeDoor.userData.mechanismId,true),true,'a saved completed exit can restore its accepted pose');
 assert.equal(otherDoor.progress,1,'saved native V50 door is immediately physically open, without replaying the puzzle');
 assert(calls.some(entry=>entry.object===cubeDoor&&entry.value===1),'save restoration reapplies the authored door transform');
-for(const control of controls.filter(c=>c.kind==='v50NativeObelisk'))for(let n=0;n<3;n++)control.onPress();
+for(const control of controls.filter(c=>c.kind==='v50NativeObelisk'))for(let n=0;n<3;n++)control.rangedHit();
 runtime.tick(.05);
 assert.equal(runtime.isSolved(obeliskDais.userData.mechanismId),true);
 assert.equal(rings.userData.solveProgress,1,'three actual V50 ring alignments solve the obelisk');

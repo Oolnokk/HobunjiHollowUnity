@@ -175,6 +175,7 @@
       holder: new T.Matrix4(), mesh: new T.Matrix4(), plane: new T.Matrix4(), matrix: new T.Matrix4(), reference: new T.Matrix4(),
       inverse: new T.Matrix4(), parentInverse: new T.Matrix4(), pivot: new T.Vector3(),
       grip: new T.Vector3(), second: new T.Vector3(), shoulder: new T.Vector3(),
+      dualPrimaryGrip: new T.Vector3(), // Mirror-to-parallel attack interpolation uses the same grip point as the hand driver.
       axis: new T.Vector3(), direction: new T.Vector3(), cross: new T.Vector3(),
       radialAxis: new T.Vector3(), flatAxis: new T.Vector3(), // Fallback rotation axes used only when the authored pose penetrates.
       faceX: new T.Vector3(), faceY: new T.Vector3(), faceZ: new T.Vector3(), faceFrom: new T.Matrix4(), faceTo: new T.Matrix4(), // Last-resort face-up flat pose.
@@ -1022,12 +1023,12 @@
     if(!copy)return;
     if(borrowedCopies.delete(copy)&&copy.geometry===active?.geometry)copy.geometry=active.source;
   }
-  function constrainDualCopies(current){
+  function constrainDualCopies(current,prepareOffhand=null){
     const d=dualPrepared,s=work();
     if(!current)return;
     const main=current.mainMesh,off=current.offMesh;
     if(!enabled()||!s||!d||d.plane!==current.plane||(!current.invisible&&!current.mainRoot.visible)){
-      releaseDualCopy(main);releaseDualCopy(off);return;
+      releaseDualCopy(main);releaseDualCopy(off);prepareOffhand?.(current);return;
     }
     // Both rigid and flexible haft copies borrow the fitted source buffer.
     // The assembly separately solves each flexible head using its own tip;
@@ -1036,24 +1037,34 @@
       if(copy.geometry!==d.plane.geometry)copy.geometry=d.plane.geometry;
       if(active?.geometry===copy.geometry)borrowedCopies.add(copy);
     }
-    if(!d.contact){debug.reason='dual-fit-retained';return;}
+    if(!d.contact){debug.reason='dual-fit-retained';prepareOffhand?.(current);return;}
     const context=d.context;
     const grips=global.HobunjiHandToolGrips;
     const live=global.ProceduralHandFrameDriver?.groundPoseContext?.(d.holder,context.itemKey)||context;
     s.holder.copy(d.holder.matrixWorld);
     s.inverse.copy(d.plane.matrixWorld).invert();
-    const localGrip=(point,out)=>worldGrip(s,point,d.basis,d.mesh,d.gripZ,d.segments,d.amount,out).applyMatrix4(s.inverse);
+    const mirrorBlend=current.attackMirrorBlend||0; // The visual owner already sampled the shared Neutral weight.
+    if(mirrorBlend&&live.primary?.position){
+      worldGrip(s,live.primary.position,d.basis,d.mesh,d.gripZ,d.segments,d.amount,s.dualPrimaryGrip).applyMatrix4(s.inverse);
+      s.dualPrimaryGrip.z=-s.dualPrimaryGrip.z;
+    }
+    const localGrip=(point,out,side)=>{
+      worldGrip(s,point,d.basis,d.mesh,d.gripZ,d.segments,d.amount,out).applyMatrix4(s.inverse);
+      if(side==='left'&&mirrorBlend&&live.primary?.position)out.lerp(s.dualPrimaryGrip,mirrorBlend);
+      return out;
+    };
     const results=debug.dual={};
     for(const [side,root,copy,grip] of [
       ['right',current.mainRoot,main,live.primary],
       ['left',current.offRoot,off,live.offhand||grips?.offhandPrimaryGripForTool?.(context.itemKey,'melee',live.scaleIdentity||context.scaleIdentity)]
     ]){
+      if(side==='left')prepareOffhand?.(current); // Reconstruct the transitional reflection from the corrected main weapon, before testing the offhand.
       if(current.invisible&&side==='right'||current.mirrorOffhand&&side==='left')continue;
       if(!grip?.position){results[side]={reason:'no-grip'};continue;}
       let posteriorLift=0; // Each visible copy has its own fitted grip and world height.
       const rotationOnly=side==='left'&&!current.invisible; // Keep the visible offhand anchored to its authored grip.
       if(!rotationOnly&&d.gripMinY!==null){
-        localGrip(grip.position,s.grip);
+        localGrip(grip.position,s.grip,side);
         posteriorLift=Math.max(0,d.gripMinY-s.pivot.copy(s.grip).applyMatrix4(copy.matrixWorld).y);
         if(posteriorLift>0){
           liftNode(root,d.plane.matrixWorld,root.matrixWorld,posteriorLift,s);
@@ -1062,14 +1073,14 @@
       }
       if(current.invisible)continue; // The socket-only copy has no sprite to clear.
       // Same rule as a single weapon: solved once while grounded and reused, solved every frame while midair.
-      const reusable=!previewThree&&Math.abs(root.scale.x-1)<1e-6&&Math.abs(root.scale.y-1)<1e-6&&Math.abs(root.scale.z-1)<1e-6;
+      const reusable=!(side==='left'&&mirrorBlend)&&!previewThree&&Math.abs(root.scale.x-1)<1e-6&&Math.abs(root.scale.y-1)<1e-6&&Math.abs(root.scale.z-1)<1e-6;
       const grounded=Number.isFinite(d.floor)&&reusable&&global.PlayerJump?.heldPoseGrounded?.()===true;
       const entry=reusable?reuseFor(root):null;
       if(entry){
         if(!grounded)entry.valid=false;
         else if(entry.valid){
           if(entry.mesh===d.plane&&entry.itemKey===context.itemKey&&entry.amount===d.amount&&entry.gripZ===d.gripZ){
-            localGrip(grip.position,s.grip);
+            localGrip(grip.position,s.grip,side);
             s.pivot.copy(s.grip).applyMatrix4(copy.matrixWorld);
             if(reuseStillValid(entry,root,s.pivot.y-d.floor)){
               reuseApply(entry,root,d.plane.matrixWorld,s);root.updateMatrixWorld(true);
@@ -1083,7 +1094,7 @@
       let min=projectedContactY(d.contact.hull,copy.matrixWorld),angle=0;
       const original=min;let gripPivotDrift=null,gripLift=0,strategy=null;
       if(min<d.target){
-        localGrip(grip.position,s.grip);
+        localGrip(grip.position,s.grip,side);
         s.pivot.copy(s.grip).applyMatrix4(copy.matrixWorld);
         angle=solveContactRotation(s,d.contact,copy.matrixWorld,d.target,null,rotationOnly);
         strategy=s.clearanceStrategy;
