@@ -1491,6 +1491,7 @@
       state.pluckInputMode = state.autoPickSlots[state.leftStickSector] || DEFAULT_AUTO_PICK_SLOTS[0];
     } catch (_) { /* Same-origin host may be unavailable in standalone previews. */ }
   }
+  const HOSTED_TNAKATONG = GAME_INSTRUMENT_KEY === 'tnakatong'; // Uses its own recording, never the Kurraya's persisted PCM.
   const HOSTED_FLUTE_PERFORMANCE = /(?:[?&])instrument=flute(?:&|$)/.test(window.location?.search || ''); // The game's instrument slot selects the performance timbre without changing chords, controls or song scheduling.
   const state = {
     audioContext:null,
@@ -3690,12 +3691,21 @@
     return total;
   }
 
+  function tnakatongTubeIndex(midi) {
+    const delta = midi - state.tonicMidi; // Map accompaniment octaves back to the same eight physical tubes.
+    const pitchClass = ((delta % 12) + 12) % 12;
+    const intervals = scalePitchClasses();
+    if (pitchClass === 0 && delta >= 12) return 7;
+    return clamp(intervals.filter(p => p < pitchClass).length, 0, 7);
+  }
+
   function reportSoundedNote(voiceKey, voice) {
     try {
       parent.postMessage({
         source:'hobunji-music-minigame',
         type:'sounded-note',
         midi:Number(voice.midi),
+        ...(HOSTED_TNAKATONG ? {noteIndex:tnakatongTubeIndex(Number(voice.midi))} : {}),
         voiceKey:String(voiceKey || ''),
         automatic:/fretted-pluck|automatic|demo-auto/.test(String(voiceKey || '')),
         performer:state.game.backupAccompaniment && /^demo-/.test(String(voiceKey || '')) ? 'lead' : (state.game.backupAccompaniment ? 'backup' : 'lead'),
@@ -5155,7 +5165,7 @@
 
   function schedulePersistImportedSample(delay = 650) {
     clearTimeout(state.samplePersistTimer);
-    if (!state.sampleImported || HOSTED_FLUTE_PERFORMANCE) return; // A gameplay flute recording must never replace the Music Lab's saved Kurraya sample.
+    if (!state.sampleImported || HOSTED_FLUTE_PERFORMANCE || HOSTED_TNAKATONG) return; // A gameplay flute recording must never replace the Music Lab's saved Kurraya sample.
     state.samplePersistTimer = setTimeout(() => scheduleIdleTask(() => persistCurrentSampleToIndexedDB(), 900), delay);
   }
 
@@ -5203,7 +5213,7 @@
   }
 
   async function restoreLastSampleFromIndexedDB() {
-    if (HOSTED_FLUTE_PERFORMANCE) { state.sampleCacheStatus = 'flute-isolated'; return; } // A cached Kurraya pluck must not override the flute's own fallback or later flute recording.
+    if (HOSTED_FLUTE_PERFORMANCE || HOSTED_TNAKATONG) { state.sampleCacheStatus = HOSTED_TNAKATONG ? 'tnakatong-isolated' : 'flute-isolated'; return; } // A cached Kurraya pluck must not override the flute's own fallback or later flute recording.
     state.sampleCacheStatus = 'loading';
     try {
       const record = await readLastCachedSample();
@@ -5481,7 +5491,9 @@
       if (rms > bestRms) { bestRms = rms; bestFrameStart = start; }
     }
     const pitch = estimatePitch(data.slice(bestFrameStart, bestFrameStart + frameSize), sampleRate);
-    if (pitch) {
+    if (HOSTED_TNAKATONG) {
+      state.sampleRootMidi = 60; refs.sampleRoot.value = '60'; // The supplied percussion sample is tuned to the existing C4 pluck.
+    } else if (pitch) {
       const midi = Math.round(69 + 12 * Math.log2(pitch.frequency / 440));
       state.sampleRootMidi = clamp(midi, 24, 96);
       refs.sampleRoot.value = String(state.sampleRootMidi);

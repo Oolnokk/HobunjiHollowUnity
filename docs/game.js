@@ -1651,6 +1651,7 @@
         grappleFlail: { label: 'Grapple-Flail', icon: '🪝', sprite: 'assets/toolsprites/grapple-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', shapeKey: 'grappleFlail', metalKey: 'tinBronze' }, // Unique rope flail; reuses the same shaft-attached weapon assembly and hit logic.
         hachutuTorchFlail: { label: 'Hachutu Torch-Flail', icon: '🔥', sprite: 'assets/toolsprites/hachutu_torch-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', shapeKey: 'hachutuTorchFlail', metalKey: 'tinBronze' }, // Legacy unique-item key (kept for saves/dev grants); the smithable shape of the same name now crafts hachutuTorchFlail_<metal>. The haft remains its original grip/hitbox mesh.
         hachutuTorchStaff: { label: 'Hachutu Torch-Staff', icon: '🔥', sprite: 'assets/toolsprites/hachutu_torch-staff.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'sharp', weaponIdleClass: 'light', shapeKey: 'hachutuTorchStaff' }, // Legacy unique-item key (kept for saves/dev grants); the smithable shape of the same name now crafts hachutuTorchStaff_<metal>. B'shuakauitl melee stance/attacks; this bare key has no metalKey, so it never grows verdigris.
+        tnakatong:    { label: "T'nakatong", icon: '🥁', slots: ['instrument'], isInstrument: true, authoredModel: 'tnakatong', animStyle: 'strum' }, // Native furniture geometry, not a PNG weapon.
         kurraya:      { label: 'Kurraya',       icon: '🎵', sprite: 'assets/toolsprites/kurraya_front.png',        slots: ['instrument'], animStyle: 'strum', keepsShoulderPetOutward: true }, // Set keepsShoulderPetOutward on any instrument whose held art needs the outward shoulder pose.
       };
 
@@ -20064,6 +20065,7 @@
         soursapFruitFlesh: { icon: '🍈', label: 'Soursap Fruit Flesh', cat: 'crop', sellPrice: 10, tags: ['Fruit', 'Food', 'Foraged', 'Sellable'], desc: 'Sticky, sour pulp collected from a Soursap Fruit after its impact burst. The intact fruit is a physical burden, not an inventory stack.' },
         // Instrument metadata pairs with TOOL_ITEM_DEFS for permanent gear assignment.
         // Playback validates the equipped Instrument slot through MusicMinigame.
+        tnakatong: { icon: '🥁', label: "T'nakatong", cat: 'instrument', sellPrice: 250, tags: ['Instrument'], isInstrument: true, desc: "A Porakaneki bundle of resonant pipes, struck with the palms. Transfer to gear and assign as your Instrument." },
         kurraya: { icon: '🎵', label: 'Kurraya', cat: 'instrument', sellPrice: 250, tags: ['Instrument'], isInstrument: true, desc: "A simple lyre, like the one Foroji always has on him. Transfer it to gear, assign it as your Instrument, and play — solo, or fall in behind whoever's already playing nearby." },
         pineLog:      { icon: '🪵', label: 'Pine Log',      cat: 'material', sellPrice: 6,  tags: ['Material', 'Wood', 'Northern Cliffs'],   desc: "A rough-cut log felled from a Northern Cliffs crowned pine. Good building timber." },
         shadewoodLog: { icon: '🪵', label: 'Shadewood Log', cat: 'material', sellPrice: 9,  tags: ['Material', 'Wood', 'Cloud Forest'],       desc: 'A dense, dark log felled from a Southern Cloud Forest shadewood tree. Prized building timber.' },
@@ -27345,6 +27347,7 @@
 
       function disposeHeldItemPlaneMesh(plane, parent) {
         if (!plane) return;
+        if (plane.userData.tnakatongAssembly) { window.TnakatongInstrument?.dispose(plane); parent?.remove?.(plane); return; }
         plane.userData.disposed = true;
         const ownedTexture = plane.userData.ownsTexture ? plane.material?.map : null;
         parent?.remove?.(plane);
@@ -27930,6 +27933,7 @@
         const item = overrideItem || window.MusicMinigame?.state?.instrumentItem || vessel || getVisibleInventoryItem();
         if (!item) { heldItemHolder.visible = false; return; }
         const isKurraya = item.key === 'kurraya';
+        const isTnakatong = item.key === 'tnakatong'; // Native instrument has its own palm target.
         const heldPotion = String(item.key).startsWith('alchemy_') && !!window.AlchemySystem?.parseBrewedItemKey?.(item.key); // Only alchemy stacks have batch-majority pigments.
         if (heldPotion) window.AlchemySystem?.syncPotionStack?.(item.key); // Refresh the dominant liquid before checking the held plane.
         const appearanceSignature = heldPotion ? String(ITEM_DEFS[item.key]?.spriteColor) + '|' + String(ITEM_DEFS[item.key]?.spriteMode)
@@ -27944,13 +27948,15 @@
           // (recolors through window.SpriteRecolor). Uses the authored
           // crossed front+top plane assembly (see buildKurrayaAssembly)
           // instead of a single flat billboard.
-          _heldItemPlane = isKurraya ? buildKurrayaAssembly() : makeHeldItemPlaneMesh(item);
+          _heldItemPlane = isKurraya ? buildKurrayaAssembly() : isTnakatong ? window.TnakatongInstrument.buildAssembly(THREE) : makeHeldItemPlaneMesh(item);
           _heldItemKey = item.key;
           _heldItemAppearanceSignature = appearanceSignature; // Future frames retain this plane until its ingredients or selected item change.
           if (_heldItemPlane) heldItemHolder.add(_heldItemPlane);
           window.__farmLog?.(`[held-item] ${item.key}: pose=${isKurraya ? 'instrument' : usesThrustHeldPose(item) ? 'thrust-idle' : 'chest'} sprite=${isKurraya ? 'toolsprite' : (ITEM_DEFS[item.key]?.spriteIcon || 'emoji')}`);
         }
-        if (isKurraya) {
+        if (isTnakatong) {
+          window.TnakatongInstrument.applyHolder(heldItemHolder,_heldItemPlane,playerAvatarGroup,window.PlayerBodyTransformComposer?.getPosteriorY?.());
+        } else if (isKurraya) {
           // The Attack Editor's Neutral/Windup/Strike pose drives the REAL held
           // holder, not a decorative twitch on the crossed PNG planes. Hands
           // already follow this holder, so grips and instrument now move together.
@@ -27988,7 +27994,7 @@
           if (_heldItemPlane) _heldItemPlane.rotation.x = 0;
           _heldItemHandMode = 'large';
         }
-        if (isKurraya) _heldItemHandMode = null;
+        if (isKurraya || isTnakatong) _heldItemHandMode = null;
         else if (usesThrustHeldPose(item)) _heldItemHandMode = 'bottle';
         heldItemHolder.visible = !!_heldItemPlane;
       }
@@ -28232,7 +28238,7 @@
         if (typeof _quickHeldDrink !== 'undefined' && _quickHeldDrink && updateQuickHeldDrink(dt)) return;
         const musicInstrument = window.MusicMinigame?.state?.instrumentKey || null; // A live music session owns its prop without unlocking ordinary combat/tools.
         if (window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
-            && (musicInstrument !== 'kurraya' ||
+            && (!['kurraya','tnakatong'].includes(musicInstrument) ||
                 window.CharacterActionLocks?.isLockedIgnoringOwner?.(PLAYER_ACTION_LOCK_ID, 'tools', 'music-minigame') !== false)) {
           toolHolder.visible = false;
           heldItemHolder.visible = false;
@@ -28240,7 +28246,9 @@
         }
         if (musicInstrument) {
           toolHolder.visible = false;
-          if (musicInstrument === 'kurraya') {
+          if (musicInstrument === 'tnakatong') {
+            updateHeldItemHolder(dt); // Native mesh and both note-driven palms.
+          } else if (musicInstrument === 'kurraya') {
             window.KurrayaInstrument?.advancePlayerKurrayaNote?.(performance.now()); // One sample for holder, hands and pre-render knees.
             updateHeldItemHolder(dt); // Music locks attacks, not the Kurraya's appearance.
           } else {

@@ -155,7 +155,34 @@
 
   // Ring shape for 'hoop' parts (barrel/vat bands) — sx/sz set the outer
   // diameter, sy sets the tube (band) thickness relative to that diameter.
+  // Same winding, face order and rounding as the furniture author's hollow hoop.
+  function pushHollowHoopQuad(pos,uv,p0,p1,p2,p3,center,tileSize) {
+    const centroid=p0.clone().add(p1).add(p2).add(p3).multiplyScalar(.25);
+    const normal=p1.clone().sub(p0).cross(p2.clone().sub(p0));
+    const q=normal.dot(centroid.sub(center))<0?[p0,p3,p2,p1]:[p0,p1,p2,p3];
+    const u=q[0].distanceTo(q[1])/Math.max(.001,tileSize),v=q[0].distanceTo(q[3])/Math.max(.001,tileSize);
+    for(const i of [0,1,2,0,2,3])pos.push(...q[i].toArray().map(n=>Number(n.toFixed(6))));
+    uv.push(0,0,u,0,u,v,0,0,u,v,0,v);
+  }
+function createHollowHoopGeometry(part) {
+  const segments=THREE.MathUtils.clamp(Math.round(part.segments||24),3,64),sx=Math.max(.001,part.transform.sx),sy=Math.max(.001,part.transform.sy),sz=Math.max(.001,part.transform.sz),axis=part.taperAxis||'y';
+  const topX=Math.max(.01,part.topScaleX??1),topZ=Math.max(.01,part.topScaleZ??1),botX=Math.max(.01,part.bottomScaleX??1),botZ=Math.max(.01,part.bottomScaleZ??1),inner=THREE.MathUtils.clamp(Number(part.innerScale) || .68,.05,.95),skewX=part.topSkewX??0,skewZ=part.topSkewZ??0;
+  const at=(x,y,z)=>axis==='x'?new THREE.Vector3(y*sx,x*sy,z*sz):axis==='z'?new THREE.Vector3(x*sx,z*sy,y*sz):new THREE.Vector3(x*sx,y*sy,z*sz);
+  const ob=[],ot=[],ib=[],it=[];
+  for(let i=0;i<segments;i++){const angle=i/segments*Math.PI*2,c=Math.cos(angle)*.5,s=Math.sin(angle)*.5;ob.push(at(c*botX,-.5,s*botZ));ot.push(at(c*topX+skewX,.5,s*topZ+skewZ));ib.push(at(c*botX*inner,-.5,s*botZ*inner));it.push(at(c*topX*inner+skewX,.5,s*topZ*inner+skewZ));}
+  const positions=[],uvs=[],center=new THREE.Vector3(),tile=part.textureTileSize||1;
+  for(let i=0;i<segments;i++){
+    const next=(i+1)%segments;
+    pushHollowHoopQuad(positions,uvs,ob[i],ob[next],ot[next],ot[i],center,tile);
+    const innerCentroid=ib[i].clone().add(ib[next]).add(it[next]).add(it[i]).multiplyScalar(.25),innerReference=innerCentroid.clone().multiplyScalar(2);
+    pushHollowHoopQuad(positions,uvs,ib[next],ib[i],it[i],it[next],innerReference,tile);
+    pushHollowHoopQuad(positions,uvs,ot[i],ot[next],it[next],it[i],center,tile);
+    pushHollowHoopQuad(positions,uvs,ob[next],ob[i],ib[i],ib[next],center,tile);
+  }
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geometry.computeVertexNormals();return geometry;
+}
   function createHoopGeometry(part) {
+    if (part.hoopProfile === 'hollow') return createHollowHoopGeometry(part);
     const t = part.transform;
     const seg = Math.max(3, Math.min(64, Math.round(part.segments || 16)));
     const outerRadius = 0.5 * Math.max(t.sx || 0.001, t.sz || 0.001);

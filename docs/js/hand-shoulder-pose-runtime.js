@@ -294,9 +294,16 @@
   }
 
   const instrumentHandState = { key: null, action: null, progress: 0 }; // Reused while the player's hand rig samples editor-authored instrument shoulders/elbows each frame.
-  function playingInstrumentFor(avatarRoot) {
+  function playingInstrumentFor(avatarRoot, side) {
     const playerMesh = global.Combat?.deps?.playerMesh || global.PlayerBodyTransformComposer?.getPlayerMesh?.();
     if (!avatarRoot || !playerMesh || avatarRoot.parent !== playerMesh) return null; // Player music must never animate NPC or hostile shoulders.
+    const tnakatong=global.TnakatongInstrument; // Local player only, as checked above.
+    if(tnakatong?.target?.()){
+      instrumentHandState.key='tnakatong';
+      instrumentHandState.action=global.HeldActionAnimations?.[side==='left'?'tnakatongPlayLeft':'tnakatongPlayRight'];
+      instrumentHandState.progress=tnakatong.handProgress(side);
+      return instrumentHandState.action?.poses?instrumentHandState:null;
+    }
     const key = global.KurrayaInstrument?.activePlayerInstrument?.()
       || (global.KurrayaInstrument?.playerKurrayaHandTarget?.()?.holder?.visible ? 'kurraya' : null); // The visible carried Kurraya also uses its editor Neutral elbows and shoulder hinges.
     const action = key === 'flute' ? global.HeldActionAnimations?.flutePlayNote
@@ -320,7 +327,7 @@
       const itemKey = owned.proceduralHandToolKey;
       return rangedWeights(freeLeft, owned.proceduralHandRangedAction || null, itemKey) || restingBowWeights(freeLeft, itemKey);
     }
-    const instrument = playingInstrumentFor(avatarRoot);
+    const instrument = playingInstrumentFor(avatarRoot, side);
     if (instrument) return applyLeftIdleRule(freeLeft, instrument.key,
       weightsAt(instrument.progress, instrument.action, instrument.action.poses, instrument.action.sequence)); // No weapon/throw stance override while playing.
     const weights = gameWeights(freeLeft, avatarRoot);
@@ -370,7 +377,7 @@
     const baby=currentBabyElbow(side,avatarRoot);
     if (baby) return baby;
 
-    const instrument = playingInstrumentFor(avatarRoot);
+    const instrument = playingInstrumentFor(avatarRoot, side);
     if (instrument) {
       return elbowAt(instrument.progress, instrument.action, instrument.action.poses, instrument.action.sequence, side); // Authored plucking/flute elbow targets drive the same timeline as the holder and right hand.
     }

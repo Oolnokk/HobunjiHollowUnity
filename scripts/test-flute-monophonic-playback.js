@@ -95,10 +95,10 @@ async function main() {
 
   const registry = {voices:new Map(),voiceSequence:0,game:{backupAccompaniment:false}}; // Checks an interrupted flute's delayed async callback cannot re-add its silent voice.
   const sounded = []; // Mocked host relay confirms only the surviving flute note announces itself.
-  const register = new Function('state','activeVoiceCount','stopVoice','log','parent','performance',
+  const register = new Function('state','activeVoiceCount','stopVoice','log','parent','performance','HOSTED_TNAKATONG',
     extractFunction(engine,'reportSoundedNote') + '\n' + extractFunction(engine,'registerVoice') + '\nreturn registerVoice;')(
       registry,()=>Array.from(registry.voices.values()).reduce((sum,group)=>sum+group.length,0),
-      ()=>{},()=>{},{postMessage:message=>sounded.push(message)},{now:()=>100});
+      ()=>{},()=>{},{postMessage:message=>sounded.push(message)},{now:()=>100},false);
   register('late-flute',{released:true,midi:60});
   assert.equal(registry.voices.size,0,'superseded flute notes must not reappear after an asynchronous audio wake');
   register('current-flute',{released:false,midi:64});

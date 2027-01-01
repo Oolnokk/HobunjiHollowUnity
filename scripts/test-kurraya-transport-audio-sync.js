@@ -282,7 +282,7 @@ assert.match(
 
 assert.match(
   hostSource,
-  /function onSoundedNote\(data, source\)[\s\S]*?animatePlayerNote\(\)[\s\S]*?for \(const \[npcId, frame\] of ambientFrames\)[\s\S]*?triggerNpcKurrayaTwitch/,
+  /function onSoundedNote\(data, source\)[\s\S]*?animatePlayerNote\(data\)[\s\S]*?for \(const \[npcId, frame\] of ambientFrames\)[\s\S]*?triggerNpcKurrayaTwitch/,
   'NPC and player note animations must follow their separate iframe sources'
 );
 

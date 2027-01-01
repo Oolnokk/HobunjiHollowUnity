@@ -26,7 +26,7 @@
   const BARTER_DEFAULTS = Object.freeze({ // Configurable favor thresholds and future unique gifts live beside the social rules.
     mediumFavor: 4, largeFavor: 10, uniqueFavor: 10,
     animalChance: 0.35, uniqueChance: 0.20,
-    uniqueRewards: [{ trinketId: 'engravedWhistle', minFavor: 10 }],
+    uniqueRewards: [{ trinketId: 'engravedWhistle', minFavor: 10 }, { itemKey: 'tnakatong', minFavor: 10 }],
   });
 
   const TRIBE_CHIEFS = Object.freeze({ porakaneki: 'porakaneki_chief', omgurku: 'omgurku_chief' }); // Tribe members gift and barter on their chief's shared Favor.

@@ -344,7 +344,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261231h682d63c"></script>
-  <script src="config/scratchbones-config.js?v=20261231h5cbf1be"></script>
+  <script src="config/scratchbones-config.js?v=20261231h216c95d"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -458,7 +458,7 @@
   <script src="js/roadside-koma-hedges.js?v=20261231h52046cf"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261229hdc65611"></script>
+  <script src="js/procedural-furniture.js?v=20261231hd097cd6"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261223h153edab"></script>
   <script src="js/game-feel.js?v=20261229h3b1b5bd"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261227h532e909"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
@@ -3400,7 +3400,8 @@
   <!-- Kurraya hold-assembly + reactive-twitch visuals (window.KurrayaInstrument)
        — must load before game.js, which calls window.KurrayaInstrument.init(...)
        during its own setup, mirroring window.Fishing above. -->
-  <script src="js/kurraya-instrument.js?v=20261225h723fe70"></script>
+  <script src="js/kurraya-instrument.js?v=20261231he8da6cd"></script>
+  <script src="js/tnakatong-instrument.js?v=20261231tn1"></script>
   <!-- Music (Lyre) performance minigame (window.MusicMinigame) — must
        load before game.js, which calls window.MusicMinigame.init(...)
        during its own setup, mirroring window.Fishing above. -->

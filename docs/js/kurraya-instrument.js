@@ -26,6 +26,7 @@
 
   const KURRAYA_TOP_ASSET = { path: 'assets/toolsprites/kurraya_top.png', width: 318, height: 247 };
   const KURRAYA_AUDIO_ASSET = { path: 'assets/audio/music/instruments/sfx_kurraya_pluck.m4a', filename: 'sfx_kurraya_pluck.m4a' }; // Bundled pluck fed into hosted Kurraya samplers unless the user explicitly chose a custom Kurraya source in Music Lab.
+  const TNAKATONG_AUDIO_ASSET = { path: "assets/audio/music/instruments/sfx_t'nakatong_hit.m4a", filename: "sfx_t'nakatong_hit.m4a" }; // Same root as Kurraya; never restore the pluck cache.
   const FLUTE_AUDIO_ASSET = { path: 'assets/audio/music/instruments/sfx_flute_note.m4a', filename: 'sfx_flute_note.m4a' }; // Optional authored flute recording; performance uses its MIDI-pitched flute fallback until this file exists.
   const KURRAYA_CUSTOM_SAMPLE_KEY = 'hobunji.kurrayaCustomSample.v1'; // Read by hosted-sample startup so an explicitly imported Music Lab Kurraya SFX survives into gameplay.
   const KURRAYA_MUSIC_FRAME_SRC = 'assets/minigames/lyre-performance.html'; // Identifies both the player's visible performance iframe and ambient NPC performance iframes.
@@ -270,7 +271,8 @@
     const input = frameDocument?.getElementById('audioFile'); // Existing sampler import input owns decode, normalization, pitch analysis, markers, caching, and error handling.
     if (!frameDocument || !frameWindow || !bridge || !readout || !input) throw new Error('hosted sampler controls were not available');
 
-    const isFlute = audioAsset === FLUTE_AUDIO_ASSET; // Flute performances never read the Kurraya Music Lab's saved custom pluck.
+    const isFlute = audioAsset === FLUTE_AUDIO_ASSET;
+    const useKurrayaCache = audioAsset === KURRAYA_AUDIO_ASSET; // Flute performances never read the Kurraya Music Lab's saved custom pluck.
     let fluteResponse = null; // Resolve an absent optional flute file before attempting an autoplay-restricted AudioContext.resume().
     if (isFlute) {
       fluteResponse = await fetch(audioAsset.path);
@@ -282,9 +284,9 @@
     }
     try { await bridge.wakeAudio?.(); } catch {}
     let customSample = null; // Holds the Music Lab's explicit replacement preference; unrelated sampler imports do not opt into gameplay.
-    if (!isFlute) try { customSample = JSON.parse(localStorage.getItem(KURRAYA_CUSTOM_SAMPLE_KEY) || 'null'); } catch {}
+    if (useKurrayaCache) try { customSample = JSON.parse(localStorage.getItem(KURRAYA_CUSTOM_SAMPLE_KEY) || 'null'); } catch {}
     const preferredName = String(customSample?.name || KURRAYA_AUDIO_ASSET.filename); // Kurraya restores its saved source; flute skips the cache check and chooses its own audio asset.
-    const restored = isFlute ? false : await waitForAnalysisText(
+    const restored = !useKurrayaCache ? false : await waitForAnalysisText(
       readout,
       text => text.includes(`Restored ${preferredName}`),
       customSample ? KURRAYA_CUSTOM_SAMPLE_RESTORE_WAIT_MS : KURRAYA_SAMPLE_RESTORE_WAIT_MS
@@ -326,7 +328,8 @@
     let bridge = null; // Filled from the same-origin minigame window and then wrapped before target-phase iframe load listeners can start playback.
     try { bridge = frame.contentWindow?.HobunjiMusicControlBridge || null; } catch {}
     if (!bridge || bridge.__kurrayaBundledSampleGate) return;
-    const audioAsset = isFluteMusicFrame(frame) ? FLUTE_AUDIO_ASSET : KURRAYA_AUDIO_ASSET; // An equipped flute must never import the Kurraya sample into its performance iframe.
+    const audioAsset = isFluteMusicFrame(frame) ? FLUTE_AUDIO_ASSET
+      : /(?:[?&])instrument-key=tnakatong(?:&|$)/.test(frame.getAttribute('src') || '') ? TNAKATONG_AUDIO_ASSET : KURRAYA_AUDIO_ASSET; // An equipped flute must never import the Kurraya sample into its performance iframe.
     const sampleReady = importBundledSampleIntoFrame(frame, bridge, audioAsset).catch(error => { // Shared promise preserves bridge call order and falls back gracefully if this browser cannot decode the M4A.
       sampleLog(`could not load ${audioAsset.filename}: ${error?.message || error}; using sampler fallback`, 'warn');
     });

@@ -49,6 +49,7 @@
   }
 
   function instrumentNotePose() {
+    if (global.TnakatongInstrument?.isActive?.()) return global.TnakatongInstrument.bodyPose() || null;
     if (instrumentNoteKey === 'flute') return global.KurrayaInstrument?.fluteNotePose?.() || null;
     if (instrumentNoteKey === 'kurraya') return global.KurrayaInstrument?.kurrayaNotePose?.() || null;
     return null; // The Kurraya's already-sampled holder pose is also its knee/body pose.
@@ -104,9 +105,10 @@
       const swinging = engaged && now - swingSinkAtMs < SWING_SAMPLE_FRESH_MS && Number.isFinite(swingSinkPct);
       const notePose = swinging ? null : instrumentNotePose(); // Actual combat attacks win; either sounded instrument note takes priority over idle stance.
       const playingNote = notePose !== null;
-      const instrumentKey = global.KurrayaInstrument?.activePlayerInstrument?.() || null; // Allocation-free session owner; never ask diagnostic snapshot getters on the per-frame path.
+      const instrumentKey = global.TnakatongInstrument?.isActive?.() ? 'tnakatong' : global.KurrayaInstrument?.activePlayerInstrument?.() || null; // Allocation-free session owner; never ask diagnostic snapshot getters on the per-frame path.
       const neutralAction = instrumentKey === 'flute' ? global.HeldActionAnimations?.flutePlayNote
-        : instrumentKey === 'kurraya' ? global.HeldActionAnimations?.kurrayaPlayNote : null;
+        : instrumentKey === 'kurraya' ? global.HeldActionAnimations?.kurrayaPlayNote
+        : instrumentKey === 'tnakatong' ? global.HeldActionAnimations?.tnakatongPlayLeft : null;
       const instrumentPose = notePose || neutralAction?.poses?.neutral || null; // Editor Neutral takes priority over an equipped weapon's stance during silence.
       const pct = swinging ? swingSinkPct
         : instrumentPose ? Math.max(0, Number(instrumentPose.bodySink) || 0)
@@ -114,7 +116,7 @@
       legs.setStanceYawDeg?.(swinging ? swingBodyYawDeg : instrumentPose ? (Number(instrumentPose.bodyYaw) || 0) : (stances.idleBodyYawSnapshot?.(idleYaw).yawDeg || 0)); // Instrument Neutral must never inherit the sheathed weapon's turn.
       const crouchLevel = global.PlayerCrouch?.poseLevel?.() || 0;
       const sink = crouchSink(composer, legs, pct / 100 * (legs.modelHeight || 0), crouchLevel);
-      legs.setStanceDrop(sink, crouchLevel > 0 || swinging || playingNote || instrumentKey === 'flute' || instrumentKey === 'kurraya'); // Both instruments finish their shared pose on the same frame, even after a long stall.
+      legs.setStanceDrop(sink, crouchLevel > 0 || swinging || playingNote || instrumentKey === 'flute' || instrumentKey === 'kurraya' || instrumentKey === 'tnakatong'); // Both instruments finish their shared pose on the same frame, even after a long stall.
       lastReason = crouchLevel > 0 ? 'crouch' : swinging ? 'swing-pose' : playingNote ? 'instrument-note' : instrumentPose ? 'instrument-neutral' : engaged ? 'idle-stance' : 'no-stance';
     }
 

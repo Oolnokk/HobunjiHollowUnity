@@ -266,6 +266,14 @@ assert.equal(inventory.omgurkuHorn, 0);
 assert.equal(recordedRewards.length, uniqueBefore + 1);
 assert.equal(recordedRewards.at(-1), 'engravedWhistle', 'high-tier specific rewards come from authored unique pool');
 
+definitions.tnakatong = { label: "T'nakatong" }; // The second unique item shares the whistle's targeted category.
+inventory.omgurkuHorn = 7;
+assert.equal(gifting.offerGift(porakaneki), true);
+chooseCategory(3, 'unique');
+assert.equal(inventory.omgurkuHorn, 0);
+assert.equal(inventory.tnakatong, 1);
+assert.equal(gifting.lastTrophyTrade().reward.itemKey, 'tnakatong');
+assert.equal(recordedRewards.length, uniqueBefore + 1);
 rewardPools.animals = [{ itemKey: 'baby', kind: 'moot' }];
 definitions.baby = { label: 'Baby Moot' };
 inventory.baby = 0;
