@@ -492,9 +492,9 @@ win.__resetRiding();
 mount.x = 22*T; mount.y = 9*T;
 const crawlSpeed = win.Mounts.mountedMinimumSpeedPxS();
 const wheatPeak = win.Mounts.mountedWheatPeakSpeedPxS();
-const wheatFrame = () => {
-  mount.x = 22*T; mount.y = 9*T; now += 1000/60;
-  win.Mounts.updateMountedMovement(1/60);
+const wheatFrame = (fps = 60) => {
+  mount.x = 22*T; mount.y = 9*T; now += 1000/fps;
+  win.Mounts.updateMountedMovement(1/fps);
 };
 for (let i = 1; i <= 6; i++) {
   assert(win.Mounts.accelerateMount());
@@ -521,6 +521,28 @@ win.StableAnimalProgression = {mountRidingModifiers:()=>({baseSpeed:1.2})};
 assert.equal(win.Mounts.mountedMinimumSpeedPxS(),crawlSpeed,'training cannot alter the precision crawl');
 assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS()-wheatPeak*1.2)<1e-6,'training still raises the six-wheat peak');
 win.StableAnimalProgression = previousTraining;
+
+// The complete decay is continuous and rate-independent even with recovered wheat unused.
+for (const fps of [30,60,120]) {
+  win.__resetRiding();
+  for(let i=0;i<6;i++) assert(win.Mounts.accelerateMount());
+  for(let i=0;i<3*fps;i++) wheatFrame(fps);
+  assert(Math.abs(win.Mounts.ridingDebug.wheatBoostStrength-6)<1e-6);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS-wheatPeak)<1e-6);
+  let lastSpeed = wheatPeak;
+  for(let i=0;i<3*fps;i++) {
+    wheatFrame(fps);
+    const speed = win.Mounts.ridingDebug.speedPxS;
+    assert(speed<=lastSpeed+1e-6, 'decaying boosts never reaccelerate on clear ground');
+    lastSpeed = speed;
+  }
+  assert(Math.abs(win.Mounts.ridingDebug.wheatBoostStrength-4)<1e-6);
+  assert(Math.abs(lastSpeed-(crawlSpeed+(wheatPeak-crawlSpeed)*4/6))<3);
+  for(let i=0;i<7*fps;i++) wheatFrame(fps);
+  assert.equal(win.Mounts.ridingDebug.wheatBoostStacks,0);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS-crawlSpeed)<1e-6);
+  assert(win.Mounts.ridingDebug.gaitRateMul<0.5,'precision crawl uses a correspondingly slower gait');
+}
 
 mount.x = 18.5 * T; mount.y = 6.5 * T; // Same collision-tested tall boulder as the earlier riding regression.
 assert.equal(win.Mounts.setMountedCombatWindupBoost('mountedCharge', 3.5, 1), true);
@@ -685,7 +707,7 @@ refillWheat();
   cooking = 1.2; alchemy = 1.15; rested = 1.08;
   const playerBuff = cooking*alchemy*rested; // The same multiplicative player-run pipeline, not an additional mounted-only copy.
   advance(120);
-  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - win.Mounts.mountedMinimumSpeedPxS()) < 1e-6, 'food, potion and rest raise real mounted cruising speed');
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - deps.MOVE_SPEED*0.25*playerBuff) < 1e-6, 'food, potion and rest raise real precision cruise exactly once');
   for(let i=0;i<5;i++) assert(win.Mounts.accelerateMount());
   advance(120);
   const buffedPeak = win.Mounts.ridingDebug.speedPxS;
@@ -1088,6 +1110,11 @@ refillWheat();
   const step = n => { for (let i = 0; i < n; i++) { camAim += 0.05; frame(); } }; // The camera sweeps constantly in every step.
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   input.x = 0; input.y = 1; step(120); // Back reins stop it and reset the intent to the stopped body's bearing.
+  input.x = 1; input.y = 0; step(15);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'pure sideways reins cannot start stationary travel');
+  input.x = .707; input.y = -.707; step(15);
+  assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward-diagonal reins start precision travel from rest');
+  input.x = 0; input.y = 1; step(60);
   input.x = 0; input.y = -1; step(60);
   assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
   assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'held forward tracks the sweeping camera bearing');

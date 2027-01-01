@@ -9,7 +9,7 @@ const wrap = (n, half) => ((n + half) % (2 * half) + 2 * half) % (2 * half) - ha
 
 for (const fps of [30, 60, 120]) {
   const dt = 1 / fps;
-  const window = { Mounts: { rideState: 'mounted', rideEntity: {}, intendedHeading: toRad(150) } };
+  const window = { Mounts: { rideState: 'mounted', rideEntity: {}, cameraFollowManualSteering: true, intendedHeading: toRad(150) } };
   vm.runInNewContext(source, { window });
   const { init, sync, debug } = window.MountedCameraFollow;
   let gameplayCamera = true, rebase = false;
@@ -48,6 +48,20 @@ for (const fps of [30, 60, 120]) {
     assert.equal(invalidations, settledWrites, 'only actual camera writes invalidate perspective');
     previousHeading = heading;
   }
+
+  // An automatic turn can cross the angular seam at any frame rate, but never enters the follow queue.
+  const beforeAuto = azimuth, autoWrites = writes;
+  window.Mounts.cameraFollowManualSteering = false;
+  for (const heading of [170, -170, 45, -90]) {
+    window.Mounts.intendedHeading = toRad(heading);
+    for (let i = 0; i < fps; i++) sync(dt);
+    assert.equal(azimuth, beforeAuto);
+    assert.equal(writes, autoWrites);
+    assert.equal(debug().pendingDeg, 0);
+  }
+  window.Mounts.cameraFollowManualSteering = true;
+  sync(dt);
+  assert.equal(writes, autoWrites, 'returning to manual control never replays automatic heading changes');
 
   const settled = writes;
   window.Mounts.intendedHeading = toRad(-100);

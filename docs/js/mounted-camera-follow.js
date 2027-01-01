@@ -56,7 +56,7 @@
       return;
     }
     if (entity === carrier && lastHeading !== null) {
-      if (wagon || mounts.cameraFollowManualSteering !== false) {
+      if (wagon || mounts.cameraFollowManualSteering === true) {
         pendingRad += deps.angleDiff(heading, lastHeading); // Only rider-directed turns enter the camera easing queue.
       } // Always sample the new heading below so autonomous turns never catch up later.
     } else {

@@ -67,6 +67,7 @@
   const MOUNT_COAST_SOFT_BAND_RATIO = 0.3; // Fade passive drag as excess speed approaches ordinary cruise, avoiding a hard-feeling final slowdown.
   const MOUNT_TOWN_MAX_STEP_UP = 0.25; // Same reachable step limit as the on-foot walking support solver.
   const MOUNT_RUSH_FOV_DEG = 11; // Field-of-view widening at a full gallop.
+  const MOUNT_CRAWL_GAIT_MIN = 0.25; // Precision ground travel slows the shared gait as well as displacement.
   const MOUNT_RUSH_GAIT_MAX = 1.75; // Leg cadence multiplier cap while surging above cruise.
   const MOUNT_TOWN_STAIR_SAMPLE_TILES = 0.125; // Substep past bridge's 0.25-tile treads, including at boosted speeds or low FPS.
   const MOUNT_TOWN_STAIR_MAX_SAMPLES = 24; // Caps town bridge work after unusually long frame stalls.
@@ -79,7 +80,7 @@
   let vaultSurgeS = 0; // Remaining sustain of the momentum a vault's wheat earned.
   let vaultSurgeSpeedPxS = 0; // Horizontal launch speed held during that sustain.
   let mountRushFovDeg = 0; // Eased camera widening, read by game.js's camera update.
-  let mountGaitRateMul = 1; // Faster legs while surging; ordinary travel keeps the authored cadence.
+  let mountGaitRateMul = 1; // Shared gait cadence: slower at precision crawl and faster during a gallop.
   let mountedCombatBoostS = 0; // Remaining charge/quick-attack speed burst, independent of wheat spending.
   let mountedCombatBoostMultiplier = 1; // Legacy timed bursts still support their existing callers.
   let mountedWindupOwner = null; // Only the currently active mounted windup can adjust/clear its own acceleration.
@@ -1528,12 +1529,12 @@
   }
 
   // Speed above cruise is what reads as a surge: wider view and quicker legs.
-  function updateMountRush(dt, topSpeed) {
+  function updateMountRush(dt, topSpeed, wallTravel = false) {
     const ratio = topSpeed > 0 ? mountCurrentSpeedPxS / topSpeed : 0;
     const target = MOUNT_RUSH_FOV_DEG * deps.clamp((ratio - 1) / (BOOST_SPEED_RATIO - 1), 0, 1);
     mountRushFovDeg += (target - mountRushFovDeg) * (1 - Math.exp(-(target > mountRushFovDeg ? 14 : 3.5) * dt));
     if (mountRushFovDeg < 0.01) mountRushFovDeg = 0;
-    mountGaitRateMul = deps.clamp(ratio, 1, MOUNT_RUSH_GAIT_MAX);
+    mountGaitRateMul = wallTravel ? 1 : deps.clamp(ratio, MOUNT_CRAWL_GAIT_MIN, MOUNT_RUSH_GAIT_MAX); // Wall traversal retains its separately authored cadence.
   }
 
 
@@ -1741,6 +1742,8 @@
           deps.player.physicalFeetY = m.physicalFeetY;
           m._mountVaultPitch = 0;
         }
+        updateWheatAndBreathing(m, dt, 0); // Falling off a wall must not pause the boost or recharge clocks.
+        ridingDebug.steeringOwner = 'cliff-wall';
         return true;
       }
       const cand = probeWallEntry(m, dt, wx, wy, inputStrength, braking);
@@ -1785,9 +1788,9 @@
     }
     const movedPx = Math.hypot(m.x - startX, m.y - startY,
       (pos.y - (Number.isFinite(startSurfaceY) ? startSurfaceY : pos.y)) * deps.TILE);
+    updateMountRush(dt, mountedTopSpeedPxS(), true); // Return to neutral FOV and preserve wall gait before advancing contacts.
     updateMountLocomotion(m, dt, movedPx > 0.01, movedPx);
     updateWheatAndBreathing(m, dt, movedPx);
-    updateMountRush(dt, mountedTopSpeedPxS()); // Gallop FOV/gait ease back to neutral on the face.
     ridingDebug.steeringOwner = 'cliff-wall';
     for (const e of events) {
       if (e.type === 'exitTop' || e.type === 'exitBase') {
@@ -1873,7 +1876,7 @@
     ridingDebug.steeringOwner = 'neutral'; // Mobile diagnostic: stopped, reins, autonomous navigation, ranged orbit, or vault.
     const braking = backReins || (!relativeReins && !alignForward && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
     if (braking) mountCruiseEnabled = false; // A brake command remains effective after the input is released.
-    else if (alignForward || (!relativeReins && inputStrength > 0.01)) mountCruiseEnabled = true; // Sideways shoulder reins alone cannot start a stopped mount.
+    else if (alignForward || (inputStrength > 0.01 && (!relativeReins || iy < -MOUNT_REIN_DEADZONE))) mountCruiseEnabled = true; // Forward-diagonal reins also start travel; pure sideways shoulder reins do not.
     if (braking) {
       if (ridingDebug.hadSteeringIntent) window.GroundObstacleAvoidance?.reset('mounted'); // Clear once on disengagement, not every held brake frame.
       ridingDebug.hadSteeringIntent = false;
@@ -2055,9 +2058,9 @@
     if (motion) rs.commitMountedMovement?.(deps.player, m, motion, motion.mountAcceptedFraction ?? Math.min(1, movedPx / Math.max(1e-8, Math.hypot(motion.x, motion.y))));
     if (releaseProneMountedPair(m)) return;
     const airborne = airborneTravel || (!!m._mountHop && !m._mountHop.legs?.[m._mountHop.legIndex]?.surface) || (m._banditLungeHopCurrent || 0) > 0; // Ground gait/footstep contacts must pause while the mount is visibly airborne.
+    updateMountRush(dt, topSpeed); // Shared gait and footstep contacts use this frame's speed, not the previous frame's.
     updateMountLocomotion(m, dt, !airborne && (windy ? movedPx / Math.max(.001, dt) : mountCurrentSpeedPxS) > 5 && movedPx > 0, airborne ? 0 : movedPx, false, airborne);
     updateWheatAndBreathing(m, dt, movedPx);
-    updateMountRush(dt, topSpeed);
 
     // Rider facing remains independent of mount heading while look input is active.
     let facingAngle = deps.getFacingAngle();
