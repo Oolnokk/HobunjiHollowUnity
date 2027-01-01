@@ -110,14 +110,15 @@ for (const offsets of [{ points: [null, [6, 0], [12, 0]] }, { points: [null, [4,
   assert.ok(Math.max(...[...seen].map(k => k % width)) >= Eyes.applyOffsets(base, offsets).points[2][0] - 6, 'and it reaches the tip');
 }
 
-// Paint is only carried to the held stretch of edge, so no strip is left lying
-// along the rest of the rim when the stripe moves away.
-const long = Array.from({ length: 27 }, (_, i) => [5 + i, 5]);
-const under = image((x, y) => x >= 5 && x < 35 && y >= 9 && y < 15);
-for (let i = 0; i < under.data.length; i += 4) under.data[i] = under.data[i + 1] = under.data[i + 2] = 60;
-const short = Eyes.prepareStripe(under, disk, long, [8, 5]);
-assert.strictEqual(alpha(short.fill, 8, 7), 255, 'carried to the held edge');
-assert.strictEqual(alpha(short.fill, 25, 7), 0, 'not carried along the rest of it');
+// Nothing of the original is left behind: a stripe moved along the rim takes all
+// of itself with it, and still runs out to the edge.
+const low = image((x, y) => x >= 5 && x < 30 && y >= 8 && y < 14);
+for (let i = 0; i < low.data.length; i += 4) low.data[i] = low.data[i + 1] = low.data[i + 2] = 60;
+const side = Array.from({ length: 30 }, (_, i) => [5, 5 + i]);
+const gone = Eyes.warpStripe(Eyes.prepareStripe(low, disk, side, [5, 11]), { points: [[5, 11], [17, 11], [29, 11]], curves: [0, 0], outline: 2 },
+  { points: [null, [0, 14], [0, 14]] });
+assert.strictEqual(alpha(gone, 20, 9), 0, 'no remnant where the stripe was');
+assert.strictEqual(alpha(gone, 5, 24), 255, 'still flush with the edge');
 
 // Drawn slits: ends are a percentage of the middle, following it unless set apart.
 const radii = offsets => Eyes.applyOffsets(eye, offsets).radii;
