@@ -19,6 +19,12 @@ carries the record's id as `payloadId` through hands, back, wagon cargo and map 
 
 - **Nothing is ever lost.** Only `remove(id)` ends a record. A burden left in a den, mine or ruin (rebuilt on every visit)
   turns up again where it was last seen outside.
+- **Carry ownership survives logout.** `where: 'carried'` records the exact `carrySlot` (hands or back) and the
+  character that owns it. Older carried records without a slot restore to the back. A committed wagon cargo slot
+  takes precedence over a stale carry/ground record; the wagon alone rebuilds its attached model.
+- **Registry eviction is not a loss.** The persistent ledger validates live physical models at its existing
+  reconciliation cadence, rebinds a still-held burden, and retires/rebuilds an orphan instead of treating it as
+  loose cargo. Pickup, stow, retrieval, drop and successful wagon loading persist their completed changes.
 - **Change contents through `transaction(change, undo)`.** It saves the records, Farm Storage, the pantry and the Pack
   together, or puts everything back.
 - **Stolen burdens belong to a bandit camp.** When that camp goes, the record moves to a random other camp, fort or

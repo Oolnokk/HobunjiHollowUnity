@@ -12,7 +12,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const same = (actual, expected, message) => assert.deepEqual(clone(actual), clone(expected), message);
 
 function world({ store = {}, save = {} } = {}) {
-  const frames = new Map(), quests = {}, toasts = [];
+  const frames = new Map(), quests = {}, toasts = [], events = new Map(); // Capture the real pagehide handler.
   const state = { area: 'farm', store: clone(store), failSaves: false, player: { x: 50, y: 50, prone: false }, inventory: { gold: 100 }, random: 0.5, ...save };
   class Vector3 { constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } set(x, y, z) { return Object.assign(this, { x, y, z }); } }
   const factories = new Map();
@@ -30,10 +30,18 @@ function world({ store = {}, save = {} } = {}) {
     },
     discardBurden(burden) { burden.exploded = true; if (held === burden) held = null; if (back === burden) back = null; },
     isPlayerCarried: burden => burden === held || burden === back,
+    isRegisteredBurden: burden => !burden.exploded && !!burden.group?.parent,
     heldBurdenInfo: () => held && { payloadId: held.payloadId }, backCarriedInfo: () => back && { payloadId: back.payloadId },
-    pickUp(burden) { held = burden; burden.carried = true; return true; },
+    pickUp(burden) { if (held) return false; held = burden; burden.carried = true; return true; },
+    stowOnBack() { if (!held || back) return false; back = held; held = null; return true; },
+    takeFromBack() { if (!back || held) return false; held = back; back = null; return true; },
+    restorePlayerCarry(burden, slot) {
+      if (slot === 'hands') return this.pickUp(burden);
+      if (back) return false;
+      back = burden; burden.carried = true; return true;
+    },
     handToCarrier(burden, carrier) { if (held === burden) held = null; burden.carried = true; burden.enemyCarrier = carrier; burden.plinthAttached = false; burden.plinthSurfaceId = ''; return true; },
-    setDownAt(burden, x, z) { if (held === burden) held = null; burden.carried = false; burden.enemyCarrier = null; burden.group.position.set(x, 0, z); return true; },
+    setDownAt(burden, x, z) { if (held === burden) held = null; if (back === burden) back = null; burden.carried = false; burden.enemyCarrier = null; burden.group.position.set(x, 0, z); return true; },
     releaseBurdenDownward(burden) { burden.group.position.y = 0; return true; },
   };
   const itemDefs = {
@@ -54,7 +62,8 @@ function world({ store = {}, save = {} } = {}) {
   };
   const window = {
     THREE: { Vector3, Mesh: class { constructor() { this.position = new Vector3(); this.geometry = { dispose() {} }; } removeFromParent() {} }, MeshBasicMaterial: class {}, BufferGeometry: class {} },
-    addEventListener() {}, Shattercasks: shattercasks,
+    addEventListener: (name, fn) => events.set(name, fn), Shattercasks: shattercasks,
+    __hobunjiPlayerProfile: { characterId: state.characterId || 'char-1' },
     RuntimeFrameScheduler: { register: (id, fn) => frames.set(id, fn) },
     QuestProgressStore: {
       getState: id => quests[id] || { status: 'not_started', progress: {} },
@@ -120,7 +129,7 @@ function world({ store = {}, save = {} } = {}) {
   window.TradeBarrels.init({ ...shared, itemDefs, itemIcon: () => '', applySpriteIcon() {}, clampStack(key) { if (!state.inventory[key]) delete state.inventory[key]; }, canUseStorage: () => state.canUseStorage !== false, coopTile: () => ({ x: 5.5, z: 5.5 }) });
   window.BarrelRaiders.init({ ...shared, hostileObjects: hostiles, makeCreatureEntity: (kind, x, y) => ({ kind, x, y, health: 10 }), despawnCreature() {}, travel, travelAim: () => 0 });
   const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds; t += step) { for (const fn of frames.values()) fn({ deltaMs: step * 1000 }); for (let i = 0; i < 6; i++) await null; } };
-  return { window, state, quests, toasts, run, hostiles, hold: burden => shattercasks.pickUp(burden), burdens: window.PersistentBurdens, deliveries: window.BurdenDeliveries, barrels: window.TradeBarrels, raiders: window.BarrelRaiders,
+  return { window, state, quests, toasts, run, hostiles, pagehide: () => events.get('pagehide')(), hold: burden => shattercasks.pickUp(burden), burdens: window.PersistentBurdens, deliveries: window.BurdenDeliveries, barrels: window.TradeBarrels, raiders: window.BarrelRaiders,
     move: (x, z) => { state.player.x = x * TILE; state.player.y = z * TILE; } };
 }
 const barrelData = (count, amount = 10) => ({ sender: 'ikmc', category: 'vegetable', amount, contents: count ? [{ key: 'carrot', stars: 2, count, unit: 20, label: 'Carrot' }] : [] });
@@ -223,6 +232,73 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     const [kept] = again.burdens.list();
     same([kept.at, kept.data.contents[0].count], [{ area: 'zoneA', x: 33.5, z: 12.5 }, 4]);
     assert.ok(again.burdens.live(kept), 'and stands there again');
+  }
+  { // Reload the exact carry slots, even after a stow just before exiting.
+    const w = world(); w.state.area = 'zoneA';
+    const first = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(9), area: 'zoneA', x: 6, z: 6 });
+    const second = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(3), area: 'zoneA', x: 7, z: 6 });
+    await w.run(1);
+    assert(w.hold(w.burdens.live(first))); assert(w.window.Shattercasks.stowOnBack());
+    assert(w.hold(w.burdens.live(second)));
+    w.pagehide(); // No scheduler tick after pickup/stow.
+    const saved = w.state.store.__persistentBurdens.records;
+    same(saved.map(r => [r.where, r.carrySlot, r.carrierId]), [['carried', 'back', 'char-1'], ['carried', 'hands', 'char-1']]);
+    const other = world({ store: w.state.store, save: { characterId: 'char-2' } });
+    await other.run(1);
+    assert.equal(other.window.Shattercasks.backCarriedInfo(), null);
+    assert.equal(other.window.Shattercasks.heldBurdenInfo(), null);
+    const again = world({ store: w.state.store }); // Login on a different map.
+    await again.run(1);
+    assert.equal(again.window.Shattercasks.backCarriedInfo().payloadId, first.id);
+    assert.equal(again.window.Shattercasks.heldBurdenInfo().payloadId, second.id);
+    assert.equal(again.burdens.get(first.id).data.contents[0].count, 9);
+    assert.equal(again.burdens.get(second.id).data.contents[0].count, 3);
+    assert.equal(again.burdens.debugSnapshot().spawned, 2, 'no ground duplicates');
+    assert(again.window.Shattercasks.setDownAt(again.burdens.live(again.burdens.get(first.id)), 8, 9));
+    again.pagehide();
+    const ground = world({ store: again.state.store }); await ground.run(1);
+    assert.equal(ground.window.Shattercasks.backCarriedInfo(), null);
+    assert.equal(ground.burdens.get(first.id).where, 'ground');
+    assert(ground.burdens.live(ground.burdens.get(first.id)).primaryInteraction, 'ground barrel keeps its trade interaction');
+  }
+  { // Migrate an older carried record (no slot or owner) to back carry.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(7), area: 'farm', x: 7, z: 7 });
+    const saved = w.state.store.__persistentBurdens.records[0]; saved.where = 'carried';
+    const again = world({ store: w.state.store }); await again.run(1);
+    assert.equal(again.window.Shattercasks.backCarriedInfo().payloadId, rec.id);
+    assert.equal(again.burdens.get(rec.id).carrySlot, 'back');
+    assert.equal(again.burdens.get(rec.id).data.contents[0].count, 7);
+  }
+  { // If a slot was already occupied, never displace it or lose the saved payload.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(6), area: 'farm', x: 7, z: 7 });
+    const saved = w.state.store.__persistentBurdens.records[0]; saved.where = 'carried'; saved.carrySlot = 'back';
+    const again = world({ store: w.state.store });
+    assert(again.hold({ payloadId: 'other' })); assert(again.window.Shattercasks.stowOnBack());
+    await again.run(1);
+    assert.equal(again.window.Shattercasks.backCarriedInfo().payloadId, 'other');
+    assert.equal(again.burdens.get(rec.id).where, 'ground');
+    assert(again.burdens.live(again.burdens.get(rec.id)).primaryInteraction);
+  }
+  { // Switching character within the same running world must not inherit the other player's load.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(5), area: 'farm', x: 7, z: 7 });
+    await w.run(1); assert(w.hold(w.burdens.live(rec))); assert(w.window.Shattercasks.stowOnBack()); w.pagehide();
+    w.window.__hobunjiPlayerProfile.characterId = 'char-2'; await w.run(1);
+    assert.equal(w.window.Shattercasks.backCarriedInfo(), null);
+    assert.equal(w.burdens.get(rec.id).carrierId,'char-1');
+    w.window.__hobunjiPlayerProfile.characterId = 'char-1'; await w.run(1);
+    assert.equal(w.window.Shattercasks.backCarriedInfo().payloadId,rec.id);
+  }
+  { // A wagon slot can commit before the carry ledger is sampled; its durable ownership wins.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(10), area: 'farm', x: 7, z: 7 });
+    const saved = w.state.store.__persistentBurdens.records[0];
+    saved.where = 'carried'; saved.carrySlot = 'back'; saved.carrierId = 'char-1';
+    const again = world({ store: w.state.store, save: { wagons: [{ cargo: [{ payloadId: rec.id }] }] } });
+    await again.run(1);
+    assert.equal(again.window.Shattercasks.backCarriedInfo(), null, 'never duplicate durable wagon cargo into the back slot');
+    assert.equal(again.burdens.live(again.burdens.get(rec.id)), null, 'wagon alone rebuilds the model');
+    const kept = again.state.store.__persistentBurdens.records[0];
+    assert.equal(kept.where, 'wagon'); assert.equal(kept.carrySlot, undefined);
+    assert.equal(kept.data.contents[0].count, 10);
   }
   { // Stolen goods follow their bandits: same camp while it stands, another one when it goes.
     const w = world({ save: { random: 0 } }); w.state.area = 'zoneB';

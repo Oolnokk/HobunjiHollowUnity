@@ -1483,6 +1483,7 @@
       window.Shattercasks.commitWagonBurden(burden, prepared);
     }
     rig.cargo[i] = burden;
+    if (burden.payloadId) window.PersistentBurdens?.captureCarryChange?.(burden); // Only after the wagon's durable cargo commit succeeds.
     deps.showToast(`Loaded ${burden.displayName} onto the wagon.`, true);
     return true;
   }
