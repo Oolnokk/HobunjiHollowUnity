@@ -689,34 +689,30 @@
       return { modelKey, model, modelScale, speciesScale, effectiveScale: modelScale * speciesScale };
     }
 
+    const calibrationEuler = new THREE.Euler(0, 0, 0, 'YXZ'); // Shared by placement and prospective anatomical-basis queries.
+    function copyCalibrationRotation(out, authored) {
+      if (!authored) return out.identity();
+      const q = authored.rotationQuaternion;
+      if (q && [q.x, q.y, q.z, q.w].every(value => Number.isFinite(Number(value)))) {
+        return out.set(Number(q.x), Number(q.y), Number(q.z), Number(q.w)).normalize();
+      }
+      const r = authored.rotationDeg || {};
+      calibrationEuler.set(
+        THREE.MathUtils.degToRad(Number(r.pitch) || 0),
+        THREE.MathUtils.degToRad(Number(r.yaw) || 0),
+        THREE.MathUtils.degToRad(Number(r.roll) || 0),
+        'YXZ',
+      );
+      return out.setFromEuler(calibrationEuler);
+    }
+
     function applyToolCalibration(side, authored = null) {
       const rec = sockets[side];
       if (!rec?.calibration) return false;
-      if (!authored) {
-        rec.toolCalibrationEnabled = false;
-        rec.calibration.position.set(0, 0, 0);
-        rec.calibration.quaternion.identity();
-      } else {
-        const p = authored.position || {};
-        const q = authored.rotationQuaternion || null;
-        rec.toolCalibrationEnabled = true;
-        rec.calibration.position.set(
-          Number(p.x) || 0,
-          Number(p.y) || 0,
-          Number(p.z) || 0,
-        );
-        if (q && [q.x, q.y, q.z, q.w].every(value => Number.isFinite(Number(value)))) {
-          rec.calibration.quaternion.set(Number(q.x), Number(q.y), Number(q.z), Number(q.w)).normalize();
-        } else {
-          const r = authored.rotationDeg || {};
-          rec.calibration.quaternion.setFromEuler(new THREE.Euler(
-            THREE.MathUtils.degToRad(Number(r.pitch) || 0),
-            THREE.MathUtils.degToRad(Number(r.yaw) || 0),
-            THREE.MathUtils.degToRad(Number(r.roll) || 0),
-            'YXZ',
-          ));
-        }
-      }
+      rec.toolCalibrationEnabled = !!authored;
+      const p = authored?.position || {};
+      rec.calibration.position.set(Number(p.x) || 0, Number(p.y) || 0, Number(p.z) || 0);
+      copyCalibrationRotation(rec.calibration.quaternion, authored);
       rec.calibration.updateMatrix?.();
       rec.calibration.updateMatrixWorld?.(true);
       return true;
@@ -952,12 +948,15 @@
       setSideVisible,
       useIdlePose,
       applyToolCalibration,
-      copyGripWristBasis(side, out, calibrationSide = side) {
+      copyGripWristBasis(side, out, calibrationSide = side, authoredCalibration = undefined) {
         // The rendered hand includes model alignment and the right-hand half-turn.
         // Expose its rotational basis read-only; grip/model calibration remain separately owned.
         const rec = sockets[calibrationSide]; // Both hands use the same selected model calibration; the source side can already be placed.
         if (!rec || !out) return null;
-        out.copy(rec.calibration.quaternion);
+        // A proposed calibration lets a contact owner solve the anatomical frame
+        // before placing the socket, without applying the calibration twice.
+        if (authoredCalibration === undefined) out.copy(rec.calibration.quaternion);
+        else copyCalibrationRotation(out, authoredCalibration);
         if (side === 'right') out.multiply(rightWristBasis);
         return out;
       },

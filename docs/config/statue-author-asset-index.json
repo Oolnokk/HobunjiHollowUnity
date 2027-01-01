@@ -281,6 +281,118 @@
   },
   "animationPresets": [
     {
+      "id": "tnakatongPlayLeft",
+      "label": "T'nakatong — left palm",
+      "animation": {
+        "kind": "hobunji_held_action_animation",
+        "name": "T'nakatong — left palm",
+        "style": "thrust",
+        "poses": {
+          "neutral": {
+            "x": 0.212,
+            "y": 0.2220000000000019,
+            "z": -0.042,
+            "pitch": 17.797884287880493,
+            "yaw": 66.08460740830934,
+            "roll": 1.1722669430163717,
+            "scale": 1,
+            "bodyYaw": -11,
+            "bodySink": 0,
+            "shoulderAim": {
+              "grip": false,
+              "palmNormal": false
+            }
+          },
+          "windup": {
+            "x": 0.212,
+            "y": 0.2220000000000019,
+            "z": -0.042,
+            "pitch": 17.797884287880493,
+            "yaw": 66.08460740830934,
+            "roll": 1.1722669430163717,
+            "scale": 1,
+            "bodyYaw": -11,
+            "bodySink": 0,
+            "shoulderAim": {
+              "grip": false,
+              "palmNormal": false
+            }
+          },
+          "strike": {
+            "x": 0.212,
+            "y": 0.2220000000000019,
+            "z": -0.042,
+            "pitch": 17.797884287880493,
+            "yaw": 66.08460740830934,
+            "roll": 1.1722669430163717,
+            "scale": 1,
+            "bodyYaw": -11,
+            "bodySink": 0,
+            "shoulderAim": {
+              "grip": false,
+              "palmNormal": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "tnakatongPlayRight",
+      "label": "T'nakatong — right palm",
+      "animation": {
+        "kind": "hobunji_held_action_animation",
+        "name": "T'nakatong — right palm",
+        "style": "thrust",
+        "poses": {
+          "neutral": {
+            "x": 0.212,
+            "y": 0.2220000000000019,
+            "z": -0.042,
+            "pitch": 17.797884287880493,
+            "yaw": 66.08460740830934,
+            "roll": 1.1722669430163717,
+            "scale": 1,
+            "bodyYaw": -11,
+            "bodySink": 0,
+            "shoulderAim": {
+              "grip": false,
+              "palmNormal": false
+            }
+          },
+          "windup": {
+            "x": 0.212,
+            "y": 0.2220000000000019,
+            "z": -0.042,
+            "pitch": 17.797884287880493,
+            "yaw": 66.08460740830934,
+            "roll": 1.1722669430163717,
+            "scale": 1,
+            "bodyYaw": -11,
+            "bodySink": 0,
+            "shoulderAim": {
+              "grip": false,
+              "palmNormal": false
+            }
+          },
+          "strike": {
+            "x": 0.212,
+            "y": 0.2220000000000019,
+            "z": -0.042,
+            "pitch": 17.797884287880493,
+            "yaw": 66.08460740830934,
+            "roll": 1.1722669430163717,
+            "scale": 1,
+            "bodyYaw": -11,
+            "bodySink": 0,
+            "shoulderAim": {
+              "grip": false,
+              "palmNormal": false
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "torchIdle",
       "label": "Torch — Upright Hold (Idle)",
       "animation": {
