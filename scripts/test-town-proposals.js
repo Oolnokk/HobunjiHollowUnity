@@ -116,6 +116,17 @@ press('previous'); assert.equal(read.join(','), 'b,a');
 press('cancel'); assert.equal(menu.inert, false); assert.equal(root.hidden, true);
 assert.equal(blocked, true, 'mail must not release the existing Pack pause');
 assert.equal(keydown('i').stopped,false,'closed reader no longer owns shortcuts');
+// Reading from Orders may remove the unread row before the reader closes.
+const orderOpener = new Element('button');
+orderOpener.closest = selector => selector === '#invOrdersSection' ? menu : null;
+orderOpener.isConnected = true;
+let orderFocusRestored = 0;
+window.OrdersPanel = { focusSelection: () => { orderFocusRestored++; return true; } };
+orderOpener.focus();
+assert.equal(proposals.openMail(mail, 'a', () => { orderOpener.isConnected = false; }), true);
+press('cancel');
+assert.equal(orderFocusRestored, 1, 'closing a newly read letter restores focus to the current Orders selection');
+assert.equal(menu.inert, false);
 blocked = false; // Simulate the player closing the Pack before visiting the proposal desk.
 proposals.open(); assert.equal(root.querySelector('h2').textContent, 'A Foundry for Hobunji Hollow');
 proposals.close();

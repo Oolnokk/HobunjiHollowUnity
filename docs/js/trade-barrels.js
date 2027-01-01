@@ -251,11 +251,18 @@
     debug.sent++;
     return entry;
   }
+  function refreshOrdersPanel() {
+    try { window.OrdersPanel?.render?.(); }
+    catch (error) { window.__farmLog?.('[orders] Could not refresh: ' + String(error?.message || error), 'warn'); } // UI failures must never invalidate saved trades.
+  }
   function onNewDay() {
     if (!deps?.ready?.()) return;
     syncOffers();
     const current = offers.filter(offer => offer.expires >= today());
-    if (current.length !== offers.length && deps.saveStore(withOffers(deps.loadStore() || {}, current)) !== false) offers = current;
+    if (current.length !== offers.length) {
+      if (deps.saveStore(withOffers(deps.loadStore() || {}, current)) !== false) offers = current;
+      refreshOrdersPanel(); // An expired unread order no longer contributes to the badge, even without new mail.
+    }
     debug.rolled++;
     const limits = offerLimits(townValue());
     if (offers.length >= limits.offerSlots || openContainerCount() + activeContainerCount() >= limits.activeContainers) return;
@@ -265,6 +272,7 @@
   }
   // The coop lists an order once its letter has actually arrived.
   function openOffers() {
+    if (!deps) return []; // Mail/key registration can render the Orders tab before trade init.
     syncOffers();
     const received = new Set((window.MailDelivery?.received?.() || []).map(letter => letter.id));
     return offers.filter(offer => offer.expires >= today() && (!offer.mailed || received.has(SERIES + '-' + letterName(offer))))
@@ -297,6 +305,7 @@
     if (!ok) { for (const record of records) burdens().unhold(record.id); return { ok: false, message: 'Could not save the order. Try again.' }; }
     offers = rest;
     for (let i = 0; i < records.length; i++) queueCourier(records[i].id, spots[i]);
+    refreshOrdersPanel(); // Acceptance from the coop also removes its pending letter.
     const sender = SENDERS[offer.sender] || SENDERS.jubmir;
     return { ok: true, message: `Word sent. Watch the sky. ${window.BurdenDeliveries.directions(sender.pointId)} is marked on your map.` };
   }
@@ -547,7 +556,7 @@
     return zone ? `Left at: ${zone}.` : '';
   };
   const list = () => (deps ? burdens().list() : []).filter(record => record.kind === KIND).map(record => ({
-    id: record.id, kind: 'delivery', icon: containerOf(record).icon, need: 1, pointId: (SENDERS[record.data.sender] || SENDERS.jubmir).pointId,
+    id: record.id, kind: 'delivery', container: containerOf(record).noun, icon: containerOf(record).icon, need: 1, pointId: (SENDERS[record.data.sender] || SENDERS.jubmir).pointId,
     title: `${(SENDERS[record.data.sender] || SENDERS.jubmir).name}: a ${containerOf(record).noun} of ${categoryLabel(record.data.category)}`,
     rewardText: count(record) ? `Worth ${payout(record)}g so far.` : `Pays up to ${PAY_RATE}× sale value.`,
     desc: `${count(record)}/${record.data.amount} packed. ${whereabouts(record)}`, ready: isFull(record),

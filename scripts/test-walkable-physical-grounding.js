@@ -68,11 +68,11 @@ walkableApi.registerBox({ minX: 5.2, maxX: 5.8, minZ: 0.2, maxZ: 0.8, baseY: 0, 
 walkableApi.registerBox({ minX: 8.2, maxX: 8.8, minZ: 0.2, maxZ: 0.8, baseY: 0, topY: 0.6 }, { id: 'test-inn-stage' });
 
 const npcFooting = new Function('npcGridForArea', 'farmSurfaceYAtWorld', '_isZoneArea',
-  'surfaceYAtWorld', 'tileSurfaceYInArea', 'window',
+  'surfaceYAtWorld', 'tileSurfaceYInArea', 'window', 'characterGroundShadowSurfaceOffset',
   extract(game, '      function cardTerrainYAt(', '      function resolveNpcSpawnPosition(') +
-  '\nreturn { npcSurfaceY, npcSurfaceYAt };')(
+  '\nreturn { npcSurfaceY, npcSurfaceYAt, syncNpcWalkingGround: typeof syncNpcWalkingGround === "function" ? syncNpcWalkingGround : null };')(
   () => [Array.from({ length: 10 }, () => ({ type: 'grass' }))],
-  () => 0.2, () => false, () => 0.9, () => 0.1, npcWindow,
+  () => 0.2, () => false, () => 0.9, () => 0.1, npcWindow, () => 0.02,
 );
 const npcGround = npcFooting.npcSurfaceY;
 const npcGroundAt = npcFooting.npcSurfaceYAt;
@@ -96,6 +96,45 @@ assert.equal(npcGroundAt('town', 5.5, 0.5), 1.2, 'station placement on a deck re
 // (0.25 step-up + owner edge epsilon, same as the player) and at the station.
 assert.equal(npcGroundAt('town', 8.5, 0.5, 0.33), 0.6, 'musician can step up onto the 0.27 inn-stage deck while walking');
 assert.equal(npcGroundAt('town', 8.5, 0.5), 0.6, 'musician station still reaches the deck top');
+
+// Exercise the real cross-area schedule branch, not just the surface sampler.
+// A resident exits on the raised porch, then heads to another building via town.
+// Direct and grid path moves must both ground the accepted XZ before returning.
+const exitLeg = new Function('root', 'targetArea', 'differentHome', 'target', 'dt', 'cfg', 'npcHomeRouteOptions',
+  '_isZoneArea', '_isBuildingArea', 'npcGridForArea', 'currentArea', 'findNpcAreaLink', 'npcMovementConfig',
+  'syncNpcWalkingGround', 'window', 'rec',
+  extract(game, '            if (targetArea !== this.area || differentHome) {',
+    '\n            this._exitSpot = null;\n            // Station wander'));
+for (const mode of ['beeline', 'new-grid', 'cached-grid']) {
+  const root = { position: { x: 2.5, y: 0.55, z: 0.5 } }; // Starts on the last raised porch tile.
+  const walker = {
+    root, area: 'town', _npcFootingArea: 'town', _npcFootingX: 2.5, _npcFootingZ: 0.5, _npcFootingY: 0.55,
+    groundShadow: { position: { y: 0 } }, _exitSpot: { c: 7, r: 0 }, _exitToArea: 'shop',
+    _exitRouteFrom: 'town', _exitRouteTarget: 'shop',
+    canBeelineDecision: () => mode === 'beeline',
+    moveToward() { root.position.x += 0.5; }, // Accepted, post-collision movement.
+    _stepGridPath() { root.position.x += 0.5; },
+    transferToArea(area) { this.area = area; root.position.y = 0.91; }, // Destination placement owns the transfer frame's height.
+  };
+  if (mode === 'cached-grid') { walker._gridPath = [{}]; walker._gridPathTargetKey = 'exit:shop|7,0'; }
+  const tickExit = () => exitLeg.call(walker, root, 'shop', false, {}, 0.1, {}, () => ({}), () => false, () => false,
+    () => [[]], 'town', () => null, () => ({}), npcFooting.syncNpcWalkingGround, npcWindow, {}); // Actual schedule leg.
+  for (let i = 0; i < 10; i++) {
+    tickExit();
+    assert.equal(walker._npcFootingY, 0.33, mode + ': physical footing leaves the door immediately and stays below the unreachable overhead bridge');
+  }
+  assert.ok(Math.abs(root.position.y - 0.33) < 0.002, mode + ': drawn body settles onto ground while en route');
+  assert.ok(Math.abs(root.position.y + walker.groundShadow.position.y - 0.35) < 1e-9, mode + ': shadow remains on ground');
+  tickExit();
+  assert.equal(walker.area, 'shop', mode + ': arrives at the correct next area');
+  assert.equal(root.position.y, 0.91, mode + ': never overwrites the destination placement height on transfer');
+}
+
+// A committed cliff traversal has exclusive XYZ ownership; the walking tail may not pull it to terrain.
+const cliffWalker = { area: 'town', _npcCliffClimb: {}, root: { position: { x: 3.5, y: 1.8, z: 0.5 } }, groundShadow: { position: { y: -0.6 } } };
+npcFooting.syncNpcWalkingGround(cliffWalker, 0.25);
+assert.equal(cliffWalker.root.position.y, 1.8, 'active cliff travel retains its own height');
+assert.equal(cliffWalker.groundShadow.position.y, -0.6, 'active cliff travel retains its own shadow');
 
 const physicalJumpGround = new Function('deps', 'window', 'tileAt',
   extract(jump, '  function groundAt(', '  function coverAtTile(') + '\nreturn groundAt;')(
