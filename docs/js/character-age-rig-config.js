@@ -91,7 +91,13 @@
     "omgurku::male": {"width":0.4644610720649097, "height":0.30011787652494304, "head":0.866, "hand":1.66, "foot":1.62},
     "porakaneki::male": {"width":0.5132970237137927, "height":0.4986652809583489, "head":0.866, "hand":1.66, "foot":1.62},
   }; // Exact 26 toddler profiles from hobunji_character_age_rig_modifiers__1.json; its per-row convergence fields are stage-level zeros, so they are not baked into individual rows.
-  const PRESET_VERSION = 5; // V4 installs the exported toddler preset and derives babies from it; V5 interpolates child profiles between toddler and adult (below). Older baby/toddler/child authoring is replaced by the preset once.
+  const PRESET_VERSION = 6; // V6 applies STAGE_OVERALL and the Longoran child heights. V4 installs the exported toddler preset and derives babies from it; V5 interpolates child profiles between toddler and adult (below). Older baby/toddler/child authoring is replaced by the preset once.
+  // Whole-body size per stage, on top of the exported proportions: the export gave
+  // toddlers and babies bigger heads, wider bodies and sometimes more height than an
+  // older child. Width/height/head shrink together; hands and feet follow because
+  // limbHeightFor scales with the row height. romance-config phaseScales already
+  // include the same factors (test-character-age-rig-config keeps them in step).
+  const STAGE_OVERALL = { baby: .6, toddler: .7 };
   const importedBaby = Object.fromEntries(Object.entries(importedToddler).map(([key, row]) => [key, {
     width: row.width * .9, height: row.height * .8, head: row.head * .9, hand: row.hand * .9, foot: row.foot * .9,
   }])); // Babies are the toddler preset scaled down overall (90%) and a little shorter still (80% height); against the equally derived baby globals in romance-config, baby species+gender ratios match the toddler ratios.
@@ -134,8 +140,8 @@
     "tletingan::female": {"width":0.40875938446636295, "height":0.6126192821806932, "head":0.72, "hand":1, "foot":1},
     "nuhongan::male": {"width":0.41672210101664, "height":0.437774879587594, "head":0.72, "hand":1, "foot":1},
     "nuhongan::female": {"width":0.41328536307624875, "height":0.6083349272597852, "head":0.72, "hand":1, "foot":1},
-    "longoran::male": {"width":0.4461898062977627, "height":0.7770496194714208, "head":0.4917599999999999, "hand":1, "foot":1},
-    "longoran::female": {"width":0.4978258672838749, "height":0.11098333886891398, "head":0.5292, "hand":1, "foot":1},
+    "longoran::male": {"width":0.4461898062977627, "height":0.47, "head":0.4917599999999999, "hand":1, "foot":1},
+    "longoran::female": {"width":0.4978258672838749, "height":0.47, "head":0.5292, "hand":1, "foot":1},
     "engh-sho::male": {"width":0.4280116143758328, "height":0.423905622113743, "head":0.72, "hand":1, "foot":1},
     "engh-sho::female": {"width":0.42874907897493353, "height":0.5447197481460326, "head":0.72, "hand":1, "foot":1},
     "mao-ao::male": {"width":0.5, "height":0.5, "head":0.72, "hand":1, "foot":1},
@@ -155,9 +161,12 @@
     "omgurku::male": {"width":0.4660274718005315, "height":0.45873891209543444, "head":0.72, "hand":1, "foot":1},
     "porakaneki::male": {"width":0.47924313941717217, "height":0.5955457157312887, "head":0.72, "hand":1, "foot":1},
   };
+  // Longoran child heights are authored, not interpolated: their extreme adult height
+  // (2.45/2.78) blew the interpolation up to 78% of an adult boy and 11% of an adult girl.
+  const INTERPOLATED_LONGORAN_CHILD_HEIGHT = { 'longoran::male': 0.7770496194714208, 'longoran::female': 0.11098333886891398 }; // Pre-V6 values, recognised only to migrate untouched saves.
   for (const gender of ['male', 'female'])
     importedChild[`mao-ao::${gender}`] = Object.fromEntries(PROFILE_AXES.map(axis => [axis, defaults.child[axis]])); // Mao'ao child is set exactly from the shared child globals, with no floating-point drift from the interpolation.
-  const repositoryProfiles = sanitizeProfiles(png.ageProfiles || { baby: importedBaby, toddler: importedToddler, child: importedChild }); // Baked profiles are authoritative; an installed pngPlaneAvatar.ageProfiles table still wins over this checked-in preset.
+  const repositoryProfiles = sanitizeProfiles(png.ageProfiles || { baby: scaledRows(importedBaby, STAGE_OVERALL.baby), toddler: scaledRows(importedToddler, STAGE_OVERALL.toddler), child: importedChild }); // Baked profiles are authoritative; an installed pngPlaneAvatar.ageProfiles table still wins over this checked-in preset.
   function rigReference(adult, allowBodyOnly = false) {
     if (!adult || !['x','y'].every(axis => Number.isFinite(adult[axis]) && adult[axis] > 0)) return null;
     if (Number.isFinite(adult.head) && adult.head > 0) return { x: adult.x, y: adult.y, head: adult.head };
@@ -188,6 +197,9 @@
 
   function scaledProfile(row, factor) {
     return { ...row, width: row.width * factor, height: row.height * factor, head: row.head * factor }; // Hands/feet are local relative-size factors: the body transform already scales their geometry.
+  }
+  function scaledRows(rows, factor) {
+    return Object.fromEntries(Object.entries(rows || {}).map(([key, row]) => [key, scaledProfile(row, factor)]));
   }
   function stageConvergenceBasis(rows, adultBasis) {
     const values = Object.entries(rows).map(([key, row]) => [key, { width: positive(adultBasis?.[key]?.width, 1) * row.width, height: positive(adultBasis?.[key]?.height, 1) * row.height }]);
@@ -268,17 +280,27 @@
   function upgradePresetProfiles(profiles, version) {
     const saved = sanitizeProfiles(profiles || {});
     if (Number(version) >= PRESET_VERSION) return saved;
+    if (Number(version) >= 5) { // V5 saves keep their authored proportions at the new stage sizes.
+      const child = clone(saved.child);
+      for (const [key, height] of Object.entries(INTERPOLATED_LONGORAN_CHILD_HEIGHT))
+        if (child[key] && Math.abs(child[key].height - height) < 1e-9) child[key].height = repositoryProfiles.child[key]?.height ?? child[key].height;
+      return { baby: scaledRows(saved.baby, STAGE_OVERALL.baby), toddler: scaledRows(saved.toddler, STAGE_OVERALL.toddler), child };
+    }
     const upgraded = { ...saved, child: clone(repositoryProfiles.child) }; // V5: every pre-V5 child stage (empty/shared or authored) adopts the mao'ao-standard child preset derived from the exported toddlers.
-    if (!(Number(version) >= 4)) { // V4: pre-V4 baby/toddler stages adopt the exported toddler preset and its derived babies; V4 saves keep their baby/toddler authoring.
+    if (!(Number(version) >= 4)) { // V4: pre-V4 baby/toddler stages adopt the exported toddler preset and its derived babies; V4 saves keep their baby/toddler proportions at the V6 stage sizes.
       upgraded.baby = clone(repositoryProfiles.baby);
       upgraded.toddler = clone(repositoryProfiles.toddler);
+    } else {
+      upgraded.baby = scaledRows(saved.baby, STAGE_OVERALL.baby);
+      upgraded.toddler = scaledRows(saved.toddler, STAGE_OVERALL.toddler);
     }
     return upgraded;
   }
 
   function upgradePresetModifiers(modifiers, version) {
     const saved = sanitize(modifiers);
-    if (Number(version) >= 4) return saved; // Child globals are mao'ao's unchanged child values and survive every preset; V5 changes only baked child profiles.
+    if (Number(version) >= PRESET_VERSION) return saved;
+    if (Number(version) >= 4) return { ...saved, baby: scaledProfile(saved.baby, STAGE_OVERALL.baby), toddler: scaledProfile(saved.toddler, STAGE_OVERALL.toddler) }; // Child globals are mao'ao's unchanged child values and survive every preset; V5 changes only baked child profiles.
     return { ...saved, baby: clone(defaults.baby), toddler: clone(defaults.toddler) }; // Same V4 replacement for the baby/toddler global stage multipliers.
   }
 
@@ -286,7 +308,7 @@
     try {
       const data = JSON.parse(localStorage.getItem(APPLIED_KEY) || 'null');
       return data?.schema === SCHEMA && data.modifiers && typeof data.modifiers === 'object'
-        ? { modifiers: upgradePresetModifiers(data.modifiers, data.presetVersion), basis: Number(data.presetVersion) >= PRESET_VERSION ? sanitizeBasis(data.convergenceBasis || repositoryBasis) : clone(repositoryBasis) /* Pre-V5 saves adopt the installed convergence reference instead of wiping it. */, profiles: upgradePresetProfiles(data.profiles, data.presetVersion), needsPresetUpgrade: !(Number(data.presetVersion) >= PRESET_VERSION) } : null;
+        ? { modifiers: upgradePresetModifiers(data.modifiers, data.presetVersion), basis: Number(data.presetVersion) >= 5 ? sanitizeBasis(data.convergenceBasis || repositoryBasis) : clone(repositoryBasis) /* Pre-V5 saves adopt the installed convergence reference instead of wiping it. */, profiles: upgradePresetProfiles(data.profiles, data.presetVersion), needsPresetUpgrade: !(Number(data.presetVersion) >= PRESET_VERSION) } : null;
     } catch (error) {
       console.warn('[age-rig] invalid applied authoring data, using repository proportions', error);
       return null;

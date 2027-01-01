@@ -202,10 +202,10 @@ const romanceConfig = fs.readFileSync('docs/config/romance-config.js', 'utf8');
 const configWindow = {};
 vm.runInNewContext(romanceConfig, { window: configWindow });
 const { phaseScales, childLimbModifiers } = configWindow.HobunjiRomanceConfig.family;
-assert.deepEqual({ ...phaseScales.basket }, { body: .288, width: .531, height: .288, head: .7794, hand: 1.494, foot: 1.458, widthConvergence: 0, heightConvergence: 0 },
-  'baby fallback global is the toddler global scaled down (90% width/head/limbs, 80% height)');
-assert.deepEqual({ ...phaseScales.toddler }, { body: .36, width: .59, height: .36, head: .866, hand: 1.66, foot: 1.62, widthConvergence: 0, heightConvergence: 0 },
-  'toddler fallback global is the exported toddler stage multiplier');
+assert.deepEqual({ ...phaseScales.basket }, { body: .1728, width: .3186, height: .1728, head: .46764, hand: 1.494, foot: 1.458, widthConvergence: 0, heightConvergence: 0 },
+  'baby fallback global is the toddler global scaled down (90% width/head/limbs, 80% height) at the 60% baby overall size');
+assert.deepEqual({ ...phaseScales.toddler }, { body: .252, width: .413, height: .252, head: .6062, hand: 1.66, foot: 1.62, widthConvergence: 0, heightConvergence: 0 },
+  'toddler fallback global is the exported toddler stage multiplier at the 70% toddler overall size');
 assert.deepEqual({ ...childLimbModifiers }, { hand: 1, foot: 1 }, 'older child limb defaults stay unchanged');
 const html = fs.readFileSync('docs/index.html', 'utf8');
 assert(html.indexOf('js/family-baby-limbs.js?v=') > 0 && html.indexOf('js/family-baby-limbs.js?v=') < html.indexOf('js/family-baby-burdens.js?v='),
