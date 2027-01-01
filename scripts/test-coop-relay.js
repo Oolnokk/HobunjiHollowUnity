@@ -88,7 +88,7 @@ const last = list => list[list.length - 1];
 
   // The server restarts on the same port: everybody comes back by themselves.
   server.stop(); await until(() => last(friend.states)[0] === 'connecting' && last(other.states)[0] === 'connecting', 'both notice');
-  server = createServer({ key, token }); await new Promise(r => setTimeout(r, 50)); await listen(server.server, port);
+  server = createServer({ key, token }); await new Promise(r => setTimeout(r, 400)); await listen(server.server, port); // Long enough that the tries have reached their longest pause.
   await until(() => last(friend.states)[0] === 'open' && last(other.states)[0] === 'open' && other.links.size === 1, 'both back');
 
   // No more than three friends.

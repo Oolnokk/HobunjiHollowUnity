@@ -12,7 +12,7 @@
 (() => {
   'use strict';
   const PIECE = 200000, MAX_CHARS = 30000000, FAST_LIMIT = 1 << 16; // Characters per frame: well under the server's 1 MB.
-  const RETRY_MS = [1000, 2000, 4000, 8000, 15000], SILENT_MS = 15000;
+  const RETRY_MS = [1000, 2000, 4000, 8000, 10000], SILENT_MS = 15000; // Back within ten seconds of the server returning.
 
   // ── Game messages on a text wire ──────────────────────────────────────
   // '0' whole, 'f' whole and may be dropped, '1' + ('0' more follows | '1' last) + piece. The wire keeps the order.
