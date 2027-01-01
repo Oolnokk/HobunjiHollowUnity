@@ -70,6 +70,7 @@
   }
 
   function isSupported() {
+    if (window.HobunjiCoopGuest) return false; // A joined co-op window plays on a private copy and must never reach the real save folder.
     return (typeof window.showDirectoryPicker === 'function' || window.HobunjiBrowserDrive?.isSupported?.()) && typeof indexedDB !== 'undefined';
   }
 

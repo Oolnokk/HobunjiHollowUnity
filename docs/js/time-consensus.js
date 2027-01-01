@@ -110,7 +110,7 @@
     if (existing?.type === 'knockout') return { state: 'waiting' }; // Out cold: cannot also choose to rest.
     if (existing && lengthOf(existing.desc) >= lengthOf(desc)) return { state: 'waiting' };
     entries.set(player, { type: 'rest', desc, at: clock(), anchor: { x: player.x, y: player.y }, expiresAt: Infinity });
-    emit('rest', player, { kind: desc.kind, minutes: lengthOf(desc) });
+    emit('rest', player, { kind: desc.kind, minutes: lengthOf(desc), context: desc.context ?? null });
     const resolution = evaluate();
     return resolution ? { state: 'resolved', resolution } : { state: 'waiting' };
   }

@@ -154,7 +154,10 @@
   <script src="js/storage-quota-guard.js?v=20261212resetAllAudit4"></script>
   <!-- Quota guard installs first; it does not access saved values. The preview now intercepts
        Storage and IndexedDB before any actual game or save writer is loaded. -->
-  <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
+  <script src="js/storage-isolation.js?v=1"></script>
+  <script src="js/precreator-arena.js?v=20270101h94ba2df"></script>
+  <!-- ?coop=join only: runs the joined co-op window on a private copy of the saves. -->
+  <script src="js/coop-guest-sandbox.js?v=1"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
   <script src="js/all-settings-reset.js?v=20261231h96fab82"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
@@ -537,17 +540,20 @@
   <script src="onboarding.js?v=20261231hac9b2bf"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
-  <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
+  <script src="js/actor-registry.js?v=20270101h8adeb16"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
   <script src="js/damage-authority.js?v=20261219h064102f"></script> <!-- Target-aware damage routing; initialised by game.js. -->
-  <script src="js/time-consensus.js?v=20261130h3e9188c"></script> <!-- Co-op rules for who may advance time (sleep consensus, knock-out revive window, longest skip wins). Initialised by game.js. -->
+  <script src="js/time-consensus.js?v=20270101h29c6928"></script> <!-- Co-op rules for who may advance time (sleep consensus, knock-out revive window, longest skip wins). Initialised by game.js. -->
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
-  <script src="js/remote-player-state.js?v=20261225h3a30876"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
-  <script src="js/remote-player-avatar.js?v=20261230hdfa30d5"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
+  <script src="js/remote-player-state.js?v=20270101h252572f"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
+  <script src="js/remote-player-avatar.js?v=20270101he66d827"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
+  <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
+  <script src="js/coop-session.js?v=1"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
+  <script src="js/coop-ui.js?v=1"></script> <!-- Co-op badge + Settings buttons; starts ?coop=host / ?coop=join. -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
   <script src="js/combat/resource-system.js?v=20261231hbf9088a"></script>
@@ -750,7 +756,7 @@
        relative to the other systems above doesn't matter; must load before
        game.js, which calls window.CalendarSystem.init(...) during its own
        setup. -->
-  <script src="js/calendar-system.js?v=20261229hd8bb486"></script>
+  <script src="js/calendar-system.js?v=20270101h933f990"></script>
   <script src="js/tothal-blizzard.js?v=20261214tothalMidnightMerge3"></script> <!-- Deterministic Tothal storm timing shared by weather and sheltering AI. -->
   <!-- Resolves a map/interior's active alternate `layouts` entry (see
        docs/config/maps/map_i_temple.json's spirit_communion layout) against
@@ -2227,6 +2233,14 @@
               <div class="settings-desc">Open session-linked quick saves, diagnostics, map editing, and a configurable repeating sound timer in a second window.</div>
             </div>
             <button type="button" id="devCompanionOpenBtn" class="settings-small-btn">Open</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Co-op (test, two windows)</div>
+              <div class="settings-desc">Host, then open a second window on this computer and load the same world with a different farmer. Keep both windows visible. The second window plays on a copy, so nothing it does is saved.</div>
+            </div>
+            <button type="button" id="coopHostBtn" class="settings-small-btn">Host</button>
+            <button type="button" id="coopOpenGuestBtn" class="settings-small-btn">Open second window</button>
           </div>
           <div data-ctrl-subtab id="settingsSection0" aria-label="Visual Effects">
           <div class="settings-section-title">Visual Effects</div>

@@ -1,10 +1,9 @@
 # Multiplayer intent & architecture review
 
-Status: **aspirational / not implemented.** No networking code exists anywhere in
-this repo today (`docs/game.js` and `docs/js/combat/*.js` are single-process,
-single-browser-tab, `localStorage`-only). This document exists so the intended
-shape of multiplayer isn't lost, and to track what in the current codebase
-already lines up with it versus what will actively fight it.
+Status: **two windows on one computer can see each other (stage 1, below); the shared world is not implemented.**
+There is no online play and no server. Creatures, NPCs, crops, items and combat are still simulated separately by
+each window. This document tracks the intended shape of multiplayer, what already lines up with it, and what will
+fight it.
 
 ## Target: 4-player co-op, built single-player-first
 
@@ -219,6 +218,44 @@ nearest-player tile position, so a camp beside a guest stays awake on the host a
 player in another zone does not hold it awake. **Purely visual LOD** (wildlife
 avatar hiding, NPC leg suppression, tree/brick/grass LOD, outline budget) stays
 keyed to the *local* player/camera on purpose — each client renders for itself.
+
+### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 1
+
+Play-test co-op on one computer, before anything goes online. Settings → **Co-op (test, two windows)** (developer
+mode) has *Host* and *Open second window*; the same by URL:
+
+| URL | Window |
+| --- | --- |
+| `index.html?coop=host` | hosts, on the real saves |
+| `index.html?coop=join` | joins, on a private copy of the saves |
+| `&coopRoom=name` | separate rooms |
+| `&coopLag=80&coopJitter=40&coopLoss=0.1` | delay/drop what this window sends (ms, ms, 0..1) |
+
+In the second window load the **same world with a different farmer**. Keep both windows visible: browsers stop the
+frame loop of a hidden tab, so a hidden window freezes (the other one says so).
+
+| Module | Owns |
+| --- | --- |
+| `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
+| `js/coop-session.js` | join/refuse/leave/reconnect, 20 Hz positions with interpolation, looks, host clock, sleep/wait votes |
+| `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
+| `js/storage-isolation.js` | the storage stand-ins, shared with `precreator-arena.js` |
+| `js/coop-ui.js` | status badge, Settings buttons, start from the URL |
+
+- **Star, not mesh.** Guests talk only to the host and the host relays, although a BroadcastChannel would allow more.
+- **Presence only.** Remote players are registered with `{ presenceOnly: true }`: drawn, counted and voting, but never
+  targeted or hurt here and no reason to keep an area simulated, because their own window simulates their world. Drop
+  the flag when creatures are shared.
+- **Clock.** The guest runs `setClockAuthority('guest')` and gets the host's time four times a second through
+  `restoreClock`. That runs no day/hour effects, so the guest's crops and weather do not follow.
+- **Sleep/Wait.** A guest's vote joins the host's `TimeConsensus`; the host advances the clock and sends the finished
+  passage back, which the guest replays with `CalendarSystem.receiveRemotePassage`.
+- **The guest saves nothing.** A reload keeps its changes (character creation reloads); opening the link again is a fresh copy.
+
+**Not done yet:** held items, attacks, jumps, chat, companions, and revives between windows (stage 2); shared creatures
+and combat (stage 3); farming, drops, NPCs and guest saves (stage 4); online transport (stage 5). Data from another
+window is checked for shape only: before it comes from other people's computers, names, looks and areas need validation.
+Tests: `scripts/test-coop-session.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)
 

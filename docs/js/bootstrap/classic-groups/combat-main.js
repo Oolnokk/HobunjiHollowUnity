@@ -28,7 +28,7 @@
     "js/combat/combat-attack-events.js?v=20261228h33327a3",
     "js/combat/companion-offense.js?v=20261215animalBalanceAudit2",
     "js/companion-combat-response.js?v=20261231hbe216e5",
-    "js/combat/enemy-pet-targeting.js?v=20261206mastery2",
+    "js/combat/enemy-pet-targeting.js?v=20270101h353dd66",
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261231h82425e8",
     "js/combat/attack-commit.js?v=20261229h5179e5c",

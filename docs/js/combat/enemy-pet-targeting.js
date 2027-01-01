@@ -6,7 +6,7 @@
   const RETAIN_RATIO = 0.76; // Beastmaster pets retain a current opponent until another is substantially closer.
 
   function viable(target, areaId) {
-    return !!target && Number(target.health) > 0 && !target._downed && !target._inCutscene &&
+    return !!target && !window.ActorRegistry?.isPresenceOnly?.(target) && Number(target.health) > 0 && !target._downed && !target._inCutscene &&
       !target._deathTransitionStarted && !target._denHidden && !window.VeteranWildlife?.fleeing(target) &&
       Number.isFinite(target.x) && Number.isFinite(target.y) &&
       areaMatches(target, areaId);

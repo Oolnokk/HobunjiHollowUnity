@@ -1,0 +1,381 @@
+// CoopSession: the co-op session, stage 1 (see "Two-window co-op" in MULTIPLAYER.md).
+//
+//   index.html?coop=host    this window hosts           index.html?coop=join    this window joins
+//   &coopRoom=name          separate rooms              &coopLag=80 &coopJitter=40 &coopLoss=0.1   fake a bad connection
+//
+// What is shared now: who is here, where they are, which way they face, what they look like, the
+// host's clock, and sleep/wait votes. NOT shared yet: creatures, NPCs, crops, items, combat. Each
+// window still simulates its own, so remote players are registered `presenceOnly`: they are seen and
+// they vote, but this window's enemies neither target nor hurt them.
+//
+// Shape: a star. Guests talk only to the host; the host relays everyone to everyone. A
+// BroadcastChannel would let guests hear each other directly, but an online session will not.
+// A guest tab runs on a private copy of the saves (js/coop-guest-sandbox.js).
+(() => {
+  'use strict';
+
+  const PROTOCOL = 1;             // Bump when messages change shape; mismatched windows refuse each other.
+  const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
+  const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
+  const PROFILE_INTERVAL_MS = 2000; // How often the local look is compared with what was last sent.
+  const BEAT_MS = 1000;           // Keep-alive, and how often a guest looks for a host.
+  const INTERPOLATION_MS = 120;   // Remote players are drawn this far in the past, so there is a next position to move to.
+  const TIMEOUT_MS = 10000;       // Silence after which a visible window counts as gone...
+  const HIDDEN_TIMEOUT_MS = 150000; // ...and a hidden one, whose timers browsers slow to one a minute.
+  const SNAP_PX = 165;            // Three tiles. Longer jumps (teleport, door) are not glided across.
+  const MAX_SAMPLES = 40;
+  const FRAME_ID = 'CoopSession';
+
+  let role = 'off';               // 'off' | 'host' | 'join'
+  let phase = 'off';              // 'off' | 'loading' | 'hosting' | 'searching' | 'connected' | 'refused'
+  let note = '';                  // Why a guest is not connected, in words for the player.
+  let selfId = null, hostId = null, hostHeardAt = 0, startedAt = 0;
+  let transport = null, beatTimer = 0;
+  let lastStateAt = -Infinity, lastClockAt = -Infinity, lastProfileAt = -Infinity, sentProfileJson = '', selfProfile = null;
+  let detachers = [];
+  const peers = new Map();        // id -> { id, name, profile, profileJson, samples, offset, hidden, heardAt, entity }
+  const listeners = new Set();
+
+  const registry = () => window.ActorRegistry;
+  const localPlayer = () => registry()?.getLocalPlayer?.() || null;
+  const worldId = () => window.__hobunjiPlayerProfile?.worldId ?? null;
+  const ready = () => window.__hobunjiGameStarted === true && !!localPlayer() && !!window.__hobunjiPlayerProfile;
+  const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  const toast = (text, ok = true) => { try { window.ToastNotifications?.showToast?.(text, ok); } catch (_) {} };
+  const finite = value => typeof value === 'number' && Number.isFinite(value);
+
+  function changed() { for (const fn of listeners) { try { fn(getStatus()); } catch (error) { console.warn('[coop] listener failed', error); } } }
+  function setPhase(next, nextNote = '') { if (phase === next && note === nextNote) return; phase = next; note = nextNote; changed(); }
+
+  function send(type, body, options) {
+    transport?.send({ v: PROTOCOL, type, from: selfId, role, hidden: isHidden(), ...body }, options);
+  }
+
+  // ── What this window says about its own player ────────────────────────
+  function localState() {
+    const me = localPlayer();
+    return {
+      t: performance.now(), x: me.x, y: me.y, a: me.angle, area: registry().areaOf(me),
+      feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
+    };
+  }
+
+  function readLocalProfile() {
+    const own = window.__hobunjiPlayerProfile;
+    const dressed = window.EquipmentPanel?.applyGearClothingToPlayerData?.(own) || own;
+    return {
+      name: String(own.nickname || 'Player').slice(0, 40), characterId: own.characterId ?? null,
+      look: { appearance: dressed.appearance, equippedCosmetics: dressed.equippedCosmetics || [], appliedDyes: dressed.appliedDyes || {}, wornClothingItems: dressed.wornClothingItems },
+    };
+  }
+
+  function refreshLocalProfile() { // Returns true when it changed since it was last sent.
+    try { selfProfile = readLocalProfile(); } catch (error) { console.warn('[coop] could not read the local look', error); if (!selfProfile) return false; }
+    const json = JSON.stringify(selfProfile);
+    if (json === sentProfileJson) return false;
+    sentProfileJson = json;
+    return true;
+  }
+
+  // ── Remote players ────────────────────────────────────────────────────
+  function touch(peer, message) {
+    peer.heardAt = performance.now();
+    const hidden = message.hidden === true;
+    if (peer.hidden !== hidden) { peer.hidden = hidden; changed(); }
+  }
+
+  function addPeer(id) {
+    let peer = peers.get(id);
+    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', samples: [], offset: null, hidden: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
+    return peer;
+  }
+
+  function setProfile(peer, profile) {
+    if (!profile?.look?.appearance) return;
+    const json = JSON.stringify(profile);
+    if (json === peer.profileJson) return;
+    peer.profileJson = json; peer.profile = profile; peer.name = String(profile.name || 'Player').slice(0, 40);
+    if (peer.entity) {
+      peer.entity.name = peer.name; peer.entity.avatarProfile = profile.look;
+      window.RemotePlayerAvatar?.rebuild?.(peer.entity);
+    }
+    changed();
+  }
+
+  function pushSample(peer, s) {
+    if (!s || !finite(s.t) || !finite(s.x) || !finite(s.y)) return;
+    const last = peer.samples[peer.samples.length - 1];
+    if (last && s.t <= last.t) return; // Late or repeated.
+    // Sender clock -> our clock: the fastest delivery seen, allowed to creep up so a clock drift cannot strand it.
+    const offset = performance.now() - s.t;
+    peer.offset = peer.offset === null ? offset : Math.min(offset, peer.offset + 0.5);
+    peer.samples.push(s);
+    if (peer.samples.length > MAX_SAMPLES) peer.samples.shift();
+    if (!peer.entity && peer.profile) spawn(peer, s);
+  }
+
+  function spawn(peer, s) {
+    const entity = {
+      x: s.x, y: s.y, vx: 0, vy: 0, angle: finite(s.a) ? s.a : 0, climbing: false,
+      health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
+      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, isNetworkPlayer: true,
+    };
+    if (!registry().registerPlayer(entity, { playerId: peer.id, presenceOnly: true })) return;
+    peer.entity = entity;
+    toast(`${peer.name} is here.`);
+    changed();
+  }
+
+  function removePeer(id, reason) {
+    const peer = peers.get(id);
+    if (!peer) return;
+    peers.delete(id);
+    if (peer.entity) { registry().unregisterPlayer(peer.entity); window.RemotePlayerAvatar?.sync?.(); toast(`${peer.name} ${reason || 'left'}.`, false); }
+    changed();
+  }
+
+  // Writes the entity from the two samples around "a moment ago".
+  function applySamples(peer, now) {
+    const { entity, samples } = peer;
+    if (!entity || !samples.length || window.SharedCutscene?.isInCrowd?.(entity)) return; // A crowd scene placed them.
+    const at = now - peer.offset - INTERPOLATION_MS;
+    while (samples.length > 2 && samples[1].t <= at) samples.shift();
+    const a = samples[0], b = samples[1];
+    let x = a.x, y = a.y, angle = a.a, from = a;
+    if (b && at > a.t) {
+      const k = Math.min(1, (at - a.t) / (b.t - a.t));
+      if (a.area !== b.area || Math.hypot(b.x - a.x, b.y - a.y) > SNAP_PX) { if (k >= 1) { x = b.x; y = b.y; angle = b.a; from = b; } }
+      else {
+        x += (b.x - a.x) * k; y += (b.y - a.y) * k;
+        const turn = b.a - a.a;
+        angle = a.a + Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+        if (k >= 0.5) from = b;
+      }
+    }
+    entity.x = x; entity.y = y;
+    if (finite(angle)) entity.angle = angle;
+    entity.areaId = from.area ?? null;
+    entity.physicalFeetY = finite(from.feet) ? from.feet : null;
+    if (finite(from.h)) entity.health = from.h;
+    if (finite(from.mh)) entity.maxHealth = from.mh;
+  }
+
+  // ── Host ──────────────────────────────────────────────────────────────
+  const publicPeers = exceptId => [
+    { id: selfId, profile: selfProfile },
+    ...Array.from(peers.values()).filter(peer => peer.id !== exceptId && peer.profile).map(peer => ({ id: peer.id, profile: peer.profile })),
+  ];
+  const clockNow = () => {
+    const calendar = window.CalendarSystem;
+    return calendar?.isInitialized?.() === false ? null : { day: calendar?.getRawDay?.(), time01: calendar?.getRawTime01?.() };
+  };
+
+  function onHostMessage(message) {
+    if (message.role === 'host') { // Two hosts in one room: the one that started later steps down.
+      if (finite(message.startedAt) && (message.startedAt < startedAt || (message.startedAt === startedAt && message.from < selfId))) {
+        stop(); toast('Another window is already hosting, so this one stopped hosting.', false);
+      }
+      return;
+    }
+    if (message.role !== 'join') return;
+    const known = peers.get(message.from);
+    if (known) touch(known, message);
+    switch (message.type) {
+      case 'hello': {
+        const refuse = text => send('refused', { to: message.from, note: text });
+        if (!ready()) return refuse('The host is still loading.');
+        if (message.worldId !== worldId()) return refuse(`The host is playing “${window.__hobunjiPlayerProfile.worldLabel || 'another world'}”. Load that world with a different farmer to join.`);
+        if (!known && peers.size >= registry().MAX_PLAYERS - 1) return refuse('The host’s game is full.');
+        const peer = addPeer(message.from);
+        touch(peer, message);
+        setProfile(peer, message.profile);
+        refreshLocalProfile();
+        send('welcome', { to: peer.id, startedAt, players: publicPeers(peer.id), clock: clockNow() });
+        for (const other of peers.values()) if (other !== peer) send('profile', { to: other.id, id: peer.id, profile: peer.profile });
+        if (!known && message.profile?.characterId && message.profile.characterId === selfProfile?.characterId) toast('The other window loaded the same farmer as you.', false);
+        return;
+      }
+      case 'bye': if (known) { removePeer(known.id, 'left'); send('gone', { id: message.from }); } return;
+      case 'profile': if (known) { setProfile(known, message.profile); send('profile', { id: known.id, profile: known.profile }); } return;
+      case 'state': if (known) pushSample(known, message.s); return;
+      case 'rest': if (known?.entity) voteRest(known, message); return;
+      case 'rest-cancel': if (known?.entity) window.TimeConsensus?.cancelRest?.(known.entity); return;
+    }
+  }
+
+  // A guest lay down or chose Wait: their vote joins the host's consensus, and if theirs is the
+  // longest it is the host that advances the clock.
+  function voteRest(peer, message) {
+    const minutes = Math.min(24 * 60, Math.max(0, Number(message.minutes) || 0));
+    window.TimeConsensus?.requestRest?.(peer.entity, {
+      kind: message.kind === 'sleep' ? 'sleep' : 'wait', source: 'coop-guest', minutes, context: message.context || null,
+      run: resolution => { void window.CalendarSystem?.devAdvanceHours?.(Math.max(1, Math.round(minutes / 60)), { resolution }); },
+    });
+  }
+
+  // ── Guest ─────────────────────────────────────────────────────────────
+  function onGuestMessage(message) {
+    if (message.role !== 'host' || (message.to && message.to !== selfId) || (hostId && message.from !== hostId)) return;
+    hostHeardAt = performance.now();
+    if (message.type === 'refused') { if (!hostId) setPhase('refused', String(message.note || 'The host refused.').slice(0, 300)); return; }
+    if (message.type === 'welcome') {
+      hostId = message.from;
+      window.CalendarSystem?.setClockAuthority?.('guest');
+      for (const { id, profile } of message.players || []) if (id !== selfId) setProfile(addPeer(id), profile);
+      applyClock(message.clock);
+      setPhase('connected');
+      return;
+    }
+    if (!hostId) return;
+    const host = peers.get(hostId);
+    if (host) touch(host, message);
+    switch (message.type) {
+      case 'snap':
+        for (const entry of message.players || []) { const peer = entry.id !== selfId && peers.get(entry.id); if (peer) { peer.heardAt = performance.now(); pushSample(peer, entry.s); } }
+        return;
+      case 'profile': if (message.id !== selfId) setProfile(addPeer(message.id), message.profile); return;
+      case 'clock': applyClock(message.clock); return;
+      case 'passage': receivePassage(message.record); return;
+      case 'gone': if (message.id === selfId) loseHost('The host dropped this window. Trying again…'); else removePeer(message.id, 'left'); return;
+      case 'bye': loseHost('The host closed their game. Waiting for them to come back…'); return;
+    }
+  }
+
+  function applyClock(clock) {
+    if (clock && finite(clock.day) && finite(clock.time01)) window.CalendarSystem?.restoreClock?.({ day: clock.day, time01: clock.time01, source: 'coop-host' });
+  }
+
+  // Everyone slept or waited on the host: finish this player's own rest with the host's result.
+  function receivePassage(record) {
+    if (!record) return;
+    applyClock(record.to);
+    const mine = (record.participants || []).some(participant => participant.playerId === selfId);
+    if (!mine) return;
+    window.TimeConsensus?.cancelRest?.(localPlayer());
+    window.CalendarSystem?.receiveRemotePassage?.(record, selfId);
+  }
+
+  function loseHost(text) {
+    hostId = null;
+    for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
+    window.CalendarSystem?.setClockAuthority?.('host'); // Alone again: this private copy keeps its own time.
+    setPhase('searching', text);
+  }
+
+  // ── Timers ────────────────────────────────────────────────────────────
+  // Runs from a timer, not the frame loop, so a hidden window still says "I am here, but paused".
+  function beat() {
+    const now = performance.now();
+    const silentFor = peer => now - peer.heardAt > (peer.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS);
+    if (role === 'host') {
+      setPhase(ready() ? 'hosting' : 'loading');
+      send('beat', { startedAt });
+      for (const peer of Array.from(peers.values())) if (silentFor(peer)) { removePeer(peer.id, 'timed out'); send('gone', { id: peer.id }); }
+      return;
+    }
+    if (!ready()) { setPhase('loading'); return; }
+    if (hostId) {
+      const host = peers.get(hostId);
+      if (now - hostHeardAt > (host?.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS)) loseHost('Lost the host. Trying again…');
+      else { send('beat', {}); return; }
+    }
+    if (phase === 'loading' || (phase === 'refused' && now - hostHeardAt > TIMEOUT_MS)) setPhase('searching', 'Looking for a window that is hosting…');
+    refreshLocalProfile();
+    send('hello', { worldId: worldId(), profile: selfProfile });
+  }
+
+  function frame() {
+    if (role === 'off' || !ready()) return;
+    const now = performance.now();
+    for (const peer of peers.values()) applySamples(peer, now);
+    if (!peers.size) return;
+    if (now - lastStateAt >= SEND_INTERVAL_MS) {
+      lastStateAt = now;
+      if (role === 'join') send('state', { s: localState() }, { reliable: false });
+      else {
+        const players = [{ id: selfId, s: localState() }];
+        for (const peer of peers.values()) { const s = peer.samples[peer.samples.length - 1]; if (s) players.push({ id: peer.id, s }); }
+        send('snap', { players }, { reliable: false });
+      }
+    }
+    if (role === 'host' && now - lastClockAt >= CLOCK_INTERVAL_MS) { lastClockAt = now; send('clock', { clock: clockNow() }, { reliable: false }); }
+    if (now - lastProfileAt >= PROFILE_INTERVAL_MS) { lastProfileAt = now; if (refreshLocalProfile()) send('profile', { id: selfId, profile: selfProfile }); }
+  }
+
+  function onMessage(message) {
+    if (role === 'off' || !message || message.from === selfId) return;
+    if (message.v !== PROTOCOL) { if (role === 'join' && !hostId) setPhase('refused', 'The two windows run different versions of the game. Reload both.'); return; }
+    if (role === 'host') onHostMessage(message); else onGuestMessage(message);
+  }
+
+  function onVote(event) { // A guest's own sleep/wait vote goes to the host.
+    if (role !== 'join' || !hostId || event.id !== registry().idOf(localPlayer())) return;
+    if (event.type === 'rest') send('rest', { kind: event.kind, minutes: event.minutes, context: event.context || null });
+    else if (event.type === 'cancel') send('rest-cancel', {});
+  }
+
+  function onHostPassage(record) {
+    if (role !== 'host' || !peers.size) return;
+    const localId = registry().idOf(localPlayer());
+    send('passage', { record: { ...record, participants: record.participants.map(p => ({ ...p, playerId: p.playerId === localId ? selfId : p.playerId })) } });
+  }
+
+  // ── Session ───────────────────────────────────────────────────────────
+  function start(nextRole, options = {}) {
+    if (nextRole !== 'host' && nextRole !== 'join') throw new Error('CoopSession.start needs "host" or "join"');
+    if (nextRole === 'join' && !window.HobunjiCoopGuest) throw new Error('Joining needs the ?coop=join page, which protects the saves.');
+    if (nextRole === 'host' && window.HobunjiCoopGuest) throw new Error('A joined window cannot host.');
+    if (role !== 'off') stop();
+    transport = window.CoopTransport.createLocal({ room: options.room || 'local', simulate: options.simulate, onMessage });
+    role = nextRole;
+    selfId = 'peer-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); // New every page load: a duplicated tab is another player.
+    startedAt = Date.now(); hostId = null; sentProfileJson = ''; selfProfile = null;
+    lastStateAt = lastClockAt = lastProfileAt = -Infinity;
+    window.RuntimeFrameScheduler.register(FRAME_ID, frame, { phase: 'pre-game', owner: 'CoopSession', description: 'Moves remote players and sends this player\'s position while a co-op session is open.', enabled: true });
+    detachers = [window.TimeConsensus?.onEvent?.(onVote), window.CalendarSystem?.onPassageComplete?.(onHostPassage)].filter(Boolean);
+    beatTimer = setInterval(beat, BEAT_MS);
+    setPhase('loading');
+    beat();
+    return getStatus();
+  }
+
+  function stop() {
+    if (role === 'off') return;
+    send('bye', {}, { immediate: true });
+    clearInterval(beatTimer);
+    for (const detach of detachers) detach();
+    detachers = [];
+    window.RuntimeFrameScheduler.unregister?.(FRAME_ID);
+    for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
+    if (role === 'join') window.CalendarSystem?.setClockAuthority?.('host');
+    role = 'off'; hostId = null;
+    transport.close(); transport = null;
+    setPhase('off');
+  }
+
+  function getStatus() {
+    return {
+      role, phase, note, selfId, hostId,
+      players: Array.from(peers.values(), peer => ({ id: peer.id, name: peer.name, hidden: peer.hidden, area: peer.entity?.areaId ?? null, present: !!peer.entity })),
+      transport: transport?.stats() || null,
+    };
+  }
+
+  function optionsFromUrl(params) {
+    return { room: params.get('coopRoom') || 'local', simulate: { latencyMs: params.get('coopLag'), jitterMs: params.get('coopJitter'), loss: params.get('coopLoss') } };
+  }
+
+  window.addEventListener('pagehide', () => { if (role !== 'off') send('bye', {}, { immediate: true }); });
+
+  window.CoopSession = {
+    start, stop, getStatus,
+    host: options => start('host', options || optionsFromUrl(new URLSearchParams(window.location?.search || ''))),
+    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    startFromUrl() {
+      const params = new URLSearchParams(window.location?.search || '');
+      const wanted = params.get('coop');
+      if (params.get('previewArena') === '1' || (wanted !== 'host' && wanted !== 'join')) return null;
+      return start(wanted, optionsFromUrl(params));
+    },
+  };
+})();

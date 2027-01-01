@@ -91,6 +91,9 @@
     if (body.walker) { try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
   }
 
+  // The player's look changed: drop the body; the next sync builds the new one.
+  function rebuild(player) { dispose(player); }
+
   // Which remote players should have a body right now, and create/remove accordingly.
   function sync() {
     const reg = window.ActorRegistry;
@@ -157,7 +160,7 @@
   function disposeAll() { for (const p of Array.from(bodies.keys())) dispose(p); }
 
   window.RemotePlayerAvatar = {
-    init, update, sync, disposeAll,
+    init, update, sync, rebuild, disposeAll,
     has: player => !!bodies.get(player)?.walker,
     getWalker: player => bodies.get(player)?.walker || null,
     debug: () => Array.from(bodies, ([p, b]) => ({ id: window.ActorRegistry?.idOf(p) || null, built: !!b.walker, building: b.building, area: b.area, speedTiles: +(b.speedTiles || 0).toFixed(2), visible: !!b.walker?.root?.parent })),
