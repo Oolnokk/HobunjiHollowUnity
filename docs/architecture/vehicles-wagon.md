@@ -57,7 +57,12 @@ wagon with every upgrade up to that tier. Crew are boarders marked `crew`: nothi
 waits until one of them notices the player; pulls up near a player on foot, where the fighters jump down; draws alongside a
 player's wagon, where they leap across (`considerBoarder`, two at most, shared with the barrel raiders); and keeps rolling
 while the player fights in its bed. The last one standing drops the reins to fight. Knocking the driver over the side or
-blasting the wheels to pieces stops it. Nothing in the world spawns one yet: Settings → developer → Bandit Wagon does.
+blasting the wheels to pieces stops it. 
+They come as a random wilderness encounter once Town Value reaches 8: `bandit-camps.js` rolls encounters as before, and
+`encounterShare` turns 25% of them into a wagon, rising to 50% at Town Value 12. Crew and wagon are at least tier 3,
+otherwise the tier of a living camp in the zone, or of that distance from the entrance. One at a time, never
+during a barrel raid, and on foot instead when there is no room for a wagon. Settings →
+developer → Bandit Wagon sends for one anywhere.
 
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
@@ -404,3 +409,17 @@ through `WagonGarage.applyLivery`. Stowed mounts are excluded
 Raiders after a trade barrel can jump into the bed from an animal's back, and so can the player (Jump while riding beside
 the wagon). A blast close by jars the wagon and cuts its speed, on top of the damage blasts do to its health. Cargo with a `payloadId`
 is a world-saved burden. See [deliveries-and-trade-barrels.md](deliveries-and-trade-barrels.md).
+
+## Weapons carried in the bed
+
+`wagon-weapon-rest.js` swings a weapon at rest up about the grip until it clears the planks and the side boards, for the
+player (from the stance hook in `weapon-tool-stances.js`) and for anyone else riding in a bed (from `pinBoarder`). Swings
+keep their authored path and may still cross a board. `PlayerJump.heldPoseGroundY` is the planks, not the road, while the
+player stands in a bed.
+
+**Blows and the sides.** Melee never registers through the side boards, or over them from the floor of the bed: whoever
+stands in it must be at the top of the peek on that side (or lunging above it), and can then be hit from there too.
+Bandits peek too:
+a fighter after someone outside goes to that side (`peekBoarder`) to strike or, with a ranged weapon, shoot over it, and
+can be hit there; whoever drives does not. Seated riders sit above the sides; anyone mounted or in the air reaches over. `stopsSwing` in
+`wagon-prototype.js` decides, asked by `js/combat/melee-cover.js`, which also cuts a swing short at fences and at whatever stops shots (`RangedWeapons.swingBlocked`).

@@ -2123,14 +2123,15 @@
   // The side boards: the thin tall pieces along the bed's edges. { face: |w| of their outer face, top: local height }.
   function sideBoards() {
     if (rig.parts.sides) return rig.parts.sides;
-    let face = 0, top = -Infinity;
+    let face = 0, top = -Infinity, inner = Infinity;
     for (const box of rig.parts.body) {
       const w = (box.minW + box.maxW) / 2;
       if (box.wheel || box.maxW - box.minW > 0.15 || Math.abs(w) < 0.4) continue;
       face = Math.max(face, Math.abs(box.minW), Math.abs(box.maxW));
+      inner = Math.min(inner, Math.abs(box.minW), Math.abs(box.maxW));
       top = Math.max(top, box.maxY);
     }
-    return (rig.parts.sides = { face, top });
+    return (rig.parts.sides = { face, top, inner });
   }
   // The peek from the bed, or null: not standing in it (seated, or outside the wagon entirely), mid-bed, or the
   // cart is tipped (braced riders hang on instead). Speed does not gate it: getting up from a seat and walking
@@ -2305,8 +2306,40 @@
   }
   // Keep one boarder in the bed after its ordinary AI moved it: clamp to the bed, step round
   // cargo, ride the wagon's motion. Knockback slides to a board and impacts there; prone launches
-  // over the side (below). Enemy lunges are contained the same way — enemies do not peek, and a
-  // lunge aimed at an occupant never clears the far board, so there is no enemy exit exception.
+  // over the side (below). Enemy lunges are contained the same way: one aimed at an occupant never clears the far
+  // board, so there is no enemy exit exception.
+  // A bandit who is after someone outside goes to the side facing them and rises as the player does (sideClimb), to
+  // strike or shoot over it, and is in reach while up there. Not whoever holds the reins.
+  const PEEK_STEP = 1.8, PEEK_MELEE = 2.8, PEEK_SHOT = 12; // Tiles a second across the bed; how near the quarry has to be.
+  function peekSide(entry) {
+    const c = entry.c, quarry = c.targetPlayer || deps.player;
+    if (!c.isBandit || entry.reins || c.state !== 'chase' || c.knockbackT > 0 || cart().wallTravel || Math.abs(rig.sim.roll) > 0.3) return 0;
+    if (!(quarry.health > 0) || bedUnder(quarry) === rig) return 0;
+    const to = localOf(quarry.x / deps.TILE, quarry.y / deps.TILE), dist = Math.hypot(to.u - entry.spot.u, to.w - entry.spot.w);
+    const shoots = !!c.def?.rangedWeaponKey;
+    if (dist > (shoots ? PEEK_SHOT : PEEK_MELEE)) return 0;
+    if (Math.abs(to.w) <= sideBoards().inner) return shoots ? Math.sign(entry.peekSide || to.w || 1) : 0; // Off an end: no side to lean over, but up there a shot clears the boards.
+    return Math.sign(to.w);
+  }
+  // Moves `at` and returns how far up this body is.
+  function peekBoarder(entry, at, dt) {
+    const side = peekSide(entry), bed = window.WagonDeck.BED, ramp = Math.min(SIDE_RAMP, bed.halfW);
+    if (side) { // Feet planted along the bed.
+      const want = side * bed.halfW, step = PEEK_STEP * dt;
+      at.u = entry.spot.u;
+      at.w = entry.spot.w + clamp(want - entry.spot.w, -step, step);
+    }
+    entry.peekSide = side;
+    const share = side && at.w * side > 0 ? clamp((Math.abs(at.w) - (bed.halfW - ramp)) / ramp, 0, 1) : 0;
+    entry.peek = share > (entry.peek || 0) ? share : Math.max(share, (entry.peek || 0) - dt * 5); // Up with the climb, down in a moment.
+    const c = entry.c, hips = (Number(c.avatarRef?.legs?.standingPosteriorY) || 0.3) * (Number(c.avatarRef?.group?.scale?.y) || 1);
+    return clamp(rig.parts.wagon.position.y + sideBoards().top + HIPS_OVER - hips - bedY(), 0, SIDE_RISE) * entry.peek;
+  }
+  function peekEntry(c) {
+    if (!c?._wagonAboard) return null;
+    const w = bedUnder(c);
+    return w?.cart.boarders.find(entry => entry.c === c && entry.peekSide && entry.peek >= combat().PEEK_MAX_SHARE) || null;
+  }
   function pinBoarder(entry, dt) {
     const c = entry.c, bed = window.WagonDeck.BED;
     if (cart().wallTravel) { // Ride the staged bed exactly; no AI delta, knockback slide or prone launch off a face.
@@ -2348,6 +2381,7 @@
         if (c.prone && c.health > 0) { entry.spot = at; launchProneBoarder(entry); return; } // Impact broke Footing: rule 5 takes over.
       }
     }
+    const rise = c.health > 0 && !c._downed ? peekBoarder(entry, at, dt) : 0;
     at.u = clamp(at.u, bed.minU, bed.maxU);
     at.w = clamp(at.w, -bed.halfW, bed.halfW);
     CARGO.forEach((load, i) => { // Step round cargo; bodies and seats may be jostled.
@@ -2366,8 +2400,25 @@
     const world = worldOf(at.u, at.w);
     entry.pinX = world.x; entry.pinZ = world.z; // Anchor for next frame's own-movement delta.
     c.x = world.x * deps.TILE; c.y = world.z * deps.TILE;
-    c.shaftSupportY = bedY();
+    c.shaftSupportY = bedY() + rise;
     deps.updateCreatureMesh?.(c, dt, c.facing); // Re-pose after the clamp so the mesh never draws past a board.
+    restBoarderWeapon(c);
+  }
+  // A weapon carried in this wagon's bed, kept out of its planks and boards: js/vehicles/wagon-weapon-rest.js.
+  const bedSpace = {};
+  function restWeapon(holder, mesh, key, live) {
+    const { inner, top } = sideBoards(), bed = window.WagonDeck.BED;
+    if (!window.WagonWeaponRest || !Number.isFinite(inner)) return false;
+    const gap = Math.max(0, inner - bed.halfW);
+    Object.assign(bedSpace, { minU: bed.minU - gap, maxU: bed.maxU + gap, halfW: inner, floor: window.WagonDeck.TOP, rim: top });
+    rig.parts.wagon.updateWorldMatrix(true, false);
+    return window.WagonWeaponRest.rest(holder, mesh, rig.parts.wagon, bedSpace, window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(key, 'melee'), live);
+  }
+  function restBoarderWeapon(c) {
+    const holder = c._banditToolHolder;
+    if (!holder?.children?.[0] || c.prone || !(c.health > 0)) return;
+    const live = !!(c._banditToolTimeline?.live || c._banditAction || c._banditPreparedCharge || c._rangedAction || c._banditFlaskActionActive);
+    restWeapon(holder, holder.children[0], c.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandToolKey || c.def?.weaponKey, live);
   }
   // Called at the end of game.js's hostile loop, after boarders' ordinary AI has moved them.
   // This pass is also the registry's reaper: the hostile loop skips dead,
@@ -2547,6 +2598,35 @@
     p.lungeHopCurrent = (p.lungeHopUnits || 0) * Math.sin(eased * Math.PI);
     lungeLift = p.lungeHopCurrent + Math.max(0, p.lungeVerticalTravelUnits || 0) * Math.sin(Math.PI * f);
     if (p.lungeT <= 0) { p.lunging = false; p.lungeHopCurrent = 0; lungeLift = 0; }
+  }
+
+  // Is a side of a wagon between these two bodies? `from` and `to` are where they are, `y` how high they reach (js/combat/melee-cover.js). Blows never go through
+  // the boards or, from the floor of the bed, over them: whoever stands in it has to be up at the top of the peek on that
+  // side (or lunging clear above it), and is then in reach from there too. Those seated already sit above the sides, and
+  // someone mounted or in the air reaches over them. Everyone inside the same wagon is on the same side.
+  function stopsSwing(attacker, target, from, to) {
+    const a = bedUnder(attacker), b = bedUnder(target);
+    if (a === b) return false; // Neither in a wagon, or both in this one.
+    return (a ? withWagon(a, () => sideCovers(attacker, to)) : false) || (b ? withWagon(b, () => sideCovers(target, from)) : false);
+  }
+  function bedUnder(actor) {
+    if (actor === deps.player) return playerAboard() ? ridden() || ownWagon() : null;
+    if (!actor._wagonAboard) return null;
+    for (const w of driven) if (w.cart.boarders.some(entry => entry.c === actor)) return w;
+    return ownWagon();
+  }
+  // Someone in the wagon being worked on, and where someone outside it is.
+  function sideCovers(inside, other) {
+    if (!rig?.parts) return false;
+    const pose = bodyPose(), { top, inner } = sideBoards();
+    if (other.y > pose.y + top) return false;
+    const across = window.WagonBody.local(pose, other.x, other.z).w;
+    if (inside !== deps.player) return !(peekEntry(inside)?.peekSide * across > inner);
+    if (seated()) return false;
+    const rise = pose.y + top - bedY();
+    if (lungeLift > rise) return false;
+    const side = Math.sign(deck?.w || 0);
+    return !((sideClimb()?.share || 0) >= combat().PEEK_MAX_SHARE && across * side > inner);
   }
 
   function playerCombatTick(dt) {
@@ -3299,6 +3379,7 @@
   }
 
   const standingNow = underPlayer(() => standing() && !braced() && rig.area === deps.getCurrentArea());
+  const floorNow = underPlayer(() => bedY());
   const cameraTarget = underPlayer(() => {
     if (!aboard() || rig.area !== deps.getCurrentArea()) return null;
     if (!driving()) {
@@ -3317,11 +3398,22 @@
   window.WagonPrototype = {
     init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider: underPlayer(pinRider), seatedPose, cameraSource, handleToggleMount: underPlayer(handleToggleMount), travel, unstick, spawn, summon, poseDeckLegs: underPlayer(poseDeckLegs), loadBurden, unloadCargo, cargoInReach, cargoEntries, releaseCargo, canLeapFromMount, leapFromMount, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave: underPlayer(leave), forceLeave: underPlayer(forceLeave), nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor, canSwapDraft, swapDraft, applyTempLivery, openDraftLiveryMenu, tempLiveryFor,
     spawnDriven, tickDriven, steerToward,
+    roomNear: distances => !!chassisParts.length && canSpawnHere() && !!findSpawn(distances), // Would spawnDriven find a place?
     get drivenWagons() { return [...driven].map(w => w.handle); },
     get wallSession() { return cart().wallTravel?.session || null; },
     get seatOccupants() { return def().seats.map((_, i) => cart().occupants[i] ? { id: cart().occupants[i].id, kind: cart().occupants[i].kind, phase: cart().occupants[i].phase, queued: cart().occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standingNow(); },
+    get anyOut() { return !!ownWagon() || driven.size > 0; },
+    stopsSwing,
+    peeking: c => !!peekEntry(c), // A bandit up over the side of the bed they ride in.
+    withoutSides(work) { // Ask the world something with no wagon in it.
+      const carts = [ownWagon()?.cart, ...[...driven].map(w => w.cart)].filter(Boolean);
+      for (const one of carts) one.selfQuery++;
+      try { return work(); } finally { for (const one of carts) one.selfQuery--; }
+    },
+    get standingFloorY() { return standingNow() ? floorNow() : null; }, // The planks under the player, or null.
+    restPlayerWeapon: underPlayer(restWeapon),
     get draftOverrideId() { return rig?.draftOverride?.stableId || null; },
     get draftBusyIds() { return draftBusyIds(); },
     get tempLivery() { return rig?.tempLivery || null; },

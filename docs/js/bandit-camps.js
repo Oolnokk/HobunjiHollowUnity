@@ -798,8 +798,29 @@
     } finally { rec.ambushSpawnInFlight = false; }
   }
 
+  // A bandit wagon instead, once the town is worth the trouble (js/vehicles/enemy-wagons.js). It roams, so it needs no
+  // camp here; beating it can still give one away.
+  let _wagonEncounterPending = false;
+  async function _tryStartWagonEncounter(zoneId) {
+    if (_wagonEncounterPending) return;
+    _wagonEncounterPending = true;
+    try {
+      const rec = _ambushSourceCamp(zoneId), T = deps.TILE;
+      const cfg = rec?.cfg || await window.BanditCombat.loadGangConfig();
+      const tier = rec?.tier ?? banditTierForSite(cfg, _banditZoneViews.get(zoneId), { x: deps.player.x / T, y: deps.player.y / T, w: 0, h: 0 });
+      const started = await window.EnemyWagons.startEncounter(tier);
+      if (!started) { // No room, or one is about already: they come on foot.
+        if (deps.getCurrentArea() === zoneId && !window.BarrelRaiders?.raid) await _tryStartRoadAmbush(zoneId);
+        return;
+      }
+      _activeAmbush = { campRec: rec, banditIds: new Set(started.members.map(c => c.id)), members: started.members, elapsedS: 0 };
+      window.__farmLog?.('[bandits] random encounter: a wagon, tier ' + tier + '.', 'wildlife');
+    } finally { _wagonEncounterPending = false; }
+  }
+
   function _resolveAmbushVictory(ambush) {
     const rec = ambush.campRec;
+    if (!rec || ambush.members?.some(c => c.health > 0)) return; // No camp to track to, or they left with the map instead of dying.
     const companion = _bestAlertCompanion();
     if (!companion) return;
     revealCampFromTracking(rec, companion);
@@ -848,7 +869,9 @@
       if (Math.hypot(c.x - deps.player.x, c.y - deps.player.y) <= nearbyHostileRangePx) return;
     }
 
-    if (deps.rnd() > ENCOUNTER_CHANCE_PER_CHECK) return;
+    if (_wagonEncounterPending || deps.rnd() > ENCOUNTER_CHANCE_PER_CHECK) return;
+    const wagonShare = window.EnemyWagons?.encounterShare?.() || 0;
+    if (wagonShare > 0 && deps.rnd() < wagonShare) { _tryStartWagonEncounter(zoneId).catch(error => console.error('[bandits] wagon encounter failed:', error)); return; }
     _tryStartRoadAmbush(zoneId);
   }
 

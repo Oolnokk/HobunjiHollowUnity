@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/combat/projectile-broadphase.js?v=script-97b5faf4d99d309f",
     "js/combat/projectile-trail-renderer.js?v=script-e7e557a62b13f590",
-    "js/combat/ranged-weapons.js?v=20261231h21d4a98",
+    "js/combat/ranged-weapons.js?v=20270101h5476b11",
     "js/combat/ranged-hud-reticle.js?v=20261228hfbe1f96",
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
     "js/combat/enemy-loadout-rules.js?v=20261213classFlurry1",
@@ -13,7 +13,7 @@
     "js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1",
     "js/creature-presentation-disposal.js?v=20261231h023ac1a",
     "js/combat/bandit-equipment-pools.js?v=20261215statueRevival1",
-    "js/combat/combat-bandit.js?v=20261231ha5e39d7",
+    "js/combat/combat-bandit.js?v=20270101h9bcafbd",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261224h9cebee5",

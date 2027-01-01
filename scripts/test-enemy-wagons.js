@@ -158,3 +158,78 @@ test('leaving the map takes the whole crew with it', async () => {
   g.go('town'); g.run(0.1);
   assert.equal(g.hostiles.size, 0); assert.equal(g.gone.length, 3); assert.equal(g.E.list.length, 0);
 });
+
+test('wagon encounters need a prosperous town, come one at a time and arrive hunting', async () => {
+  const g = setup(), share = g.E.encounterShare;
+  for (const v of [undefined, NaN, 0, 7, 7.9]) assert.equal(share(v), 0);
+  assert.equal(share(8), 0.25); assert.ok(share(10) > share(8) && share(12) > share(10)); assert.equal(share(12), 0.5); assert.equal(share(40), 0.5);
+  g.player.x = 40; g.player.y = 40;
+  const tiers = [], make = g.context.BanditCombat.makeEntity;
+  g.context.BanditCombat.makeEntity = (cfg, rank, tier, ...rest) => { tiers.push(tier); return make(cfg, rank, tier, ...rest); };
+  const first = await g.E.startEncounter(0);
+  assert.equal(first.members.length, 3); assert.deepEqual(tiers, [3, 3, 3], 'never an easy one');
+  assert.ok(first.members.every(c => c.ruinWaveAwareness), 'they know where you are');
+  const away = Math.hypot(first.wagon.sim.x - 40, first.wagon.sim.z - 40); assert.ok(away > 6 && away < 14, `at a distance (${away})`);
+  assert.equal(await g.E.startEncounter(5), null, 'one at a time');
+  tiers.length = 0; for (const c of first.members) c.health = 0;
+  assert.equal(await g.E.startEncounter(6), null, 'the beaten one is still in sight');
+  first.wagon.sim.x += 60; g.context.BarrelRaiders = { raid: {} };
+  assert.equal(await g.E.startEncounter(6), null, 'not on top of a barrel raid');
+  g.context.BarrelRaiders = null;
+  await g.E.startEncounter(6); assert.deepEqual(tiers, [6, 6, 6]); assert.equal(g.E.list.length, 1, 'the beaten one is gone');
+});
+
+test('no crew is built when there is no room for the wagon', async () => {
+  const g = setup(); let built = 0;
+  g.context.BanditCombat.makeEntity = async () => { built++; return null; };
+  g.context.WagonPrototype.roomNear([9]); g.context.AreaFootprintBlockers.register('full', { area: 'farm', blocksBox: () => true });
+  assert.equal(await g.E.startEncounter(4), null); assert.equal(built, 0);
+});
+
+test('blows cross the side of a wagon only from the top of the peek', async () => {
+  const g = setup(), w = await g.bandits(), W = g.W;
+  const [rider] = w.crew, mid = (x, z, y = 0.4) => ({ x, y, z });
+  const local = (u, v) => { const h = w.sim.wagonHeading, at = w.sim; const o = g.axle(at); return { x: o.x + u * Math.cos(h) - v * Math.sin(h), z: o.z + u * Math.sin(h) + v * Math.cos(h) }; };
+  const beside = local(0, 1.1), other = local(0, -1.1), behind = local(-2, 0), foe = { x: beside.x, y: beside.z, health: 10 }, far = { x: other.x, y: other.z, health: 10 };
+  const inBed = () => mid(g.player.x, g.player.y, 1), at = (p, y) => mid(p.x, p.z, y);
+  // From the road, neither side reaches the other; from an animal or a jump they do.
+  assert.equal(W.stopsSwing(g.player, rider, at(beside), at(beside, 1)), true);
+  assert.equal(W.stopsSwing(rider, g.player, at(beside, 1), at(beside)), true);
+  assert.equal(W.stopsSwing(g.player, rider, at(beside, 1.6), at(beside, 1)), false);
+  assert.equal(W.stopsSwing(foe, g.player, at(beside), at(other)), false, 'nobody in the wagon');
+  g.jumpInto(w.sim); g.run(0.1);
+  assert.equal(W.stopsSwing(g.player, rider, inBed(), inBed()), false, 'inside it they fight freely');
+  assert.equal(W.stopsSwing(g.player, foe, inBed(), at(beside)), true, 'mid-bed');
+  assert.equal(W.stopsSwing(foe, g.player, at(beside), inBed()), true);
+  g.walk({ x: 0, y: 1, strength: 1 }); g.run(1.2);
+  const deck = W.debugSnapshot().deck; assert.ok(Math.abs(deck.w) > 0.41, `up against a side (${deck.w})`);
+  const [near, across, nearFoe, acrossFoe] = deck.w > 0 ? [local(0, 1.1), local(0, -1.1), foe, far] : [local(0, -1.1), local(0, 1.1), far, foe];
+  assert.equal(W.stopsSwing(g.player, nearFoe, inBed(), at(near)), false, 'over the side they lean on');
+  assert.equal(W.stopsSwing(nearFoe, g.player, at(near), inBed()), false, 'and it is mutual');
+  assert.equal(W.stopsSwing(g.player, acrossFoe, inBed(), at(across)), true, 'not over the other');
+  assert.equal(W.stopsSwing(g.player, foe, inBed(), at(behind)), true, 'nor off the end');
+});
+
+test('fighters climb the side facing their quarry to reach over it; the driver does not', async () => {
+  const g = setup(), w = await g.bandits(), W = g.W, [driver, ...fighters] = w.crew;
+  const c = fighters[0], h = w.sim.wagonHeading, axle = g.axle(w.sim), T = g.context.THREE;
+  const local = v => ({ x: axle.x - v * Math.sin(h), z: axle.z + v * Math.cos(h) });
+  const settle = (s = 1) => { for (let i = 0; i < s * 60; i++) { for (const m of w.crew) { m.state = 'chase'; } W.pinBoarders(1 / 60); } };
+  const put = v => { const p = local(v); g.player.x = p.x; g.player.y = p.z; return { x: p.x, y: 0.4, z: p.z }; };
+  const at = (m, y = 1) => ({ x: m.x, y, z: m.y });
+  for (const side of [1, -1]) {
+    const road = put(1.6 * side), floor = driver.shaftSupportY;
+    settle();
+    assert.equal(W.peeking(c), true, `up on side ${side}`);
+    assert.ok(c.shaftSupportY > driver.shaftSupportY + 0.15, 'raised');
+    assert.equal(W.stopsSwing(c, g.player, at(c), road), false, 'strikes down over it');
+    assert.equal(W.stopsSwing(g.player, c, road, at(c)), false, 'and can be struck there');
+    assert.equal(W.peeking(driver), false); assert.equal(W.stopsSwing(g.player, driver, road, at(driver)), true, 'the driver stays behind the boards');
+  }
+  put(7); settle(); assert.equal(W.peeking(c), false, 'too far off for a blade');
+  c.def.rangedWeaponKey = 'crossbow'; settle(); assert.equal(W.peeking(c), true, 'not for a shot');
+  const ahead = { x: axle.x + 7 * Math.cos(h), z: axle.z + 7 * Math.sin(h) }; g.player.x = ahead.x; g.player.y = ahead.z;
+  settle(); assert.equal(W.peeking(c), true, 'nor off the end');
+  g.jumpInto(w.sim); settle(); assert.equal(W.peeking(c), false, 'down again once the quarry is in the bed');
+  assert.ok(Math.abs(c.shaftSupportY - driver.shaftSupportY) < 0.01);
+});

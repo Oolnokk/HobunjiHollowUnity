@@ -1170,6 +1170,38 @@
     return null;
   }
 
+  // Does anything that stops shots stand between two bodies, at height `y`? For blows (js/combat/melee-cover.js). What
+  // either of them is standing in or pressed into does not count, only what has open space on both sides of it.
+  const SWING_RADIUS = 0.06, SWING_STEP = 0.12; // Together they miss nothing in between.
+  function swingBlocked(from, to, y) {
+    if (!deps?.canOccupyAt) return false;
+    const start = { x: from.x, y, z: from.z }, end = { x: to.x, y, z: to.z }, area = deps.getCurrentArea();
+    const shaftT = shaftCoverT(start, end, SWING_RADIUS);
+    if (shaftT !== null && shaftT > 0.001 && shaftT < 0.985) return true;
+    const sight = window.NearbyVolumeCollision?.segmentSightHit;
+    for (let i = 0, ignored = null; sight && i < 3; i++) {
+      const hit = sight(start, end, SWING_RADIUS, ignored);
+      if (!hit) break;
+      if (hit.t > 0.001) {
+        const back = sight(end, start, SWING_RADIUS, ignored);
+        if (!back || back.object !== hit.object || back.t > 0.001) return true;
+      }
+      if (!hit.object || hit.object === ignored) break;
+      ignored = hit.object;
+    }
+    const dx = to.x - from.x, dz = to.z - from.z, steps = Math.ceil(Math.hypot(dx, dz) / SWING_STEP);
+    let open = false, shut = false; // Seen open space; seen something solid after it.
+    for (let i = 0; i <= steps; i++) {
+      const x = from.x + dx * i / steps, z = from.z + dz * i / steps, px = x * deps.TILE, pz = z * deps.TILE;
+      const solid = deps.worldSurfaceY?.(px, pz) >= y || window.InteriorDoorTiles?.blocksBox?.(area, x, z, SWING_RADIUS, y)
+        || !deps.canOccupyAt(px, pz, SWING_RADIUS * deps.TILE, y, 'projectile');
+      if (solid) shut = open;
+      else if (shut) return true;
+      else open = true;
+    }
+    return false;
+  }
+
   // A descending finite projectile touches the top of a voxel at its radius
   // before its center crosses a registered support plane. Reconcile those two
   // reports only when the collision really lies on that support's top.
@@ -3269,7 +3301,7 @@
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight, hiddenFromView,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, swingBlocked, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight, hiddenFromView,
     focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,

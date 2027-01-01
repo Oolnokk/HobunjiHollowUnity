@@ -889,6 +889,11 @@
     defaultOffhandPose: () => { const pose = global.SharedAttackPose?.IDLE_OFFHAND_POSE || idleStancePoses()?.offhand || null; return pose ? { x: pose.x, y: pose.y, z: pose.z, pitch: pose.pitch, yaw: pose.yaw, roll: pose.roll } : null; }, // The invisible idle offhand's default pose (the shared IDLE_OFFHAND_POSE).
     setEditorIdlePreview,
     setEditorOffhandAuthoring,
+    // The body whose left/right middle this weapon's drawn off-hand twin is reflected across, or null when there is none.
+    mirrorBodyFor(plane) {
+      for (const state of states.values()) if (state.plane === plane) return state.mirrorOffhand && state.offRoot.visible ? state.bodyRoot : null;
+      return null;
+    },
     isOwnedChild(plane,child){const state=states.get(PLAYER_KEY);return state?.plane===plane&&(child===state.mainRoot||child===state.offRoot);},
     isNonDrawingChild(plane,child) {
       const state=states.get(PLAYER_KEY); // Clearance is currently restricted to the player and the editor.

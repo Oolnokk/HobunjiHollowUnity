@@ -544,6 +544,11 @@
     if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     if (target && !prepared && window.BattleBarricades?.stopsSwing(attacker, target)) return false; // Planks between them take the blow (BattleBarricades.sweepMelee).
+    if (target && !opts.targetBox && window.MeleeCover && Math.hypot(target.x - attacker?.x, target.y - attacker?.y) < (Number(opts.rangePx) || 0) + 2 * (deps?.TILE || 64)) {
+      const cover = window.MeleeCover.screen(attacker, target); // A fence cuts the swing's reach short; a wagon's side takes the blow.
+      if (cover === true) return false;
+      if (cover) { const also = opts.acceptPoint; opts = { ...opts, acceptPoint: also ? (origin, point) => cover(origin, point) && also(origin, point) : cover }; }
+    }
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.
