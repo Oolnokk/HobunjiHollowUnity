@@ -86,6 +86,39 @@
     stats.blastResist = Math.min(0.6, stats.blastResist);
     return stats;
   }
+  // Player-facing description: what it does, and this wagon's stat before -> after.
+  // Values come from deriveStats with/without the upgrade, so caps are honoured.
+  const STAT_INFO = {
+    cargoSlots: ['Cargo slots', v => `${v}`, 'Adds a physical cargo slot on the bed.'],
+    maxHealth: ['Wagon health', v => `${v} HP`, 'Raises the health pool that blast damage drains before the wheels shatter.'],
+    accel: ['Acceleration', v => `${v.toFixed(2)}×`, 'Reaches cruise speed faster from a stop.'],
+    speedRun: ['Cruise speed', v => `${v.toFixed(2)}× run`, 'Raises driven cruise speed (draft animal is cosmetic).'],
+    offRoad: ['Off-road speed', v => `${Math.round(Math.min(1, v) * 100)}% of road speed`, 'Loses less speed off roads.'],
+    turn: ['Turning', v => `${v.toFixed(2)}×`, 'Turns sharper, still and at speed.'],
+    brake: ['Braking', v => `${v.toFixed(2)}×`, 'Stops and reverses harder.'],
+    jumpMul: ['Jump height', v => `${v.toFixed(2)}×`, 'Raises how high the wagon leaps.'],
+    maxStep: ['Step height', v => `${v.toFixed(2)} tiles`, 'Climbs higher ledges and banks without stopping.'],
+    blastResist: ['Blast resistance', v => `${Math.round(v * 100)}%`, 'Cuts blast damage to the wagon (the only damage it takes).'],
+    wheatMax: ['Wheat charges', v => `${v}`, 'Holds more wheat-boost charges.'],
+    boardingDefense: ['Enemy boarders', v => `${Math.max(1, 2 - v)} at once`, 'Spikes keep one fewer enemy standing on the bed.'],
+  };
+  function sourceText(entry) {
+    if (entry.stat === 'jumpMul') {
+      const buried = { 'jump-springs-1': 'tier 1–2', 'jump-springs-2': 'tier 3', 'jump-springs-3': 'tier 4' }[entry.id];
+      const chance = { 'jump-springs-1': '0.5–1%', 'jump-springs-2': '2%', 'jump-springs-3': '4%' }[entry.id];
+      return `Blueprint: super-rare (${chance}) in ${buried} buried chests.`;
+    }
+    if (entry.tier <= 3) return `Tier ${entry.tier + 1} blueprint: guaranteed in a bandit cave hideout end chest of that tier; 33% from bandit tent chests of that tier.`;
+    return `Tier ${entry.tier + 1} blueprint: guaranteed in a bandit fort vault (final) chest; 33% from bandit tent chests of that tier.`;
+  }
+  function describeUpgrade(id, record) {
+    const entry = BY_ID[id]; if (!entry) return '';
+    const info = STAT_INFO[entry.stat]; if (!info) return '';
+    const applied = appliedIds(record);
+    const without = deriveStats({ upgrades: applied.filter(other => other !== id) });
+    const withIt = deriveStats({ upgrades: [...new Set([...applied, id])] });
+    return `${info[2]} ${info[0]}: ${info[1](without[entry.stat])} → ${info[1](withIt[entry.stat])}. ${sourceText(entry)}`;
+  }
   // ── Health: blast damage only ──────────────────────────────────────────
   const REPAIR_WOOD = 10;
   const healthOf = record => {
@@ -114,7 +147,7 @@
     return { repairWood: done ? 0 : wood, health: done ? deriveStats(record).maxHealth : 0, done, wood };
   }
   const api = Object.freeze({ CATALOG, BY_ID, TIER_COSTS, REPAIR_WOOD, blueprintKey, clampTier,
-    rollBlueprint, rollJumpBlueprint, JUMP_CHANCE, appliedIds, costFor, deriveStats, healthOf, broken, applyBlast, repairStage });
+    rollBlueprint, rollJumpBlueprint, JUMP_CHANCE, appliedIds, costFor, deriveStats, describeUpgrade, healthOf, broken, applyBlast, repairStage });
   root.WagonUpgrades = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

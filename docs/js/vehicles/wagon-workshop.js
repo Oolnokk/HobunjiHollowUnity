@@ -213,12 +213,18 @@
     }
     if (kind === 'upgrades') {
       const U = window.WagonUpgrades, known = garage().knownBlueprints(), applied = new Set(U.appliedIds(record));
+      const itemLabel = key => key === 'gold' ? 'ganang'
+        : key.replace(/^(bar|ore)_/, '').replace(/([a-z])([A-Z])/g, '$1-$2')
+          .replace(/^./, c => c.toUpperCase()) + (key.startsWith('bar_') ? ' bars' : ' ore');
       return { title: 'Upgrades', view: 'wagon', rows: U.CATALOG.map(entry => {
         const cost = U.costFor(entry.id, record);
-        const costText = Object.entries(cost).map(([k, v]) => `${v} ${k === 'gold' ? 'ganang' : k.replace(/^(bar|ore)_/, '')}`).join(', ');
+        const costText = Object.entries(cost).map(([k, v]) => `${v.toLocaleString()} ${itemLabel(k)}`).join(', ');
+        const desc = U.describeUpgrade(entry.id, record);
         return { label: `${entry.label} (Tier ${entry.tier + 1})`, installed: applied.has(entry.id),
           value: applied.has(entry.id) ? 'Installed' : known.has(entry.id) ? costText : 'Blueprint not learned',
-          help: applied.has(entry.id) ? 'Already on this wagon.' : known.has(entry.id) ? `Install for ${costText}.` : 'Find its blueprint in bandit chests, then read it here.',
+          help: applied.has(entry.id) ? `${desc} Already installed on this wagon.`
+            : known.has(entry.id) ? `${desc} Install for ${costText} (gold rises +100% of the original price per other tier ${entry.tier + 1} upgrade already on this wagon; materials fixed).`
+            : `${desc} Blueprint not learned yet — carry it here and choose this row to read it. Installing would cost ${costText}.`,
           apply: () => applied.has(entry.id) ? { ok: false, message: 'Already installed.' }
             : known.has(entry.id) ? garage().applyUpgrade(wagonId, entry.id)
             : garage().learnBlueprint(entry.id) ? { ok: true, message: `${entry.label} blueprint learned.` } : { ok: false, message: 'You do not carry that blueprint.' } };
