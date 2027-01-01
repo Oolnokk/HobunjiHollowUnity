@@ -63,6 +63,42 @@ const api=ctx.TnakatongInstrument;
   assert(api.handProgress('left')<.42,'lookahead does not strike early');
   now+=100;api.placeHands(rig,holder,null);assertPalm('left',3);
   api.end();
+  // Test the production hand attachment hierarchy, not the uncalibrated sockets.
+  // Supply a simple palm-shaped source mesh; the real loader path creates the
+  // mirrored clone, right-hand half-turn, calibration child and socket.
+  ctx.document.createElement=()=>({getContext:()=>({fillRect(){}})});
+  ctx.HobunjiHandModelProfiles={modelKeyForSpecies:()=> 'feline',speciesScaleFor:()=>1,
+    data:{handHeightFraction:.12,models:{feline:{glb:'assets/test-palm.glb',scale:1,mirrorX:true}}}};
+  T.GLTFLoader=class {load(_path,done){const scene=new T.Group();scene.add(new T.Mesh(new T.BoxGeometry(.54,1,.1),new T.MeshBasicMaterial()));done({scene});}};
+  vm.runInContext(read('docs/js/procedural-hand-attachments.js'),ctx);
+  const actualRig=ctx.ProceduralHandAttachments.attach(T,new T.Group(),{speciesId:'mao-ao',modelHeight:.9});
+  await actualRig.refreshModelProfile();
+  const live={THREE:T,rig:actualRig}; // Every rotation below is read from the installed visual hierarchy.
+  const neutral=ctx.HeldActionAnimations.tnakatongPlayLeft.poses.neutral;
+  assert.equal(neutral.x,.212);assert.equal(neutral.y,.2220000000000019);assert.equal(neutral.z,-.042);
+  assert.equal(neutral.yaw,66.08460740830934);assert.equal(neutral.bodyYaw,-11);
+  for(const action of [ctx.HeldActionAnimations.tnakatongPlayLeft,ctx.HeldActionAnimations.tnakatongPlayRight]){
+    for(const pose of Object.values(action.poses))assert.deepEqual(pose,neutral,'the instrument stays in the user-authored carry pose');
+  }
+  root.scale.set(1,1,1);root.rotation.set(.21,.55,-.14);
+  api.applyPose(holder,neutral,avatar,null,false);
+  for(const calibration of [null,{position:{x:.012,y:-.009,z:.018},rotationDeg:{yaw:180}},
+    {position:{x:-.014,y:.011,z:.023},rotationQuaternion:{x:.2,y:.5,z:.1,w:.8}}]){
+    for(const side of ['left','right']){
+      api.placeHands(live,holder,calibration,{assembly,side,progress:.42,animation:ctx.HeldActionAnimations.tnakatongPlayLeft});
+      for(const hand of ['left','right']){
+        const visual=actualRig.getHandSocket(hand).getObjectByName(hand+'_hand_visual');
+        const model=visual.children[0]; // Actual mirrored GLB clone, after calibration and right twist.
+        model.updateWorldMatrix(true,false);
+        const index=hand==='left'?1:6,target=assembly.userData.mouths[index];
+        const inward=target.normal.clone().applyMatrix3(new T.Matrix3().getNormalMatrix(assembly.matrixWorld)).normalize().negate();
+        const face=new T.Vector3(0,0,-1).applyMatrix3(new T.Matrix3().getNormalMatrix(model.matrixWorld)).normalize();
+        assert(face.dot(inward)>.999999,hand+' rendered palm faces tube (including the idle hand)');
+        if(hand===side)assert(model.localToWorld(new T.Vector3(0,-.23,0)).distanceTo(assembly.localToWorld(target.centre.clone()))<1e-6,hand+' calibrated palm centre meets the rim');
+      }
+    }
+  }
+  actualRig.dispose();
   const abandoned=api.buildAssembly(T);api.dispose(abandoned);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(abandoned.children.length,0,'late model load never resurrects disposed preview');

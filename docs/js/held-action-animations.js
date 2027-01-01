@@ -396,7 +396,7 @@
   };
   // Separate left/right note actions are editable without changing Kurraya or Flute.
   function tnakatongAction(side) {
-    const neutral = { x:0, y:.65, z:.12, pitch:0, yaw:0, roll:0, scale:1, bodyYaw:0, bodySink:0, shoulderAim:{grip:false,palmNormal:false} }; // Contact orientation already points the wrist toward the shoulder; do not rotate the palm off the tube.
+    const neutral = { x:0.212, y:0.2220000000000019, z:-0.042, pitch:17.797884287880493, yaw:66.08460740830934, roll:1.1722669430163717, scale:1, bodyYaw:-11, bodySink:0, shoulderAim:{grip:false,palmNormal:false} }; // User-authored neutral carry pose, shared across both strike cycles; the strapped instrument stays fixed while palms move.
     return {version:1,kind:'hobunji_held_action_animation',name:"T'nakatong — "+side+" palm",actionId:'tnakatong_play_'+side,style:'thrust',sequence:'attack',durationS:.24,windupFrac:.22,strikeFrac:.42,holdFrac:.50,posteriorRelative:true,gripMode:'palm-parallel',
       poses:{neutral:{...neutral,shoulderAim:{...neutral.shoulderAim}},windup:{...neutral,shoulderAim:{...neutral.shoulderAim}},strike:{...neutral,shoulderAim:{...neutral.shoulderAim}}}};
   }
@@ -439,7 +439,7 @@
     new URL('js/wing-portrait-whisker.js?v=20261219hf035453', docsBase).href, // Portrait whisker: how long the wing may be without touching the portrait's opaque art.
     new URL('js/kenkari-wing-shape-keys.js?v=1', docsBase).href, // Kenkari wing shape keys: wing shortens as the hand nears its shoulder.
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20261229h051b4ec', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20270101h9c41780', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261231hc30fdd4', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261229h87855ee', docsBase).href,

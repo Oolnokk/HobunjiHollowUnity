@@ -105,7 +105,7 @@
     const mouths=assembly?.userData?.mouths;
     if(!mouths?.length||assembly.parent!==holder||!record.rig?.placeHandWorld)return false;
     const T=record.THREE;
-    const scratch=record._tnakatongHands ||= {point:new T.Vector3(),rotation:new T.Quaternion(),normal:new T.Vector3(),up:new T.Vector3(),right:new T.Vector3(),shoulder:new T.Vector3(),scale:new T.Vector3(),normalMatrix:new T.Matrix3(),basis:new T.Matrix4()}; // Single reusable contact frame.
+    const scratch=record._tnakatongHands ||= {point:new T.Vector3(),rotation:new T.Quaternion(),wristBasis:new T.Quaternion(),calibrationOffset:new T.Vector3(),normal:new T.Vector3(),up:new T.Vector3(),right:new T.Vector3(),shoulder:new T.Vector3(),scale:new T.Vector3(),normalMatrix:new T.Matrix3(),basis:new T.Matrix4()}; // Single reusable contact frame.
     assembly.updateWorldMatrix(true,false);
     scratch.normalMatrix.getNormalMatrix(assembly.matrixWorld);
     const now=performance.now();
@@ -123,8 +123,8 @@
       const offset=!pulse||t>=1?idle:t<windup?idle+(peak-idle)*t/windup:t<strike?peak*(strike-t)/(strike-windup):t<hold?0:idle*(t-hold)/Math.max(.001,1-hold);
       scratch.point.copy(mouth.centre).addScaledVector(mouth.normal,offset);
       assembly.localToWorld(scratch.point);
-      // The hand model's directed palm normal is -Z, NOT the +Y wrist axis.
-      // Aim +Z out of the pipe so the actual palm faces inward at impact.
+      // Build the desired ANATOMICAL frame: the source palm points along -Z.
+      // The rig's model calibration and right-hand half-turn are downstream of the socket.
       scratch.normal.copy(mouth.normal).applyMatrix3(scratch.normalMatrix).normalize();
       if(socketParent&&rig.copySolvedShoulderForPreview?.(side,scratch.shoulder)){
         socketParent.localToWorld(scratch.shoulder);
@@ -139,7 +139,18 @@
       scratch.right.crossVectors(scratch.up,scratch.normal).normalize();
       scratch.basis.makeBasis(scratch.right,scratch.up,scratch.normal);
       scratch.rotation.setFromRotationMatrix(scratch.basis);
-      scratch.point.addScaledVector(scratch.up,palmToWrist); // Keep the palm centre, not the wrist, on the rim.
+      scratch.point.addScaledVector(scratch.up,palmToWrist); // The canonical palm centre is below the anatomical origin.
+      // Convert anatomical orientation back to a grip socket orientation. Both
+      // sides must undo their actual calibration, including the right GLB's half-turn.
+      scratch.wristBasis.identity();
+      rig.copyGripWristBasis?.(side,scratch.wristBasis,side,calibration);
+      scratch.rotation.multiply(scratch.wristBasis.invert()).normalize();
+      if(calibration?.position){
+        const p=calibration.position; // The calibration child translates in the socket frame, not the anatomical frame.
+        scratch.calibrationOffset.set(Number(p.x)||0,Number(p.y)||0,Number(p.z)||0)
+          .applyQuaternion(scratch.rotation).multiplyScalar(Math.abs(scratch.scale.y));
+        scratch.point.sub(scratch.calibrationOffset);
+      }
       rig.placeHandWorld(side,scratch.point,scratch.rotation,calibration);
     }
     return true;
