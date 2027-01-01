@@ -12051,14 +12051,15 @@
           dirX = intent?.x ?? Math.cos(aimAngle);
           dirY = intent?.y ?? Math.sin(aimAngle);
         }
+        const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Base payment before the resource system applies dodge modifiers.
         const normalDodgeStaminaBefore = Number(player.stamina) || 0; // Used only to determine whether this roll is a paid escape from neck/root grapples.
         const dodgeSpendResult = window.ResourceSystem
-          ? window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge')
+          ? window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge')
           : null; // The authoritative spend result includes enhancements, discounts and black-Stamina overdraw.
-        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - dodgeCost);
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
-          : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+          : normalDodgeStaminaBefore >= dodgeCost); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
         window.Combat?.escapeStaggerWithDodge?.(player); // Only after the ordinary dodge actually passes its gates and pays.
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
@@ -37856,8 +37857,9 @@
       window.ClimbSystem?.init({
         beginCliffDodgeEffects: () => { // Same stamina/i-frames/cooldown as a normal dodge, without the roll movement.
           if (player.dodgeCooldownT > 0) return false;
-          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge');
-          else player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+          const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Balcony sidesteps use the same stagger-escape surcharge.
+          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge');
+          else player.stamina = Math.max(0, player.stamina - dodgeCost);
           window.Combat?.escapeStaggerWithDodge?.(player); // A paid balcony sidestep also escapes standing stagger without overriding ledge movement.
           player.dodgeCooldownT = DODGE_COOLDOWN_S;
           player.invulnUntil = performance.now() + DODGE_IFRAME_MS;

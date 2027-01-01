@@ -164,6 +164,8 @@
   function beginDodge(entity, threat, directed=null) {
     entity._enemyDodgePending = null; // A rejected pending reaction cannot retry every frame.
     if (blockedDodge(entity)) return false;
+    const dodgeCost = window.Combat?.dodgeStaminaCost?.(entity, tuning.staminaCost) ?? tuning.staminaCost; // Recheck at commitment, including delayed and fire-triggered dodges.
+    if (dodgeCost > tuning.staminaCost && (Number(entity.stamina) || 0) < dodgeCost) return false;
     const direction = directed || chooseDodgeDirection(entity, threat); // Chosen immediately before movement so current obstructions are authoritative.
     if (!direction) {
       lastEvent = { at: Date.now(), enemy: entity.id, threat: threat.source, result: 'blocked' };
@@ -171,7 +173,7 @@
     }
     const efficacy = Math.max(0, Number(armorStats(entity)?.dodgeEfficacy) || 1); // Outfit weight shortens travel and invulnerability together.
     const durationS = tuning.durationS * efficacy; // Remaining movement time consumed by updateActiveDodge.
-    const dodgePayment = window.ResourceSystem?.spendStamina?.(entity, tuning.staminaCost, 'enemy dodge');
+    const dodgePayment = window.ResourceSystem?.spendStamina?.(entity, dodgeCost, 'enemy dodge');
     const escapedStagger = window.Combat?.escapeStaggerWithDodge?.(entity) === true; // Same accepted escape transaction as player rolls.
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
@@ -196,7 +198,7 @@
     window.CombatVocalizations?.playDodge?.(entity);
     dodgeCount += 1;
     lastEvent = {
-      at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'dodged', escapedStagger,
+      at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'dodged', escapedStagger, dodgeCost,
       weightUnits: armorStats(entity).weightUnits, efficacy, durationS, iframeMs: tuning.iframeMs * efficacy,
     };
     return true;
@@ -299,7 +301,9 @@
 
   const staggerDecisions = new WeakMap(); // One rank-based decision per standing hit reaction, not one roll per frame.
   function maybeEscapeStagger(entity, targetPlayer) {
-    if (!window.Combat?.isStaggered?.(entity) || entity._enemyDodgeCooldownT > 0 || entity.stamina < tuning.staminaCost) return null;
+    if (!window.Combat?.isStaggered?.(entity) || entity._enemyDodgeCooldownT > 0) return null;
+    const dodgeCost = window.Combat?.dodgeStaminaCost?.(entity, tuning.staminaCost) ?? tuning.staminaCost; // Do not roll for escape if it cannot be afforded.
+    if ((Number(entity.stamina) || 0) < dodgeCost) return null;
     const stagger = entity.staggered;
     if (!stagger || staggerDecisions.get(entity) === stagger) return null;
     const attacker = window.ResourceSystem?.getLastDirectImpactActor?.(entity) || targetPlayer;

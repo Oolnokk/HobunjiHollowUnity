@@ -1248,8 +1248,17 @@
 
   // Only an accepted ground dodge may interrupt a standing hit reaction.
   // Knockdown, airborne knockback and prone movement retain their owners.
+  function canEscapeStaggerWithDodge(entity) {
+    return !!(entity && !entity.prone && !entity._knockbackLedgeAir && !entity._knockbackLedgeFall && isStaggered(entity));
+  }
+
+  // One base-cost policy for player rolls, ledge sidesteps and NPC dodges.
+  function dodgeStaminaCost(entity, baseCost) {
+    return baseCost * (canEscapeStaggerWithDodge(entity) ? 2 : 1);
+  }
+
   function escapeStaggerWithDodge(entity) {
-    if (!entity || entity.prone || !isStaggered(entity) || entity._knockbackLedgeAir || entity._knockbackLedgeFall) return false;
+    if (!canEscapeStaggerWithDodge(entity)) return false;
     entity.staggered.active = false;
     entity.staggered.endsAt = 0;
     entity.knockbackT = 0; entity.knockbackVX = 0; entity.knockbackVY = 0;
@@ -1314,7 +1323,7 @@
     windupCurve,
     writeMeleeTrailRibbon,
     spawnMeleeTrail, shouldPresentCombatVfx,
-    isStaggered, escapeStaggerWithDodge,
+    isStaggered, dodgeStaminaCost, escapeStaggerWithDodge,
     beginStagger,
     update,
     setPlayerDamageInterceptor,

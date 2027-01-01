@@ -19,7 +19,7 @@
     "js/combat/combat-ghoul-wyrm-witches.js?v=20270101h38aacb9",
     "js/combat/combat-minion.js?v=20261223h1cb9966",
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
-    "js/combat/combat-enemy-dodge.js?v=20270101h0ee055d",
+    "js/combat/combat-enemy-dodge.js?v=20270101h6811751",
     "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
     "js/combat/combat-lich.js?v=20270101h0c86b27",
     "js/combat/combat-special-liches.js?v=20261231h8eb07a1",
