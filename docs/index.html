@@ -228,7 +228,7 @@
   <!-- Player/companion portrait depth-write ranking, extracted out of game.js;
        must load before game.js, which calls window.AvatarDepthPriority.init(...). -->
   <script src="js/avatar-depth-priority.js?v=20261227a"></script>
-  <script src="js/format-utils.js?v=20261231hf811caf"></script>
+  <script src="js/format-utils.js?v=20270101h2404fa6"></script>
   <!-- Creature/zone data tables extracted out of game.js; must load before game.js. -->
   <script src="js/creature-zone-data.js?v=20261231hec57f4f"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
@@ -535,7 +535,7 @@
   <link rel="stylesheet" href="onboarding.css?v=20261005h64e87e5">
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
-  <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
+  <script src="js/farm-world-settings.js?v=20270101h0854005"></script>
   <script src="js/farm-membership.js?v=20261231h2e8dd97"></script>
   <script src="onboarding.js?v=20270101ha16ebdb"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
@@ -558,6 +558,7 @@
   <script src="js/coop-online.js?v=1"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
+  <script src="js/coop-farm-objects.js?v=1"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
   <script src="js/coop-world.js?v=1"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-session.js?v=1"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
   <script src="js/coop-ui.js?v=1"></script> <!-- Co-op badge + Settings buttons; starts ?coop=host / ?coop=join. -->
@@ -690,11 +691,11 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
-  <script src="js/farm-production.js?v=20261231h0538ac5"></script>
+  <script src="js/farm-production.js?v=20270101hb3b964e"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261231h6374fdb"></script>
   <script src="js/world-meta-store.js?v=20270101h4c94a9b"></script>
-  <script src="js/farm-animals.js?v=20261231ha626681"></script>
+  <script src="js/farm-animals.js?v=20270101h4351541"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —

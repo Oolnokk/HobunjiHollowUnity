@@ -4,7 +4,7 @@
   // FarmEditor registers first; the shared family plot loader and farmwork UI follow.
   const scriptUrls = [
     "js/farm-expansion.js?v=20261129farmExpansion",
-    "js/farm-editor.js?v=20261231h0d14b1f",
+    "js/farm-editor.js?v=20270101h61bc473",
     "js/farm-plot-editor.js?v=20261231h9b5782d",
     "js/farmwork-ui.js?v=20261231h1525fc7"
   ]; // Feature-owned script versions; bump these here instead of touching index.html.

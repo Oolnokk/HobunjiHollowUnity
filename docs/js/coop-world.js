@@ -5,6 +5,7 @@
 //                         happen on the host only; whatever a guest's own simulation does to the grid is put back.
 //   Farm storage          both sides send what they added or took, never the whole box, so two people can use it at once.
 //   World records         crafting mastery, museum collection, map discoveries and key items, the same way.
+//   Furniture, buildings  the host's, with the animals: js/coop-farm-objects.js.
 //   Wilderness ground     felled trees, mined rocks, cut plants and digging, as single edits.
 //   Townspeople           every window runs the same schedules; whoever runs an area (the host, else the guest there with
 //                         the lowest id) says where its people are and the others are nudged to match.
@@ -54,6 +55,7 @@
   const hasPeers = () => !link.peers().next().done;
   const worldId = () => window.__hobunjiPlayerProfile?.worldId ?? null;
   const ownCharacter = () => window.__hobunjiPlayerProfile?.characterId ?? null;
+  const farmObjects = () => window.CoopFarmObjects;
   const field = name => window.WorldMetaStore?.readField?.(worldId(), name);
 
   // ── Farm tiles ────────────────────────────────────────────────────────
@@ -421,17 +423,19 @@
   // ── Joining ───────────────────────────────────────────────────────────
   function onJoin(author) { // Host: everything a guest's copy may be behind on.
     const characterId = link.profileOf(author)?.characterId, tiles = [];
+    const farm = farmObjects()?.everything() || null; // Before the tiles, like every change to the land.
     scanFarm(now());
     eachTile((tile, c, r) => tiles.push(record(tile, c, r)));
     pollShared(true); // So nothing in the full copy is also sent as a change afterwards.
     const cuts = [];
     for (const [zone, log] of zoneLog) for (const [col, row] of log.values()) cuts.push(['cut', zone, col, row, null]);
     lastGrants.set(author, JSON.stringify(grantOf(characterId)));
-    link.send({ k: 'w:sync', tiles, shared: sharedShadow, ruins: field('ruinProgress') || null, terrain: deps.serializeTerrain(), cuts, weather: weather(), grant: grantOf(characterId),
+    link.send({ k: 'w:sync', farm, tiles, shared: sharedShadow, ruins: field('ruinProgress') || null, terrain: deps.serializeTerrain(), cuts, weather: weather(), grant: grantOf(characterId),
       own: isPlainId(characterId) ? field('members')?.[characterId]?.coopPrivate || null : null }, author);
   }
   function onSync(message) { // Guest.
     if (!Array.isArray(message.tiles)) return;
+    if (message.farm) farmObjects()?.receive(message.farm); // First: it may open land the tiles lie on.
     shadow = new Map(); pending = new Map(); // A reconnect starts from the host's farm again.
     onTiles({ list: message.tiles });
     setAllShared(message.shared);
@@ -471,6 +475,7 @@
       if (message.k === 'w:sync') return onSync(message);
       if (!synced) return;
       if (message.k === 'w:tiles') return onTiles(message);
+      if (message.k === 'w:farm') return farmObjects()?.receive(message);
       if (message.k === 'w:sharedAll') return setAllShared(message.values);
       if (message.k === 'w:weather') return applyWeather(message.value);
       if (message.k === 'w:grant') return applyGrant(message.grant);
@@ -481,6 +486,7 @@
     if (message.k === 'w:zone') { if (Array.isArray(message.list)) for (const edit of message.list.slice(0, 200)) if (Array.isArray(edit)) applyZoneEdit(edit); }
     else if (message.k === 'w:npc') onNpcs(author, message);
     else if (message.k === 'w:talk') onTalk(message);
+    else if (message.k === 'w:herd') { if (deps.getCurrentArea() === 'farm' && runnerOf('farm') === author) farmObjects()?.onHerd(message); }
   }
 
   function frame() {
@@ -495,7 +501,7 @@
     } else {
       if (at - writeAt >= HOST_WRITE_MS) writeGuests();
       if (!hasPeers()) { shadow.clear(); return; }
-      if (at - scanAt >= SCAN_MS) { scanAt = at; scanFarm(at); }
+      if (at - scanAt >= SCAN_MS) { scanAt = at; farmObjects()?.beforeTiles(); scanFarm(at); }
       if (at - slowAt >= SLOW_MS) {
         slowAt = at;
         const sky = JSON.stringify(weather());
@@ -508,6 +514,7 @@
     }
     if (at - sharedAt >= SHARED_MS) { sharedAt = at; pollShared(false); }
     applyZoneLog();
+    farmObjects()?.frame(at, runnerOf('farm') === link.selfId);
     const area = deps.getCurrentArea(), runner = runnerOf(area);
     if (runner === link.selfId) publishNpcs(area, at); else { followNpcs(area, runner, at); tellTalking(runner, at); }
     frameAt = at;
@@ -518,10 +525,11 @@
     synced = false; askedAt = writeAt = -Infinity; shadow = new Map(); pending = new Map(); ack = new Map(); echo = new Set(); npcSeen = new Map();
     zoneLog = new Map(); zoneGrids = new WeakSet(); lastGrants = new Map(); guestSaves = new Map(); lastWeather = ''; saveState = 'none';
     sharedShadow = deps && worldId() ? readAllShared() : {}; sharedRevision = undefined;
+    farmObjects()?.begin(link);
   }
   function peerLeft(id) { if (isHost()) { writeGuests(); guestSaves.delete(id); ack.delete(id); lastGrants.delete(id); } }
   function leaving() { if (!deps || !link) return; if (isHost()) writeGuests(); else sendSave(true); } // While messages still go out.
-  function end() { for (const lock of talkLocks.values()) lock?.release?.(); talkLocks.clear(); link = null; synced = false; }
+  function end() { for (const lock of talkLocks.values()) lock?.release?.(); talkLocks.clear(); farmObjects()?.end(); link = null; synced = false; }
 
   window.CoopWorld = Object.freeze({
     init(injected) { deps = injected; },

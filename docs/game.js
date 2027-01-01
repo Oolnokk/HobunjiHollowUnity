@@ -2998,6 +2998,7 @@
           triggerVfx: triggerBurst, // used by autoSqueezeDewAtVat (livestock-to-vat automation)
           startTimedJob({ outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat } = {}) { return startTimedJob(outputs, inputStars, inputLabel, source, yieldMultiplier, familyVat); }, // Used by assigned livestock without coupling dew-vats.js to timeline internals.
           getJob() { return job; }, // read by saveFarmLayout
+          setSharedJob(next) { job = next ? { ...next } : null; }, // A co-op guest shows the host's batch.
           familyRecipe(itemKey) {
             // Tea is a three-herb recipe UI, not a single-ingredient processor.
             if (def.specialMode) return null;
@@ -15362,6 +15363,20 @@
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
+      window.CoopFarmObjects?.init({ // Furniture, buildings and animals the host changes, live (js/coop-farm-objects.js).
+        TILE, worldObjects, processingFurnitureObjects, interiorFurnitureObjects, animalObjects, PROCESSING_FURNITURE_DEFS,
+        getPlayer: () => player, getCurrentArea: () => currentArea, getFarmBuildings: () => farmBuildings,
+        getShippingBox: () => shippingBoxObject,
+        getSupplyBox: () => supplyBoxObject, setSupplyBox: box => { supplyBoxObject = box; },
+        makeProcessingFurniture, disposeDecorativeFurniture, unregisterSavedWallMount: id => window.WallOrnamentPlacement?.removePlayerPlacement?.(id),
+        rebuildInteriorGeometry: () => rebuildInteriorGeometry(), openFarmSection: section => openFarmSection(section),
+        canStandAt: (x, y) => canOccupyAt(x, y, PLAYER_RADIUS * 0.72, null, 'player'),
+        isMovingBetweenAreas: () => sceneTransDir !== 0,
+        leaveBuilding: () => exitBuilding(), leaveHouse: () => exitInterior(),
+        discardBarnInteriors: () => { for (const mapId of new Set([..._buildingScenes.keys(), ..._buildingSceneInFlight.keys()])) if (mapId.startsWith('map_i_barn_')) discardBuildingScene(mapId); },
+        refreshActionBar: () => refreshActionBar(),
+        showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
+      });
       window.CoopWorld?.init({ // One farm, storage, wilderness and set of townspeople for every co-op window (js/coop-world.js).
         TileType, CropType, MAX_WATER, COLS, ROWS, calendar, npcWalkers,
         zoneScenes: _zoneScenes, felled: _zoneFelledTreePersist, mined: _zoneMinedRockPersist,
@@ -36144,6 +36159,12 @@
         itemLabel: key => ITEM_DEFS[key]?.label || key, // Barter (tradeCost) rows name the goods they ask for.
       });
 
+      function openFarmSection(section) {
+        farmExpansion.populateSection(grid, section, createDayOneTile);
+        window.VegetationCropRendering.buildTileMeshes(section);
+        window.FarmBorderCliffEdge.rebuild();
+        window.WaterSystem.recomputeWater(false);
+      }
       farmExpansion.init({
         isOwner: isFarmOwner,
         inventory,
@@ -36151,10 +36172,7 @@
         canStand: (col, row) => window.NpcPathfinding.isNpcTileWalkable('farm', col, row),
         save: () => saveMemberWorldData(true),
         onComplete: section => {
-          farmExpansion.populateSection(grid, section, createDayOneTile);
-          window.VegetationCropRendering.buildTileMeshes(section);
-          window.FarmBorderCliffEdge.rebuild();
-          window.WaterSystem.recomputeWater(false);
+          openFarmSection(section);
           showToast(`${section.name} farm section is open!`, true);
           debugLog(`Farm expansion completed: ${section.id}`);
         },

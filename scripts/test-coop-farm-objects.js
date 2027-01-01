@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+'use strict';
+// The shipped CoopFarmObjects in a host and a guest window joined by a plain message queue. The farm (furniture, barns,
+// animals) is a stand-in that counts what is built and taken down; what is sent, and what a guest rebuilds, is real.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname, '..', 'docs/js/coop-farm-objects.js'), 'utf8');
+const same = (a, b, note) => assert.equal(JSON.stringify(a), JSON.stringify(b), note);
+let nowMs = 1000;
+
+function makeWindow(isHost) {
+  const log = [], fields = {}, sent = [], worldObjects = new Map(), stations = new Set(), decor = [], animals = new Set(), player = { x: 5, y: 5, vx: 0, vy: 0 };
+  const t = { log, fields, sent, worldObjects, stations, decor, animals, player, barns: [], production: [], area: 'farm', whole: true, revision: 1, solid: () => false, inventory: 0, stored: null,
+    house: { pieces: [{ id: 'house_starter', col: 1, row: 1 }], fixtures: [], partitions: null }, box: { col: 2, row: 2, w: 1, h: 1, moveTo(c, r) { this.col = c; this.row = r; } } };
+  worldObjects.set('2,2', t.box);
+  const sections = [{ id: 'home' }];
+  const w = {
+    __hobunjiGameStarted: true, __hobunjiPlayerProfile: { worldId: 'w1' },
+    HobunjiStorageQuota: { getSaveMetaRevision: () => t.revision },
+    WorldMetaStore: { readField: (_, name) => fields[name] && structuredClone(fields[name]), saveField: (_, name, value) => { fields[name] = structuredClone(value); t.revision++; return true; } },
+    FarmExpansion: { bounds: { sections }, restore(state) { log.push('land'); this.bounds = { sections: [...sections, ...state.open.map(id => ({ id }))] }; } },
+    FarmEditor: {
+      placedRecords: () => (t.whole ? { furniture: [...stations].map(s => ({ key: s.furnitureKey, col: s.col, row: s.row, rotYDeg: s.rot, ...(s.job ? { job: s.job } : {}) })), decor: decor.map(d => d.record),
+        buildings: t.barns.map(({ live, ...b }) => b), production: t.production, house: t.house, objects: { sellCrate: [t.box.col, t.box.row], supplyBox: null, birdCoop: null } } : null),
+      demolishedCabins: () => [], whileRestoring: work => work(), isRestoringLayout: () => false, storePlaced: records => { t.stored = structuredClone(records); },
+      restoreHousePieces: ({ housePieces }) => { t.house = { ...t.house, pieces: housePieces }; log.push('house'); }, rebuildInterior: () => log.push('rooms'),
+      restoreDecorRecord: record => { decor.push({ id: record.id, record }); log.push('+' + record.id); },
+    },
+    FarmhouseRoomPlanner: { restore() {} }, HousePieces: { loadFixtureInventory() {} }, MessengerCoop: { restore() {} }, FarmTroughs: { refreshVisual: id => log.push('trough ' + id) },
+    FarmBuildings: { removeShared: id => { t.barns = t.barns.filter(b => b.id !== id); log.push('-' + id); }, spawnEntry: b => log.push('+' + b.id), refreshConnections() {} },
+    FarmProduction: { applyShared: (set, gone) => { t.production = t.production.filter(p => !gone.includes(p.id) && !set.some(s => s.id === p.id)).concat(set); } },
+    FarmAnimals: {
+      clearVatWorkerPose() {}, setHerdFollowed: value => { t.followed = value; }, followTo: (a, col, row, home) => { a.col = col; a.row = row; a._barnHome = home; },
+      removeLive: id => { for (const a of animals) if (a.livestockId === id) { animals.delete(a); log.push('-' + id); } },
+      respawnWorldLivestock: () => { for (const r of fields.livestock || []) if (r.barnId && ![...animals].some(a => a.livestockId === r.id)) { animals.add({ livestockId: r.id, col: 0, row: 0 }); log.push('+' + r.id); } },
+    },
+    BarnIncubator: { reload: () => log.push('incubators') },
+  };
+  const ctx = { window: w, performance: { now: () => nowMs }, console, structuredClone };
+  vm.createContext(ctx); vm.runInContext(source, ctx);
+  t.station = (key, col, row, rot = 0, job = null) => ({ id: 'processor_' + key, furnitureKey: key, col, row, rot, job, setSharedJob(next) { this.job = next; log.push('batch'); }, reset: () => log.push('-' + key) });
+  w.CoopFarmObjects.init({
+    TILE: 10, worldObjects, processingFurnitureObjects: stations, interiorFurnitureObjects: decor, animalObjects: animals, PROCESSING_FURNITURE_DEFS: { vat: {}, mill: {} },
+    getPlayer: () => player, getCurrentArea: () => t.area, getFarmBuildings: () => t.barns, getShippingBox: () => t.box, getSupplyBox: () => null, setSupplyBox() {},
+    makeProcessingFurniture: (col, row, key, job, rot) => { log.push('+' + key); return t.station(key, col, row, rot, job); },
+    disposeDecorativeFurniture: (obj, refund) => { decor.splice(decor.indexOf(obj), 1); if (refund) t.inventory++; log.push('-' + obj.id); },
+    unregisterSavedWallMount() {}, openFarmSection: section => log.push('open ' + section.id), canStandAt: (x, y) => !t.solid(Math.floor(x / 10), Math.floor(y / 10)),
+    isMovingBetweenAreas: () => false, leaveBuilding: () => { t.area = 'farm'; log.push('left'); }, leaveHouse() {}, discardBarnInteriors: () => log.push('barn rooms'), refreshActionBar() {}, showToast() {}, debugLog() {},
+  });
+  w.CoopFarmObjects.begin({ isHost, peers: () => new Map([['peer', 1]]).keys(), areaOf: () => 'farm', send: body => sent.push(structuredClone(body)) });
+  return Object.assign(t, { api: w.CoopFarmObjects, w, save: (name, value) => w.WorldMetaStore.saveField('w1', name, value) });
+}
+
+const host = makeWindow(true), guest = makeWindow(false);
+const deliver = () => { for (const m of host.sent.splice(0)) { if (m.k === 'w:farm') guest.api.receive(m); else guest.api.onHerd(m); } };
+const tick = () => { nowMs += 1100; host.api.frame(nowMs, true); deliver(); guest.api.frame(nowMs, false); const done = guest.log.splice(0); host.log.length = 0; return done; };
+const piece = (id, extra = {}) => ({ id, record: { id, key: id, col: 1, row: 1, ...extra } });
+
+// Joining: the guest's copy is brought to the host's state, and only what differs is touched.
+host.decor.push(piece('bed'), piece('table'), piece('chair', { tableId: 'table' })); host.stations.add(host.station('vat', 4, 4));
+guest.decor.push(piece('bed'), piece('old')); host.barns.push({ id: 'barn1', kind: 'barn', tier: 'small', col: 6, row: 6, troughs: [] });
+host.save('livestock', [{ id: 'cow', kind: 'nelk', barnId: 'barn1', heartLevel: 1 }]);
+guest.api.receive(JSON.parse(JSON.stringify(host.api.everything()))); host.sent.length = 0;
+let done = guest.log.splice(0);
+for (const step of ['-old', '+table', '+chair', '+vat', '+barn1', '+cow']) assert.ok(done.includes(step), step);
+assert.ok(!done.includes('+bed') && !done.includes('house'), 'what already matches is left alone');
+same(guest.stored.decor.map(d => d.id).sort(), ['bed', 'chair', 'table']);
+assert.equal(guest.worldObjects.get('4,4')?.furnitureKey, 'vat');
+tick();
+
+// Nothing changed: nothing is sent or rebuilt.
+same(tick(), []); assert.equal(host.sent.length, 0);
+
+// Moving a table sets its chairs again; nothing is refunded.
+host.decor.find(d => d.id === 'table').record = { ...piece('table').record, col: 9 };
+done = tick(); for (const step of ['-table', '-chair', '+table', '+chair']) assert.ok(done.includes(step), step);
+assert.ok(!done.includes('+bed')); assert.equal(guest.inventory, 0); assert.equal(guest.decor.length, 3);
+
+// A batch or a filled trough changes in place; a turned station is set again.
+const vat = [...host.stations][0]; vat.job = { outputs: [{ key: 'wine' }] }; same(tick(), ['batch']);
+assert.equal([...guest.stations][0].job.outputs[0].key, 'wine');
+host.barns[0].troughs = [{ slots: ['plantFodder'] }]; same(tick(), ['trough barn1']);
+vat.rot = 90; same(tick(), ['-vat', '+vat']); assert.equal(guest.stations.size, 1);
+
+// A station moved onto the place another one left.
+host.stations.add(host.station('mill', 5, 4)); tick();
+const mill = [...host.stations][1]; host.stations.delete(vat); mill.col = 4; tick();
+same([...guest.stations].map(s => [s.furnitureKey, s.col]), [['mill', 4]]); assert.equal(guest.worldObjects.get('4,4')?.furnitureKey, 'mill'); assert.ok(!guest.worldObjects.has('5,4'));
+
+// Hearts and the like leave the animal standing; a new home sets it again.
+host.save('livestock', [{ id: 'cow', kind: 'nelk', barnId: 'barn1', heartLevel: 2 }]); same(tick(), []); assert.equal(guest.fields.livestock[0].heartLevel, 2);
+host.save('livestock', [{ id: 'cow', kind: 'nelk', barnId: 'barn1' }, { id: 'pig', kind: 'moot', barnId: 'barn1' }]); same(tick(), ['+pig']);
+host.save('livestock', [{ id: 'pig', kind: 'moot', barnId: 'barn1' }]); same(tick(), ['-cow']);
+
+// The herd stands where the host's does, and the guest's own animals stop deciding for themselves.
+host.animals.add({ livestockId: 'pig', col: 7, row: 8, _barnHome: false }); tick(); tick();
+same([...guest.animals].map(a => [a.col, a.row]), [[7, 8]]); assert.equal(guest.followed, true);
+nowMs += 5000; guest.api.frame(nowMs, false); assert.equal(guest.followed, false, 'a silent host lets go of them');
+
+// A barn built over the guest: moved to free ground. One they are inside: shown out, and its rooms made again.
+host.barns.push({ id: 'barn2', kind: 'barn', tier: 'small', col: 0, row: 0, troughs: [] }); guest.solid = (c, r) => c >= 0 && c < 2 && r >= 0 && r < 2;
+tick(); assert.ok(!guest.solid(Math.floor(guest.player.x / 10), Math.floor(guest.player.y / 10)), 'freed'); guest.solid = () => false;
+guest.area = 'map_i_barn_barn1'; host.barns[1].col = 3; done = tick(); assert.equal(guest.area, 'map_i_barn_barn1', 'another barn is none of their business'); assert.ok(!done.includes('barn rooms'));
+host.barns.shift(); done = tick(); assert.ok(done.includes('left') && done.includes('barn rooms')); same(guest.barns.map(b => b.id), ['barn2']);
+
+// The shipping box moves with the farm; rooms follow the host.
+host.box.moveTo(8, 8); tick(); same([guest.box.col, guest.box.row], [8, 8]); assert.equal(guest.worldObjects.get('8,8'), guest.box); assert.ok(!guest.worldObjects.has('2,2'));
+host.house = { ...host.house, pieces: [{ id: 'house_starter', col: 3, row: 1 }] }; done = tick(); assert.ok(done.indexOf('house') >= 0 && done.indexOf('rooms') > done.indexOf('house'));
+
+// New land is announced before the next tiles go out.
+host.save('farmExpansion', { open: ['ne'] }); host.w.FarmExpansion.bounds = { sections: [] };
+host.api.beforeTiles(); assert.equal(host.sent[0]?.k, 'w:farm'); same(host.sent[0].whole.expansion, { open: ['ne'] }); deliver(); assert.ok(guest.log.includes('open ne'));
+
+// A host farm that is loading or not whole never reads as "everything was removed".
+host.whole = false; host.decor.length = 0; same(tick().filter(step => step.startsWith('-')), []); assert.equal(guest.decor.length, 3);
+
+// A broken record does not stop the others.
+const warn = console.warn; console.warn = () => {};
+guest.api.receive({ set: { furniture: [{ key: '__proto__', col: 1, row: 1 }, null, 5, { key: 'vat', col: 12, row: 12 }], decor: 'x' }, gone: 7, whole: [] });
+console.warn = warn; assert.ok([...guest.stations].some(s => s.col === 12)); assert.equal(guest.decor.length, 3);
+console.log('coop farm objects: ok');

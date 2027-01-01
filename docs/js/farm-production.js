@@ -75,33 +75,56 @@
       deps.scene.add(entry.mesh);
     }).catch(error => { lastError = String(error); deps.debugLog(lastError, 'warn'); });
   }
-  function load(records = []) {
-    clear();
-    for (const record of records) {
-      if (!catalog[record.key] || !Number.isInteger(record.col) || !Number.isInteger(record.row)) continue;
-      const definition = catalog[record.key]; // Reject malformed footprints before touching occupancy.
-      const rot = Number.isInteger(record.rot) ? ((record.rot % 4) + 4) % 4 : 0; // Older saves have no rotation.
-      const size = footprint(record.key, rot);
-      const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
-      if (record.col < minCol || record.row < 0 || record.col + size.w > cols || record.row + size.h > rows) continue;
-      if (window.FarmExpansion?.bounds.sections.length > 1 && !deps.getGrid()[record.row]?.[record.col]) continue;
-      const entry = { id: String(record.id || 'production_' + record.key + '_' + record.col + '_' + record.row), key: record.key, col: record.col, row: record.row, rot,
-        queue: (record.queue || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0 && Array.isArray(batch.outputs)).map(copy),
-        ready: (record.ready || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0).map(copy),
-        nextAt: Number.isFinite(record.nextAt) ? record.nextAt : null, water: Math.min(definition.waterCapacity, Math.max(0, Number(record.water) || 0)),
-        ...(record.sharedDelivery?.id && Array.isArray(record.sharedDelivery.goods) ? { sharedDelivery: copy(record.sharedDelivery) } : {}),
-        ...(record.house && typeof record.house === 'object' ? { house: copy(record.house) } : {}) }; // World-scoped durable queue and tank state; a Honeyfuzzle House also keeps its egg/swarm slot.
-      if (definition.family !== 'seedMaker' && window.ItemProcessing?.migrateQueuedOutput) {
-        for (const batch of entry.queue) batch.outputs = batch.outputs.map(window.ItemProcessing.migrateQueuedOutput);
-        entry.ready = entry.ready.map(window.ItemProcessing.migrateQueuedOutput); // Preserve counts and grades while separating legacy output identities.
-      }
-      buildings.push(entry); spawn(entry);
+  function entryFromRecord(record) { // null when this farm cannot hold it.
+    if (!catalog[record.key] || !Number.isInteger(record.col) || !Number.isInteger(record.row)) return null;
+    const definition = catalog[record.key]; // Reject malformed footprints before touching occupancy.
+    const rot = Number.isInteger(record.rot) ? ((record.rot % 4) + 4) % 4 : 0; // Older saves have no rotation.
+    const size = footprint(record.key, rot);
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    if (record.col < minCol || record.row < 0 || record.col + size.w > cols || record.row + size.h > rows) return null;
+    if (window.FarmExpansion?.bounds.sections.length > 1 && !deps.getGrid()[record.row]?.[record.col]) return null;
+    const entry = { id: String(record.id || 'production_' + record.key + '_' + record.col + '_' + record.row), key: record.key, col: record.col, row: record.row, rot,
+      queue: (record.queue || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0 && Array.isArray(batch.outputs)).map(copy),
+      ready: (record.ready || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0).map(copy),
+      nextAt: Number.isFinite(record.nextAt) ? record.nextAt : null, water: Math.min(definition.waterCapacity, Math.max(0, Number(record.water) || 0)),
+      ...(record.sharedDelivery?.id && Array.isArray(record.sharedDelivery.goods) ? { sharedDelivery: copy(record.sharedDelivery) } : {}),
+      ...(record.house && typeof record.house === 'object' ? { house: copy(record.house) } : {}) }; // World-scoped durable queue and tank state; a Honeyfuzzle House also keeps its egg/swarm slot.
+    if (definition.family !== 'seedMaker' && window.ItemProcessing?.migrateQueuedOutput) {
+      for (const batch of entry.queue) batch.outputs = batch.outputs.map(window.ItemProcessing.migrateQueuedOutput);
+      entry.ready = entry.ready.map(window.ItemProcessing.migrateQueuedOutput); // Preserve counts and grades while separating legacy output identities.
     }
-    loaded = true;
-    for (const entry of buildings) for (const result of entry.ready) {
+    return entry;
+  }
+  function registerOutputs(entry) {
+    for (const result of entry.ready) {
       if (catalog[entry.key]?.family === 'seedMaker') window.CropVarieties?.ensure?.(result.key);
       else window.ItemProcessing.ensureProcessedItemDef(result); // Restored seeds and processed foods retain their distinct item authorities.
     }
+  }
+  // Co-op guest: the host's records. Only a new, moved or turned building is built again; the rest is its queue and tank.
+  function applyShared(records, goneIds) {
+    const ids = new Set(goneIds);
+    for (const record of records) {
+      const entry = entryFromRecord(record), live = entry && buildings.find(one => one.id === entry.id);
+      if (!entry) { ids.add(String(record.id)); continue; }
+      registerOutputs(entry);
+      if (live && live.key === entry.key && live.col === entry.col && live.row === entry.row && (live.rot || 0) === entry.rot) {
+        for (const name of ['queue', 'ready', 'nextAt', 'water', 'sharedDelivery', 'house']) { if (entry[name] === undefined) delete live[name]; else live[name] = entry[name]; }
+        window.HoneyfuzzleHouse?.syncVisual?.(live, footprint(live.key, live.rot));
+      } else { if (live) { removeVisual(live); buildings.splice(buildings.indexOf(live), 1); } buildings.push(entry); spawn(entry); }
+    }
+    for (const entry of buildings.filter(one => ids.has(one.id))) { removeVisual(entry); buildings.splice(buildings.indexOf(entry), 1); }
+    window.FarmPanel?.refreshProductionViews?.();
+  }
+  function load(records = []) {
+    clear();
+    for (const record of records) {
+      const entry = entryFromRecord(record);
+      if (!entry) continue;
+      buildings.push(entry); spawn(entry);
+    }
+    loaded = true;
+    buildings.forEach(registerOutputs);
     ensureStarters(); tick();
   }
   function findStarterLocation(width, height, excludeId = null) {
@@ -620,7 +643,7 @@
     return { ok: true, message: 'Queued ' + count + ' ingredients.' };
   }
   function tick() {
-    if (!deps || !loaded) return;
+    if (!deps || !loaded || window.CoopWorld?.isGuest()) return; // A co-op guest is told the results (js/coop-farm-objects.js); working them out here too would pay out twice.
     for (const obj of deps.processingFurnitureObjects || []) obj.collectAutomaticFamilyOutput?.(); // Dedicated family vat batches also complete offscreen.
     let changed = false; // Writes only when a queued batch actually completes.
     for (const entry of buildings) {
@@ -1091,7 +1114,7 @@
     }
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
-  window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, refreshStatusRows, renderShop, refreshColors,
+  window.FarmProduction = { init, serialize, load, applyShared, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, refreshStatusRows, renderShop, refreshColors,
     familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, forgetSharedDeliveries, isFamilyStation, familyStations, familyJob, inactiveWorkSite, applyFamilyJob, stageInactiveProcessingJobs, applyInactiveProcessorChanges,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

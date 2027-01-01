@@ -494,6 +494,41 @@
     return true;
   }
 
+  // ── Co-op: one window walks the livestock, the others follow it (js/coop-farm-objects.js) ──
+  let herdFollowed = false; // True while another window decides where these animals go.
+  function setHerdFollowed(followed) { herdFollowed = followed; }
+  const ownsTile = animal => deps.worldObjects.get(animal.col + ',' + animal.row) === animal;
+  function followTo(animal, col, row, home) { // Same walk as a local hop: the tile changes at once and update() walks there.
+    if (animal._vatWorkPose || animal._harvestFrozen || animal._dialogueFrozen || !deps.getGrid()[row]?.[col]) return;
+    const group = animal.avatarRef?.group, woke = animal._barnHome && !home;
+    if (home) {
+      if (animal._barnHome) return;
+      if (ownsTile(animal)) deps.worldObjects.delete(animal.col + ',' + animal.row);
+      animal._barnHome = true;
+      if (group) group.visible = false;
+      return;
+    }
+    if (!woke && animal.col === col && animal.row === row) return;
+    if (ownsTile(animal)) deps.worldObjects.delete(animal.col + ',' + animal.row);
+    const dx = col + 0.5 - animal.wx, dz = row + 0.5 - animal.wz;
+    if (woke || Math.hypot(dx, dz) > FOLLOW_SNAP_TILES) { animal.wx = col + 0.5; animal.wz = row + 0.5; }
+    else if (Math.hypot(dx, dz) > 0.05) animal.targetRot = -Math.atan2(dz, dx) + Math.PI / 2;
+    animal.col = animal.targetCol = animal.homeCol = col; animal.row = animal.targetRow = animal.homeRow = row;
+    animal.wanderTargetCol = animal.wanderTargetRow = animal._wanderPath = null; // Nothing stale to walk back to if this window takes over.
+    animal._barnHome = false;
+    if (woke && group) group.visible = true;
+    if (!deps.worldObjects.has(col + ',' + row)) deps.worldObjects.set(col + ',' + row, animal);
+  }
+  const FOLLOW_SNAP_TILES = 4;
+  function removeLive(livestockId) { // Only its body; the record is the caller's business.
+    for (const animal of deps.animalObjects) {
+      if (animal.livestockId !== livestockId) continue;
+      if (ownsTile(animal)) deps.worldObjects.delete(animal.col + ',' + animal.row);
+      deps.animalObjects.delete(animal);
+      animal.reset?.();
+    }
+  }
+
   // Takes exactly one greedy tile-hop toward (targetCol,targetRow) —
   // shared by barn-homing (_farmAnimalStepTowardBarn) and daytime
   // station-wander (_farmAnimalWanderTick) so there's one place that
@@ -1131,7 +1166,7 @@
         return _farmAnimalOnAction(this, action, "The uumkao’ii ignores you.");
       },
       tick(dt) {
-        if (this._vatWorkPose) return;
+        if (herdFollowed || this._vatWorkPose) return;
         if (this._harvestFrozen || this._dialogueFrozen) return;
         if (_farmAnimalBarnTick(this)) return;
         // Drops a persistent dew pile on whichever tile a station-wander
@@ -1142,7 +1177,7 @@
         _farmAnimalWanderTick(this, dt || 0, (oldCol, oldRow) => {
           const livestockList = deps.loadWorldLivestock();
           const rec = livestockList.find(l => l.id === this.livestockId);
-          if (rec?.dewReady && window.DewVats.drop(oldCol, oldRow, rec.dewColor || deps.UUMKAOII_DEFAULT_DEW_COLOR)) {
+          if (rec?.dewReady && !window.CoopWorld?.isGuest() && window.DewVats.drop(oldCol, oldRow, rec.dewColor || deps.UUMKAOII_DEFAULT_DEW_COLOR)) {
             rec.dewReady = false;
             rec.dewDaysUntil = deps.UUMKAOII_DEW_COOLDOWN_DAYS;
             rec.dewReadyStaleDays = 0;
@@ -1256,7 +1291,7 @@
         return _farmAnimalOnAction(this, action, `The ${label.toLowerCase()} ignores you.`);
       },
       tick(dt) {
-        if (this._vatWorkPose) return;
+        if (herdFollowed || this._vatWorkPose) return;
         if (this._harvestFrozen || this._dialogueFrozen) return;
         if (_farmAnimalBarnTick(this)) return;
         _farmAnimalWanderTick(this, dt || 0);
@@ -1977,9 +2012,11 @@
   // check sees the final tile state.
   function respawnWorldLivestock() {
     const farmBuildings = deps.getFarmBuildings();
+    const live = new Set(); // A second call only adds who is missing.
+    for (const animal of deps.animalObjects) live.add(animal.livestockId);
     for (const entry of deps.loadWorldLivestock()) {
       const factory = LIVESTOCK_FACTORIES[entry.kind];
-      if (!factory) continue;
+      if (!factory || live.has(entry.id)) continue;
       // Entries saved before barns existed have no 'barnId' property at
       // all (vs. the new stasis default of an explicit null) — treat
       // those as already-free-roaming and keep spawning them at their
@@ -2339,6 +2376,7 @@
   }
 
   window.FarmAnimals = {
+    setHerdFollowed, followTo, removeLive,
     offspringProvenanceFor,
     init,
     aimedAnimal,

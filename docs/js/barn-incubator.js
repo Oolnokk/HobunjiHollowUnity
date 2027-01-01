@@ -1525,6 +1525,7 @@
     cancelMaturation,
     advanceMaturationDay,
     extendBarnInterior,
+    reload() { loadState(); rebuildExteriorAll(); refreshAllUi(); }, // The saved record was replaced by a co-op host's.
     rebuildExteriorAll, rotationParts, applyRotatedParts, persistPlacement,
     syncSleepingBabies,
     debugSnapshot,

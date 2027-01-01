@@ -36,7 +36,9 @@ assert.match(tableSystem,/seat\.furnitureId/);
 const decorRestoreStart = farm.indexOf('(layout.decor || []).forEach'); // Exact start of the decor loop in FarmEditor.
 const decorRestoreEnd = farm.indexOf('// Manual entrances/chimneys recovered by removal', decorRestoreStart); // End marker remains after the decor loop even when house setup moves earlier.
 assert.ok(decorRestoreStart >= 0 && decorRestoreEnd > decorRestoreStart, 'decor restore section can be isolated from farm-editor');
-const restoreDecor = new vm.Script(farm.slice(decorRestoreStart, decorRestoreEnd));
+const decorRecordSource = farm.match(/  function restoreDecorRecord\([\s\S]*?\n  \}\n/); // One record of that loop; co-op guests use it too.
+assert.ok(decorRecordSource, 'decor record restore can be isolated from farm-editor');
+const restoreDecor = new vm.Script(decorRecordSource[0] + farm.slice(decorRestoreStart, decorRestoreEnd));
 for (const tableFirst of [true, false]) {
   const restoreWindow = { THREE: { Vector3 } };
   const context = vm.createContext({ window: restoreWindow });

@@ -239,6 +239,7 @@ In the second window load the **same world with a different farmer**. Either win
 | `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
 | `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
 | `js/coop-creatures.js` | one set of outdoor creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
+| `js/coop-farm-objects.js` | furniture, buildings, land and animals, live from the host to the guests |
 | `js/coop-world.js` | the shared farm, storage, wilderness ground, townspeople and weather, and saving the guest's farmer |
 | `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
 | `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
@@ -285,6 +286,13 @@ In the second window load the **same world with a different farmer**. Either win
 - **What a guest may do on the farm** is `GUEST_MAY` in `coop-world.js`: plant, harvest, storage and tool work
   (`alterSoil`, the `alterFarm` grant without buildings). Furniture, livestock, processors and expansion are the
   host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
+- **Furniture, buildings and animals** (`coop-farm-objects.js`) go from the host to the guests, as the records the save
+  uses (`FarmEditor.placedRecords`), compared about once a second by id. A guest rebuilds only the pieces whose record
+  changed, and its private copy of the save gets the same records. Anything new that can be placed on the farm must be in
+  `placedRecords`, or guests only see it after rejoining. Nothing on that path may pay out, refund or save. The batches in
+  processors are shown to guests but worked out by the host only (`FarmProduction.tick` does nothing for a guest).
+  The animals stand where the window that runs the farm says (`w:herd`); `FarmAnimals.followTo` walks the others there.
+  A player a building lands on is moved to free ground; one inside a barn that changes is shown out.
 - **Storage and world records** (`SHARED_FIELDS`: storage, crafting mastery, museum, map discoveries, key items) travel as
   what was added or taken, never as the whole value.
 - **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
@@ -299,8 +307,8 @@ In the second window load the **same world with a different farmer**. Either win
 **Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
 captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
 pose. Ruins, mines and caves
-are separate per window, and so are processors and livestock. Furniture, buildings and animals the host changes
-while a guest plays show up for the guest when they join again.
+are separate per window. Guests see furniture, buildings, processors and animals change but cannot place, build, load
+or tend them themselves, not even in their own cabin. Farm plot plans and hitched wagons are not sent live.
 
 ### Online co-op (`js/coop-online.js`, `coop.html`): stage 5
 

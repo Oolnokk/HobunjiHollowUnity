@@ -29,6 +29,13 @@
   }
   function current() { return normalize(read().world?.farmSettings); }
   function init(injectedDeps) { deps = injectedDeps; }
+  function refreshStructures() { // Also called when a co-op host changed the colors (js/coop-farm-objects.js).
+    window.FarmBuildings?.refreshColors?.();
+    window.HousePieces?.rebuildStructureMeshes?.();
+    window.FarmProduction?.refreshColors?.();
+    window.BarnIncubator?.rebuildExteriorAll?.();
+    deps?.refreshInteriorColors?.();
+  }
   function saveColors(settings) {
     if (!deps?.isFarmOwner()) return { ok: false, message: 'Only the world owner can change building colors.' };
     const { meta, world } = read(); // Fresh authoritative world; never writes an onboarding snapshot.
@@ -37,11 +44,7 @@
     world.farmSettings = { ...current(), stone: colors.stone, wood: colors.wood };
     try { localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta)); }
     catch { return { ok: false, message: 'Could not save building colors.' }; }
-    window.FarmBuildings?.refreshColors?.();
-    window.HousePieces?.rebuildStructureMeshes?.();
-    window.FarmProduction?.refreshColors?.();
-    window.BarnIncubator?.rebuildExteriorAll?.();
-    deps.refreshInteriorColors?.();
+    refreshStructures();
     deps.debugLog?.('Farm building colors updated for free, including house and barn interiors.');
     return { ok: true, message: 'Farm building colors updated.' };
   }
@@ -106,5 +109,5 @@
     }
     container.append(section);
   }
-  window.FarmWorldSettings = { init, randomName, normalize, initializeWorld, current, read, saveColors, colorSelect, renderOwnerControls, tintStructure, tintMaterial, tintInterior };
+  window.FarmWorldSettings = { init, randomName, normalize, initializeWorld, current, read, saveColors, refreshStructures, colorSelect, renderOwnerControls, tintStructure, tintMaterial, tintInterior };
 })();
