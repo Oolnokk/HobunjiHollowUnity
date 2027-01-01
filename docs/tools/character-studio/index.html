@@ -65,6 +65,13 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
 #view3dWrap.visible3d{display:block}
 #view3d{width:100%;height:260px;display:block;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:#060c14}
 .selGroup{display:flex;gap:6px;flex-wrap:wrap}
+#eyeControls .ob-group{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}
+#eyeControls .ob-active{outline:2px solid var(--acc)}
+#eyeControls .ob-muted,#eyeControls .ob-section-label{display:block;color:var(--muted);font-size:11px;margin-top:6px}
+#eyeControls .ob-row{display:flex;gap:8px;align-items:center;font-size:11px}
+#eyeControls .ob-row-label{width:70px}
+#eyeControls input[type=range]{flex:1}
+#eyeControls input[type=checkbox]{width:auto;margin-right:6px}
 .selBtn{padding:6px 12px;border-radius:8px;font-weight:650;font-size:13px;
   border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:var(--text);cursor:pointer}
 .selBtn:hover{background:rgba(106,167,255,.12)}
@@ -212,6 +219,10 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
         <div class="card section" style="--sec:#a78bfa;--secBg:rgba(167,139,250,.10)">
           <div class="sectionTitle"><b>Cosmetic slots</b><span class="sectionTag">hair · eyes · face</span></div>
           <div id="cosmeticControls"></div>
+        </div>
+        <div class="card section" style="--sec:#22d3ee;--secBg:rgba(34,211,238,.10)">
+          <div class="sectionTitle"><b>Custom eyes</b><span class="sectionTag">resting shape</span></div>
+          <div id="eyeControls"></div>
         </div>
         <div class="card section" style="--sec:#f472b6;--secBg:rgba(244,114,182,.10)">
           <div class="sectionTitle"><b>Body colors</b><span class="sectionTag" id="colorPickerSpeciesLabel">—</span></div>
@@ -403,6 +414,9 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
 <script src="../../config/npcs/clothing-patterns.js?v=npcappearance1"></script>
 <script src="../../js/npc-wardrobe.js?v=20270101h2705d94"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
+<script src="../../js/eye-shapes.js"></script>
+<script src="../../js/custom-eyes.js"></script>
+<script src="../../js/custom-eyes-controls.js"></script>
 <script src="../../js/portrait-utils.js?v=20270101h2d7a30d"></script>
 <script src="../../js/portrait-breathing.js"></script>
 <script src="../../js/npc-avatar-preview-utils.js"></script>
@@ -978,6 +992,7 @@ function buildPreviewProfile(appearance) {
   if (SPECIES_DATA[speciesId]?.bodyColorCustomization === false) {
     profile.bodyColors = defaultBodyColorsFor(speciesId, gender); // NPC-only fixed-color species cannot inherit stale editable body colors from whichever species was selected previously.
   }
+  if (appearance.eyeLook) profile.eyeLook = appearance.eyeLook;
   if (Array.isArray(appearance.bodyDeform) && appearance.bodyDeform.length > 0) {
     profile.bodyDeform = appearance.bodyDeform;
   }
@@ -1229,6 +1244,7 @@ function renderSpeciesControls() {
     btn.addEventListener('click', () => {
       const sid = btn.dataset.species;
       const spec = SPECIES_DATA[sid];
+      delete work.appearance.eyeLook; // Eye shapes and their ranges belong to one species and gender.
       work.appearance.speciesId = sid;
       if (spec && !spec.genders.includes(work.appearance.gender)) work.appearance.gender = spec.genders[0];
       work.appearance.cosmetics = defaultCosmeticsFor(sid, work.appearance.gender);
@@ -1253,6 +1269,7 @@ function renderSpeciesControls() {
           newCosmetics[slot] = options.find(o => o.id === val)?.id || options.find(o => /grandbeard$/i.test(o.id || ''))?.id || null;
         } else newCosmetics[slot] = val;
       }
+      delete work.appearance.eyeLook;
       work.appearance.speciesId = newSpeciesId;
       work.appearance.cosmetics = newCosmetics;
       work.appearance.bodyColors = defaultBodyColorsFor(newSpeciesId, work.appearance.gender); // Variant switches must not carry editable parent colors into fixed-color NPC variants.
@@ -1261,6 +1278,7 @@ function renderSpeciesControls() {
   });
   el.querySelectorAll('[data-gender]:not([disabled])').forEach(btn => {
     btn.addEventListener('click', () => {
+      delete work.appearance.eyeLook;
       work.appearance.gender = btn.dataset.gender;
       work.appearance.cosmetics = defaultCosmeticsFor(work.appearance.speciesId, work.appearance.gender);
       work.appearance.bodyColors = defaultBodyColorsFor(work.appearance.speciesId, work.appearance.gender);
@@ -1335,6 +1353,15 @@ function renderCosmeticControls() {
       work.appearance.cosmetics[sel.dataset.slot] = sel.value || null;
       invalidatePreview();
     });
+  });
+}
+
+// Custom resting eyes (js/custom-eyes.js), saved as appearance.eyeLook. "Original" keeps the authored art.
+function renderEyeControls() {
+  window.HobunjiCustomEyesControls.mount($('eyeControls'), {
+    speciesId: work.appearance.speciesId, gender: work.appearance.gender,
+    getLook: () => work.appearance.eyeLook,
+    setLook: look => { if (look) work.appearance.eyeLook = look; else delete work.appearance.eyeLook; invalidatePreview(); },
   });
 }
 
@@ -1698,6 +1725,7 @@ function renderCollections() {
 function refreshAppearanceUI() {
   renderSpeciesControls();
   renderCosmeticControls();
+  renderEyeControls();
   renderCollections();
   refreshColorPicker();
   updateTargetPill();

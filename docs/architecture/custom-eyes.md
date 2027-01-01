@@ -34,7 +34,7 @@ Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
 
 - A look is `appearance.eyeLook = { mirrored, left, right }`, offsets from the
   species default; absent means the authored art. NPC database records may set
-  it; none do yet.
+  it (Character Studio's Custom eyes card, then Apply to NPC); none do yet.
 - `portrait-utils.js` `renderProfile` swaps the baked canvases in for the
   eyeless, ur-head, stripe and eye-ring layers (blink frames too) and keys the
   tint cache by look. Lid-mask species blink with their authored `_blink` art;
@@ -47,3 +47,9 @@ Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
   a close-up to a child's wardrobe.
 - The creator's face view moves the 3D camera to the head (editing eyes
   switches to it); +/- zoom from there.
+- Co-op needs nothing of its own: a player's look travels as the whole
+  `appearance`, and a shared bandit as its whole roster record, so both carry
+  `eyeLook` and each window bakes the sprites itself. NPC eyes come from each
+  window's own NPC database.
+- Grooming keeps every saved cosmetic: rendered portrait ids are only used for
+  slots never saved, and are mapped back to the dropdown's full ids.

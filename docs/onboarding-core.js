@@ -326,15 +326,19 @@
     } : null;
   }
 
+  // A saved or rendered cosmetic may be a short portrait ID; the slot's dropdown holds the full one.
+  function creatorOptionId(options, value) {
+    return options.find(option => option.id && (option.id === value ||
+      (typeof value === 'string' && !value.includes('::') && option.id.split('::').pop() === value)))?.id;
+  }
+
   // Authored defaults identify required creator slots. Match short portrait IDs only within this gender's allowed options.
   function ensureRequiredCreatorCosmetics(appearance) {
     const data = creatorGenderData(appearance.speciesId, appearance.gender);
     for (const [slot, fallback] of Object.entries(data?.defaultCosmetics || {})) {
       const options = data.slots?.find(entry => entry.slot === slot)?.options || []; // Authoritative gender-specific choices.
       const saved = appearance.cosmetics[slot]; // Existing selection may be a short resolved portrait ID.
-      const match = options.find(option => option.id && (option.id === saved ||
-        (typeof saved === 'string' && !saved.includes('::') && option.id.split('::').pop() === saved)));
-      appearance.cosmetics[slot] = match?.id || fallback;
+      appearance.cosmetics[slot] = creatorOptionId(options, saved) || fallback;
     }
   }
 
@@ -2461,9 +2465,12 @@
     if (options.appliedDyes) _state.appliedDyes = JSON.parse(JSON.stringify(options.appliedDyes));
     if (_creatorSession.cosmeticsOnly && options.gearInventory) _state.previewGearInventory = options.gearInventory; // Grooming previews literal worn pants including their weave, without modifying the item.
     if (_creatorSession.cosmeticsOnly && options.resolvedProfile) {
-      for (const { slot } of currentGenderData()?.slots || []) {
-        const cosmetic = options.resolvedProfile[slot]; // Freeze current visible defaults so editing one cosmetic cannot reroll untouched slots.
-        _state.appearance.cosmetics[slot] = cosmetic?.id && cosmetic.id !== 'none' ? cosmetic.id : null;
+      for (const { slot, options: choices = [] } of currentGenderData()?.slots || []) {
+        // The saved choice wins (a hat hides hair in the rendered profile). Only slots never saved are frozen
+        // from what is on screen, so editing one cosmetic cannot reroll untouched ones.
+        let value = _state.appearance.cosmetics[slot];
+        if (value === undefined) value = options.resolvedProfile[slot]?.id;
+        _state.appearance.cosmetics[slot] = !value || value === 'none' ? null : creatorOptionId(choices, value) || value;
       }
     }
     ensureRequiredCreatorCosmetics(_state.appearance); // Restore or canonicalize required eyepatches after loading a saved or resolved appearance.
