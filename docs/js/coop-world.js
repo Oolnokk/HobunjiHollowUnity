@@ -22,7 +22,7 @@
   const SCAN_MS = 250, WATER_MS = 2000, RESTORE_MS = 1000, SHARED_MS = 500, SLOW_MS = 2000;
   const NPC_MS = 100, NPC_ROSTER_MS = 1000, NPC_MOVED_MS = 4000, NPC_SNAP_TILES = 4, NPC_PULL = 8, TALK_MS = 1000, TALK_LOCK_MS = 2500;
   const GUEST_SAVE_MS = 10000, HOST_WRITE_MS = 30000, JOIN_RETRY_MS = 2000;
-  const MAX_LIST = 20000;
+  const MAX_LIST = 20000, MAX_SAVE = 1500000, ONLINE_SAVE_MS = 60000;
   const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil']); // Everything else on the farm would only change the guest's copy.
   const HOST_MEMBER_FIELDS = ['residence', 'visiting', 'departure']; // The world's side of a membership: a guest's copy never replaces it.
 
@@ -40,7 +40,7 @@
   let npcSeen = new Map();        // npc id -> { area, x, z, at, by, wrongSince }
   const talkLocks = new Map();    // npc id -> lock
   let lastWeather = '', lastGrants = new Map(), lastDay = null;
-  let guestSaveAt = -Infinity, sentSave = '', saveState = 'none';
+  let guestSaveAt = -Infinity, forcedAt = -Infinity, sentSave = '', saveState = 'none';
   let guestSaves = new Map(), writeAt = -Infinity;
   const stats = { tilesSent: 0, tilesTaken: 0, refused: 0, restored: 0, shared: 0, zone: 0, npcMoves: 0, npcTransfers: 0, saves: 0, writes: 0 };
 
@@ -389,6 +389,8 @@
     const id = link.profileOf(author)?.characterId, same = Array.from(guestSaves).some(([peer, save]) => peer !== author && save.id === id);
     if (!isPlainId(id) || id === ownCharacter() || same || message.character?.id !== id || !isMap(message.member)) { link.send({ k: 'w:saved', ok: false }, author); return; }
     if (!guestSaves.has(author)) writeAt = -Infinity; // The first one goes in at once: the owner may want to accept a new farmer.
+    const known = readMeta()?.characters?.find(entry => entry.id === id)?.playerId; // Only the farmer's own computer knows their playerId.
+    if ((known && known !== message.character.playerId) || JSON.stringify([message.character, message.member, message.own]).length > MAX_SAVE) { link.send({ k: 'w:saved', ok: false }, author); return; }
     guestSaves.set(author, { id, character: message.character, member: message.member, own: message.own || null, dirty: true });
   }
   function writeGuests() {
@@ -488,7 +490,7 @@
       if (!link.hostId) { synced = false; return; }
       if (!synced) { if (at - askedAt >= JOIN_RETRY_MS) { askedAt = at; link.send({ k: 'w:join' }, link.hostId); } return; }
       if (at - restoreAt >= RESTORE_MS) { restoreAt = at; restoreFarm(); }
-      if (at - guestSaveAt >= GUEST_SAVE_MS) { guestSaveAt = at; sendSave(sentSave === ''); } // The first one makes sure this world knows the farmer.
+      if (at - guestSaveAt >= GUEST_SAVE_MS) { guestSaveAt = at; const force = sentSave === '' || (window.HobunjiCoopGuest?.online && at - forcedAt >= ONLINE_SAVE_MS); if (force) forcedAt = at; sendSave(force); } // The first one makes sure this world knows the farmer.
       if (deps.calendar.day !== lastDay) { const later = deps.calendar.day > lastDay; lastDay = deps.calendar.day; if (later) deps.onGuestMorning(); } // The host's clock runs no day effects here.
     } else {
       if (at - writeAt >= HOST_WRITE_MS) writeGuests();
@@ -523,6 +525,7 @@
 
   window.CoopWorld = Object.freeze({
     init(injected) { deps = injected; },
+    saveNow() { deps?.saveMember(); window.CharacterMetaSave?.flush?.(); },
     begin, end, receive, frame, peerLeft, leaving, noteFarmEdit, noteZoneEdit, isGuest,
     guestMay: action => synced && GUEST_MAY.has(action), // Asked by FarmAccess in a joined window.
     saveState: () => saveState,

@@ -1227,7 +1227,7 @@
   // ── Step 2: character ─────────────────────────────────────────────────
   function buildCharacterStepHTML() {
     const meta  = _saveMeta || makeSaveMeta();
-    const chars = meta.characters || [];
+    const chars = (meta.characters || []).filter(c => !c.coopHostOnly); // The host's people are only there to name them.
 
     const charCardsHtml = chars.map(c => `
       <button class="sl-char-card${c.id === _selCharId ? ' sl-selected' : ''}" data-sl-char="${esc(c.id)}" type="button">
@@ -1315,7 +1315,7 @@
       worldSectionHtml = `
         <div class="sl-section">
           <div class="sl-section-label">Choose Your World <span class="sl-char-ref">— ${esc(selChar.nickname || 'Farmer')}</span></div>
-          <div class="sl-world-grid">${worldCardsHtml}${newWorldHtml}</div>
+          <div class="sl-world-grid">${worldCardsHtml}${window.HobunjiCoopGuest?.online ? '' : newWorldHtml}</div>
         </div>`;
 
       // Join as a visitor; the owner may explicitly accept a resident from
@@ -2322,8 +2322,12 @@
           return;
         }
         _saveMeta   = meta;
+        if (window.HobunjiCoopGuest?.online) { // Joined somebody else's world: every own farmer may visit it, and there is nothing else to choose.
+          for (const c of meta.characters) for (const w of meta.worlds) if (!c.coopHostOnly && window.FarmMembership.roleOf(w, c.id) === 'none') window.FarmMembership.joinVisitor(w, c.id, makeDefaultMemberState);
+          _saveFlowStep = 'character';
+        }
         // Auto-select: most recently played character + their most recent world
-        const sortedChars = [...(meta.characters || [])].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
+        const sortedChars = (meta.characters || []).filter(c => !c.coopHostOnly).sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
         _selCharId  = sortedChars[0]?.id ?? null;
         _selWorldId = null;
         if (_selCharId) {

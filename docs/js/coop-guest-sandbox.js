@@ -27,6 +27,9 @@
   let tabId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   let carryError = '';
 
+  // Online: coop.html frames this page. Another origin's frame throws here and is not ours.
+  function framedByJoinPage() { try { return window.parent !== window ? window.parent.HobunjiOnlineJoin || null : null; } catch (_) { return null; } }
+
   const isReload = () => {
     const type = performance.getEntriesByType?.('navigation')?.[0]?.type;
     return type === 'reload' || type === 'back_forward';
@@ -64,6 +67,8 @@
       const key = real.key(i);
       if (!key.startsWith(SKIP_PREFIX)) original.set(key, real.getItem(key));
     }
+    const online = framedByJoinPage();
+    online?.install(original); // Somebody else's world: theirs replaces ours in this copy.
     for (const [key, value] of original) shadow.set(key, value);
     const carry = readCarry();
     if (carry) {
@@ -89,6 +94,7 @@
   window.addEventListener('pagehide', writeCarry);
   window.HobunjiCoopGuest = { // Presence of this object means "this tab must never write real saves".
     tabId,
+    online: !!framedByJoinPage(), // The world came from another computer (js/coop-join-page.js).
     debug: () => ({ tabId, keys: shadow.size, changedKeys: [...shadow.keys()].filter(key => original.get(key) !== shadow.get(key)), carryError }),
   };
 })();

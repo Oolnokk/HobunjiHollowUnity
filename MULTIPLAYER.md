@@ -299,8 +299,38 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
 **Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
 captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
 pose. Ruins, mines and caves
-are separate per window, and so are processors and livestock. Online transport (stage 5). Data from another
-window is checked for shape only: before it comes from other people's computers, names, looks and areas need validation.
+are separate per window, and so are processors and livestock. Furniture, buildings and animals the host changes
+while a guest plays show up for the guest when they join again.
+
+### Online co-op (`js/coop-online.js`, `coop.html`): stage 5
+
+The same session over a direct WebRTC connection between two computers. There is no game server and no lobby service.
+
+1. Host: Settings → **Play online with a friend** → *Invite*, and sends the link (`coop.html#<code>`) to one friend.
+2. Friend: opens it, gets a reply code, sends that back.
+3. Host pastes the code. The friend's page gets the world, starts the game and they pick or make a farmer.
+
+| Module | Owns |
+| --- | --- |
+| `js/coop-webrtc.js` (`CoopRtc`) | the connection, invite/reply codes, cutting up big messages, `clean()` |
+| `js/coop-online.js` (`CoopOnline`) | host: invites, the hub that adds connected computers to the two-window channel, `packWorld` |
+| `coop.html` + `js/coop-join-page.js` (`HobunjiOnlineJoin`) | guest: holds the connection and **frames** `index.html?coop=join`, so the game may reload without losing it |
+| `CoopTransport.create(role)` | picks: two windows, the framed game's link to its page, or the host's hub |
+
+- **The guest's copy of the world.** `packWorld` sends the world record, every stored value that belongs to this world id and
+  the names and looks of its members, but not other members' packs. `install()` puts that in the guest's sandbox *in place of*
+  their own worlds. New per-world storage travels by itself if its key contains the world id or it is an object keyed by it.
+- **Saving.** The host saves the guest's farmer as in two-window co-op. The join page also writes the farmer (not the world)
+  into the guest's own saves, so it can be used elsewhere. Online the guest saves at least once a minute.
+- **Identity.** A farmer's `playerId` is its secret: it is never sent to other players, a stored member record is only given to
+  a computer that knows it, and a save for a known farmer is refused without it. The hub ties one connection to one player id.
+- **Everything received goes through `CoopRtc.clean()`**: plain data, finite numbers, no markup characters, no web addresses
+  except embedded PNG/JPEG/WebP. Messages travel as JSON, so do not send `undefined`, `NaN`, Maps or typed arrays.
+- **Losing the connection** keeps the guest's game open; a new invite link pasted there continues it. A host reload ends
+  every connection.
+- **Limits.** No relay server, so some networks (strict company or mobile networks) cannot connect. Each invite is for one
+  friend, up to three. Google's and Cloudflare's public STUN servers are asked for the computer's public address.
+
 Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)

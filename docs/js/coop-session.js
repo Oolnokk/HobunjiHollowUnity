@@ -359,7 +359,7 @@
       if (now - hostHeardAt > (host?.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS)) loseHost('Lost the host. Trying again…');
       else { send('beat', {}); return; }
     }
-    if (phase === 'loading' || (phase === 'refused' && now - hostHeardAt > TIMEOUT_MS)) setPhase('searching', 'Looking for a window that is hosting…');
+    if (phase === 'loading' || (phase === 'refused' && now - hostHeardAt > TIMEOUT_MS)) setPhase('searching', window.HobunjiCoopGuest.online ? 'Waiting for the host…' : 'Looking for a window that is hosting…');
     refreshLocalProfile();
     send('hello', { worldId: worldId(), profile: selfProfile });
   }
@@ -398,7 +398,7 @@
 
   function onMessage(message) {
     if (role === 'off' || !message || message.from === selfId) return;
-    if (message.v !== PROTOCOL) { if (role === 'join' && !hostId) setPhase('refused', 'The two windows run different versions of the game. Reload both.'); return; }
+    if (message.v !== PROTOCOL) { if (role === 'join' && !hostId) setPhase('refused', 'You run different versions of the game. Reload both, or use the host’s newest link.'); return; }
     if (role === 'host') onHostMessage(message); else onGuestMessage(message);
   }
 
@@ -420,7 +420,7 @@
     if (nextRole === 'join' && !window.HobunjiCoopGuest) throw new Error('Joining needs the ?coop=join page, which protects the saves.');
     if (nextRole === 'host' && window.HobunjiCoopGuest) throw new Error('A joined window cannot host.');
     if (role !== 'off') stop();
-    transport = window.CoopTransport.createLocal({ room: options.room || 'local', simulate: options.simulate, onMessage });
+    transport = window.CoopTransport.create(nextRole, { room: options.room || 'local', simulate: options.simulate, onMessage });
     role = nextRole;
     selfId = 'peer-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); // New every page load: a duplicated tab is another player.
     startedAt = Date.now(); hostId = null; sentProfileJson = ''; selfProfile = null;

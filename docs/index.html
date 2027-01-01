@@ -537,7 +537,7 @@
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
   <script src="js/farm-membership.js?v=20261231h2e8dd97"></script>
-  <script src="onboarding.js?v=20261231hac9b2bf"></script>
+  <script src="onboarding.js?v=20270101ha16ebdb"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20270101h8adeb16"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -552,6 +552,8 @@
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/player-pose-stream.js?v=1"></script> <!-- One player's drawn pose as data (body, hands, held weapon/item), for the other co-op windows. Initialised by game.js. -->
+  <script src="js/coop-webrtc.js?v=1"></script> <!-- Direct connection to another computer, invite/reply codes, and cleaning of what it sends. Inert until used. -->
+  <script src="js/coop-online.js?v=1"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-world.js?v=1"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
@@ -2237,10 +2239,17 @@
             </div>
             <button type="button" id="devCompanionOpenBtn" class="settings-small-btn">Open</button>
           </div>
+          <div class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Play online with a friend</div>
+              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open and visible.</div>
+            </div>
+            <button type="button" id="coopInviteBtn" class="settings-small-btn">Invite</button>
+          </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Co-op (test, two windows)</div>
-              <div class="settings-desc">Host, then open a second window on this computer and load the same world with a different farmer. Keep both windows visible. The second window plays on a copy, so nothing it does is saved.</div>
+              <div class="settings-desc">Host, then open a second window on this computer and load the same world with a different farmer. Keep both windows visible. The second window plays on a copy; its farmer is saved by the host.</div>
             </div>
             <button type="button" id="coopHostBtn" class="settings-small-btn">Host</button>
             <button type="button" id="coopOpenGuestBtn" class="settings-small-btn">Open second window</button>

@@ -1,5 +1,4 @@
-// CoopTransport: how co-op messages travel. js/coop-session.js only knows this shape, so going online
-// means adding another create*() here (WebRTC / WebSocket), not changing the session:
+// CoopTransport: how co-op messages travel. js/coop-session.js only knows this shape:
 //   { kind, send(message, { reliable = true }), close(), stats() }  plus the onMessage(message) callback
 //
 // `reliable` messages arrive once and in order. Unreliable ones (positions) may be lost or arrive
@@ -43,5 +42,25 @@
     };
   }
 
-  window.CoopTransport = { createLocal };
+  // A game framed by the join page (coop.html), which holds the connection to the host's computer.
+  function createFramed({ onMessage }) {
+    const counts = { sent: 0, received: 0 };
+    let closed = false;
+    const post = window.parent.HobunjiOnlineJoin.connect(message => { if (!closed) { counts.received++; onMessage(message); } });
+    return {
+      kind: 'online',
+      send(message, { reliable = true } = {}) { if (!closed) { counts.sent++; post(message, { reliable }); } },
+      close() { closed = true; },
+      stats: () => ({ ...counts, ...window.parent.HobunjiOnlineJoin.debug() }),
+    };
+  }
+
+  // Two windows of one computer; the host's side also carries whoever joined from elsewhere (js/coop-online.js).
+  function create(role, options) {
+    if (role === 'join') return window.HobunjiCoopGuest?.online ? createFramed(options) : createLocal(options);
+    const local = createLocal(options);
+    return window.CoopOnline ? window.CoopOnline.attach(local, options.onMessage) : local;
+  }
+
+  window.CoopTransport = { create, createLocal };
 })();
