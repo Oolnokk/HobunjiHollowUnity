@@ -753,5 +753,14 @@
     "reason": "Defers chathead geometry/material/texture disposal by two frames plus submitted-work completion so WebGPU never destroys a texture used in an in-flight submit; bounded, non-recursive beyond the two-frame countdown.",
     "migrationStage": "not-planned",
     "line": 654
+  },
+  {
+    "file": "docs/js/ruin-encounters.js",
+    "owner": "RuinEncounters",
+    "classification": "bounded-animation",
+    "function": "afterFrames",
+    "line": 80,
+    "reason": "Waits a fixed number of drawn frames between two wave skeleton builds, then stops; it does no per-frame work of its own.",
+    "migrationStage": "none"
   }
 ]
