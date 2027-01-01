@@ -110,6 +110,15 @@ for (const offsets of [{ points: [null, [6, 0], [12, 0]] }, { points: [null, [4,
   assert.ok(Math.max(...[...seen].map(k => k % width)) >= Eyes.applyOffsets(base, offsets).points[2][0] - 6, 'and it reaches the tip');
 }
 
+// Paint is only carried to the held stretch of edge, so no strip is left lying
+// along the rest of the rim when the stripe moves away.
+const long = Array.from({ length: 27 }, (_, i) => [5 + i, 5]);
+const under = image((x, y) => x >= 5 && x < 35 && y >= 9 && y < 15);
+for (let i = 0; i < under.data.length; i += 4) under.data[i] = under.data[i + 1] = under.data[i + 2] = 60;
+const short = Eyes.prepareStripe(under, disk, long, [8, 5]);
+assert.strictEqual(alpha(short.fill, 8, 7), 255, 'carried to the held edge');
+assert.strictEqual(alpha(short.fill, 25, 7), 0, 'not carried along the rest of it');
+
 // Drawn slits: ends are a percentage of the middle, following it unless set apart.
 const radii = offsets => Eyes.applyOffsets(eye, offsets).radii;
 radii({}).forEach((r, i) => assert.ok(Math.abs(r - eye.radii[i]) < 1e-9, 'as drawn by default'));

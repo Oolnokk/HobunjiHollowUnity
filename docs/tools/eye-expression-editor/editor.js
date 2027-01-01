@@ -239,7 +239,7 @@
         o.drawImage(disk, 0, 0);
         for (const side of Eyes.SIDES) {
           const spec = geo.eyes[side];
-          if (!stripes.has(spec.image)) stripes.set(spec.image, Eyes.prepareStripe(pixels(await load(spec.image)), pixels(disk), spec.edge));
+          if (!stripes.has(spec.image)) stripes.set(spec.image, Eyes.prepareStripe(pixels(await load(spec.image)), pixels(disk), spec.edge, spec.points[0]));
           const warped = Eyes.warpStripe(stripes.get(spec.image), spec, Eyes.offsetsForSide('stripe', geo, state, side), { thin: blink ? 0.4 : 1 });
           o.drawImage(fromRgba(warped), 0, 0);
         }

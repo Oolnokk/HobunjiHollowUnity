@@ -158,11 +158,15 @@
   }
 
   // Split a stripe into what bends. Along `edge` (the disk-edge curve it follows,
-  // from eye-geometry.json) only a hairline stays put, and the grey paint is
-  // carried across the rim ink to that hairline: the mesh between them stretches
+  // from eye-geometry.json) only a hairline around `root` stays put, as far each
+  // way as the curve's nearer end. The grey paint is carried across the rim ink
+  // to that hairline and nowhere else: the mesh between them stretches
   // however far the stripe moves, so no gap can open.
-  function prepareStripe(stripe, disk, edge) {
+  function prepareStripe(stripe, disk, edge, root = edge[edge.length >> 1]) {
     const { width, height } = stripe;
+    const fromRoot = p => Math.hypot(p[0] - root[0], p[1] - root[1]);
+    const span = Math.min(fromRoot(edge[0]), fromRoot(edge[edge.length - 1]));
+    const held = edge.filter(p => fromRoot(p) <= span);
     const paint = [];
     let x0 = width, y0 = height, x1 = 0, y1 = 0;
     // The grey paint without its ink: what gets bent before the outline is redrawn.
@@ -176,9 +180,11 @@
     const painted = new Uint8ClampedArray(fill.data);
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const o = (y * width + x) * 4, d = depth[y * width + x];
-      if (fill.data[o + 3] >= 128 || !d || d > outline || !edge.some(p => Math.hypot(p[0] - x, p[1] - y) <= outline)) continue;
+      if (fill.data[o + 3] >= 128 || !d || d > outline || !held.some(p => Math.hypot(p[0] - x, p[1] - y) <= outline)) continue;
       let best = Infinity, from = -1;
       for (let i = 0; i < paint.length; i += 2) {
+        // Copy solid grey, not the art's darkening toward its outline.
+        if (Math.max(fill.data[(paint[i + 1] * width + paint[i]) * 4], fill.data[(paint[i + 1] * width + paint[i]) * 4 + 1]) < 46) continue;
         const gap = (paint[i] - x) ** 2 + (paint[i + 1] - y) ** 2;
         if (gap < best) { best = gap; from = (paint[i + 1] * width + paint[i]) * 4; }
       }
@@ -188,7 +194,7 @@
       if (!painted[(y * width + x) * 4 + 3]) continue;
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
     }
-    return { stripe, disk, depth, edge, fill: { width, height, data: painted }, bounds: { x0, y0, x1, y1 } };
+    return { stripe, disk, depth, held, root, fill: { width, height, data: painted }, bounds: { x0, y0, x1, y1 } };
   }
 
   function bilinear(image, x, y, out, o) {
@@ -254,7 +260,7 @@
   // Bend the stripe from its default spline onto the customized one. Returns a
   // full-frame RGBA layer to draw over the eyeless disk. `thin` (< 1) is a blink.
   function warpStripe(prepared, base, offsets, { thin = 1 } = {}) {
-    const { stripe, disk, depth, edge, fill, bounds } = prepared;
+    const { stripe, disk, depth, fill, root, bounds } = prepared;
     const { width, height } = stripe;
     const moved = applyOffsets({ ...base, radii: null }, { points: [null, offsets?.points?.[1], offsets?.points?.[2]], curves: offsets?.curves });
     const thickness = offsets?.thickness || 1, tip = (offsets?.tip ?? 100) / 100;
@@ -270,11 +276,8 @@
       const lead = i < half ? (i / half) * (1 - i / half) : 0;
       return [p.x - from[i].x + lead * (moved.points[1][0] - base.points[1][0]), p.y - from[i].y + lead * (moved.points[1][1] - base.points[1][1])];
     });
-    // Held: the curve the root sits in the middle of, as far each way as its
-    // nearer end. A blink narrows toward the spine, so it holds less of it.
-    const fromRoot = p => Math.hypot(p[0] - base.points[0][0], p[1] - base.points[0][1]);
-    const span = Math.min(fromRoot(edge[0]), fromRoot(edge[edge.length - 1]));
-    const held = edge.filter(p => fromRoot(p) <= (thin < 1 ? Math.min(7, span) : span));
+    // A blink narrows toward the spine, so it holds less of the edge.
+    const held = thin < 1 ? prepared.held.filter(p => Math.hypot(p[0] - root[0], p[1] - root[1]) <= 7) : prepared.held;
     const falloff = 3.5; // Only the edge itself is held.
 
     // Where the sheet's vertex at source pixel (x, y) ends up.
