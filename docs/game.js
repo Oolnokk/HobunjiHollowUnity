@@ -6689,6 +6689,7 @@
         if (!best) return false;
         desktopLockOnActive = true;
         manualAutoTarget = best;
+        window.AutoTargetCycle.soft.reset();
         invalidateAutoTargetCache();
         window.GameFeel?.blip?.(1318.5, 0.2, 0.5);
         return true;
@@ -6800,6 +6801,8 @@
 
       function updateMobileAutoTargetCamera(dt) {
         if (!player.lunging) window.AutoTargetCycle?.killPause.tick(dt); // A kill mid-lunge still gets its full pause after landing.
+        const soft = window.AutoTargetCycle.soft;
+        soft.watchLook(cameraAzimuthOffsetDeg, dt);
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target && !window.AutoTargetCycle?.killPause.pending()) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
@@ -6838,6 +6841,13 @@
         // Keep independent look mode across cycling and landing: feeding its rotated
         // view into the legacy orbit controller creates a false angular error.
         if (mobileAutoElevatedTarget && mobileAutoElevatedTarget !== target) mobileAutoElevatedTarget = target;
+        camera.updateMatrixWorld?.();
+        if (soft.looking() && Math.abs(autoTargetViewBearing(target)) > autoTargetViewHalfAngle()) { // Turned away from it: let go.
+          manualAutoTarget = null;
+          invalidateAutoTargetCache();
+          resetAutoTargetCameraTracking();
+          return;
+        }
         mobileAutoCameraTarget = target;
         mobileAutoTrackingFrame = gameFrameSerial;
         // The legacy orbit can center ground targets, but an elevated target can
@@ -6857,7 +6867,8 @@
           // azimuth rather than spinning the player around an arbitrary heading.
           if (horizontalTiles > 0.15) {
             const yaw = angleDiff(activeCameraAzimuthRad(), Math.atan2(-dx, -dz));
-            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yaw, dt, distanceTiles, multiplier) * 180 / Math.PI);
+            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(softAutoTargetYaw(target, yaw), dt, distanceTiles, multiplier) * 180 / Math.PI);
+            soft.noteAssist(cameraAzimuthOffsetDeg);
           }
           const desiredOrbitPitch = Math.max(8, Math.min(70, basePitch - Math.atan2(mobileAutoElevation, Math.max(horizontalTiles, 0.15)) * 90 / Math.PI));
           const pitchError = (desiredOrbitPitch - basePitch - cameraAngleOffsetDeg) * Math.PI / 180;
@@ -6880,10 +6891,11 @@
         mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / cameraTrackingSpeed;
         const turnMultiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * cameraTrackingSpeed; // Retains post-attack recovery and the shared frame-rate-independent integrator.
         const orbitGain = Math.max(1, Math.hypot(horizontal, mobileAutoTargetView.y) / Math.max(0.5, distanceTiles)); // Compensates a long camera boom: orbiting the player moves a close target less than rotating a camera in place.
-        const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, yawError * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
-        const pitchCorrection = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitchError * orbitGain)); // Same bounded correction for a close target's vertical movement.
+        const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, softAutoTargetYaw(target, yawError) * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
+        const pitchCorrection = soft.looking() ? 0 : Math.max(-Math.PI / 2, Math.min(Math.PI / 2, soft.deadZone(pitchError, soft.CONFIG.pitchDeadZoneRad) * orbitGain)); // Same bounded correction for a close target's vertical movement.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yawCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
         cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI, basePitch);
+        soft.noteAssist(cameraAzimuthOffsetDeg);
         mobileAutoCameraActive = true;
         _cachedPerspectiveTargetAt = -1;
       }
@@ -7191,6 +7203,7 @@
           if (closestThreat) { manualAutoTarget = closestThreat; return closestThreat; }
           if (desktopLockOnActive) { manualAutoTarget = null; return null; } // Desktop lock-on cannot silently pass to passive prey.
         }
+        if (!preview) softRetargetAutoTarget();
         if (meleeWeaponOut()) {
           const target = meleeAttackTargetCandidate(preview); // The same selection serves attacks and the read-only prey availability preview.
           if (!preview) manualAutoTarget = target;
@@ -7206,6 +7219,44 @@
         }
         if (!preview) manualAutoTarget = best;
         return best;
+      }
+
+      const softTargetView = new THREE.Vector3(); // Scratch camera-local combat point for soft-assist bearings.
+      const softOtherBearings = []; // Reused list of the other on-screen attackers.
+      function autoTargetViewBearing(target) {
+        resolveAutoTargetAimPoint(target, softTargetView).applyMatrix4(camera.matrixWorldInverse);
+        return Math.atan2(softTargetView.x, -softTargetView.z);
+      }
+      function autoTargetViewHalfAngle() { // Slightly inside the screen edge.
+        return Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov || 50) / 2) * (camera.aspect || 1)) * 0.85;
+      }
+      function isAutoTargetThreat(c) {
+        return (c.state === 'chase' || c.state === 'searching') && !c.denDisplacedPrey
+          && c._porakanekiPlannerControlled !== true && !(c._chunkCombatTarget?.health > 0);
+      }
+      function softRetargetAutoTarget() {
+        if (!desktopLockOnActive || !manualAutoTarget || !autoTargetCandidateValid(manualAutoTarget, autoTargetRetentionRange())) return;
+        if (player.lunging || meleeAttackCurrentlyActive()) return; // A committed swing keeps its target.
+        const range = Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES);
+        camera.updateMatrixWorld?.();
+        manualAutoTarget = window.AutoTargetCycle.soft.choose(manualAutoTarget, hostileObjects, c => {
+          const distance = autoTargetCandidateDistance(c, c === manualAutoTarget ? autoTargetRetentionRange() : range);
+          if (!Number.isFinite(distance) || (c !== manualAutoTarget && distance > range)) return null;
+          return { distance01: distance / range, bearingRad: autoTargetViewBearing(c), visible: autoTargetVisible(c), opening: !!c.prone, threat: isAutoTargetThreat(c) };
+        });
+      }
+
+      // Nudge, don't drag: ignore small errors and never swing another on-screen attacker out of view.
+      function softAutoTargetYaw(target, errorRad) {
+        const soft = window.AutoTargetCycle.soft;
+        if (soft.looking()) return 0;
+        softOtherBearings.length = 0;
+        const range = TILE * LOCK_ON_ACQUIRE_TILES;
+        for (const c of hostileObjects) {
+          if (c === target || !isAutoTargetThreat(c) || !autoTargetCandidateValid(c, range)) continue;
+          softOtherBearings.push(autoTargetViewBearing(c));
+        }
+        return soft.limitYaw(soft.deadZone(errorRad, soft.CONFIG.yawDeadZoneRad), softOtherBearings, autoTargetViewHalfAngle());
       }
 
       function invalidateAutoTargetCache() {
@@ -7318,6 +7369,7 @@
         }
         if (!best) return false;
         manualAutoTarget = best;
+        window.AutoTargetCycle.soft.pin();
         invalidateAutoTargetCache();
         return true;
       }
@@ -7343,6 +7395,7 @@
         }
         if (!next) return false;
         manualAutoTarget = next;
+        window.AutoTargetCycle.soft.pin();
         invalidateAutoTargetCache();
         return true;
       }

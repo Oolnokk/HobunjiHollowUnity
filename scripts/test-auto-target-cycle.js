@@ -133,4 +133,33 @@ scope.updateEnemyVitalsAimHud(true);
 assert.equal(latest(),null,'pause clears focus');
 assert.ok(game.indexOf('updateEnemyVitalsAimHud(paused);') > game.indexOf('updateCameraPosition(); // Paired choreography'), 'HUD owner runs after final camera pose');
 
+// Soft assist: drift to a clearly better opening, respect picks and looking, keep other attackers on screen.
+{
+  const sandbox = { window: {} };
+  require('node:vm').runInNewContext(require('node:fs').readFileSync('docs/js/auto-target-cycle.js', 'utf8'), sandbox);
+  const soft = sandbox.window.AutoTargetCycle.soft;
+  const s = (distance01, bearingRad = 0, extra = {}) => ({ distance01, bearingRad, visible: true, opening: false, threat: true, ...extra });
+  const pick = (current, others) => soft.choose(current, [current, ...others], c => c);
+  const held = s(0.8);
+  soft.reset();
+  assert.equal(pick(held, [s(0.65, 0.2)]), held, 'a marginally better enemy does not steal the target');
+  const close = s(0.2, 0.5);
+  assert.equal(pick(held, [close]), close, 'a clearly closer enemy takes over');
+  assert.equal(pick(held, [close]), held, 'no second switch inside the cooldown');
+  soft.reset();
+  const floored = s(0.6, 0.2, { opening: true });
+  assert.equal(pick(held, [floored]), floored, 'a prone enemy is an opening');
+  soft.reset();
+  assert.equal(pick(held, [s(0.1, 0, { threat: false })]), held, 'never drifts from an attacker to passive prey');
+  soft.pin();
+  assert.equal(pick(held, [close]), held, 'a deliberate pick is held');
+  soft.reset();
+  soft.watchLook(0, 0.016); soft.noteAssist(3); soft.watchLook(3, 0.016);
+  assert.equal(soft.looking(), false, 'the assist\'s own camera movement is not the player');
+  soft.watchLook(20, 0.016);
+  assert.equal(soft.looking(), true, 'player camera movement suspends the assist');
+  assert.equal(soft.deadZone(0.1, 0.17), 0);
+  assert.equal(soft.limitYaw(2, [-0.3], 0.6), 0.6 - 0.3, 'turn stops before an on-screen enemy leaves view');
+  assert.equal(soft.limitYaw(2, [2.5], 0.6), 2, 'already off-screen enemies do not constrain');
+}
 console.log('Auto-target cycle and manual vitals focus tests passed');

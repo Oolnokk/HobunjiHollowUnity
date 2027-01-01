@@ -326,10 +326,22 @@
     if (hud || typeof document === 'undefined') return hud;
     const root = document.createElement('div');
     root.id = 'companionDownedHud';
-    root.style.cssText = 'position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:60;padding:4px 12px;border-radius:14px;background:rgba(20,12,12,.78);color:#ffd9c9;border:1px solid rgba(255,140,110,.55);font:700 13px system-ui,sans-serif;pointer-events:none;display:none;';
+    root.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:60;padding:4px 12px;border-radius:14px;background:rgba(20,12,12,.78);color:#ffd9c9;border:1px solid rgba(255,140,110,.55);font:700 13px system-ui,sans-serif;pointer-events:none;display:none;';
     document.body?.appendChild(root);
     hud = { root };
     return hud;
+  }
+
+  // Sits under the locked enemy's resource bars; takes their spot while no enemy is shown.
+  let hudPlacedAt = -Infinity;
+  function placeHud(root, force) {
+    const now = performance.now();
+    if (!force && now - hudPlacedAt < 150) return; // Measuring the bars forces layout.
+    hudPlacedAt = now;
+    const bars = document.getElementById?.('targetVitalsBar');
+    const top = bars?.classList.contains('is-active')
+      ? `${Math.round(bars.offsetTop + bars.offsetHeight + 6)}px` : 'calc(var(--oy) + 2 * var(--row) + 40px)';
+    if (root.style.top !== top) root.style.top = top;
   }
 
   function refreshHud() {
@@ -337,10 +349,13 @@
     const active = progression()?.activeEntryForRole?.('companion');
     const record = active ? downed.get(active.id) : null;
     if (record) text = `🐾 ${record.name} is down — rallies in ${Math.max(0, Math.ceil(record.remainingS))}s`;
-    if (text === hudText) return;
+    const changed = text !== hudText;
+    if (!changed && !text) return;
     hudText = text;
     const els = hudEls();
     if (!els) return;
+    placeHud(els.root, changed);
+    if (!changed) return;
     els.root.textContent = text;
     els.root.style.display = text ? 'block' : 'none';
   }

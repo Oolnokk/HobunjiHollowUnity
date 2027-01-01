@@ -136,5 +136,63 @@
     seconds: KILL_PAUSE_S,
   };
 
-  root.AutoTargetCycle = { killPause, next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
+  // Soft assist: the selection drifts to a clearly better opening and the camera only nudges. game.js gathers the
+  // facts (distance, bearing, visibility) and applies the result; everything here is arithmetic on those.
+  const SOFT = Object.freeze({
+    switchMargin: 0.3, // A challenger must score this much better than the current target.
+    switchCooldownS: 0.35, // Shortest time between two automatic switches.
+    pinS: 2.5, // A flicked/cycled/dragged pick is left alone this long.
+    lookYieldS: 0.6, // Camera assist stays off this long after the player turns the camera.
+    lookThresholdDeg: 0.3, // Per-frame camera change that counts as the player's own.
+    yawDeadZoneRad: 10 * Math.PI / 180, pitchDeadZoneRad: 6 * Math.PI / 180,
+    bearingWeight: 0.6, // Score per 90 degrees away from camera forward; distance costs 1.0 per full range.
+    openingBonus: 0.35, // A floored enemy is worth switching to.
+  });
+  let clockS = 0, pinnedUntilS = 0, switchAfterS = 0, lookUntilS = 0, assistYawDeg = null;
+  const soft = {
+    CONFIG: SOFT,
+    // assistedYawDeg is what the assist itself left last frame; any other movement is the player looking around.
+    watchLook(yawDeg, dt) {
+      clockS += Math.max(0, Math.min(0.1, Number(dt) || 0));
+      if (assistYawDeg !== null && Math.abs(((yawDeg - assistYawDeg + 540) % 360) - 180) > SOFT.lookThresholdDeg) {
+        lookUntilS = clockS + SOFT.lookYieldS;
+        pinnedUntilS = 0; // Looking away overrides an earlier pick.
+      }
+      assistYawDeg = yawDeg;
+    },
+    noteAssist(yawDeg) { assistYawDeg = yawDeg; },
+    looking: () => clockS < lookUntilS,
+    pin() { pinnedUntilS = clockS + SOFT.pinS; },
+    reset() { pinnedUntilS = switchAfterS = lookUntilS = 0; assistYawDeg = null; },
+    // sample(c) returns { distance01, bearingRad, visible, opening, threat } or null when c is not a candidate.
+    choose(current, candidates, sample) {
+      if (!current || clockS < pinnedUntilS || clockS < switchAfterS) return current;
+      const now = sample(current);
+      if (!now) return current;
+      const score = s => Math.abs(s.bearingRad) / (Math.PI / 2) * SOFT.bearingWeight + s.distance01 - (s.opening ? SOFT.openingBonus : 0);
+      let best = current, bestScore = now.visible ? score(now) - SOFT.switchMargin : Infinity; // A hidden target yields to any visible one.
+      for (const c of candidates) {
+        if (c === current) continue;
+        const s = sample(c);
+        if (!s || !s.visible || (now.threat && !s.threat)) continue; // Never drift from an attacker to passive prey.
+        const value = score(s);
+        if (value < bestScore) { best = c; bestScore = value; }
+      }
+      if (best !== current) switchAfterS = clockS + SOFT.switchCooldownS;
+      return best;
+    },
+    deadZone: (errorRad, zoneRad) => Math.sign(errorRad) * Math.max(0, Math.abs(errorRad) - zoneRad),
+    // Camera turn toward the target (positive turns right) that never pushes an enemy already on screen off it.
+    limitYaw(turnRad, otherBearingsRad, halfViewRad) {
+      let low = -Math.PI, high = Math.PI;
+      for (const bearing of otherBearingsRad) {
+        if (!(Math.abs(bearing) <= halfViewRad)) continue;
+        low = Math.max(low, bearing - halfViewRad);
+        high = Math.min(high, bearing + halfViewRad);
+      }
+      return Math.max(low, Math.min(high, turnRad));
+    },
+  };
+
+  root.AutoTargetCycle = { soft, killPause, next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
 })(typeof window !== 'undefined' ? window : globalThis);
