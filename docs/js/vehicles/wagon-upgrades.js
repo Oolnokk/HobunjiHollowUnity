@@ -17,8 +17,8 @@
     { bar: 'bar_silver', bars: 30, ore: 'ore_hronium', gold: 50000 },
     { bar: 'bar_silver', bars: 40, ore: 'ore_kanthium', gold: 75000 },
   ];
-  // Each tier improves a different thing; speed/jump steps are spread so current speed
-  // (1.10xRUN) lands upper-mid and jump maxes above double.
+  // Each tier improves a different thing; gearing adds speed above the restored
+  // 1.10xRUN base and jump maxes above double.
   const CATALOG = [
     { id: 'cargo-racks', tier: 0, label: 'Cargo Racks', stat: 'cargoSlots', amount: 1 },
     { id: 'reinforced-bed', tier: 0, label: 'Reinforced Bed', stat: 'maxHealth', amount: 25 },
@@ -75,9 +75,9 @@
     const sameTier = appliedIds(record).filter(other => BY_ID[other].tier === entry.tier).length;
     return { gold: base.gold * (1 + sameTier), [base.bar]: base.bars, [base.ore]: 25 };
   }
-  // Derived stats once per refresh; base speed much slower than today's 1.10xRUN.
+  // Derived stats once per refresh; base cruise is independent of player speed buffs.
   function deriveStats(record) {
-    const stats = { speedRun: 0.60, jumpMul: 1, cargoSlots: 4, maxHealth: 100, blastResist: 0,
+    const stats = { speedRun: 1.10, jumpMul: 1, cargoSlots: 4, maxHealth: 100, blastResist: 0,
       accel: 1, brake: 1, turn: 1, offRoad: 0.75, maxStep: 0.42, wheatMax: 6, boardingDefense: 0 };
     for (const id of appliedIds(record)) { const e = BY_ID[id]; stats[e.stat] += e.amount; }
     stats.cruiseSpeed = RUN * stats.speedRun;
