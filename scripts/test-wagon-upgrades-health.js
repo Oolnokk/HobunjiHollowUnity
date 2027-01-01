@@ -14,10 +14,26 @@ const c0 = U.costFor('cargo-racks', {}), c1 = U.costFor('reinforced-bed', { upgr
 assert.strictEqual(Object.values(c0).includes(25), true);
 assert.strictEqual(c1.gold, c0.gold * 2);
 // Speed/jump curves.
-assert.strictEqual(U.deriveStats({}).speedRun, 0.60);
+const baseStats = U.deriveStats({});
+const defs = require('../docs/js/vehicles/vehicle-defs.js');
+const sim = require('../docs/js/vehicles/wagon-sim.js');
+assert.strictEqual(baseStats.speedRun, 1.10);
+assert.strictEqual(baseStats.cruiseSpeed, defs.wagon.cruiseSpeed);
+assert.ok(Math.abs(U.deriveStats({ upgrades: ['gearing-1'] }).speedRun - 1.30) < 1e-9);
 const all = { upgrades: U.CATALOG.map(e => e.id) };
-assert.ok(Math.abs(U.deriveStats(all).speedRun - 1.40) < 1e-9);
+assert.ok(Math.abs(U.deriveStats(all).speedRun - 1.90) < 1e-9);
 assert.ok(U.deriveStats(all).jumpMul >= 2.4);
+// Actual motion uses the restored cruise for both ordinary and upgraded wagons.
+for (const stats of [baseStats, U.deriveStats(all)]) {
+  const wagonDef = { ...defs.wagon, offRoadSpeed: Math.min(1, stats.offRoad) };
+  for (const onRoad of [true, false]) {
+    const wagon = sim.create(0, 0, 0, wagonDef, { speed: 1, accel: 1, stamina: 1, turn: 1 });
+    const env = { blocked: () => false, onRoad: () => onRoad };
+    for (let i = 0; i < 240; i++) sim.step(wagon, { drive: true, cruiseSpeed: stats.cruiseSpeed }, env, 1 / 60);
+    const expected = stats.cruiseSpeed * (onRoad ? 1 : wagonDef.offRoadSpeed);
+    assert.ok(Math.abs(wagon.speed - expected) < 0.01);
+  }
+}
 // Blast only via applyBlast; non-blast has no path. Falloff/resist/break.
 assert.strictEqual(U.applyBlast({}, 0, 0, 2), null);
 assert.strictEqual(U.applyBlast({}, 34, 99, 2), null);
