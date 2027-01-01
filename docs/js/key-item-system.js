@@ -139,15 +139,15 @@
         fragment.appendChild(button);
       }
       list.replaceChildren(fragment);
-      // mail-delivery.js keys its menu-path pulse off this body class. It used to be
-      // body:has(#invKeyList .mail-unread), and that descendant :has() made Chrome
-      // restyle extra elements on unrelated DOM text writes. Written only on change.
-      const hasUnread = [...definitions.values()].some(definition => definition.isUnread?.() && has(definition.id)); // Orders tab pulse, even though letters no longer render here.
-      const body = document.body;
-      if (body && body.classList.contains('mail-unread-present') !== hasUnread) body.classList.toggle('mail-unread-present', hasUnread);
+      // Orders owns unread visibility (accepted/expired trade letters are no longer actionable).
+      // Keep a fallback for hosts which load the key system without the Orders panel.
+      if (!global.OrdersPanel?.render?.()) {
+        const hasUnread = [...definitions.values()].some(definition => definition.isUnread?.() && has(definition.id));
+        const body = document.body;
+        if (body && body.classList.contains('mail-unread-present') !== hasUnread) body.classList.toggle('mail-unread-present', hasUnread);
+      }
       const badge = list.parentElement?.querySelector?.('.inv-key-badge'); // The original world-only badge must describe the player-save section too.
       if (badge && badge.textContent !== 'Character + world') badge.textContent = 'Character + world'; // Avoid unnecessary MutationObserver churn on repeated menu renders.
-      global.OrdersPanel?.render?.(); // Letter ownership/read changes refresh the Orders tab and its badge.
       return true;
     } catch (error) {
       global.__farmLog?.('[key-items] Could not refresh Pack key list: ' + String(error?.message || error), 'warn'); // Mobile-visible log rather than a silent UI exception.

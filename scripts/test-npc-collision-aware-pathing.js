@@ -229,20 +229,31 @@ function makeMovingWalker(id, x, z, target) {
   return window.NpcPathfinding.decorateWalkerCollision(moving);
 }
 const exitWalker = makeMovingWalker('exit_detour', 1.5, 1.5, { area: 'upstairs', c: 4, r: 4 }); // Final goal is the occupied chair on another map, so planning toward it here would fail.
-const exitTick = vm.runInNewContext('(function(dt) {' + exitBranchSource + '})', { // Executes exactly the exit branch run by update().
+const walkingGroundSource = gameSource.slice(gameSource.indexOf('      function cardTerrainYAt('), gameSource.indexOf('      function resolveNpcSpawnPosition(')); // Real footing and post-collision grounding helpers.
+exitWalker.root.position.y = 0.55; // Starts elevated, then descends to the flat interior ground fixture.
+exitWalker.groundShadow = { position: { y: 0 } };
+const exitTick = vm.runInNewContext(walkingGroundSource + '\n(function(dt) {' + exitBranchSource + '})', { // Executes exactly the exit branch run by update().
   root: exitWalker.root, targetArea: 'upstairs', target: exitWalker.currentScheduleTarget, differentHome: false,
   npcHomeRouteOptions: () => ({ fromHomeId: null, toHomeId: null }),
   findNpcAreaLink: () => ({ exit: { c: 3, r: 1 }, spawn: { c: 0, r: 0 }, toArea: 'upstairs' }),
-  npcMovementConfig: deps.npcMovementConfig, canNpcBeeline: window.NpcPathfinding.canNpcBeeline,
+  cfg: deps.npcMovementConfig(), npcMovementConfig: deps.npcMovementConfig, canNpcBeeline: window.NpcPathfinding.canNpcBeeline,
+  tileSurfaceYInArea: () => 0.2, characterGroundShadowSurfaceOffset: () => 0.02, // Flat floor and its native shadow offset; real helpers sample the resolved XZ.
   _isBuildingArea: deps.isBuildingArea || (() => false), currentArea: 'farm', // Unbuilt interiors share that branch.
   _isZoneArea: deps.isZoneArea, npcGridForArea: deps.npcGridForArea, // The production offscreen-zone branch reads these helpers before trying its ordinary exit route.
   rec: exitWalker.rec, window, currentArea: 'interior', Math,
 });
 for (let frame = 0; frame < 900 && exitWalker.area === 'interior'; frame++) {
   exitTick.call(exitWalker, 1 / 60);
-  if (exitWalker.area === 'interior') assert.ok(window.NpcPathfinding.isNpcPositionWalkable('interior', exitWalker.root.position.x, exitWalker.root.position.z), 'exit detour stays collision-free');
+  if (exitWalker.area === 'interior') {
+    assert.ok(window.NpcPathfinding.isNpcPositionWalkable('interior', exitWalker.root.position.x, exitWalker.root.position.z), 'exit detour stays collision-free');
+    assert.equal(exitWalker._npcFootingY, 0.2, 'detouring NPC updates physical footing instead of retaining its doorway height');
+    assert.equal(exitWalker._npcFootingX, exitWalker.root.position.x, 'footing samples the accepted collision-resolved X');
+    assert.equal(exitWalker._npcFootingZ, exitWalker.root.position.z, 'footing samples the accepted collision-resolved Z');
+    assert.ok(Math.abs(exitWalker.root.position.y + exitWalker.groundShadow.position.y - 0.22) < 1e-9, 'detouring NPC shadow stays on its floor');
+  }
 }
 assert.equal(exitWalker.area, 'upstairs', 'cross-map NPC follows the detour and reaches the exit instead of pressing into the wall');
+assert.ok(Math.abs(exitWalker.root.position.y - 0.2) < 1e-6, 'NPC body descends during the detour, not on arrival');
 
 const recoveryWalker = makeMovingWalker('path_replacement', 1.7, 1.5, { c: 3, r: 1, routeId: 'test' }); // Starts with a stale path whose next hop crosses the thin wall.
 recoveryWalker._gridPath = [{ col: 2, row: 1 }, { col: 3, row: 1 }];

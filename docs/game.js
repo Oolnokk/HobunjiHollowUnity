@@ -15070,6 +15070,19 @@
         walker._npcFootingY = y; walker._npcFootingX = x; walker._npcFootingZ = z; walker._npcFootingArea = area;
         return y;
       }
+      // Shared post-movement grounding for every ordinary schedule walking branch.
+      // Run after collision resolution so the sampled position is the accepted XZ.
+      function syncNpcWalkingGround(walker, dt, bobConfig = null, allowAnimalBob = false) {
+        if (walker._npcCliffClimb) return; // A committed cliff traversal owns all three coordinates.
+        const root = walker.root; // Physical footing and visual root use the same accepted XZ.
+        const ty = walker._cliffNpcY ?? npcFootingYAt(walker, walker.area, root.position.x, root.position.z);
+        root.position.y += (ty - root.position.y) * (1 - Math.exp(-13.4 * dt));
+        if (bobConfig && (allowAnimalBob || !walker.animalDef) && walker._moveSpeedTiles > 0.05) {
+          const npcBobEffort = window.FormatUtils.clamp(walker._moveSpeedTiles / (bobConfig.speedTilesPerSecond ?? 1.25), 0, 1);
+          window.RigTransformLayers?.setAxis(root, 'npc-move-bob', 'position', 'y', Math.sin(performance.now() / 120) * (MOVE_BOB_WALK_AMP + (MOVE_BOB_RUN_AMP - MOVE_BOB_WALK_AMP) * npcBobEffort));
+        }
+        walker.groundShadow.position.y = ty - root.position.y + characterGroundShadowSurfaceOffset();
+      }
       function resolveNpcSpawnPosition(rec, target) {
         const legacy = target?.legacyPath || null;
         if (legacy?.nodes?.length) { const [c, r] = legacy.nodes[0]; return { area: legacy.area || target?.area || 'farm', c, r }; }
@@ -16106,6 +16119,7 @@
               const safe = window.NpcPathfinding?.nearestWalkableTile?.(this.area, targetC, targetR);
               if (safe) this.moveToward(safe.c + 0.5, safe.r + 0.5, dt * 1.55);
               this.state = 'wildlife-flight';
+              syncNpcWalkingGround(this, dt); // Flight also returns before the normal schedule movement tail.
               return;
             }
             if (this.animalDef && !this._animalSleepPresentationRegistered && window.AnimalSleepPresentation?.registerExternalSleeper) {
@@ -16294,6 +16308,7 @@
                     this.state = 'grid-path';
                     this._stepGridPath(exitTarget, dt);
                   }
+                  syncNpcWalkingGround(this, dt, cfg); // The next-door leg returns early: never retain the previous door's height while walking.
                 }
                 return;
               }
@@ -16343,13 +16358,7 @@
               // normally from wherever it was left.
               if (isVisibleArea) {
                 this._updateStationWander(target, dt);
-                const wty = this._cliffNpcY ?? npcFootingYAt(this, this.area, root.position.x, root.position.z); // Actual XZ + tracked physical footing ceiling, like the player.
-                root.position.y += (wty - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Framerate-independent ground-snap: same catch-up feel at any dt, not just one frame's worth per call.
-                if (this._moveSpeedTiles > 0.05) {
-                  const npcBobEffort = window.FormatUtils.clamp(this._moveSpeedTiles / (cfg.speedTilesPerSecond ?? 1.25), 0, 1);
-                  window.RigTransformLayers?.setAxis(root, 'npc-move-bob', 'position', 'y', Math.sin(performance.now() / 120) * (MOVE_BOB_WALK_AMP + (MOVE_BOB_RUN_AMP - MOVE_BOB_WALK_AMP) * npcBobEffort));
-                }
-                groundShadow.position.y = wty - root.position.y + characterGroundShadowSurfaceOffset();
+                syncNpcWalkingGround(this, dt, cfg, true);
               }
               return;
             }
@@ -16507,19 +16516,7 @@
               this.routeNode = this.routeTarget; this.routeTarget = null; this.routePath = null; this.state = 'on-route';
             }
             if (this.state === 'breakoff') this.state = 'idle';
-            const ty = this._cliffNpcY ?? npcFootingYAt(this, this.area, root.position.x, root.position.z); // Actual XZ + tracked physical footing ceiling, like the player; tile-centre sampling floated NPCs beside decks.
-            root.position.y += (ty - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Framerate-independent ground-snap.
-            // Bob animation when moving — mirrors the player's own
-            // effort-based move bob (updateMovement): amplitude ramps from
-            // the calm-walking baseline up to the full-effort peak as this
-            // NPC's own actual movement speed (tiles/sec, from moveDistTiles
-            // above) approaches its own max (cfg.speedTilesPerSecond),
-            // rather than a flat distance whenever it's walking at all.
-            if (!this.animalDef && this._moveSpeedTiles > 0.05) {
-              const npcBobEffort = window.FormatUtils.clamp(this._moveSpeedTiles / (cfg.speedTilesPerSecond ?? 1.25), 0, 1);
-              window.RigTransformLayers?.setAxis(root, 'npc-move-bob', 'position', 'y', Math.sin(performance.now() / 120) * (MOVE_BOB_WALK_AMP + (MOVE_BOB_RUN_AMP - MOVE_BOB_WALK_AMP) * npcBobEffort));
-            }
-            groundShadow.position.y = ty - root.position.y + characterGroundShadowSurfaceOffset();
+            syncNpcWalkingGround(this, dt, cfg);
           },
         };
         await window.NpcWardrobe?.syncWalkerOutfit?.(walker); // Rechecks after async avatar construction so a restore landing mid-build cannot leave this newly spawned walker rendering stale clothes.
@@ -21028,6 +21025,7 @@
       function buildInventoryGrid() {
         if (window.__hobunjiGameStarted) window.PackRecent?.observeClothing(packClothing); // Detect garment grants even when the Pack is closed.
         if (!menuOpen) return; // Opening/switching to Pack rebuilds it; offscreen loot must not recreate dozens of DOM nodes.
+        if (document.getElementById('mpInventory')?.matches('.active.inv-mode-orders')) window.OrdersPanel?.render?.(); // Refresh visible order requirements after inventory changes, not each frame.
         const grid = document.getElementById('invGrid');
         if (!grid) return;
         grid.innerHTML = '';
@@ -38812,6 +38810,8 @@
         getDayPart: dayPartNow,
         getPlayerNickname: () => (_playerData || window.__hobunjiPlayerProfile)?.nickname || 'friend',
       });
+
+      window.OrdersPanel?.bindDeps({ ITEM_DEFS, WMAP_ZONE_LABELS, inventory }); // Read-only order labels and live pack counts.
 
       window.BountyBoard?.init({
         getQuestProgress: () => window.QuestProgressStore.snapshot(),
