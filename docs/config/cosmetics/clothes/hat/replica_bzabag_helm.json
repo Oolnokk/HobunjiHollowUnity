@@ -7,6 +7,12 @@
     "material:cloth"
   ],
   "specialHeadwearRules": false,
+  "maskOnTop": true,
+  "wornOverrides": [
+    { "slot": "hood", "excludeIdIncludes": ["facewrap"], "hideMaterialKind": "cloth" },
+    { "slot": "mask", "hideMaterialKind": "metal" },
+    { "idIncludes": ["headband", "circlet", "crown"], "hideMaterialKind": "metal" }
+  ],
   "onlyExactSpeciesVariant": true,
   "meta": {
     "name": "Replica Helm of Bzabag"
@@ -43,7 +49,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -66,7 +72,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -97,7 +103,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -120,7 +126,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -151,7 +157,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -174,7 +180,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -205,7 +211,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -228,7 +234,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -259,7 +265,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -282,7 +288,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -313,7 +319,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -336,7 +342,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -367,7 +373,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -390,7 +396,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -421,7 +427,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -444,7 +450,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -475,7 +481,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -498,7 +504,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -529,7 +535,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png"
               }
             },
             "front": {
@@ -552,7 +558,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png"
               }
             }
           }
@@ -583,7 +589,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m_behind.png"
               }
             },
             "front": {
@@ -606,7 +612,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
             }
           }
@@ -637,7 +643,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m_behind.png"
               }
             },
             "front": {
@@ -660,7 +666,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
             }
           }
@@ -691,7 +697,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m_behind.png"
               }
             },
             "front": {
@@ -714,7 +720,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_kenkari_m_behind.png"
               }
             }
           }
@@ -745,7 +751,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m_behind.png"
               }
             },
             "front": {
@@ -768,7 +774,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_kenkari_m_behind.png"
               }
             }
           }
@@ -799,7 +805,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m_behind.png"
               }
             },
             "front": {
@@ -822,7 +828,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_kenkari_m_behind.png"
               }
             }
           }
@@ -853,7 +859,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_kenkari_m_behind.png"
               }
             },
             "front": {
@@ -876,7 +882,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/headband_kenkari_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_kenkari_m_behind.png"
               }
             }
           }
@@ -907,7 +913,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m_behind.png"
               }
             },
             "front": {
@@ -930,7 +936,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
             }
           }
@@ -961,7 +967,7 @@
               "layerRole": "base",
               "materialKind": "cloth",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-cap_mashtz_m_behind.png"
               }
             },
             "front": {
@@ -984,7 +990,7 @@
               "layerRole": "trim",
               "materialKind": "metal",
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
             }
           }
