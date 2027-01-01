@@ -717,10 +717,14 @@
       for (const e of object.userData.rotatingSegments||[]) if (e?.segment) {
         e.segment.userData.interactive3D = true; // Each marked cube is its own semantic prompt anchor even though the pair shares one puzzle root.
         e.segment.userData.devRuinInteractionType = 'linkedCubeControl';
-        ruin.controls.push({kind:'linkedCube',object:e.segment,promptRoot:e.segment,range:2.05,touchIcon:'↻',label:'Rotate Cube '+(labels[e.controlIndex]||e.controlIndex+1),onPress:()=>{
-          ruin.api.rotateLinkedCube(object,e.controlIndex,1);
-          window.RuinInteractionAudio?.mechanism?.(e.segment); // Linked stone control visibly rotates on each accepted interaction.
-        }});
+        ruin.controls.push({kind:'linkedCube',object:e.segment,promptRoot:e.segment,label:'Rotate Cube '+(labels[e.controlIndex]||e.controlIndex+1),
+          available:()=>false, // No walk-up prompt: the cube is turned by shooting it (js/ruin-cube-targets.js).
+          rangedHit:()=>{
+            if(object.userData.solved)return false; // A stray shot must not scramble a solved pair and shut its door.
+            ruin.api.rotateLinkedCube(object,e.controlIndex,1);
+            window.RuinInteractionAudio?.mechanism?.(e.segment); // Linked stone control visibly rotates on each accepted hit.
+            return true;
+          }});
       }
     });
     for (const a of ruin.activators) {

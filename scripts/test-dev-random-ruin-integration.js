@@ -256,7 +256,7 @@ assert(interior.includes("d.activatorType === 'stackedObelisk' || d.activatorTyp
 assert(interior.includes("object.userData.blockerPurpose = 'puzzle_tower_' + d.activatorType"), 'tower collision sources must remain identifiable in Pixel Probe occupancy diagnostics');
 assert(interior.includes("d.squarePillarHousing || d.hiddenActivatorMount === 'pillarNiche'") && interior.includes("'puzzle_target_pillar'"), 'a glyph target recessed into a pillar must retain the ordinary pillar collision envelope');
 assert(interior.includes('const occlusionMeshes=[]') && interior.includes('occlusionMeshes,'), 'generated walls, door frames, and pillars must join the normal map_i_* camera boom obstruction list');
-assert(interior.includes("promptRoot:e.segment") && interior.includes("touchIcon:'↻'"), 'linked cube controls must expose explicit cube-level world prompt anchors and touch input');
+assert(interior.includes("kind:'linkedCube',object:e.segment") && interior.includes('rangedHit:'), 'linked cube controls must be shootable, one control per cube');
 assert(interior.includes("promptRoot:topSegment||a"), 'stacked rotating obelisks must anchor their world prompt above the cube tower');
 assert(interior.includes('range:Number.isFinite(Number(control.range))'), 'per-control interaction range must survive the base provider export');
 assert(interactions.includes('control.promptRoot || control.object'), 'shared ruin interactions must honor explicit tower prompt anchors');
