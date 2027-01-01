@@ -4152,6 +4152,7 @@
       influence: clamp01(result.influence), // Authored flags stay independent; the weapon selects their effective influence.
       dualWieldInfluence,
       dualWieldIdleBlend: clamp01(result.dualWieldIdleBlend),
+      dualWieldAttack: sequence === 'attack', // The duplicate visual owner restores parallel movement only for attack timelines.
       offhandIdleBlend: clamp01(result.offhandIdle) * (1 - dualWieldInfluence), // Never alongside a Dual Wield offhand weapon.
       offhandIdlePose: result.offhandPose || null,
       source: hasAnimationGripMetadata(poseSet) ? 'animation-pose' : (handMode === 'dual' ? 'default-dual-wield' : handMode === 'single' ? 'default-single-hand' : 'default-two-hand'),
@@ -4231,6 +4232,7 @@
     return {
       influence: clamp01(state?.dualWieldInfluence),
       idleBlend: clamp01(state?.dualWieldIdleBlend),
+      attack: state?.dualWieldAttack === true, // Shared with NPCs via the same sampled grip result.
       offhandIdle: clamp01(state?.offhandIdleBlend),
       offhandPose: state?.offhandIdlePose || null,
       source: state?.source || 'none',

@@ -22,7 +22,7 @@
       : 'Authored grips: migration module missing');
     const dual = window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.(); // Exposes whether the duplicate renderer found the weapon when hands claim dual-wield ownership.
     lines.push(dual
-      ? `Dual wield: active=${dual.active} source=${dual.source || '-'} plane=${dual.originalPlaneName || '-'} idleBlend=${dual.idleBlend} reflectYawDeg=${dual.reflectionFrameYawDeg ?? '-'} bodyRootEulerDeg=${dual.bodyRootEulerDeg ? dual.bodyRootEulerDeg.join('/') : '-'} rootEulerFlipped=${dual.bodyRootEulerFlipped ? 1 : 0} latest="Attached dual weapons survive temporary plane hiding during held-object render passes."`
+      ? `Dual wield: active=${dual.active} source=${dual.source || '-'} plane=${dual.originalPlaneName || '-'} idleBlend=${dual.idleBlend} parallelAttack=${dual.parallelAttack ? 1 : 0} attackMirrorBlend=${dual.attackMirrorBlend ?? 0} reflectYawDeg=${dual.reflectionFrameYawDeg ?? '-'} bodyRootEulerDeg=${dual.bodyRootEulerDeg ? dual.bodyRootEulerDeg.join('/') : '-'} rootEulerFlipped=${dual.bodyRootEulerFlipped ? 1 : 0} latest="Parallel dual wield attacks with 45 ms main-hand lag; Neutral stays mirrored."`
       : 'Dual wield: visual module missing');
 
     if (parity) {

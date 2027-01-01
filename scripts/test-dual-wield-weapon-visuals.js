@@ -16,7 +16,7 @@ assert.match(dual, /duplicate\.position\.set\?\.\(0, 0, side === 'main' \? -HALF
 assert.doesNotMatch(dual, /offsetWorld\.set\(0, 0, -HALF_Z_SEPARATION\)/, 'main root no longer carries the sandwich offset');
 assert.match(dual, /desiredWorldPosition\.copy\(basePosition\)/, 'main root replays only the delayed source transform');
 assert.match(dual, /delayedParentPose[\s\S]*MAIN_HAND_LAG_MS/, 'main root replays delayed translation + rotation without inheriting sprite scale twice');
-assert.match(dual, /current\.plane\.updateWorldMatrix\?\.\(true, false\)[\s\S]*current\.offRoot\.updateMatrixWorld\?\.\(true\)[\s\S]*current\.mainRoot\.updateMatrixWorld\?\.\(true\)/, 'duplicate world matrices are current before either hand reads its weapon socket');
+assert.match(dual, /current\.plane\.updateWorldMatrix\?\.\(true, false\)[\s\S]*current\.mainRoot\.updateMatrixWorld\?\.\(true\)[\s\S]*current\.offRoot\.updateMatrixWorld\?\.\(true\)/, 'duplicate world matrices are current before either hand reads its weapon socket');
 assert.match(dual, /root\.scale\.set\(1, 1, 1\)/, 'dual roots stay unit-scale so the hidden parent is the sole sprite-scale authority');
 assert.match(dual, /idleStancePoses/, 'dual presentation consumes explicit main/offhand idle stance poses');
 assert.doesNotMatch(dual, /requestAnimationFrame/, 'dual-wield visuals must share the scheduler/hand-sync owners instead of starting a second frame loop');
@@ -230,5 +230,5 @@ for(const yaw of [-Math.PI,-2,-.3,0,.7,2,Math.PI]){
     }
   }
 }
-assert.match(dual,/const upright=current\.source==='runtime'&&current\.idleBlend>=1-ACTIVE_EPSILON/,'editor and authored attack poses retain their original mirror frame');
+assert.match(dual,/const upright=current\.source==='runtime'&&\(current\.idleBlend>=1-ACTIVE_EPSILON\|\|attackBlend\)/,'player Neutral blend uses the upright mirror frame, editor/actors retain their body frame');
 assert.match(dual,/s\.bodyPosition\.addScaledVector\(s\.bodyRight\.set\(e\[4\],e\[5\],e\[6\]\),posterior\)/,'mirror passes through the same posterior pivot as the movement lean');

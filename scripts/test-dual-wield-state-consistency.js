@@ -60,6 +60,7 @@ assert.equal(ed.grips.currentDualWieldAnimationState().idleBlend, 1);
 assert(ed.grips.dualWieldStateForTool('dagger'), 'offhand attaches during pair preview');
 ed.controls.scrub.value = 0.55;
 assert.equal(ed.grips.currentDualWieldAnimationState().idleBlend, 0, 'playing an attack cannot retain the pair-preview idle arrangement');
+assert.equal(ed.grips.currentDualWieldAnimationState().attack, true, 'editor attack scrub selects parallel motion');
 ed.controls.scrub.value = 0;
 ed.window.HobunjiDualWieldWeaponVisuals.setEditorIdlePreview(false);
 assert.equal(ed.grips.currentDualWieldAnimationState().influence, 1, 'stopping preview restores the authored paired Neutral state');
@@ -104,10 +105,12 @@ const game = fixture(false);
 for (const key of ['kylie', 'dagger-nativecopper', 'daggersword-tinbronze', 'warCleaver', 'war-cleaver-tinbronze', 'fishingmace', 'fishingmace_nativeCopper', 'fishing-mace-tinbronze']) {
   game.setSnapshot({ activeSlot: 'weapon', itemKey: key, combatNeutralInjected: false });
   assert.equal(game.grips.currentDualWieldAnimationState().influence, 1, 'game equip starts paired before any attack');
+  assert.equal(game.grips.currentDualWieldAnimationState().attack, false, 'ordinary idle never selects attack choreography');
   game.window.Combat.deps.triggerWeaponSwingVisual(1, { pose: { windup: { dualWield: true, secondaryGrip: { enabled: true } } } });
   game.setSnapshot({ activeSlot: 'weapon', itemKey: key, combatNeutralInjected: true, combatProgress: 0.4 });
   assert.equal(game.grips.currentSecondaryGripAnimationState().influence, 0);
   assert.equal(game.grips.currentDualWieldAnimationState().influence, 1, 'a paired weapon reads Dual Wield even when 2H is also authored');
+  assert.equal(game.grips.currentDualWieldAnimationState().attack, true, 'captured melee timeline selects attack choreography');
   game.setSnapshot({ activeSlot: 'ranged', itemKey: key, combatNeutralInjected: false });
   assert.equal(game.grips.currentDualWieldAnimationState().influence, 0);
 }

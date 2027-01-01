@@ -1665,6 +1665,23 @@ function _behindFlippedLayer(layer) {
   return { ...layer, xformPreset: null, ..._behindPortraitXform(preset) };
 }
 
+// Layer materialKinds of `article` that the other worn pieces cover. Each wornOverrides rule names the slot and/or
+// id fragments that trigger it (minus excludeIdIncludes) and the materialKind it hides, e.g. Bzabag's helm under a hood.
+function _hiddenMaterialKinds(article, wornBySlot) {
+  const hidden = new Set();
+  for (const rule of article?.wornOverrides || []) {
+    const triggered = Object.entries(wornBySlot).some(([slot, piece]) => {
+      const ids = [piece?.id, piece?.originalId].filter(Boolean).join(' ');
+      if (!piece || piece === article || !ids || piece.id === 'none') return false;
+      if (rule.slot && rule.slot !== slot) return false;
+      if (rule.idIncludes && !_textMatchesAny(ids, rule.idIncludes)) return false;
+      return !_textMatchesAny(ids, rule.excludeIdIncludes);
+    });
+    if (triggered) hidden.add(rule.hideMaterialKind);
+  }
+  return hidden;
+}
+
 function _isFurLinedHood(hood) {
   const hoodIds = [hood?.id, hood?.originalId].filter(Boolean).join(' '); // Includes custom loom-made instance IDs.
   return _textMatchesAny(hoodIds, ['fur-lined-hood']);
@@ -1942,6 +1959,15 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const fixedLayer of (fixedPortraitSlots?.pauldron || [])) { // Structural pauldron-slot layers append after equipped pauldron art unless their own visibility rule suppresses them.
       if (fixedLayer?.hideWhenHood === true && hoodIsWorn) continue; // Generic fixed-layer rule used by Harlyao Skeleton female default hair so it never clips through a hood.
       pauldronLayers.push({ layer: normalizePortraitLayerXform(fixedLayer), tint: { mode: 'none' }, group: null });
+    }
+  }
+
+  const hiddenHatKinds = _hiddenMaterialKinds(hat, { hat, hood, mask, upperFace });
+  if (hiddenHatKinds.size) {
+    for (const list of [preBackLayers, frontHairLayers, hatUnderLayers, hatOverLayers]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].group === hat && hiddenHatKinds.has(list[i].layer.materialKind)) list.splice(i, 1);
+      }
     }
   }
 
@@ -2649,7 +2675,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   } else {
     drawBreathingLayers(hoodLayers);
   }
-  drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
+  if (!hat?.maskOnTop) drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
   part('body', pauldronLayers.length);
   if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
   part('head', aboveHoodBelowHatUrLayers.length + hatOverLayers.length);
@@ -2659,6 +2685,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  if (hat?.maskOnTop) drawEmoteLayers(maskLayers);
   if (layerRecorder) ctx = layerRecorder.finish();
   if (_needsScale) ctx.restore();
 }
@@ -3055,6 +3082,8 @@ function portraitOptionFromJson(entry, json) {
   const rewardOnly = json.rewardOnly === true; // Authored quest prizes may be equipped explicitly but must not be randomly assigned.
   const hoodLayering = json.hoodLayering || null; // 'under' means hat renders under hood; default is over
   const specialHeadwearRules = json.specialHeadwearRules !== false; // False makes low-profile pieces behave like ordinary baked head cosmetics.
+  const wornOverrides = Array.isArray(json.wornOverrides) ? json.wornOverrides : null; // Parts of this article that other worn clothing replaces (see _hiddenMaterialKinds).
+  const maskOnTop = json.maskOnTop === true; // A worn face mask draws over this hat instead of under it.
   const originalId = (json.appearance && json.appearance.originalId) || null;
   const maskApi = window.PortraitBeardHoodCutout;
   const hoodCutoutMask = maskApi?.normalizeMask?.(json.hoodCutoutMask) || null;
@@ -3124,7 +3153,7 @@ function portraitOptionFromJson(entry, json) {
     if (value?.hoodTuftBelowInfluence != null)
       variantHoodTuftBelowInfluence[key] = maskApi?.normalizeVerticalInfluence?.(value.hoodTuftBelowInfluence) ?? 100;
   }
-  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
+  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, wornOverrides, maskOnTop, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
     hoodTuftAboveInfluence, hoodTuftBelowInfluence,
     variantHoodTuftAboveInfluence, variantHoodTuftBelowInfluence,
     beardCutoutAllowedMask, variantBeardCutoutAllowedMasks,

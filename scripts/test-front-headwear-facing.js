@@ -91,9 +91,9 @@ assert.deepEqual(Array.from(helmLayers, layer => layer.pos), ['front', 'front'],
 assert(helmLayers[0].url.endsWith("replica_bzabag's_helm-cap_m.png"), 'wool cap renders before the faceguard');
 assert(helmLayers[1].url.endsWith("replica_bzabag's_helm-faceguard_m.png"), 'metal faceguard covers cap in front view');
 assert.deepEqual(Array.from(helmLayers, layer => layer.materialKind), ['cloth', 'metal'], 'cap and band retain independent material treatment');
-assert.equal(portraitContext._getBehindLayerUrl(helmLayers[0], helmOption, 'male'), helmLayers[0].url, 'rear cap retains its exact source PNG');
-assert.equal(portraitContext._getBehindLayerUrl(helmLayers[1], helmOption, 'male'), 'cosmetics/clothes/hat/headband.png', 'rear metal band shares Tanged Circlet behind sprite');
-assert.notEqual(portraitContext._getBehindLayerUrl(helmLayers[1], helmOption, 'male'), portraitContext._getBehindLayerUrl(circletOption.variantLayers['mao-ao_male'][0], circletOption, 'male'), 'replica helm retains its own legacy rear band; only circlets use the new metallic flipped back');
+assert.equal(portraitContext._getBehindLayerUrl(helmLayers[0], helmOption, 'male'), "cosmetics/clothes/hat/replica_bzabag's_helm-cap_m_behind.png", 'rear cap uses its own baked PNG');
+assert.equal(portraitContext._getBehindLayerUrl(helmLayers[1], helmOption, 'male'), "cosmetics/clothes/hat/replica_bzabag's_helm-band_m_behind.png", 'rear metal band is the concave faceguard-coloured bake');
+assert.notEqual(portraitContext._getBehindLayerUrl(helmLayers[1], helmOption, 'male'), portraitContext._getBehindLayerUrl(circletOption.variantLayers['mao-ao_male'][0], circletOption, 'male'), 'replica helm keeps its own rear band, not the circlet metal one');
 assert.equal(helmOption.variantLayers['harlyao_male'], undefined, 'unlisted species get no helm sprites');
 assert(helmOption.variantLayers['mashtzarr_male'][1].url.endsWith("replica_bzabag's_helm-faceguard_mashtz_m.png"), 'mashtzarr wear their own faceguard');
 
