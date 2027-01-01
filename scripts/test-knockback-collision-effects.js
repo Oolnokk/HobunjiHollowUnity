@@ -118,7 +118,7 @@ assert.match(gameSource, /if \(!tickCreatureResources\(c, entityDt, visuallyLodS
   'hostile AI stops immediately after a lethal resource-tick transition');
 assert.match(gameSource, /if \(!tickCreatureResources\(c, dt\)\) continue;/,
   'companion AI stops immediately after a lethal resource-tick transition');
-assert.match(enemyDodgeSource, /spendStamina[\s\S]{0,180}coolBurningOnDodge/,
+assert.match(enemyDodgeSource, /spendStamina[\s\S]{0,350}coolBurningOnDodge/,
   'enemy roll dodges use the same Burning recovery helper');
 
 assert.match(editorSource, /id="bladedHazard" type="checkbox"/,

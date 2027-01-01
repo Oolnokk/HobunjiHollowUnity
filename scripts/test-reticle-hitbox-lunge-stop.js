@@ -406,6 +406,14 @@ assert(player.x > 57 && player.x < 58.5,
 assert(Math.abs(nativeUpdateSawX - player.x) < 1e-9,
   'staged Combat.update observes the clamped stop point before strike callbacks run');
 
+// The same swept correction must not rewind movement onto an invulnerable
+// target simply because its new hitbox intersects the already-travelled segment.
+player.x=0;player.y=0;player.lunging=false;target.invulnUntil=Infinity;
+deps.beginCombatLunge(192,.4,0,{rangePx:64,halfConeRad:.2});
+player.x=128;windowStub.Combat.update(.016);
+assert.equal(player.x,128,'invulnerable target cannot rewind an ordinary lunge');
+assert.equal(player.lunging,true);
+delete target.invulnUntil;
 // The combo executor awards the extra travel, but this independent swept
 // stop must not cancel it on a victim still moving outside the strike.
 player.x = 0;

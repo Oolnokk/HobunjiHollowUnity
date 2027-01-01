@@ -550,16 +550,16 @@
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
-  <script src="js/combat/resource-system.js?v=20261231hbf9088a"></script>
+  <script src="js/combat/resource-system.js?v=20270101h670e763"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
-  <script src="js/combat/knockback-collision-impact.js?v=20261231h2e76350"></script>
+  <script src="js/combat/knockback-collision-impact.js?v=20270101h1de546d"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
   <script src="js/combat/burning-affliction-vfx.js?v=20261129perchedAudit1"></script>
   <script src="js/combat/resource-rings.js?v=20261220hf01d428"></script>
   <script src="js/movement-streak-renderer.js?v=1"></script> <!-- GPU condition movement streaks (pooled instanced quads). -->
-  <script src="js/impact-refraction.js?v=1"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
+  <script src="js/impact-refraction.js?v=20270101h5cf5178"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
   <script src="js/combat/weapon-glow.js?v=1"></script> <!-- Weapon silhouette glow extracted from Counter Shield presentation. -->
   <script src="js/combat/condition-visuals.js?v=1"></script> <!-- Condition registry/leases: streak + weapon-glow presentation owner. -->
   <!-- Shared attack-pose math (window.SharedAttackPose): swing interpolation, per-style rest poses, pose / legacy-arc sampling and Light/Heavy stance baking.
@@ -625,7 +625,7 @@
   <script src="js/particle-anatomy.js?v=20261210statusVfxAudit4"></script>
   <script src="js/particle-compositor.js?v=20261210statusVfxAudit4"></script>
   <script src="js/status-vfx-recipes.js?v=20261210statusVfxAudit4"></script> <!-- Seven tiny canonical recipes; no combat-time network requests. -->
-  <script src="js/status-vfx.js?v=20261210h01e2077"></script> <!-- Only active blood/puffs and punishment bursts. -->
+  <script src="js/status-vfx.js?v=20270101h291ba6a"></script> <!-- Only active blood/puffs and punishment bursts. -->
   <!-- Wearer-only trinket hooks: imported from PR #1421 and child #1426, before Combat.init in game.js. -->
   <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261222h47643f4"></script>
   <script src="js/combat/double-edged-combat-trinkets.js?v=20261209additivePerkTrinkets2"></script>
@@ -3376,7 +3376,7 @@
   <!-- Completed world-space loot and XP rewards move into the five-row, screen-fixed reading queue. -->
   <script src="js/reward-readout.js?v=20261201compendiumDiscovery1"></script>
   <!-- World-space Float+ combat text and centered five-row reward lists. -->
-  <script src="js/world-popup-text.js?v=20261231hbe83ce2"></script>
+  <script src="js/world-popup-text.js?v=20270101hecaf035"></script>
   <!-- Quick Attack opportunity reticle needs WorldPopupText's avatar centroid
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
@@ -3527,12 +3527,12 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="qol"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="guild"></script>
   <script src="js/bed-lie-pose.js?v=20261202rigBed1"></script> <!-- Scheduled NPC mattress presentation; before game.js. -->
-  <script src="js/lunge-targeting.js?v=20261219ha0014ce"></script>
+  <script src="js/lunge-targeting.js?v=20270101h6993009"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20270101hcad5222"></script>
+  <script src="game.js?v=20270101h774dc75"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

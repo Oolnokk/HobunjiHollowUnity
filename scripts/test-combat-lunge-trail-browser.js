@@ -41,6 +41,10 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
       await page.addScriptTag({ path: path.join(root,'docs/js/combat/resource-rings.js') });
       await page.evaluate(()=>{window.Combat={abilities:{register(){}},deps:{},update(){},setMovementSpeedMul(){}};});
       await page.addScriptTag({ path: path.join(root,'docs/js/combat/combat-blink-dodge.js') });
+      for (const script of ['outline-composite-material','impact-refraction','combat/weapon-enchantment-vfx','particle-anatomy','particle-compositor','status-vfx-recipes','status-vfx']) {
+        await page.addScriptTag({path:path.join(root,'docs/js',script+'.js')});
+      }
+
       const result = await page.evaluate(async ({ nodeMaterials, nativeGPU }) => {
         const size = 256; // Aligned row size for GPU readback.
         window.HobunjiRenderer = { nodeMaterials };
@@ -178,10 +182,55 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
           const cpuGhostPixels=await readPixels();scene.remove(cpuGhost);
           const afterimage=comparePixels(gpuGhost,cpuGhostPixels);
           HobunjiDodgeFeedback.setAfterimagesEnabled(false);frozenGeometry.dispose();frozenMaterial.dispose();portraitGeometry.dispose();sourceMaterial.dispose();sourceTexture.dispose();portrait.skeleton.dispose?.();
-          return { early, middle, gone, trail, rings, afterimage };
+          // Actual refraction pixels, on a high-contrast surface. A successful
+          // pass counter alone cannot prove that the shader draws anything.
+          const ground=new THREE.Group(),tileGeometry=new THREE.PlaneGeometry(.25,.25);
+          const tileMaterials=[new THREE.MeshBasicMaterial({color:0x223344}),new THREE.MeshBasicMaterial({color:0xddddaa})];
+          for(let z=0;z<16;z++)for(let x=0;x<16;x++){
+            const tile=new THREE.Mesh(tileGeometry,tileMaterials[(x+z)%2]);tile.rotation.x=-Math.PI/2;tile.position.set((x-7.5)*.25,0,(z-7.5)*.25);ground.add(tile);
+          }
+          scene.add(ground);
+          const basePixels=await readPixels();
+          ImpactRefraction.setModeSetting('full');
+          ImpactRefraction.spawn({position:[0,.1,0],normal:[0,1,0],radius:1.2,strength:1,life:.55,scene});
+          const birth=performance.now();
+          ImpactRefraction.update(birth+100);
+          const drew=ImpactRefraction.renderPass(renderer,camera,target,scene);
+          const refracted=nodeMaterials?await renderer.readRenderTargetPixelsAsync(target,0,0,size,size):new Uint8Array(size*size*4);
+          if(!nodeMaterials)renderer.readRenderTargetPixels(target,0,0,size,size,refracted);
+          let changed=0,outside=0;
+          for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+            const i=(y*size+x)*4;
+            if(Math.abs(refracted[i]-basePixels[i])>16){if(Math.hypot(x-size/2,y-size/2)<90)changed++;else outside++;}
+          }
+          const impact={drew,changed,outside,debug:ImpactRefraction.debugStats()};
+          ImpactRefraction.dispose();scene.remove(ground);tileGeometry.dispose();tileMaterials.forEach(m=>m.dispose());
+          // A live unrigged actor should still emit a visible authored
+          // punishment burst even with no semantic mouth/limb sockets.
+          const callbacks=new Map();
+          window.RuntimeFrameScheduler={register(id,fn){callbacks.set(id,fn);},setEnabled(){}};
+          camera.position.set(0,1.1,4);camera.up.set(0,1,0);camera.lookAt(0,.6,0);camera.updateMatrixWorld(true);
+          const unrigged=new THREE.Group();scene.add(unrigged);
+          const portraitPlane=new THREE.Mesh(new THREE.PlaneGeometry(.7,1.2),new THREE.MeshBasicMaterial({color:0x3b3b3b}));
+          portraitPlane.position.y=.6;unrigged.add(portraitPlane);
+          window.WorldRenderPipeline={getActiveScene:()=>scene,camera};
+          const animal={id:'unrigged-animal',root:unrigged,health:100};
+          window.RangedWeapons={actorHitbox:()=>({box:new THREE.Box3(new THREE.Vector3(-.35,0,-.35),new THREE.Vector3(.35,1.2,.35))})};
+          const before=await readPixels();
+          StatusVfx.trigger(animal,'infectedStamina');
+          for(let i=0;i<23;i++)callbacks.forEach(fn=>fn({deltaMs:1000/60}));
+          const after=await readPixels();let statusPixels=0;
+          for(let i=0;i<after.length;i+=4){if(Math.abs(after[i]-before[i])+Math.abs(after[i+1]-before[i+1])+Math.abs(after[i+2]-before[i+2])>35)statusPixels++;}
+          const status={pixels:statusPixels,debug:StatusVfx.debugSnapshot(),particles:ParticleCompositor.debugSnapshot()};
+          ParticleCompositor.clear();scene.remove(unrigged);portraitPlane.geometry.dispose();portraitPlane.material.dispose();
+          return { early, middle, gone, trail, rings, afterimage, impact, status };
         } finally { renderer.setRenderTarget(null); target.dispose(); renderer.dispose(); }
       }, { nodeMaterials, nativeGPU });
       console.log(backend + ' combat visual pixel parity: '+JSON.stringify({trail:result.trail,rings:result.rings,afterimage:result.afterimage}));
+      console.log(backend+' impact/status pixels: '+JSON.stringify({impact:result.impact,status:result.status}));
+      assert.ok(result.impact.drew && result.impact.changed>30,backend+': refraction actually changes nearby pixels');
+      assert.ok(result.impact.outside<20,backend+': no unrelated full-frame colour changes');
+      assert.ok(result.status.debug.startedBursts===1&&result.status.debug.fallbackBirths>0&&result.status.particles.particles>0&&result.status.pixels>5,backend+': missing rig socket still produces visible authored particles');
       assert.deepEqual(errors, [], backend + ': no shader/page errors');
       assert.equal(result.early.meshes, 1, backend + ': one batched mesh');
       assert.equal(result.early.debug.activeStamps, 4);

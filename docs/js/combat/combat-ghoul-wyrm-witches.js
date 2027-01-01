@@ -102,7 +102,7 @@
       onStrike: () => {
         if (!stillInOwningArea(c, api)) { action.cancel?.(); return; }
         c.telegraphState = 'strike';
-        state.attackOutcome=window.ResourceSystem?.createAttackOutcome?.(c); // The cloud resolves on contact/obstruction/expiry, never at release.
+        state.attackOutcome=window.ResourceSystem?.createAttackOutcome?.(c, target); // The cloud resolves on contact/obstruction/expiry, never at release.
         projectileGeometry.set(action, cloudVisual(c, api.TILE));
         advanceCloud(action); // The scheduler updates before firing strikes; sweep elapsed flight even if this frame also completes the entire cast.
       },

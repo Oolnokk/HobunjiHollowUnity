@@ -158,7 +158,7 @@
   }
 
   function blockedDodge(entity) {
-    return !entity || entity.health <= 0 || entity._wagonAboard || entity._wagonBoarding || entity._battleTrapHeld || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+    return !entity || entity.health <= 0 || entity._wagonAboard || entity._wagonBoarding || entity._battleTrapHeld || entity.prone || (entity.knockbackT > 0 && !window.Combat?.isStaggered?.(entity)) || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
   }
 
   function beginDodge(entity, threat, directed=null) {
@@ -172,6 +172,7 @@
     const efficacy = Math.max(0, Number(armorStats(entity)?.dodgeEfficacy) || 1); // Outfit weight shortens travel and invulnerability together.
     const durationS = tuning.durationS * efficacy; // Remaining movement time consumed by updateActiveDodge.
     const dodgePayment = window.ResourceSystem?.spendStamina?.(entity, tuning.staminaCost, 'enemy dodge');
+    const escapedStagger = window.Combat?.escapeStaggerWithDodge?.(entity) === true; // Same accepted escape transaction as player rolls.
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
     entity.dodgeT = durationS;
@@ -195,7 +196,7 @@
     window.CombatVocalizations?.playDodge?.(entity);
     dodgeCount += 1;
     lastEvent = {
-      at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'dodged',
+      at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'dodged', escapedStagger,
       weightUnits: armorStats(entity).weightUnits, efficacy, durationS, iframeMs: tuning.iframeMs * efficacy,
     };
     return true;
@@ -227,7 +228,7 @@
   function updateActiveDodge(entity, dt, targetPlayer) {
     const state = entity._enemyDodge;
     if (!state) return null;
-    if (blockedDodge(entity)) { finishDodge(entity); return null; }
+    if (blockedDodge(entity) || window.Combat?.isStaggered?.(entity)) { finishDodge(entity); return null; }
     const travelDt = Math.min(Math.max(0, dt), state.remainingS); // Never travel or incur wind costs after the committed dodge duration expires.
     state.remainingS = Math.max(0, state.remainingS - travelDt);
     entity.dodgeT = state.remainingS;
@@ -296,6 +297,21 @@
     return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
   }
 
+  const staggerDecisions = new WeakMap(); // One rank-based decision per standing hit reaction, not one roll per frame.
+  function maybeEscapeStagger(entity, targetPlayer) {
+    if (!window.Combat?.isStaggered?.(entity) || entity._enemyDodgeCooldownT > 0 || entity.stamina < tuning.staminaCost) return null;
+    const stagger = entity.staggered;
+    if (!stagger || staggerDecisions.get(entity) === stagger) return null;
+    const attacker = window.ResourceSystem?.getLastDirectImpactActor?.(entity) || targetPlayer;
+    if (!attacker || attacker === entity || attacker.health <= 0 || (attacker.areaId && entity.areaId && attacker.areaId !== entity.areaId)) return null;
+    staggerDecisions.set(entity, stagger);
+    // A hit is already felt, so no pre-impact warning or facing penalty; the
+    // same rank chance and normal cooldown still prevent constant escapes.
+    if ((deps.rnd?.() ?? Math.random()) >= dodgeChance(entity, null)) return null;
+    if (!beginDodge(entity, { id: -(++stagedThreatSerial), attacker, source: 'stagger-escape' })) return null;
+    return { handled: true, moving: true, aimAngle: entity.facing || 0 };
+  }
+
   function maybeReact(entity, dt, targetPlayer, allowThreat = true) {
     if (!deps || !entity) return null;
     const hasDodge = !!(entity._enemyDodge || entity._enemyDodgePending); // Idle distant wildlife needs no threat or status queries.
@@ -304,6 +320,10 @@
     if (entity._enemyDodgeCooldownT > 0) entity._enemyDodgeCooldownT = Math.max(0, entity._enemyDodgeCooldownT - dt);
     const active = updateActiveDodge(entity, dt, targetPlayer);
     if (active) return active;
+    if (allowThreat) {
+      const escape = maybeEscapeStagger(entity, targetPlayer);
+      if (escape) return escape;
+    }
 
     const pending = entity._enemyDodgePending; // A short committed delay makes the response readable instead of instantaneous.
     if (pending) {

@@ -279,6 +279,7 @@
           stagedStrikeContextActive = true;
           activeStrikeReticleTarget = cloneReticleTarget(strikeTarget);
           try {
+            window.ResourceSystem?.noteStrikeTarget?.(commit.targetActor); // Exact committed reticle target, even when it has since moved away.
             return rawStrike.apply(this, args);
           } finally {
             activeStrikeReticleTarget = previousTarget;
@@ -496,6 +497,7 @@
       } : null; // Always overwrite/clear the prior attack endpoint so denied lunges can never reuse stale aim.
       const stagedCommit = {
         target: cloneReticleTarget(committedMeleeReticleTarget),
+        targetActor: exactActor || null, // Private committed target identity for the miss/evade receipt.
         committedAt,
       }; // Handed to the staged strike created immediately after this lunge request, whether native movement starts or is denied.
       pendingStagedMeleeCommit = stagedCommit;
@@ -722,14 +724,14 @@
     const currentArea = liveDeps?.getCurrentArea?.();
     const candidates = []; // Eligible roster only; no coordinate/range culling.
     const pursuit = hitTest?.comboPursuit === true; // Match native lunge-targeting eligibility before any expensive swept box probes.
-    const strikeNow = pursuit && typeof performance !== 'undefined' ? performance.now() : 0;
+    const strikeNow = typeof performance !== 'undefined' ? performance.now() : 0; // A dodge is not a valid early halt, even for a standard attack.
     const willLeave = pursuit ? combat.comboData?.knockbackWillLeaveRange : null;
     const hookActive = window.BattleTactics?.hasHook?.() === true;
     for (const target of liveDeps?.hostileObjects || []) {
       if (!target || !(target.health > 0) || target.areaId !== currentArea || target._denHidden) continue;
       if (hookActive && window.BattleTactics.hookOwnsMovement(target)) continue;
-      if (pursuit && (target._downed || target._deathTransitionStarted || target._inCutscene
-        || Number(target.invulnUntil) > strikeNow)) continue;
+      if (target._downed || target._deathTransitionStarted || target._inCutscene
+        || target.stableRole === 'shoulderPet' || Number(target.invulnUntil) > strikeNow) continue;
       const moving = !!willLeave && (target.knockbackT > 0 || target.proneThrowT > 0); // Only moving pursuit candidates need projection.
       candidates.push({ target, moving, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }

@@ -39,14 +39,14 @@
     const aimed = root.Combat?.deps?.getPlayerMeleeAimDirection?.(); // Shared camera-aware bearing used by this lunge's exact collision probes.
     if (!hitTest.horizontalOnly && Number.isFinite(aimed?.x) && Number.isFinite(aimed?.y) && Number.isFinite(aimed?.z)
       && Math.hypot(aimed.x, aimed.y, aimed.z) > 1e-6) opts.direction = aimed;
-    const strikeNow = hitTest.comboPursuit ? (typeof performance !== 'undefined' ? performance.now() : 0) : 0;
+    const strikeNow = typeof performance !== 'undefined' ? performance.now() : 0; // Every attack ignores targets currently evading.
     const willLeave = hitTest.comboPursuit ? root.Combat?.comboData?.knockbackWillLeaveRange : null;
     const hookActive = root.BattleTactics?.hasHook?.() === true; // No per-actor Hook call while no captive exists.
     const eligible = c => !!c && c.health > 0 && c.areaId === area && !c._denHidden
       && (!hookActive || !root.BattleTactics.hookOwnsMovement(c))
       && !c._downed && !c._deathTransitionStarted && !c._inCutscene && c.stableRole !== "shoulderPet"
-      && (!hitTest.comboPursuit || (!(Number(c.invulnUntil) > strikeNow)
-        && (!(c.knockbackT>0||c.proneThrowT>0)||!willLeave?.(player, c, hitTest.rangePx, player.lungeT)))); // Do not stop early on a victim whose still-active shove carries it outside the strike.
+      && !(Number(c.invulnUntil) > strikeNow)
+      && (!hitTest.comboPursuit || (!(c.knockbackT>0||c.proneThrowT>0)||!willLeave?.(player, c, hitTest.rangePx, player.lungeT))); // Do not stop early on a victim whose still-active shove carries it outside the strike.
     let hostile = null; // Exact first intersecting target, shared by movement and contact notification.
     if (root.Combat?.anyMeleeTarget) hostile = root.Combat.anyMeleeTarget(player, opts, deps.getHostiles(), eligible);
     else for (const c of deps.getHostiles()) if (eligible(c) && root.Combat?.meleeHit?.(player, c, opts)) { hostile = c; break; }

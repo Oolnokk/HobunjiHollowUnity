@@ -132,6 +132,9 @@ assert.equal(LT.hasTargetInCone(cone),true,'unrelated attacks keep their previou
 hostiles=[{id:'invulnerable',health:5,areaId:'mapA',hit:true,invulnUntil:Infinity},{id:'stationary',health:5,areaId:'mapA',hit:true}];reset();
 assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),true);
 assert.deepEqual(probes.map(p=>p.id),['stationary']);
+hostiles=[{id:'rolling',health:5,areaId:'mapA',hit:true,invulnUntil:Infinity}];reset();
+assert.equal(LT.hasTargetInCone(cone),false,'ordinary lunge must not halt on a target in dodge invulnerability');
+assert.equal(probes.length,0);
 delete globalThis.Combat.comboData;
 // Hook ownership excludes a captive from both ordinary and pursuit stop probes.
 const captive={id:'captive',health:5,areaId:'mapA',hit:true};
