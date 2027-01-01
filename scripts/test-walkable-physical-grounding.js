@@ -114,16 +114,27 @@ for (const mode of ['beeline', 'new-grid', 'cached-grid']) {
     canBeelineDecision: () => mode === 'beeline',
     moveToward() { root.position.x += 0.5; }, // Accepted, post-collision movement.
     _stepGridPath() { root.position.x += 0.5; },
+    transferToArea(area) { this.area = area; root.position.y = 0.91; }, // Destination placement owns the transfer frame's height.
   };
   if (mode === 'cached-grid') { walker._gridPath = [{}]; walker._gridPathTargetKey = 'exit:shop|7,0'; }
-  for (let i = 0; i < 4; i++) {
-    exitLeg.call(walker, root, 'shop', false, {}, 0.1, {}, () => ({}), () => false, () => false,
-      () => [[]], 'town', () => null, () => ({}), npcFooting.syncNpcWalkingGround, npcWindow, {});
+  const tickExit = () => exitLeg.call(walker, root, 'shop', false, {}, 0.1, {}, () => ({}), () => false, () => false,
+    () => [[]], 'town', () => null, () => ({}), npcFooting.syncNpcWalkingGround, npcWindow, {}); // Actual schedule leg.
+  for (let i = 0; i < 10; i++) {
+    tickExit();
+    assert.equal(walker._npcFootingY, 0.33, mode + ': physical footing leaves the door immediately and stays below the unreachable overhead bridge');
   }
-  assert.equal(walker._npcFootingY, 0.33, mode + ': physical footing leaves the door elevation immediately');
   assert.ok(Math.abs(root.position.y - 0.33) < 0.002, mode + ': drawn body settles onto ground while en route');
   assert.ok(Math.abs(root.position.y + walker.groundShadow.position.y - 0.35) < 1e-9, mode + ': shadow remains on ground');
+  tickExit();
+  assert.equal(walker.area, 'shop', mode + ': arrives at the correct next area');
+  assert.equal(root.position.y, 0.91, mode + ': never overwrites the destination placement height on transfer');
 }
+
+// A committed cliff traversal has exclusive XYZ ownership; the walking tail may not pull it to terrain.
+const cliffWalker = { area: 'town', _npcCliffClimb: {}, root: { position: { x: 3.5, y: 1.8, z: 0.5 } }, groundShadow: { position: { y: -0.6 } } };
+npcFooting.syncNpcWalkingGround(cliffWalker, 0.25);
+assert.equal(cliffWalker.root.position.y, 1.8, 'active cliff travel retains its own height');
+assert.equal(cliffWalker.groundShadow.position.y, -0.6, 'active cliff travel retains its own shadow');
 
 const physicalJumpGround = new Function('deps', 'window', 'tileAt',
   extract(jump, '  function groundAt(', '  function coverAtTile(') + '\nreturn groundAt;')(
