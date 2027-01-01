@@ -16,13 +16,14 @@
 //                    to the host with an id. The host starts the real batch, or refuses and the ingredient goes back. When
 //                    done it goes to Farm Storage on the host; one meant for their own bag waits for them. A request can be
 //                    sent twice (after a lost connection): the host remembers its answers.
-//   A guest's care   the same requests carry what a guest does for the animals; see js/coop-farm-animals.js.
+//   A guest's work   the same requests carry what a guest does for the animals (js/coop-farm-animals.js) and in the larger
+//                    buildings (js/coop-farm-buildings.js).
 //   The herd         where each animal stands: one window walks them (the same rule as the townspeople), others follow.
 //
 // Messages: 'w:farm' {full, set: {list: [record]}, gone: {list: [id]}, whole: {name: value}} from the host,
 //           'w:herd' {list: [[livestock id, col, row, in the barn]]} from whoever runs the farm,
 //           'w:home' {seq, set: [decor record], gone: [id]} from a guest, answered with 'w:homeDone' {seq, refused},
-//           'w:work' {id, op: load | collect | emptied, station, work, itemKey, job} from a guest, or {id, op: 'animals', act, args}, answered with 'w:workDone' {id, ok, message, data}.
+//           'w:work' {id, op: load | collect | emptied, station, work, itemKey, job} from a guest, or {id, op: 'animals' | 'buildings', act, args}, answered with 'w:workDone' {id, ok, message, data}.
 (() => {
   'use strict';
 
@@ -394,9 +395,10 @@
     askWork({ op: 'collect', station, work: obj.getJob()?.work || null });
     return { ok: true, message: 'Taking it to Farm Storage…' };
   }
-  function askAnimals(body, done) { // For js/coop-farm-animals.js. done(answer) changes the bag and returns the message to show.
+  const helper = op => (op === 'animals' ? window.CoopFarmAnimals : op === 'buildings' ? window.CoopFarmBuildings : null); // Whose run(permissions, message) answers.
+  function askHost(op, body, done) { // For those two. done(answer) changes the bag and returns the message to show.
     homeSaveDue = true; // What was given has left the bag.
-    askWork({ op: 'animals', ...body }, { done });
+    askWork({ op, ...body }, { done });
   }
   function onWorkDone(message) {
     const entry = work.get(message.id);
@@ -413,7 +415,7 @@
     if (typeof text === 'string' && text) deps.showToast(text, message.ok === true);
     waiting = true;
     showHostFarm();
-    if (entry.done) window.CoopFarmAnimals?.refreshViews();
+    if (entry.done) helper(op)?.refreshViews();
   }
   function takeWork(author, characterId, message, permissions = null) { homeQueue.push({ author, characterId, permissions, message, isWork: true }); placeHomes(); } // Host. characterId: null unless they are a farmhand.
   function doWork(author, characterId, message, permissions) {
@@ -421,7 +423,7 @@
     if (!id) return;
     let answer = answers.get(id);
     if (!answer) {
-      answer = attempt('station', () => (message.op === 'animals' ? window.CoopFarmAnimals.run(permissions, message) : runWork(characterId, message))) || { ok: false, message: 'The host’s farm could not do that.' };
+      answer = attempt('station', () => (helper(message.op) ? helper(message.op).run(permissions, message) : runWork(characterId, message))) || { ok: false, message: 'The host’s farm could not do that.' };
       answers.set(id, answer);
       if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value);
       stats.work++; if (!answer.ok) stats.refused++;
@@ -533,7 +535,7 @@
   window.CoopFarmObjects = Object.freeze({
     init(injected) { deps = injected; },
     begin, end, frame, beforeTiles, everything, receive, onHerd, takeHome, onHomeDone,
-    takeWork, onWorkDone, stationLoaded, stationEmptied, askStationDelivery, askAnimals,
+    takeWork, onWorkDone, stationLoaded, stationEmptied, askStationDelivery, askHost,
     noteLayoutSaved() { if (link && !link.isHost) homeEdited = true; }, // From FarmEditor: every change to furniture ends in a save.
     takeSaveRequest() { const due = homeSaveDue; homeSaveDue = false; return due; }, // Their bag must be saved together with their home.
     debug: () => ({ waiting, pending: pending.size, asked: work.size, lists: Object.fromEntries(LIST_NAMES.map(name => [name, known.lists[name].size])), ...stats }),

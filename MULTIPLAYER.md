@@ -241,6 +241,7 @@ In the second window load the **same world with a different farmer**. Either win
 | `js/coop-creatures.js` | one set of outdoor creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
 | `js/coop-farm-objects.js` | furniture, buildings, land and animals, live from the host to the guests |
 | `js/coop-farm-animals.js` | a guest tending the host's animals: what it asks, and what the host runs for it |
+| `js/coop-farm-buildings.js` | a guest working the larger farm buildings, the same way |
 | `js/coop-world.js` | the shared farm, storage, wilderness ground, townspeople and weather, and saving the guest's farmer |
 | `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
 | `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
@@ -312,6 +313,12 @@ In the second window load the **same world with a different farmer**. Either win
   function. What the guest gives leaves their bag when they ask and returns if the host refuses; what they receive comes
   with the host's yes, graded with the guest's skills. Functions the host runs for a guest take `given` and then must not
   touch the host's bag. A new way to change an animal must ask through this module or refuse guests.
+- **The larger farm buildings** (`coop-farm-buildings.js`: mills, smokehouse, jerky house, compost bin, Seed Maker). A farmhand
+  with the storage grant may queue, collect and deliver, and with the planting grant spread compost. Same rule as the animals:
+  `farm-production.js` changes nothing in a guest's window and asks the host. Ingredients leave the guest's bag with their
+  exact grades and return with them if refused; ready goods leave the building only as far as the guest's bag had room.
+  `FarmProduction.familyStorageAccess()` is null for a guest: family chores and deliveries run in the host's window.
+  The record of which crosses were observed stays in the host's world; a guest sees it after rejoining.
 - **Storage and world records** (`SHARED_FIELDS`: storage, crafting mastery, museum, map discoveries, key items) travel as
   what was added or taken, never as the whole value.
 - **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
@@ -328,7 +335,7 @@ captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) wh
 pose. Ruins, mines and caves
 are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place
 or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
-incubators or Honeyfuzzle Houses, cannot use the larger farm buildings (mill, smokehouse, seed maker and so on), and cannot change
+incubators or Honeyfuzzle Houses, and cannot change
 the walls of their cabin. Farm plot plans and hitched wagons are not
 sent live.
 

@@ -104,7 +104,7 @@ guest.w.DewVats.assignToVat('a', 'v1'); assert.equal(guest.w.LivestockNursery.gr
 same(host.calls, [['vat', 'a', 'v1'], ['grow', 'c', true], ['pair', { source: 'world', id: 'a' }, { source: 'world', id: 'b' }]]); same(guest.calls, []); assert.ok(guest.toasts.includes('no room')); assert.equal(guest.bag.tonic, 1, 'refused: the tonic comes back');
 assert.equal(guest.w.CoopFarmAnimals.pair({ source: 'stable', id: 's' }, { source: 'world', id: 'b' }).ok, false);
 host.fields.livestock[0].pendingAnimalSale = { price: 5 }; host.revision++; guest.w.FarmAnimals.renameLivestock('a', 'Zed'); talk(); assert.equal(at(host, 'a').name, 'a'); assert.match(guest.toasts.at(-1), /sold/);
-guest.api.askAnimals({ act: 'constructor' }, () => {}); guest.api.askAnimals({ act: 'rename', args: { id: { x: 1 }, name: 'q' } }, () => {}); talk(); assert.equal(guest.api.debug().asked, 0);
+guest.api.askHost('animals', { act: 'constructor' }, () => {}); guest.api.askHost('animals', { act: 'rename', args: { id: { x: 1 }, name: 'q' } }, () => {}); talk(); assert.equal(guest.api.debug().asked, 0);
 
 // The household's chores belong to the host's window, and without a host everything is the original again.
 same(guest.animals.familyJobs(), []);

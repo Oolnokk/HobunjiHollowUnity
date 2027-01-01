@@ -15444,9 +15444,9 @@
         refreshActionBar: () => refreshActionBar(),
         showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
       });
-      window.CoopFarmAnimals?.init({ // A guest tending the host's animals (js/coop-farm-animals.js).
-        inventory, clampInventoryStack, refreshBag: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
-      });
+      const coopBag = { inventory, clampInventoryStack, refreshBag: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); } };
+      window.CoopFarmAnimals?.init(coopBag); // A guest tending the host's animals.
+      window.CoopFarmBuildings?.init(coopBag); // A guest working the larger buildings.
       window.CoopWorld?.init({ // One farm, storage, wilderness and set of townspeople for every co-op window (js/coop-world.js).
         TileType, CropType, MAX_WATER, COLS, ROWS, calendar, npcWalkers,
         zoneScenes: _zoneScenes, felled: _zoneFelledTreePersist, mined: _zoneMinedRockPersist,
@@ -38815,7 +38815,7 @@
         },
       });
       window.FarmProduction.init({ getPlayerData: () => _playerData, calendar, inventory, ITEM_DEFS, cropData, COLS, ROWS, TileType, MAX_WATER,
-        scene, worldObjects, processingFurnitureObjects, hasFarmPermission: action => !window.CoopWorld?.isGuest() && hasFarmPermission(action), isFarmOwner, // Its jobs are not shared with a co-op guest yet.
+        scene, worldObjects, processingFurnitureObjects, hasFarmPermission, isFarmOwner, // A co-op guest's requests: js/coop-farm-buildings.js.
         showToast, debugLog, getGrid: () => grid,
         loadStorage: _loadWorldStorage, saveStorage: _saveWorldStorage, consumeInput: consumeProcessingInput,
         surfaceY: farmSurfaceYAtWorld, markOutline: _markOutline,

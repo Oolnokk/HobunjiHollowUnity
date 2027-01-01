@@ -37,7 +37,7 @@
     if (act !== 'pet' && !mayTend()) return { ...REFUSED };
     if (once && asked.has(once)) return { ...ON_ITS_WAY };
     if (once) asked.add(once);
-    window.CoopFarmObjects.askAnimals({ act, args }, answer => {
+    window.CoopFarmObjects.askHost('animals', { act, args }, answer => {
       if (once) asked.delete(once);
       const said = done?.(answer);
       deps.refreshBag();
