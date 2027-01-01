@@ -30,6 +30,7 @@ function world({ store = {}, save = {} } = {}) {
     },
     discardBurden(burden) { burden.exploded = true; if (held === burden) held = null; if (back === burden) back = null; },
     isPlayerCarried: burden => burden === held || burden === back,
+    isRegisteredBurden: burden => !burden.exploded && !!burden.group?.parent,
     heldBurdenInfo: () => held && { payloadId: held.payloadId }, backCarriedInfo: () => back && { payloadId: back.payloadId },
     pickUp(burden) { if (held) return false; held = burden; burden.carried = true; return true; },
     stowOnBack() { if (!held || back) return false; back = held; held = null; return true; },
@@ -277,6 +278,27 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     assert.equal(again.window.Shattercasks.backCarriedInfo().payloadId, 'other');
     assert.equal(again.burdens.get(rec.id).where, 'ground');
     assert(again.burdens.live(again.burdens.get(rec.id)).primaryInteraction);
+  }
+  { // Switching character within the same running world must not inherit the other player's load.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(5), area: 'farm', x: 7, z: 7 });
+    await w.run(1); assert(w.hold(w.burdens.live(rec))); assert(w.window.Shattercasks.stowOnBack()); w.pagehide();
+    w.window.__hobunjiPlayerProfile.characterId = 'char-2'; await w.run(1);
+    assert.equal(w.window.Shattercasks.backCarriedInfo(), null);
+    assert.equal(w.burdens.get(rec.id).carrierId,'char-1');
+    w.window.__hobunjiPlayerProfile.characterId = 'char-1'; await w.run(1);
+    assert.equal(w.window.Shattercasks.backCarriedInfo().payloadId,rec.id);
+  }
+  { // A wagon slot can commit before the carry ledger is sampled; its durable ownership wins.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(10), area: 'farm', x: 7, z: 7 });
+    const saved = w.state.store.__persistentBurdens.records[0];
+    saved.where = 'carried'; saved.carrySlot = 'back'; saved.carrierId = 'char-1';
+    const again = world({ store: w.state.store, save: { wagons: [{ cargo: [{ payloadId: rec.id }] }] } });
+    await again.run(1);
+    assert.equal(again.window.Shattercasks.backCarriedInfo(), null, 'never duplicate durable wagon cargo into the back slot');
+    assert.equal(again.burdens.live(again.burdens.get(rec.id)), null, 'wagon alone rebuilds the model');
+    const kept = again.state.store.__persistentBurdens.records[0];
+    assert.equal(kept.where, 'wagon'); assert.equal(kept.carrySlot, undefined);
+    assert.equal(kept.data.contents[0].count, 10);
   }
   { // Stolen goods follow their bandits: same camp while it stands, another one when it goes.
     const w = world({ save: { random: 0 } }); w.state.area = 'zoneB';
