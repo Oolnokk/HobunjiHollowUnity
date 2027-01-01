@@ -2059,6 +2059,7 @@
       out.hands = false;
       return out;
     }
+    const previousIntent = cart().intent; // Distinguish a new direction from holding course through a detour.
     const relative = deps.isShoulderSurfMode();
     out.drive = !relative || iy < -0.2;
     if (forward) {
@@ -2072,10 +2073,7 @@
     } else {
       cart().intent = Math.atan2(iy, ix);
     }
-    out.course = cart().intent;
-    const diff = wrap(cart().intent - sim.heading);
-    out.steer = Math.abs(diff) < 0.02 ? 0 : clamp(diff / 0.3, -1, 1);
-    return out;
+    return window.WagonSim.courseReins(sim, cart().intent, previousIntent, out);
   }
 
   // ── Roll in the bed ──────────────────────────────────────────────
@@ -3444,6 +3442,8 @@
       return {
         ...debug, driven: [...driven].map(({ id, sim }) => ({ id, x: sim.x, z: sim.z, speed: sim.speed })), seat: seated() ? def().seats[seatIndex()].id : null, passengers: def().seats.map((_, i) => cart().occupants[i] ? { id: cart().occupants[i].id, phase: cart().occupants[i].phase, queued: cart().occupants[i].queued } : null), deck: deck ? { u: deck.u, w: deck.w } : null, boarders: cart().boarders.map(e => ({ phase: e.phase, u: e.spot.u, w: e.spot.w })), duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey, draftOverride: rig?.draftOverride || null, tempLivery: rig?.tempLivery ? { id: rig.tempLivery.id, name: rig.tempLivery.name } : null, swap: cart().swapController?.state || null,
         wall: cart().wallTravel ? { phase: cart().wallTravel.phase, u: cart().wallTravel.u, lateral: cart().wallTravel.lateral, driverless: cart().wallTravel.driverless, pitch: cart().wallTravel.pitch, animalPitch: cart().wallTravel.animalPitch, hitchY: cart().wallTravel.hitch.y, axleY: cart().wallTravel.axle.y, animalY: cart().wallTravel.animal.y } : null,
+        navigation: rig ? { course: cart().intent, threading: rig.sim.threading, squeeze: rig.sim.squeeze,
+          rail: rig.sim.rail ? { ...rig.sim.rail } : null, avoid: rig.sim.avoid, ease: rig.sim.ease } : null,
         audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
