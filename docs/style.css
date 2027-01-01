@@ -3582,14 +3582,22 @@
       background: rgba(255,255,255,0.04); color: var(--muted); font: inherit; font-size: var(--inv-font-xs); cursor: pointer;
     }
     .inv-orders-subtab.active { color: var(--accent); border-color: rgba(249,226,138,0.4); background: rgba(249,226,138,0.08); }
+    .inv-orders-content { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--inv-gap); }
+    .inv-orders-detail { min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid var(--border); padding: var(--inv-pad); display: flex; flex-direction: column; gap: var(--inv-gap); font-size: var(--inv-font-sm); overflow-wrap: anywhere; }
+    .ord-detail-heading { display: flex; align-items: center; gap: var(--inv-gap); color: var(--accent); }
+    .ord-detail-subtitle { color: var(--muted); }
+    .ord-detail-body { white-space: pre-wrap; line-height: 1.45; }
+    .inv-orders-detail .ord-accept { min-height: 30px; }
     .inv-orders-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--inv-gap); }
-    .ord-row { display: flex; gap: var(--inv-gap); align-items: stretch; }
+    .ord-row { display: flex; gap: var(--inv-gap); align-items: stretch; flex-shrink: 0; }
     .ord-main {
       flex: 1; min-width: 0; display: flex; gap: calc(0.6 * var(--inv-gap)); align-items: center; text-align: left;
       padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--inv-radius);
       background: rgba(255,255,255,0.045); color: var(--text); font: inherit; font-size: var(--inv-font-xs); cursor: pointer;
     }
     .ord-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .ord-main[aria-pressed="true"] { border-color: var(--accent); background: rgba(249,226,138,0.1); }
+    .ord-text { overflow-wrap: anywhere; }
     .ord-text small { color: var(--muted); }
     .ord-badge { flex-shrink: 0; color: var(--accent); font-weight: 800; }
     .ord-accept {
@@ -4417,6 +4425,11 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
   height: auto;
   bottom: 0;
   max-height: none;
+}
+/* Orders owns its own sidebar, so it needs the whole width even in controller section mode. */
+#mpInventory.ctrl-nav-subtabs > #invOrdersSection.ctrl-nav-subtab-selected {
+  top: calc(3 * var(--inv-row));
+  width: calc(52 * var(--inv-col));
 }
 #mpInventory.ctrl-nav-subtabs > #invGridArea.ctrl-nav-subtab-selected {
   max-height: none;

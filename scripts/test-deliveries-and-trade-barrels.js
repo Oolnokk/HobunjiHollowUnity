@@ -114,6 +114,7 @@ function world({ store = {}, save = {} } = {}) {
   for (const name of ['persistent-burdens', 'burden-deliveries', 'trade-barrels', 'barrel-raiders']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/js', name + '.js'), 'utf8'), context, { filename: name + '.js' });
   }
+  same(window.TradeBarrels.openOffers(), [], 'cold Orders render before trade initialization must not throw');
   const commit = next => { if (state.failSaves) return false; state.store = clone(next); return true; };
   const shared = {
     TILE, player: state.player, inventory: state.inventory, calendar: (state.calendar ||= { day: 3 }), camera: {}, showToast: message => toasts.push(message),
@@ -169,6 +170,8 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
   }
   { // Orders: likelier in a richer town, listed at the coop once the letter is in, accepted into a saved barrel.
     const w = world();
+    let orderRefreshes = 0; // Trade owner refreshes the Orders view when its mail lifecycle changes.
+    w.window.OrdersPanel = { render: () => { orderRefreshes++; } };
     assert.ok(w.barrels.dailyChance(8) > w.barrels.dailyChance(0)); assert.ok(w.barrels.dailyChance(99) <= 0.7);
     w.state.random = 0.99; w.barrels.onNewDay(); assert.equal(w.state.sent, undefined, 'no letter on most days');
     w.state.random = 0.01; w.barrels.onNewDay(); assert.equal(w.state.sent.length, 1);
@@ -179,6 +182,7 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     const letter = w.state.letters.compose(w.state.sent[0].slice('trade-order-'.length));
     assert.match(letter.body, new RegExp(String(offer.amount))); assert.match(letter.body, /Slagothim Trading Post/);
     assert.equal(w.barrels.accept(offer.id).ok, true);
+    assert.equal(orderRefreshes, 1, 'acceptance from the coop immediately refreshes Orders');
     const record = w.burdens.list()[0];
     assert.equal(w.state.store.__persistentBurdens.records.length, 1, 'the barrel exists from the moment it is accepted');
     same(w.barrels.openOffers(), []);
@@ -187,7 +191,13 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     await w.run(3);
     await w.run(1);
     assert.equal(w.barrels.debugSnapshot().courier, null); assert.ok(w.burdens.live(record));
+    w.state.random = 0.01; w.barrels.onNewDay(); // An outstanding offer can expire without a new letter arriving.
+    w.state.received = w.state.sent.slice();
+    assert.equal(w.barrels.openOffers().length, 1);
+    w.state.random = 0.99;
     w.state.calendar.day += 20; w.barrels.onNewDay();
+    assert.equal(orderRefreshes, 2, 'expiry refreshes Orders even without new mail');
+    same(w.barrels.openOffers(), []);
     assert.equal(w.burdens.list().length, 1, 'an accepted order never lapses');
   }
   { // What goes in a barrel, and what it is worth.
