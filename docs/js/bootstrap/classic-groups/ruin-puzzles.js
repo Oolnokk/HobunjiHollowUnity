@@ -12,7 +12,7 @@
     "js/ruin-room-system.js?v=20261231h070e586",
     "js/ruin-side-treasures.js?v=1",
     "js/ruin-layer-playable.js?v=20261231hfabdba1",
-    "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
+    "js/ruin-v50-native-mechanisms.js?v=20270101hf6f2b62",
     "js/ruin-v50-native-floors.js?v=20261231h02e160e",
     "js/ruin-shaft-connector.js?v=20261211hallBounds1",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
