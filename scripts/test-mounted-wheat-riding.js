@@ -1065,15 +1065,17 @@ refillWheat();
   assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
   assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'held forward tracks the sweeping camera bearing');
   for (let i = 0; i < 180; i++) frame(); // Hold camera still while the speed-limited body catches up.
-  const h0 = intent();
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body settles onto the camera bearing');
-  const readsAtForward = cameraReads;
+  assert(Math.abs(deps.angleDiff(body(), intent())) < 1e-8, 'body settles onto the camera bearing');
   for (const x of [-0.707, 0.707]) {
+    const from = intent();
     input.x = x; input.y = -0.707; step(20);
-    assert.equal(win.Mounts.ridingDebug.ignoredForwardDiagonal, true);
-    assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-12, 'NW/NE do not steer or align the heading');
+    assert(deps.angleDiff(intent(), from) * x > 0, 'NW/NE steer toward that side');
+    assert.equal(win.Mounts.ridingDebug.forwardHeld, true, 'and keep mount pathing out of it');
+    assert.equal(win.Mounts.ridingDebug.followingPath, false);
+    assert.equal(win.Mounts.ridingDebug.cameraAlignForward, false, 'only straight north aligns to the camera');
   }
-  assert.equal(cameraReads, readsAtForward, 'ignored diagonals never read the camera');
+  input.x = 0; input.y = 0; step(90);
+  const h0 = intent();
 
   input.x = 1; input.y = 0; step(30); // Right rein.
   const turnedRight = deps.angleDiff(intent(), h0);
@@ -1106,13 +1108,6 @@ refillWheat();
 
   input.x = 0; input.y = 1; step(120);
   assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
-  const stoppedReads = cameraReads;
-  for (const x of [-.707, .707]) {
-    input.x = x; input.y = -.707; step(30);
-    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'neither ignored diagonal can restart a braked mount');
-    assert.equal(win.Mounts.ridingDebug.cameraAlignForward, false);
-  }
-  assert.equal(cameraReads, stoppedReads, 'ignored diagonals do not sample camera');
   // A non-shoulder camera still owns the straight-forward command, even at a low analog throw.
   deps.isShoulderSurfMode = () => false;
   input.x = 0; input.y = -.1; step(1);
@@ -1196,7 +1191,7 @@ refillWheat();
   input.x = 0; input.y = 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   assert(/MountedCameraFollow\?\.sync\(dt\)/.test(read('docs/game.js')), 'game.js drives the follower after movement');
-  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal}'), 'copyable Pixel Probe exposes both new steering decisions');
+  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} forwardHeld=${!!mountedRide.forwardHeld}'), 'copyable Pixel Probe exposes both new steering decisions');
   assert(/mounted-camera-follow\.js\?v=[A-Za-z0-9_-]+/.test(read('docs/js/bootstrap/classic-groups/pre-game-services.js')), 'the follower is loaded');
 }
 

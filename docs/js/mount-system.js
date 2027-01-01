@@ -1786,25 +1786,14 @@
     let iy = usingKeyboard ? keyboardVector.y : deps.input.y;
     const backReins = iy > 0.2 && iy >= Math.abs(ix); // Raw S/downward stick, before camera or affliction transforms.
     const forwardReins = iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only; the existing input-strength threshold gates actual steering.
-    const ignoredForwardDiagonal = !usingKeyboard && iy < 0 && !forwardReins && Math.abs(ix) > -iy * MOUNT_FORWARD_SECTOR_SLOPE && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // NW/NE act like released reins, not a steering or throttle command.
-    // Wall input keeps the full stick: a diagonal climbs and traverses at
-    // once, even though ground reins ignore that sector.
-    let wallIx = ix, wallIy = iy;
-    if (ignoredForwardDiagonal) { ix = 0; iy = 0; }
-    const forwardPressed = forwardReins || (usingKeyboard && iy < 0 && !backReins); // W alone or with A/D; picks the walking-style nudge over mount pathing.
+    const forwardPressed = iy < 0 && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // N, NW or NE (keyboard W, W+A, W+D): the walking nudge, never mount pathing. Diagonals also steer.
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
-    ix *= reverse; iy *= reverse; wallIx *= reverse; wallIy *= reverse;
+    ix *= reverse; iy *= reverse;
     const inputLen = Math.hypot(ix, iy);
     let inputStrength = 0;
     if (inputLen > 0.001) {
       inputStrength = usingKeyboard ? 1 : deps.clamp(inputLen, 0, 1);
       ix /= inputLen; iy /= inputLen;
-    }
-    const wallInputLen = Math.hypot(wallIx, wallIy);
-    let wallInputStrength = 0;
-    if (wallInputLen > 0.001) {
-      wallInputStrength = usingKeyboard ? 1 : deps.clamp(wallInputLen, 0, 1);
-      wallIx /= wallInputLen; wallIy /= wallInputLen;
     }
 
     // Straight forward deliberately aligns the intended heading to the camera; free-look alone never steers.
@@ -1824,9 +1813,7 @@
     // Cliff wall owns the pair while attached (and captures a drive into the
     // face, including latched cruise with released reins). Back reins here
     // descend instead of braking, so this precedes the ground brake logic.
-    const wallIntent = ignoredForwardDiagonal
-      ? wallWorldIntent(m, wallIx, wallIy, wallInputStrength, relativeReins, rs, !!m._cliffWall)
-      : wallWorldIntent(m, ix, iy, inputStrength, relativeReins, rs, true, true);
+    const wallIntent = wallWorldIntent(m, ix, iy, inputStrength, relativeReins, rs, true, true); // Full stick: a diagonal climbs and traverses at once.
     if (mountWallStep(m, dt, wallIntent.x, wallIntent.y, wallIntent.strength, backReins)) return;
     const alignForward = forwardReins && inputStrength > 0.01 && iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // Respect movement-direction afflictions rather than overriding their transformed input.
     let cameraAligned = false; // True only when a valid camera bearing is actually committed this tick.
@@ -2007,7 +1994,7 @@
     ridingDebug.forwardNudgeDeg = forwardNudgeRad * 180 / Math.PI; // Pixel Probe: walking-style nudge while forward is held.
     ridingDebug.reinsRelative = relativeReins; // Preserve the actual current steering mode in Pixel Probe.
     ridingDebug.cameraAlignForward = cameraAligned; // Mobile diagnostic for the forward camera command.
-    ridingDebug.ignoredForwardDiagonal = ignoredForwardDiagonal;
+    // ridingDebug.forwardHeld (set above) tells Pixel Probe whether the pathing is yielding to the reins.
     if (dt > 0 && movedPx > 0) {
       m.vx = movedDx / dt;
       m.vy = movedDy / dt;
