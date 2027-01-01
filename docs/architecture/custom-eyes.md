@@ -19,7 +19,9 @@ Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
   originals and `config/eye-geometry.json` (dot-eye positions, default splines
   fitted to the baked eyes, stripe rigs). Rerun it after changing source art.
 - `config/eye-limits.json`: allowed offsets from the default, authored for the
-  screen-left eye.
+  screen-left eye. A range may exclude 0 (the lid-mask upper lid starts at 1),
+  so an uncustomized eye is 0 clamped into the range. Omgurku and the
+  tletingan stripes still have placeholder ranges.
 - `js/eye-shapes.js` (`window.HobunjiEyeShapes`): lid cuts, wobbly stroke,
   stripe warp, mirroring. The renderer must use this, not a second copy.
 - `tools/eye-expression-editor/`: previews every species and edits the limits.

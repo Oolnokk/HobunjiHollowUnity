@@ -4,7 +4,7 @@
 
   const Eyes = window.HobunjiEyeShapes;
   const ASSETS = '../../assets/';
-  const STORE = 'hobunji.eyeLimitsDraft';
+  const STORE = 'hobunji.eyeLimitsDraft.v2';
   const VIEW = { x: 64, y: 34, scale: 8 }; // Sprite-pixel window shown on the big canvas (120×90).
   const byId = id => document.getElementById(id);
 
@@ -80,8 +80,17 @@
   const covered = side => !!entry().coveredEyes?.includes(side);
   const editableSides = () => Eyes.SIDES.filter(side => entry().eyes[side] && !covered(side));
   function look() {
-    if (!looks.has(current.key)) looks.set(current.key, { mirrored: editableSides().length > 1, left: emptyValue(), right: emptyValue() });
+    if (!looks.has(current.key)) {
+      looks.set(current.key, { mirrored: editableSides().length > 1, left: emptyValue(), right: emptyValue() });
+      editableSides().forEach(clampSide); // A range may exclude 0, so the resting pose is the nearest allowed one.
+    }
     return looks.get(current.key);
+  }
+  function clampSide(side) {
+    fields(side).forEach((field, i) => {
+      const [a, b] = effectiveLimit(field, i, side);
+      field.set(Math.max(a, Math.min(b, field.get())));
+    });
   }
   function emptyValue() {
     return current.kind === 'mask' ? { upper: { x: 0, y: 0, rot: 0 }, lower: { x: 0, y: 0, rot: 0, curve: 0 } }
@@ -160,7 +169,7 @@
   }
 
   function saveDraft() {
-    localStorage.setItem(STORE, JSON.stringify(limits));
+    localStorage.setItem(STORE, JSON.stringify({ base: shipped, edits: limits }));
     byId('json').value = JSON.stringify(limits, null, 2);
   }
 
@@ -410,11 +419,12 @@
     };
   }
 
-  // A saved draft only overrides species that still exist, so new ones keep their shipped limits.
-  function merge(base, draft) {
+  // A draft only overrides species that still exist. A saved one also yields to
+  // newly shipped limits: an entry changed in the file since the draft was made wins.
+  function merge(base, draft, madeFrom = base) {
     const out = structuredClone(base);
     for (const kind of ['mask', 'spline', 'stripe']) for (const key of Object.keys(out[kind])) {
-      if (draft?.[kind]?.[key]) out[kind][key] = draft[kind][key];
+      if (draft?.[kind]?.[key] && JSON.stringify(madeFrom?.[kind]?.[key]) === JSON.stringify(base[kind][key])) out[kind][key] = draft[kind][key];
     }
     return out;
   }
@@ -428,7 +438,7 @@
     [geometry, shipped] = await Promise.all([json('../../config/eye-geometry.json'), json('../../config/eye-limits.json')]);
     let draft = null;
     try { draft = JSON.parse(localStorage.getItem(STORE)); } catch (_) { localStorage.removeItem(STORE); }
-    limits = merge(shipped, draft);
+    limits = merge(shipped, draft?.edits, draft?.base);
     byId('json').value = JSON.stringify(limits, null, 2);
     wire();
     selectSpecies(SPECIES[0].key);

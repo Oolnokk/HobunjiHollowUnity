@@ -19,9 +19,9 @@ for (const file of files) assert.ok(fs.existsSync(path.join(docs, 'assets', file
 for (const kind of ['spline', 'stripe']) assert.deepStrictEqual(Object.keys(limits[kind]).sort(), Object.keys(geometry[kind]).sort());
 assert.deepStrictEqual(Object.keys(limits.mask).sort(), Object.keys(geometry.mask).filter(k => !k.startsWith('rakakoan')).sort());
 
-// The default pose is always allowed.
+// Every range is ordered. It may exclude 0: a species can require some lid.
 const walk = (node, visit) => Array.isArray(node) && typeof node[0] === 'number' ? visit(node) : node && typeof node === 'object' && Object.values(node).forEach(v => walk(v, visit));
-walk({ m: limits.mask, s: limits.spline, t: limits.stripe }, ([a, b]) => assert.ok(a <= 0 && b >= 0, `range [${a},${b}] excludes the default`));
+walk({ m: limits.mask, s: limits.spline, t: limits.stripe }, ([a, b]) => assert.ok(a <= b, `range [${a},${b}] is reversed`));
 
 // A stripe's root is pinned to the disk edge.
 for (const value of Object.values(limits.stripe)) assert.strictEqual(value.points[0], null);
@@ -33,6 +33,12 @@ for (const [key, entry] of Object.entries(geometry.spline)) {
     assert.ok(side === 'left' ? a < b && b < c : a > b && b > c, `${key} ${side} is folded: ${a}, ${b}, ${c}`);
   }
 }
+
+// A mirrored lid closes the far eye by its own height, not its (narrower) width.
+const kenkari = geometry.mask['kenkari:male'];
+const far = Eyes.offsetsForSide('mask', kenkari, { mirrored: true, left: { upper: { x: -4, y: 6.5, rot: 0 }, lower: {} } }, 'right').upper;
+assert.strictEqual(far.y, 6.5 * kenkari.eyes.right.ry / kenkari.eyes.left.ry);
+assert.strictEqual(far.x, 4 * kenkari.eyes.right.rx / kenkari.eyes.left.rx);
 
 // Rakako'an patches cover one eye.
 assert.deepStrictEqual(geometry.mask['rakakoan:male'].coveredEyes, ['right']);

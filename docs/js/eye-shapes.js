@@ -210,26 +210,27 @@
 
   // ── Looks and limits ─────────────────────────────────────
   // Size of the right eye relative to the left, so a mirrored (or limited) far
-  // eye moves in proportion.
-  function sideScale(kind, entry, side) {
+  // eye moves in proportion. A lid-mask eye has its own height ratio (`ry`): the
+  // far dot eye is much narrower than the near one but nearly as tall.
+  function sideScale(kind, entry, side, axis = 'rx') {
     if (side === 'left' || !entry.eyes.right || !entry.eyes.left) return 1;
-    if (kind === 'mask') return entry.eyes.right.rx / entry.eyes.left.rx;
+    if (kind === 'mask') return entry.eyes.right[axis] / entry.eyes.left[axis];
     const span = eye => Math.hypot(eye.points[2][0] - eye.points[0][0], eye.points[2][1] - eye.points[0][1]);
     return span(entry.eyes.right) / span(entry.eyes.left);
   }
 
   // Reflect a left-eye offset set onto the right eye (x and rotation flip).
-  function mirrorOffsets(kind, value, scale) {
+  function mirrorOffsets(kind, value, scale, tall = scale) {
     if (!value) return value;
     if (kind === 'mask') {
-      const lid = v => v && { x: -(v.x || 0) * scale, y: (v.y || 0) * scale, rot: -(v.rot || 0), ...(v.curve === undefined ? {} : { curve: v.curve * scale }) };
+      const lid = v => v && { x: -(v.x || 0) * scale, y: (v.y || 0) * tall, rot: -(v.rot || 0), ...(v.curve === undefined ? {} : { curve: v.curve * tall }) };
       return { upper: lid(value.upper), lower: lid(value.lower) };
     }
     return { points: (value.points || []).map(p => p && [-p[0] * scale, p[1] * scale]), curves: (value.curves || []).map(c => c * scale) };
   }
 
   function offsetsForSide(kind, entry, look, side) {
-    if (side === 'right' && look?.mirrored) return mirrorOffsets(kind, look.left, sideScale(kind, entry, side));
+    if (side === 'right' && look?.mirrored) return mirrorOffsets(kind, look.left, sideScale(kind, entry, side), sideScale(kind, entry, side, 'ry'));
     return look?.[side];
   }
 
@@ -237,7 +238,8 @@
   function limitsForSide(kind, entry, limits, side) {
     if (side === 'left') return limits;
     const scale = sideScale(kind, entry, side);
-    const same = r => r && [r[0] * scale, r[1] * scale];
+    const tall = kind === 'mask' ? sideScale(kind, entry, side, 'ry') : scale;
+    const same = r => r && [r[0] * tall, r[1] * tall];
     const flip = (r, k = scale) => r && [-r[1] * k, -r[0] * k];
     if (kind === 'mask') {
       const lid = l => l && { x: flip(l.x), y: same(l.y), rot: flip(l.rot, 1), ...(l.curve ? { curve: same(l.curve) } : {}) };
