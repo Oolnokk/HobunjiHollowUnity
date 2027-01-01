@@ -84,4 +84,19 @@ assert.strictEqual(U.rollBlueprint(0,known2,{[U.blueprintKey(tier0[0].id)]:1},()
 assert.ok(U.costFor('cargo-racks',{}).bar_lowTinBronze>0,'mine-2 ladder metal bars');
 assert.strictEqual(U.deriveStats(all).cargoSlots,7);
 assert.ok(U.deriveStats(all).boardingDefense>=1&&U.deriveStats(all).maxStep>0.42);
+// Workshop descriptions: every upgrade says what it does, stat before -> after, source.
+for (const e of U.CATALOG) {
+  const d = U.describeUpgrade(e.id, {});
+  assert.ok(d.includes('→') && /blueprint/i.test(d), `${e.id} description complete: ${d}`);
+}
+assert.ok(U.describeUpgrade('cargo-racks', {}).includes('Cargo slots: 4 → 5'));
+assert.ok(U.describeUpgrade('cargo-racks', { upgrades: ['cargo-racks'] }).includes('Cargo slots: 4 → 5'), 'installed shows without -> with');
+assert.ok(U.describeUpgrade('blast-plating-2', { upgrades: ['blast-plating-1'] }).includes('Blast resistance: 20% → 40%'));
+assert.ok(U.describeUpgrade('gearing-6', all).includes('Cruise speed: 1.30× run → 1.32× run'), 'cap honoured');
+assert.ok(U.describeUpgrade('jump-springs-3', {}).includes('Jump height: 1.00× → 1.60×'));
+assert.ok(U.describeUpgrade('jump-springs-3', {}).includes('buried chests'));
+assert.ok(U.describeUpgrade('dread-frame', {}).includes('fort vault'));
+assert.ok(U.describeUpgrade('cargo-racks', {}).includes('cave hideout'));
+assert.ok(U.describeUpgrade('boarding-spikes', {}).includes('Enemy boarders: 2 at once → 1 at once'));
+assert.strictEqual(U.describeUpgrade('nope', {}), '');
 console.log('wagon upgrades/health ok');
