@@ -23,6 +23,7 @@
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
   const PROFILE_INTERVAL_MS = 2000; // How often the local look is compared with what was last sent.
   const BEAT_MS = 1000;           // Keep-alive, and how often a guest looks for a host.
+  const HELD_POSE_MS = 1000;      // The world is drawn less often than we send (an open menu): say the last pose again for this long.
   const INTERPOLATION_MS = 120;   // Remote players are drawn this far in the past, so there is a next position to move to.
   const TIMEOUT_MS = 10000;       // Silence after which a visible window counts as gone...
   const HIDDEN_TIMEOUT_MS = 150000; // ...and a hidden one, whose timers browsers slow to one a minute.
@@ -39,6 +40,7 @@
   let selfId = null, hostId = null, hostHeardAt = 0, startedAt = 0;
   let transport = null, beatTimer = 0;
   let lastStateAt = -Infinity, lastClockAt = -Infinity, lastProfileAt = -Infinity, sentProfileJson = '', selfProfile = null;
+  let drawn = { pose: null, at: -Infinity, area: null }; // The last pose this window drew of its own player.
   let detachers = [];
   const peers = new Map();        // id -> { id, name, profile, profileJson, samples, offset, hidden, heardAt, entity }
   const listeners = new Set();
@@ -115,10 +117,16 @@
     return peer;
   }
 
+  // An entry that says the same stays the same object: a weapon is rebuilt when its look is another one (js/player-pose-stream.js).
+  function keepSameLooks(previous, gear) {
+    for (const key in gear || {}) if (previous?.[key] && JSON.stringify(previous[key]) === JSON.stringify(gear[key])) gear[key] = previous[key];
+  }
+
   function setProfile(peer, profile) {
     if (!profile?.look?.appearance) return;
     const json = JSON.stringify(profile);
     if (json === peer.profileJson) return;
+    keepSameLooks(peer.profile?.gear, profile.gear);
     const lookJson = JSON.stringify([profile.name, profile.look]), newLook = lookJson !== peer.lookJson;
     peer.profileJson = json; peer.lookJson = lookJson; peer.profile = profile; peer.name = String(profile.name || 'Player').slice(0, 40);
     if (peer.entity) {
@@ -132,7 +140,7 @@
     if (!s || !finite(s.t) || !finite(s.x) || !finite(s.y)) return;
     const last = peer.samples[peer.samples.length - 1];
     if (last && s.t <= last.t) return; // Late or repeated.
-    if (last) peer.intervalMs = s.t - last.t;
+    if (last && s.t - last.t > BUSY_INTERVAL_MS / 2) peer.intervalMs = s.t - last.t; // Not a repeated pose and the drawn one right behind it.
     if (s.p && window.PlayerPoseStream?.valid(s.p) !== true) s.p = null;
     // Sender clock -> our clock: the fastest delivery seen, allowed to creep up so a clock drift cannot strand it.
     const offset = performance.now() - s.t;
@@ -403,9 +411,16 @@
     return SEND_INTERVAL_MS;
   }
 
-  function sendState(pose) {
+  function sendDrawn(pose) { // From inside the frame that was just drawn.
+    drawn = { pose, at: performance.now(), area: registry()?.areaOf(localPlayer()) };
+    sendState(pose);
+  }
+  // Nothing was drawn since the last message. No pose would make the others put this player's weapon away and build it again.
+  const heldPose = now => (now - drawn.at <= HELD_POSE_MS && drawn.area === registry().areaOf(localPlayer()) ? drawn.pose : null);
+
+  function sendState(pose, held = null) {
     if (role === 'off' || !peers.size || !ready()) return;
-    const aboard = window.CoopWagons?.localSpot(pose), own = localState(pose || (aboard && window.CoopWagons.heldPose()));
+    const aboard = window.CoopWagons?.localSpot(pose), own = localState(pose || (aboard && window.CoopWagons.heldPose()) || held);
     if (aboard) own.k = aboard; // Their place in a wagon.
     if (role === 'join') { send('state', { s: own }, { reliable: false }); return; }
     const players = [{ id: selfId, s: own }];
@@ -434,8 +449,9 @@
     if (now - lastStateAt >= sendInterval()) {
       lastStateAt = now;
       const stream = window.PlayerPoseStream;
-      stream?.cancel(); // Nothing was drawn since the last request (a loading screen): do not wait for it.
-      if (isAway() || !stream?.request(sendState)) sendState(null); // Normally answered by the frame about to be drawn.
+      const undrawn = stream?.cancel() === true; // Nothing was drawn since the last request (an open menu, a loading screen): do not wait for it.
+      if (isAway()) sendState(null);
+      else if (!stream?.request(sendDrawn) || undrawn) sendState(null, heldPose(now)); // Normally answered by the frame about to be drawn.
     }
     if (role === 'host' && now - lastClockAt >= CLOCK_INTERVAL_MS) { lastClockAt = now; send('clock', { clock: clockNow() }, { reliable: false }); }
     if (now - lastProfileAt >= PROFILE_INTERVAL_MS) { lastProfileAt = now; if (refreshLocalProfile()) send('profile', { id: selfId, profile: selfProfile }); }
@@ -470,7 +486,7 @@
     window.CoopBackground?.install?.();
     selfId = 'peer-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); // New every page load: a duplicated tab is another player.
     startedAt = Date.now(); hostId = null; sentProfileJson = ''; selfProfile = null;
-    lastStateAt = lastClockAt = lastProfileAt = -Infinity;
+    lastStateAt = lastClockAt = lastProfileAt = -Infinity; drawn = { pose: null, at: -Infinity, area: null };
     window.RuntimeFrameScheduler.register(FRAME_ID, frame, { phase: 'pre-game', owner: 'CoopSession', description: 'Moves remote players and sends this player\'s position while a co-op session is open.', enabled: true });
     detachers = [window.TimeConsensus?.onEvent?.(onVote), window.CalendarSystem?.onPassageComplete?.(onHostPassage)].filter(Boolean);
     window.addEventListener('hobunji-player-chat-send', onLocalChat);

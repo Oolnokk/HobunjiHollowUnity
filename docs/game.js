@@ -10050,7 +10050,7 @@
           targetYawDeg: 0,
         });
         state.timer -= dt;
-        const holdOutward = _isShoulderPetHeldOutward();
+        const holdOutward = !c.coopPerch && _isShoulderPetHeldOutward(); // Our own load or instrument says nothing about another player's pet.
         if (holdOutward && state.facingInward) state.timer = 0; // Turn outward as soon as the load or instrument appears, not when the hold expires.
         if (state.timer <= 0) {
           const facingInward = !holdOutward && rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
@@ -15568,6 +15568,7 @@
         THREE, TILE, makeCreatureEntity, despawnCreature, updateCreatureMesh, updateCreatureAnimFrame, lookAround: _applyShoulderPetCuriosity,
         getCurrentArea: () => currentArea,
         ownPet: () => { const id = window.FarmPanel?.activeStableIdForRole?.('shoulderPet'), entry = id ? stable.find(s => s.id === id) : null; return entry && CREATURE_DB[entry.kind] ? entry : null; },
+        ownPetCreature: () => { for (const c of shoulderPetObjects) if (c.health > 0 && c.areaId === currentArea && c.stableRole === 'shoulderPet' && (c.master || player) === player) return c; return null; },
         perchFor: appearance => (appearance ? _computePlayerAttachmentAnchor('shoulderPerch', appearance) : null),
         gripFor: (kind, genotype) => creatureAttachmentAnchor(kind, 'shoulderGrip', genotype),
       });

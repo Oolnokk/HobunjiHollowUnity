@@ -111,6 +111,33 @@ const run = (windows, frames, ms = 16) => { for (let i = 0; i < frames; i++) { n
   assert(host.me.invulnUntil > nowMs);
   delete host.w.CoopBackground;
 
+  // The host's world is drawn less often than it sends (a menu is open): the guest keeps seeing the last pose, never none.
+  {
+    const old = host.w.PlayerPoseStream;
+    let drawnPose = { o: [0, 0, 0], w: 0, k: 'mace', m: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1] }, waiting = null;
+    const pass = { valid: () => true, blend: (a, b, k) => (k < 0.5 ? a : b), isBusy: () => false, gearLooks: () => ({ mace: { mastery: 2 } }), cancel: () => false, request: () => false };
+    host.w.PlayerPoseStream = { ...pass, cancel: () => { const had = !!waiting; waiting = null; return had; }, request: done => { if (waiting) return false; waiting = done; return true; } };
+    guest.w.PlayerPoseStream = pass;
+    const draw = () => { const done = waiting; waiting = null; nowMs += 1; done?.(drawnPose); };
+    let none = 0;
+    for (let i = 0; i < 120; i++) { run([host, guest], 1); if (i % 7 === 0) draw(); if (i > 30 && !ana.netPose) none++; }
+    assert.equal(none, 0, 'a send between two drawn frames repeats the pose');
+    assert.equal(ana.netPose.k, 'mace');
+    for (let i = 0; i < 100; i++) run([host, guest], 1); // Nothing at all is drawn for longer than a second.
+    assert.equal(ana.netPose, null, 'but not for ever');
+    draw(); run([host, guest], 20); assert(ana.netPose);
+    drawnPose = null; draw(); run([host, guest], 20); assert.equal(ana.netPose, null, 'a body that is not drawn has no pose');
+
+    // Another tool is repaired: the look of the one in their hand is still the same object, so it is not built again.
+    run([host, guest], 150); const before = ana.heldGear.mace; assert(before);
+    host.w.PlayerPoseStream.gearLooks = () => ({ mace: { mastery: 2 }, bow: { mastery: 1 } }); run([host, guest], 150);
+    assert(ana.heldGear.bow); assert.equal(ana.heldGear.mace, before);
+    host.w.PlayerPoseStream.gearLooks = () => ({ mace: { mastery: 3 } }); run([host, guest], 150);
+    assert.notEqual(ana.heldGear.mace, before);
+    if (old) host.w.PlayerPoseStream = old; else delete host.w.PlayerPoseStream;
+    delete guest.w.PlayerPoseStream; run([host, guest], 150);
+  }
+
   // New clothes rebuild the body once.
   guest.w.__hobunjiPlayerProfile.equippedCosmetics = ['hat']; run([host, guest], 150);
   assert.deepEqual(host.w.rebuilt, ['Bo']);

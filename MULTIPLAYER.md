@@ -282,6 +282,8 @@ In the second window load the **same world with a different farmer**. Either win
   every swing, combo, stance, aim, jump, dodge and crawl is carried without sending what the player *did* and without a
   second copy of any pose math. Read `matrixWorld` as drawn; do not refresh it (weapon stances live in the tool holder's
   own `updateMatrixWorld`).
+  A window that draws less often than it sends (an open menu) repeats its last pose for up to a second: a state without a
+  pose makes the others put the weapon away, and build it again with the next one.
 - **Downed and revive.** A player's own window owns their health and bleed-out. Others mirror it
   (`RemotePlayerState.mirrorDowned`), which gives the normal Hold to Revive prompt; the pulses go to the owner's window,
   which checks distance and applies them.
@@ -394,7 +396,10 @@ others perform it with their copy as the caster. A new boss spell needs a line i
   the bird (`hangOnCopy`), and only after the dive really hurt them. The guest enters the nest in their own window.
 - **Swing trails, lunge stamps, sounds and voices** are only for show and may be lost. A sound that every window already
   makes for itself must be wrapped in `CoopCombat.quietly(...)`, or it is heard twice.
-- **Shoulder pets** (`js/coop-shoulder-pets.js`): the profile says which animal it is; each window builds and seats it.
+- **Shoulder pets** (`js/coop-shoulder-pets.js`): the profile says which animal it is; each window builds and seats it. The
+  pose (`p`) says which of its two perches it is on, its heading and its head, as drawn in its owner's window. Perches are
+  authored from the floor: seat it on the walker's rig root, never on `avatarGroup` (origin mid-body). Perch artwork (curl,
+  split frame, Small head) comes from `PlayerBodyAttachmentBridge.presentPerched`, the same code as our own pet.
 - Whoever walks in is told what stands and burns (`greet`).
 
 #### Wagons (`js/vehicles/coop-wagons.js`, `window.CoopWagons`)
@@ -478,7 +483,7 @@ frame order. Single-player still pauses when hidden.
 - Phones that switch app and sleeping computers stop the page entirely; the others then lose the connection.
 - Testing: Playwright pages never become hidden. Use Chrome's new headless mode over plain CDP and bring another tab to the front.
 
-Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-coop-indoors.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
+Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-coop-indoors.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-shoulder-pets.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)
 

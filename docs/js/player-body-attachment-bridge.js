@@ -59,7 +59,7 @@
   function ownsCreatureFrame(creature) {
     const player = window.Combat?.deps?.player; // The shoulder presenter and ordinary creature animator share this exact ownership test.
     return !!(player && creature?.health > 0 && creature.stableRole === 'shoulderPet'
-      && creature.avatarRef?.group && (creature.master || player) === player);
+      && creature.avatarRef?.group && (creature.coopPerch || (creature.master || player) === player)); // coopPerch: on another co-op player's shoulder (js/coop-shoulder-pets.js), presented through presentPerched().
   }
 
   function chainFutureSetter(name, beforeSet) {
@@ -380,9 +380,7 @@
       entry.pending = false;
       entry.stage='ready';entry.completedAt=Date.now();
       smallPetHeadDebug.applied++;
-      const owner = combatDeps?.player;
-      if (companion.health > 0 && companion.stableRole === 'shoulderPet'
-        && (companion.master || owner) === owner && !effectiveShoulderRest(companion, combatDeps)?.splitFrame) {
+      if (ownsCreatureFrame(companion) && !effectiveShoulderRest(companion, combatDeps)?.splitFrame) {
         bindShoulderTexture(companion, combatDeps, url, entry, entry.spriteWarp); // Keep a reference to the maps actually bound, not just their URL.
         recordSingleShoulderFrame(companion, url, frameName); // Newly completed sprites are observable immediately, without a second render/provider tick.
       }
@@ -560,10 +558,7 @@
       companion.__hobunjiShoulderSplitWarp = layers.spriteWarp;
       companion.__hobunjiShoulderSplitRequest = null;
       companion.__hobunjiShoulderSplitElapsedMs=Date.now()-next.startedAt;
-      const stillShouldered = companion?.health > 0
-        && companion.stableRole === 'shoulderPet'
-        && (companion.master || combatDeps?.player) === combatDeps?.player;
-      if (stillShouldered && effectiveShoulderRest(companion, combatDeps)?.splitFrame) {
+      if (ownsCreatureFrame(companion) && effectiveShoulderRest(companion, combatDeps)?.splitFrame) {
         applySplitLayers(companion, combatDeps, rightUrl, layers.leftCanvas, fallbackUrl, layers.spriteWarp);
       }
       if (previousRightUrl && previousRightUrl !== rightUrl) releasePetSpriteUrl(previousRightUrl);
@@ -647,6 +642,11 @@
       const applied = combatDeps.setCreatureFrame(companion.avatarRef, idle.url, idle.genotypeKind, 'idle', renderGenotypeFor(companion, combatDeps), false, 'pet');
       if (applied !== false) companion.currentFrameUrl = idle.url; // Never mark a failed post-shoulder restore as complete.
     }
+    forgetShoulderArt(companion);
+  }
+
+  // Frees the perch artwork and cancels what is still being composed for it.
+  function forgetShoulderArt(companion) {
     companion.__hobunjiShoulderFrame = null;
     companion.__hobunjiShoulderIdleFrame = null;
     companion.__hobunjiShoulderRestFrame = null;
@@ -687,6 +687,12 @@
   // call multiplies their cost by however many renders happen this frame.
   // RuntimeFrameScheduler.frameId() only advances once per actual rAF tick,
   // so it's used here to memoize the result across same-frame render() calls.
+  // The perch curl, split frame and Small head of one perched pet, whoever carries it.
+  function presentPerched(companion, combatDeps) {
+    companion.avatarRef.setShoulderRestEnabled?.(splineAllowedFor(companion, combatDeps));
+    return ensureShoulderPetPresentationFrame(companion, combatDeps);
+  }
+
   let cachedShoulderPetsFrameId = -1;
   let cachedShoulderPetsRoots = [];
 
@@ -701,18 +707,15 @@
       for (const companion of combatDeps.visualCompanionObjects || combatDeps.companionObjects || []) {
         if (!companion?.avatarRef) continue;
         const isShoulderPet = ownsCreatureFrame(companion); // Same role/owner/visual check used to suppress the base animator.
-        const splineAllowed = splineAllowedFor(companion, combatDeps);
-        companion.avatarRef.setShoulderRestEnabled?.(isShoulderPet && splineAllowed);
         if (!isShoulderPet) {
+          companion.avatarRef.setShoulderRestEnabled?.(false);
           if (companion.__hobunjiWasShoulderPet) restoreAfterShoulderPet(companion, combatDeps);
           companion.__hobunjiWasShoulderPet = false;
           continue;
         }
         companion.__hobunjiWasShoulderPet = true;
-        if (companion.avatarRef.group) {
-          ensureShoulderPetPresentationFrame(companion, combatDeps);
-          roots.push(companion.avatarRef.group);
-        }
+        presentPerched(companion, combatDeps);
+        roots.push(companion.avatarRef.group); // ownsCreatureFrame() checked it.
       }
     }
 
@@ -732,6 +735,9 @@
 
   window.PlayerBodyAttachmentBridge = {
     ownsCreatureFrame, // Invoked by game.js before any ordinary run/blink texture changes.
+    // Another co-op player's pet is in no companion list and is not a root of the local body composer: its own driver calls these.
+    presentPerched(companion) { const combatDeps = window.Combat?.deps; return !!combatDeps && ownsCreatureFrame(companion) && presentPerched(companion, combatDeps); },
+    releasePerched: forgetShoulderArt, // Before it is disposed.
     prepareArrivalAppearance(companion) {
       const combatDeps=window.Combat?.deps;
       if(!companion?.avatarRef||!combatDeps)return false;

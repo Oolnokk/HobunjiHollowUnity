@@ -232,7 +232,7 @@
   }
   const heldPose = () => (window.CoopBackground?.running?.() && P()?.localSpot() ? posed.pose : null);
   const validSpot = k => Array.isArray(k) && k.length === 6 && typeof k[0] === 'string' && k.slice(1).every(finite);
-  const POSE_KEYS = ['t', 'f', 'c', 'l', 'r', 'k', 'kf', 'm', 'n', 'i', 'im'];
+  const POSE_KEYS = ['t', 'f', 'c', 'l', 'r', 'k', 'kf', 'm', 'n', 'i', 'im', 'p'];
   // Another player, drawn from samples a and b: `k` between them. Sets entity.coopSeat and moves them with our copy of the wagon.
   function carry(entity, a, b, k, near) {
     const spot = validSpot(near) ? near : null;
