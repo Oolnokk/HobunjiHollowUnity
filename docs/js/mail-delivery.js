@@ -249,7 +249,7 @@
   global.MailDelivery = Object.freeze({ register, registerSeries, sendSeries, send, open, received, letters: lettersList, snapshot, init });
   register(devLetter); // The only built-in message is explicitly a developer test; story authors register their own content.
   document.addEventListener('hobunjiPlayerReady', () => { cancel(); loading = null; retryAt = 0; restoreSeries(); refreshQueue(); });
-  const style = document.createElement('style'); // CSS derives every ancestor pulse from body.mail-unread-present, which KeyItems.renderPackKeys sets from the actual unread key chips (no polling, no :has()).
+  const style = document.createElement('style'); // CSS derives every ancestor pulse from body.mail-unread-present, which OrdersPanel sets from actionable unread letters (no polling, no :has()).
   style.textContent = `
     @keyframes mail-unread-pulse { 0%,100% { box-shadow: inset 0 0 0 1px #f5d58b66; } 50% { box-shadow: inset 0 0 0 2px #ffe3a1, 0 0 8px #eac36aaa; } }
     body.mail-unread-present #menuBtn,
@@ -261,9 +261,7 @@
       body.mail-unread-present #menuBtn,
       body.mail-unread-present .mp-tab[data-mpanel="inventory"],
       body.mail-unread-present #invTabOrders,
-      body.mail-unread-present [data-menu-section-id="invKeySection"],
-      body.mail-unread-present #invKeySection > .inv-key-header,
-      #invKeyList .mail-unread { animation: none; outline: 2px solid #f5d58b; outline-offset: -2px; }
+      #invOrdersList .ord-unread { animation: none; outline: 2px solid #f5d58b; outline-offset: -2px; }
     }`;
   document.head.appendChild(style);
 })();

@@ -314,7 +314,8 @@ From my estimation we'd need:`,
     const menu = document.getElementById('menuPanel'); // Mail is opened from the already-paused Pack; do not release that pause on close.
     const oldInert = menu?.inert;
     previousFocus = document.activeElement;
-    scheduleSession=false; mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId || 'mail:' + id };
+    scheduleSession=false; mailSession = { letters: received, onRead, menu, oldInert,
+      focusKey: previousFocus?.dataset?.keyItemId || 'mail:' + id, ordersOrigin: !!previousFocus?.closest?.('#invOrdersSection') }; // A read letter may disappear from its original Unread row.
     selected = Math.max(0, received.findIndex(letter => letter.id === id));
     root.setAttribute('aria-label', 'Received letters');
     root.hidden = false;
@@ -333,7 +334,8 @@ From my estimation we'd need:`,
     if (session) {
       if (session.menu) session.menu.inert = session.oldInert;
       const currentChip = Array.from(document.querySelectorAll?.('.inv-key-chip') || []).find(chip => chip.dataset.keyItemId === session.focusKey);
-      (currentChip || previousFocus)?.focus?.();
+      if (session.ordersOrigin && previousFocus?.isConnected === false) global.OrdersPanel?.focusSelection?.();
+      else (currentChip || previousFocus)?.focus?.();
     } else {
       deps.setInteractionBlocked(false); previousFocus?.focus?.();
     }

@@ -21027,6 +21027,7 @@
       function buildInventoryGrid() {
         if (window.__hobunjiGameStarted) window.PackRecent?.observeClothing(packClothing); // Detect garment grants even when the Pack is closed.
         if (!menuOpen) return; // Opening/switching to Pack rebuilds it; offscreen loot must not recreate dozens of DOM nodes.
+        if (document.getElementById('mpInventory')?.matches('.active.inv-mode-orders')) window.OrdersPanel?.render?.(); // Refresh visible order requirements after inventory changes, not each frame.
         const grid = document.getElementById('invGrid');
         if (!grid) return;
         grid.innerHTML = '';
@@ -38810,6 +38811,8 @@
         getDayPart: dayPartNow,
         getPlayerNickname: () => (_playerData || window.__hobunjiPlayerProfile)?.nickname || 'friend',
       });
+
+      window.OrdersPanel?.bindDeps({ ITEM_DEFS, WMAP_ZONE_LABELS, inventory }); // Read-only order labels and live pack counts.
 
       window.BountyBoard?.init({
         getQuestProgress: () => window.QuestProgressStore.snapshot(),
