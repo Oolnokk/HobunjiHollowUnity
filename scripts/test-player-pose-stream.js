@@ -103,5 +103,5 @@ assert.equal(scene2.children.length, 1); assert.equal(released, 1); assert.equal
 // Nothing malformed gets near a matrix.
 for (const bad of [null, 5, {}, { o: [0, 0], w: 0 }, { o: [0, 0, NaN], w: 0 }, { o: [0, 0, 0], w: 0, m: [1] }, { o: [0, 0, 0], w: 0, k: {} }]) assert.equal(stream.valid(bad), false);
 ctx.Mounts = { isMountedActor: () => true };
-stream.request(p => { pose = p; }); draw(); assert.equal(pose, null, 'a rider is not drawn floating');
+stream.request(p => { pose = p; }); draw(); assert.equal(pose.f & stream.FLAG.MOUNTED, stream.FLAG.MOUNTED, 'a rider is sent as one, so their legs hang still');
 console.log('player pose stream: capture, place, blend, clean up: ok');

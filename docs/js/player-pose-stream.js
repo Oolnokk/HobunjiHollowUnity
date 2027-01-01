@@ -17,7 +17,7 @@
   if (window.PlayerPoseStream) return;
 
   const THREE = window.THREE;
-  const FLAG = Object.freeze({ AIRBORNE: 1 });
+  const FLAG = Object.freeze({ AIRBORNE: 1, MOUNTED: 2 });
   const TOOL = Object.freeze({ END_FLIP: 1, LOADED: 2, LIT: 4 });
   const BUSY_TILES = 0.02;        // A hand or weapon moving this far between two captures counts as "in motion".
   const TILT_EPSILON = 0.9999;    // |w| of the lean quaternion above this is upright (about 1.6 degrees).
@@ -66,7 +66,6 @@
   function capture() {
     const player = deps.getPlayer(), mesh = deps.getPlayerMesh();
     if (!player || !mesh?.parent || mesh.visible === false) return null;
-    if (window.Mounts?.isMountedActor?.(player)) return null; // The mount itself is not shared yet; a rider alone would float.
     mesh.matrixWorld.decompose(bodyP, bodyQ, s);
     forward.set(0, 0, 1).applyQuaternion(bodyQ);
     const yaw = Math.hypot(forward.x, forward.z) > 0.05 ? Math.atan2(forward.x, forward.z) : mesh.rotation.y;
@@ -75,7 +74,8 @@
     if (![pose.w, ...pose.o].every(Number.isFinite)) return null;
     q.copy(yawInv).multiply(bodyQ);
     if (Math.abs(q.w) < TILT_EPSILON) pose.t = [r4(q.x), r4(q.y), r4(q.z), r4(q.w)];
-    if (isAirborne(player)) pose.f = FLAG.AIRBORNE;
+    const mounted = window.Mounts?.isMountedActor?.(player) === true; // Their mount is its own copy (js/coop-creatures.js); the legs hang still on it.
+    if (mounted || isAirborne(player)) pose.f = (isAirborne(player) ? FLAG.AIRBORNE : 0) | (mounted ? FLAG.MOUNTED : 0);
     const seat = deps.getSeat?.();
     if (seat) pose.e = [seat.seatY, seat.normalDeg, seat.footprintHalfDepth, seat.anchorZ].map(value => r3(Number(value) || 0));
     const crawl = window.PlayerCrawl?.isActive?.() ? window.PlayerCrawl.debugSnapshot() : null;

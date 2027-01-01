@@ -157,7 +157,7 @@
       window.PlayerPoseStream?.apply(walker, pose, player.heldGear);
       if (walker.groundShadow) { walker.groundShadow.position.y = surfaceY - root.position.y + (deps.groundShadowOffset?.() || 0); body.shadowMoved = true; }
       if (crawling) crawling(legs, pose.c[0], pose.c[1], pose.c[2]);
-      else legs?.update(dt > 0 ? dt : 1 / 60, pose.e ? 0 : walker._moveSpeedTiles, false, pose.e ? seatedLegs(body, pose.e) : undefined, { airborne: !!(pose.f & (window.PlayerPoseStream?.FLAG.AIRBORNE || 0)), allowSpeedRun: true });
+      else legs?.update(dt > 0 ? dt : 1 / 60, pose.e ? 0 : walker._moveSpeedTiles, !!(pose.f & (window.PlayerPoseStream?.FLAG.MOUNTED || 0)), pose.e ? seatedLegs(body, pose.e) : undefined, { airborne: !!(pose.f & (window.PlayerPoseStream?.FLAG.AIRBORNE || 0)), allowSpeedRun: true });
       return; // Hands and weapon are placed; the civilian equipment code must not take them back.
     }
     if (body.shadowMoved) { body.shadowMoved = false; walker.groundShadow.position.y = deps.groundShadowOffset?.() || 0; }

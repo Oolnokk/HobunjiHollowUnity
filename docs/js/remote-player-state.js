@@ -150,6 +150,7 @@
   // DamageAuthority remote handler. Returns { applied, lethal } like the
   // environmental-impact path of damagePlayer.
   function applyHit(player, amount, fromX, fromY, knockbackPxS, opts) {
+    if (window.CoopCreatures?.simulatesFor(player)) return window.CoopCreatures.strikePlayer(player, amount, fromX, fromY, knockbackPxS, opts); // Judged in their own window.
     if (window.ActorRegistry?.isPresenceOnly?.(player)) return { applied: 0, lethal: false }; // Their own window owns their health.
     if (!tracked.has(player)) attach(player);
     const env = opts?.environmentalImpact === true;

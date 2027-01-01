@@ -1138,6 +1138,7 @@
   function applyAfflictionAmount(entity, id, amount, refreshWind, alreadyScaled = false, options = null) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
+    if (entity?.coopOwner && window.CoopCreatures) return window.CoopCreatures.afflict(entity, id, amount); // Another co-op window owns this creature or player.
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
     const player = window.Combat?.deps?.player; // Used to restrict the player's active potion modifier to the player.
     if (!alreadyScaled) {
@@ -2079,6 +2080,7 @@
   function applyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
+    if (entity?.coopCopy) return 0; // Another co-op window owns its Health (js/coop-creatures.js).
     if (!(amount > 0)) { const actor = responsibleActor(opts); if (actor && !sameCombatActor(actor, entity) && !periodicImpact(opts)) noteStrikeContact(actor); window.AnimalAttackMastery?.applyAccepted(entity, opts, 0); return 0; } // Guard Charge can land without direct Health damage.
     entity.lastAttackReceivedAt = nowMs();
     recordDirectImpactSource(entity, opts); // Retain the actual source before a carrier-hit explosion can run.

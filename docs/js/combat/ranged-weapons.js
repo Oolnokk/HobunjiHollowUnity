@@ -1409,7 +1409,7 @@
     const spawnX = hasSourcePosition ? sourcePosition.x * deps.TILE : x;
     const spawnY = hasSourcePosition ? sourcePosition.z * deps.TILE : y;
     const ownerCenterY = owner ? actorHitbox(owner)?.center?.y : NaN; // Live actor hitbox center is authoritative, including stacked ruin floors.
-    const worldY = hasSourcePosition ? sourcePosition.y : (Number.isFinite(ownerCenterY) ? ownerCenterY : ownerElevationY(owner, spawnX, spawnY) + 0.55);
+    const worldY = Number.isFinite(shotOptions?.worldY) ? shotOptions.worldY : hasSourcePosition ? sourcePosition.y : (Number.isFinite(ownerCenterY) ? ownerCenterY : ownerElevationY(owner, spawnX, spawnY) + 0.55);
     mesh.position.set(spawnX / deps.TILE, worldY, spawnY / deps.TILE);
     scene.add(mesh);
 
@@ -1452,6 +1452,7 @@
     const trailColors = projectileTrailColors(afflictionBonuses, ammoPayload?.trailColors);
     const p = {
       itemKey, def, team, owner, mesh,
+      showOnly: shotOptions?.showOnly === true, // Another co-op window's shot: drawn here, hits nobody.
       passIds: window.BattleBarricades?.shotPass(owner) || null, // Decided at release; stepping down mid-flight changes nothing.
       visual: mesh.userData.visual, facePivot: mesh.userData.facePivot,
       dungeonFire: shotOptions?.dungeonFire === true, // Only the first projectile in a player volley receives this one-shot enchantment.
@@ -1497,6 +1498,7 @@
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx, spawnX / deps.TILE, worldY, spawnY / deps.TILE),
     };
     projectiles.push(p);
+    if (!p.showOnly) window.CoopCreatures?.noteShot(p);
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
     if (p.embedOnTerrain) enforceEmbeddedProjectileCap(p, true); // "More than three fired": reserve a visual slot at launch, fading the oldest embedded copy immediately when needed.
     return p;
@@ -1536,6 +1538,11 @@
     return projectile;
   }
 
+  // A shot fired in another co-op window (js/coop-creatures.js). `shot`: x, y, h (world height), a (angle), up (pitch), player.
+  function showShot(itemKey, shot) {
+    return spawnProjectile(itemKey, shot.x, shot.y, shot.a, shot.player ? 'player' : 'enemy', null, null, shot.up, { worldY: shot.h, showOnly: true });
+  }
+
   function spawnVolley(itemKey, x, y, angle, team, owner, ammoPayload = null, pitch = 0, shotOptions = null) {
     const def = defFor(itemKey);
     if (!def) return [];
@@ -1568,6 +1575,8 @@
     if (!actor) return null;
     if (actor === deps.player) return deps.getPlayerAvatarGroup?.() || null;
     if (actor.avatarGroup?.isObject3D) return actor.avatarGroup;
+    const remoteBody = actor.isNetworkPlayer ? window.RemotePlayerAvatar?.getWalker?.(actor) : null; // A co-op player's body belongs to RemotePlayerAvatar, not to the entity.
+    if (remoteBody) return avatarNodeForActor(remoteBody);
     if (actor.avatarRef?.group?.isObject3D) return actor.avatarRef.group;
     let found = null;
     actor.root?.traverse?.(child => {
@@ -2335,6 +2344,7 @@
     const findCover = () => window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null; // Reads declared colliders too.
     const rawCoverHit = p.passIds ? window.WorldCollision.ignoring(p.passIds, findCover) : findCover();
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
+    if (p.showOnly) return coverHit ? { kind: 'cover', t: coverHit.t } : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const impactAt = t => { // Contact-specific damage and knockback; never sample the end-of-frame distance.
       const falloff = projectileFalloffMultiplier(p, t);
@@ -3264,6 +3274,7 @@
   function playerLockRangePx(itemKey) { return (defFor(itemKey)?.rangeTiles || 7) * (deps?.TILE || 64); }
 
   window.RangedWeapons = {
+    showShot,
     actorDebuffEntries,
     createThrownFlight, stepThrownFlight, predictThrownFlight, thrownAimDirection, thrownLobDirection,
     init, applyConfig, traceLiquidSegment, throwAdventuringTorch, launchQuickThrow, startPlayerAction, cancelPlayerAction, playerActionLabel,

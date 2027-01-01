@@ -62,15 +62,15 @@
 
   // Adds a player avatar (local or, later, a remote/dummy one). `local: true`
   // marks the avatar this client controls and renders the camera/HUD for.
-  // `presenceOnly: true` marks a player whose world is simulated elsewhere (js/coop-session.js, until
-  // creatures are shared): drawn, counted and able to vote, but never a target here and never a
+  // `presenceOnly` (true, or a function asked each time) marks a player whose creatures are simulated
+  // elsewhere (js/coop-session.js): drawn, counted and able to vote, but never a target here and never a
   // reason to keep an area simulated.
   function registerPlayer(entity, opts = {}) {
     if (!entity) return null;
     if (playerMeta.has(entity)) return idOf(entity);
     if (players.length >= MAX_PLAYERS) { console.warn('[ActorRegistry] player cap reached', MAX_PLAYERS); return null; }
     const id = assignId(entity, 'player', opts.playerId || null);
-    playerMeta.set(entity, { playerId: id, local: opts.local === true, presenceOnly: opts.presenceOnly === true, getArea: typeof opts.getArea === 'function' ? opts.getArea : null });
+    playerMeta.set(entity, { playerId: id, local: opts.local === true, presenceOnly: typeof opts.presenceOnly === 'function' ? opts.presenceOnly : opts.presenceOnly === true, getArea: typeof opts.getArea === 'function' ? opts.getArea : null });
     if (!players.includes(entity)) players.push(entity);
     if (opts.local === true || !localPlayer) localPlayer = opts.local === true ? entity : (localPlayer || null);
     notify('add', entity);
@@ -108,7 +108,7 @@
     return entity.areaId ?? null;
   }
 
-  const isPresenceOnly = entity => playerMeta.get(entity)?.presenceOnly === true;
+  const isPresenceOnly = entity => { const own = playerMeta.get(entity)?.presenceOnly; return typeof own === 'function' ? own(entity) === true : own === true; };
   const isAlive = p => !isPresenceOnly(p) && Number(p?.health) > 0 && !p._downed && !p._inCutscene; // A player watching a shared cutscene is not a target.
 
   // Players that are in `areaId` (all of them when areaId is nullish).

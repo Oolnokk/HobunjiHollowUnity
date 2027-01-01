@@ -4044,7 +4044,7 @@
     const mineEnemy = opts.extra?.isMineGhoul === true; // True only for the independently balanced ten-floor Ghoul hierarchy.
     tier = mineEnemy ? Math.max(1, Math.min(10, Math.floor(Number(tier) || 1))) : (window.EnemyTierProgression?.clampTier(tier) ?? Math.max(0, Math.min(7, Math.floor(Number(tier) || 0)))); // Validate before combat uses the tier.
     await window.EnemyLoadoutRules?.ready;
-    const loadoutRules = window.EnemyLoadoutRules;
+    const loadoutRules = opts.exactCopy ? null : window.EnemyLoadoutRules; // A co-op copy (js/coop-creatures.js) is already fully rolled: no rule may reroll it.
     const loadoutKind = loadoutRules?.kindFor(rank, opts, opts.rosterOverride, cfg);
     cfg = loadoutRules?.configFor(loadoutKind, cfg, rank, deps.rnd) || cfg;
     if (opts.npcCombatProfile) cfg={...cfg,_namedNpcCombat:opts.npcCombatProfile,rangedWeaponChanceByRank:{},trinketLoadout:null,combatPursuit:null,quickAttackTuning:null};

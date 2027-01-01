@@ -219,7 +219,7 @@ player in another zone does not hold it awake. **Purely visual LOD** (wildlife
 avatar hiding, NPC leg suppression, tree/brick/grass LOD, outline budget) stays
 keyed to the *local* player/camera on purpose — each client renders for itself.
 
-### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 2
+### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 3
 
 Play-test co-op on one computer, before anything goes online. Settings → **Co-op (test, two windows)** (developer
 mode) has *Host* and *Open second window*; the same by URL:
@@ -238,20 +238,35 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
 | --- | --- |
 | `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
 | `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
+| `js/coop-creatures.js` | one set of outdoor creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
 | `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
 | `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
 | `js/storage-isolation.js` | the storage stand-ins, shared with `precreator-arena.js` |
 | `js/coop-ui.js` | status badge, Settings buttons, start from the URL |
 
 - **Star, not mesh.** Guests talk only to the host and the host relays, although a BroadcastChannel would allow more.
-- **Presence only.** Remote players are registered with `{ presenceOnly: true }`: drawn, counted and voting, but never
-  targeted or hurt here and no reason to keep an area simulated, because their own window simulates their world. Drop
-  the flag when creatures are shared.
+- **One window runs an area's creatures** (farm, town, wilderness zones, dev arena): the host when they are there,
+  otherwise the guest there with the lowest id. Nothing changes in that window: its own AI, spawners and deaths. The
+  others follow: their own creatures there are parked (hidden, area id set aside), their spawners wait, and they show
+  copies. When the host walks into an area a guest was alone in, the host's creatures replace the guest's. Indoors
+  (ruins, mines, caverns, buildings) every window still runs its own.
+- **A copy is a real creature entity** in `hostileObjects`/`companionObjects` with `coopCopy` set, so aiming, lock-on,
+  vitals and projectiles work on it. Code that *changes* a creature must go through `damageCreature` or
+  `ResourceSystem.addAffliction`, which send it to the window that runs it. Writing to a copy directly does nothing: the next
+  position update overwrites it.
+- **Hits.** Hitting a copy applies the attacker's own bonuses, then sends the hit; guard, resistance, stagger, knockback
+  and death are decided where the creature runs. A creature hitting another window's player
+  (`RemotePlayerState.applyHit`) is sent to that window, which judges dodge, counter and damage. The runner says when a
+  creature died; each window then makes its own corpse, loot and XP.
+- **Companions and mounts** are run by their owner's window everywhere and copied to the others, where enemies can attack them.
+- **Shots** are redrawn in the other windows with `showOnly`: they hit nothing there.
+- **Presence only.** `presenceOnly` is a function: a remote player is a target here only while this window runs the
+  creatures their window shows (`CoopCreatures.simulatesFor`).
 - **Poses are copied, not replayed.** Each window reads its own player right after drawing them (body height, yaw and
   lean, both hands, the planes of the held weapon or bag item) and the others put that on their body for that player. So
   every swing, combo, stance, aim, jump, dodge and crawl is carried without sending what the player *did* and without a
   second copy of any pose math. Read `matrixWorld` as drawn; do not refresh it (weapon stances live in the tool holder's
-  own `updateMatrixWorld`). Attacks are only *shown*: they hit nothing in the other window yet.
+  own `updateMatrixWorld`).
 - **Downed and revive.** A player's own window owns their health and bleed-out. Others mirror it
   (`RemotePlayerState.mirrorDowned`), which gives the normal Hold to Revive prompt; the pulses go to the owner's window,
   which checks distance and applies them.
@@ -263,10 +278,12 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
   passage back, which the guest replays with `CalendarSystem.receiveRemotePassage`.
 - **The guest saves nothing.** A reload keeps its changes (character creation reloads); opening the link again is a fresh copy.
 
-**Not done yet:** companions and mounts (a rider is shown walking), shared creatures, projectiles and combat, swing trails
-and sounds (stage 3); farming, drops, NPCs and guest saves (stage 4); online transport (stage 5). Data from another
+**Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
+captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
+pose. Each player loots their own corpse, so drops are doubled until they are shared. Farming, drops, NPCs and guest
+saves (stage 4); online transport (stage 5). Data from another
 window is checked for shape only: before it comes from other people's computers, names, looks and areas need validation.
-Tests: `scripts/test-coop-session.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
+Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 
 ### Still singleton-bound (next up)
 

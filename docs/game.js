@@ -6152,6 +6152,7 @@
 
       function transitionCreatureToDeath(c, fromX = c?.x, fromY = c?.y) {
         if (c?.stableRole === 'shoulderPet') return false; // A perched attachment cannot produce a corpse or loot.
+        if (c?.coopCopy) return false; // Another co-op window runs it and says when it dies.
         if (window.FestivalDuels?.defeat?.(c)) return false;
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
@@ -6270,6 +6271,7 @@
         // combat-combo.js/combat-quickattacks.js/combat-charged-breaker.js/
         // combat-counter-shield.js) -- safe to assume `player` is the guarded
         // captain's riposte target without needing a passed-in attacker.
+        if (environmentalImpact && c.coopCopy) return { applied: 0, lethal: false }; // The window that moves it finds its collisions.
         if (!environmentalImpact) {
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(actorAttacker, amount, dmgOpts); // Shared NPC perk owner also covers ranged and special direct attacks.
           if (enemyPerkHit) { amount = enemyPerkHit.amount; dmgOpts = enemyPerkHit.options; }
@@ -6281,6 +6283,18 @@
             amount *= window.SkillSystem?.attackMultiplier?.() || 1;
             amount *= window.AlchemySystem?.getOutgoingDamageMultiplier?.() || 1;
             amount *= window.PerkSystem?.combatDamageMultiplier?.(dmgOpts) || 1; // Empower Raw Damage / Quick / Defensive / Heavy Attacks.
+          }
+          if (c.coopCopy) { // Run by another co-op window (js/coop-creatures.js): show the contact here, let that window decide the rest.
+            const impact = actorAttacker ? 1 : (window.AlchemySystem?.getFootingDamageMultiplier?.() || 1) * (window.PerkSystem?.footingDamageMultiplier?.(dmgOpts) ?? 1);
+            const credit = dmgOpts?.attacker || !sourceNearPlayer ? (dmgOpts || {}) : { ...dmgOpts, killCreditLegacyAttack: true };
+            const footingMul = Number(dmgOpts?.footingDamageMultiplier);
+            if (!window.CoopCreatures.strike(c, amount, fromX, fromY, knockbackPxS * impact, { ...dmgOpts, footingDamageMultiplier: (Number.isFinite(footingMul) ? footingMul : 1) * impact })) return false;
+            dmgOpts?.beforeAcceptedHit?.();
+            window.PlayerDowned?.noteTeamHit?.(c, credit, false);
+            window.PlayerDowned?.recordDamageContribution?.(c, credit, amount);
+            if (!actorAttacker) window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatHit || 1, 'landed hit');
+            spawnCreatureHitSpark(c);
+            return true;
           }
           amount = banditTryGuard(c, amount, actorAttacker || player);
           if (!actorAttacker && !c.combatTutorialTarget) window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatHit || 1, 'landed hit');
@@ -8614,7 +8628,7 @@
             continue;
           }
           if (c._wildernessLodSleeping) continue; // A sleeping bandit retains its actual area for camp/ecology and co-op identity.
-          if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
+          if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion && !c.coopCopy) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
           currentHostilesFrame.push(c);
           if (c.def?.diet !== 'herbivore' || c.state !== 'at-station-grazing') continue;
           const patchPrey = grazingPreyByPatchFrame.get(c.grazingPatchId) || []; // Narrows predator scans to grazing herbivores at their linked patch.
@@ -8623,10 +8637,11 @@
         }
         foodWebCtx.stableRoster=currentHostilesFrame; // The frame's membership is complete; candidate lists may safely share it until this batch ends.
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
-        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea])window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneScenes.get(currentArea)?.generatedLayout || _zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1),false,null,window.Music?.isNightTime?.()===true); // One throttled herd roster per simulated area.
+        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea]&&!window.CoopCreatures?.isFollowing())window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneScenes.get(currentArea)?.generatedLayout || _zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1),false,null,window.Music?.isNightTime?.()===true); // One throttled herd roster per simulated area.
         const battleTactics=window.BattleTactics;
         const hookActive=battleTactics?.hasHook?.()===true, trapActive=battleTactics?.hasTrap?.()===true; // One inactive-state check per hostile pass, not per actor.
         for (const c of currentHostilesFrame) {
+          if (c.coopCopy) { window.CoopCreatures.tickCopy(c, dt); continue; } // Another window's creature: placed and drawn, never thought for.
           if(c._herdOffAreaActive)window.HerdOffAreaSimulation?.leave(c); // Resume native AI immediately on observation, not at the next population pass.
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
           { const _gazeGroup = c.avatarRef?.group; // Viewer visibility for every enemy class, refreshed before any early-continue owner.
@@ -8809,7 +8824,7 @@
           let dxp = targetPlayer.x - c.x, dyp = targetPlayer.y - c.y; // Refreshed when scent chooses a different player in this same AI tick.
           let distToPlayer = Math.hypot(dxp, dyp);
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
-          const visuallyLodSleeping = updateWildlifeVisualLod(c, distToPlayer / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
+          const visuallyLodSleeping = updateWildlifeVisualLod(c, (targetPlayer !== player && window.ActorRegistry?.isPlayer(targetPlayer) ? Math.hypot(player.x - c.x, player.y - c.y) : distToPlayer) / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
           if (!tickCreatureResources(c, entityDt, visuallyLodSleeping)) continue;
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
@@ -9501,7 +9516,8 @@
             c._prevAiState = c.state;
           }
 
-          const skipDistantVisualUpdate = updateWildlifeVisualLod(c, Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / TILE); // Wakes state-changed creatures or omits distant mesh/animation work.
+          const lodViewer = window.ActorRegistry?.isPlayer(targetPlayer) ? player : targetPlayer; // Chasing another player far away is still far from this camera.
+          const skipDistantVisualUpdate = updateWildlifeVisualLod(c, Math.hypot(lodViewer.x - c.x, lodViewer.y - c.y) / TILE); // Wakes state-changed creatures or omits distant mesh/animation work.
           if (skipDistantVisualUpdate) {
             if (c.isBandit && c.state !== 'chase') window.BanditCombat?.restNeckLook?.(c, entityDt); // Off-screen hostiles can cheaply return their neck to neutral.
             continue;
@@ -10309,6 +10325,7 @@
         for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
           if (c.areaId !== currentArea || (marchSuppressesArea && (c.banditCompanion || c.npcCompanionOwnerId))) continue;
+          if (c.coopCopy) { if (!c.banditCompanion) window.CoopCreatures.tickCopy(c, dt); continue; } // Another player's companion or mount, run in their window.
           if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
@@ -10836,7 +10853,7 @@
       // independently don't clobber each other's pet.
       function despawnCompanions(master, role = null) {
         for (const c of visualCompanionObjects) {
-          if (master && c.master !== master) continue;
+          if (c.coopCopy || (master && c.master !== master)) continue;
           if (role && c.stableRole !== role) continue;
           if (c.stableRole === 'companion') { // Combat actions can outlive removal from the companion update registry.
             window.Combat?.animalAttacks?.cancel?.(c);
@@ -15342,6 +15359,19 @@
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
+      window.CoopCreatures?.init({ // One set of creatures for every co-op window in an area (js/coop-creatures.js).
+        TILE, hostileObjects, companionObjects, makeCreatureEntity, despawnCreature, damageCreature, transitionCreatureToDeath, updateCreatureMesh, updateCreatureAnimFrame,
+        getPlayer: () => player, getCurrentArea: () => currentArea,
+        isSharedArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
+        floorYAt: (x, y) => { const floor = knockbackSurfaceAtPixel(x, y); return Number.isFinite(floor) ? floor + (window.RuinedForts?.floorHeightAt?.(currentArea, x / TILE, y / TILE) || 0) : null; },
+        updateVisualLod: c => updateWildlifeVisualLod(c, Math.hypot(player.x - c.x, player.y - c.y) / TILE),
+        showLeapFrame: c => {
+          const url = c.def.sprites?.run?.[0];
+          if (!url) return;
+          setCreatureFrame(c.avatarRef, url, c.genotype ? window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey : null, 'run1', renderGenotypeFor(c));
+          c.currentFrameUrl = url;
+        },
+      });
       window.RemotePlayerAvatar.init({
         TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt, groundShadowOffset: characterGroundShadowSurfaceOffset,
         getCurrentArea: () => currentArea,
@@ -30265,6 +30295,8 @@
             if (_pendingTothalZoneTurnovers.size && !_tothalShiftInFlight) finishUnoccupiedTothalTurnovers();
             window.WildlifeSpawn?.updateUnloadedHerds?.(dt); // Shared world simulation runs in town, farm and interiors as well as wilderness.
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
+              if (window.CoopCreatures?.isFollowing()) window.TzatzulLiveVisuals?.tick?.(dt, currentArea); // Another co-op window populates this area; only owned flyers still need their renderer.
+              else {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
               const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
               const perceptionTiming = spawnTrace?.begin('spawn: companion perception');
@@ -30281,6 +30313,7 @@
               window.WildlifeSpawn.updateHostileSpawning(dt);
               spawnTrace?.end(wildlifeTiming);
               window.PerfProfiler?.end(spawnPerf);
+              }
               const hostilePerf = window.PerfProfiler?.begin('hostiles'); // Measures the complete current-area hostile AI and visual synchronization pass.
               updateHostiles(dt);
               window.PerfProfiler?.end(hostilePerf);
