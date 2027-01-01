@@ -42,6 +42,15 @@ function world({ store = {}, save = {} } = {}) {
     wool: { label: 'Wool', cat: 'material', sellPrice: 6, tags: ['Wool'] },
     venom: { label: 'Venom', cat: 'material', sellPrice: 15, tags: ['Venom'] },
     bar_iron: { label: 'Iron Bar', cat: 'material', sellPrice: 400, tags: ['Metal'] },
+    garWolfHide: { label: 'Gar-wolf Hide', cat: 'material', sellPrice: 14, tags: ['Hide'] },
+    uumkaoiiShell: { label: "Uumkao'ii Shell", cat: 'material', sellPrice: 22, tags: ['Shell'] },
+    techniqueScroll: { label: 'Technique Scroll', cat: 'technique', sellPrice: 50, techniqueScrollTier: 2, tags: ['Scroll'] },
+    comboManual: { label: 'Combo Manual', cat: 'technique', sellPrice: 60, combatManualAbilityId: 'x', tags: ['Manual'] },
+    cookedStew: { label: 'Stew', cat: 'meal', sellPrice: 30, isCookedFood: true, tags: ['Meal'] },
+    chair: { label: 'Chair', cat: 'furniture', sellPrice: 80, tags: ['Furniture'] },
+    mysteryThing: { label: 'Mystery Thing', cat: 'special', sellPrice: 9, tags: [] },
+    questKey: { label: 'Quest Key', cat: 'key', sellPrice: 10, tags: ['Quest'] },
+    seeds: { label: 'Seeds', cat: 'seed', sellPrice: 6, tags: ['Seed'] },
   };
   const window = {
     THREE: { Vector3, Mesh: class { constructor() { this.position = new Vector3(); this.geometry = { dispose() {} }; } removeFromParent() {} }, MeshBasicMaterial: class {}, BufferGeometry: class {} },
@@ -66,6 +75,19 @@ function world({ store = {}, save = {} } = {}) {
     },
     ShippingPanel: { getShipPrice: key => itemDefs[key]?.sellPrice, canShipKey: key => !!itemDefs[key] },
     TownMine: { getTownValue: () => state.townValue || 0, applySaleBonus: value => value },
+    AnimalHides: {
+      isHide: key => /Hide$/.test(key),
+      groupsFor: (key, total) => [{ variant: 'hide:plain', count: total, stars: 3, hideRecord: { itemKey: key, sellPrice: 42, rarity: { tier: 'Striking' } } }],
+      consume(key, n, scope, price, available, variant) {
+        if (n > available) return { ok: false };
+        const records = Array.from({ length: n }, () => ({ itemKey: key, sellPrice: 42, rarity: { tier: 'Striking' } }));
+        (state.hideRecords ||= []).push(...records);
+        return { ok: true, total: 42 * n, records, count: n };
+      },
+      restoreUnits(key, records) { state.restoredHides = [...(state.restoredHides || []), ...records]; return true; },
+      describe: record => record.rarity.tier,
+    },
+    InventoryHeldOverride: { hasUnlearnedLesson: key => key === 'techniqueScroll' },
     MailDelivery: { registerSeries(template) { state.letters = template; }, sendSeries: (prefix, instance) => { (state.sent ||= []).push(prefix + '-' + instance); return { ok: true }; }, received: () => (state.received || []).map(id => ({ id })) },
     PingdortRegistration: { createRig: async () => ({ root: { position: new Vector3(), scale: { setScalar() {} }, removeFromParent() {} }, update() {}, dispose() {} }) },
     BanditCamps: { campInstances: new Map(), isCampCleared: camp => camp.cleared === true },
@@ -165,7 +187,7 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     for (const id of ['vegetable', 'rawCloth', 'rawSecretions', 'alcohol']) assert.ok(ids.includes(id), id);
     assert.ok(w.barrels.accepts('rawCloth', 'wool') && w.barrels.accepts('rawSecretions', 'venom') && !w.barrels.accepts('vegetable', 'wool'));
     const record = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(0, 5), area: 'farm', x: 5, z: 5 });
-    same(w.barrels.stock('vegetable').map(e => [e.source, e.key, e.stars, e.count]), [['pack', 'carrot', 2, 4], ['pack', 'carrot', 5, 2], ['pantry', 'carrot', null, 3]]);
+    same(w.barrels.stock('vegetable').map(e => [e.source, e.key, e.stars, e.count]), [['pantry', 'carrot', null, 3], ['pack', 'carrot', 2, 4], ['pack', 'carrot', 5, 2]], 'surplus order: cheapest, lowest quality first');
     assert.equal(w.barrels.add(record.id, { source: 'pack', key: 'wool' }, 1).ok, false, 'only what was asked for');
     assert.equal(w.barrels.add(record.id, { source: 'pack', key: 'carrot', stars: 5 }, 2).ok, true);
     assert.equal(w.barrels.payout(w.burdens.get(record.id)), 3 * 2 * 50, 'three times each item at its own quality');
@@ -189,7 +211,7 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     w.state.failSaves = true; await w.run(0.5);
     assert.equal(w.state.inventory.gold, 100); assert.equal(w.burdens.list().length, 1);
     w.state.failSaves = false; await w.run(0.5);
-    assert.equal(w.state.inventory.gold, 100 + 3 * 10 * 20); assert.equal(w.burdens.list().length, 0);
+    assert.equal(w.state.inventory.gold, 100 + 20 * (5 * 3 + 5), 'first half at 3x, rest at plain value'); assert.equal(w.burdens.list().length, 0);
     same(w.state.store.__persistentBurdens.records, []);
   }
   { // A barrel keeps its map, place and contents through a reload.
@@ -258,6 +280,80 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     await w.run(4); assert.equal(raid.thief, boarder); assert.equal(boarder._hopOffWagon, true);
     w.state.area = 'zoneA'; await w.run(1);
     assert.equal(w.raiders.raid, null); assert.equal(record.where, 'camp', 'leaving the map lets them get away with it, not lose it');
+  }
+  { // Coverage: every sellable family has a category; oddments only takes what nothing else claims.
+    const w = world();
+    const ids = w.barrels.categories().map(c => c.id);
+    for (const id of ['writings', 'pelts', 'meals', 'metal', 'furniture', 'seeds', 'oddments']) assert.ok(ids.includes(id), id);
+    assert.equal(w.barrels.primaryCategory('techniqueScroll'), 'writings');
+    assert.equal(w.barrels.primaryCategory('garWolfHide'), 'pelts');
+    assert.equal(w.barrels.primaryCategory('uumkaoiiShell'), 'pelts');
+    assert.equal(w.barrels.primaryCategory('cookedStew'), 'meals');
+    assert.equal(w.barrels.primaryCategory('bar_iron'), 'metal');
+    assert.equal(w.barrels.primaryCategory('chair'), 'furniture');
+    assert.equal(w.barrels.primaryCategory('mysteryThing'), 'oddments');
+    assert.equal(w.barrels.primaryCategory('questKey'), null);
+    assert.match(w.barrels.exclusionReason('questKey'), /quest/);
+    assert.ok(w.barrels.accepts('oddments', 'mysteryThing') && !w.barrels.accepts('oddments', 'carrot'), 'oddments is a fallback, not a wildcard');
+    assert.ok(w.barrels.accepts('pelts', 'garWolfHide') && !w.barrels.accepts('materials', 'garWolfHide'), 'specimens only as pelts');
+    for (const c of w.barrels.categories()) assert.ok(c.supplyPerWeek > 0 && c.weight > 0, c.id + ' has a supply profile');
+    const writings = w.barrels.categories().find(c => c.id === 'writings');
+    assert.equal(writings.container, 'crate'); assert.equal(writings.maxContainers, 1);
+    assert.equal(w.barrels.categories().find(c => c.id === 'pelts').maxContainers, 2);
+  }
+  { // Town Value formulas: frequency, slots, active containers, per-order containers, cover weeks.
+    const w = world();
+    same(w.barrels.offerLimits(0), { dailyChance: 0.12, offerSlots: 2, activeContainers: 2, containersPerOrder: 1, coverWeeks: 1 });
+    const high = w.barrels.offerLimits(20);
+    assert.equal(high.dailyChance, 0.7); assert.equal(high.offerSlots, 4);
+    assert.equal(high.activeContainers, 6); assert.equal(high.containersPerOrder, 4); assert.equal(high.coverWeeks, 2.5);
+    assert.ok(w.barrels.offerLimits(8).containersPerOrder > w.barrels.offerLimits(0).containersPerOrder);
+  }
+  { // Writings: always Jubmir, crate, Slagahu library lore; sole unknown copy is not auto-packed.
+    const w = world({ save: { inventory: { gold: 0, techniqueScroll: 1, comboManual: 2 } } });
+    const offer = w.barrels.devOrder({ sender: 'jubmir', category: 'writings', amount: 3, containers: 1 });
+    w.state.received = w.state.sent.slice();
+    const letter = w.state.letters.compose(w.state.sent.at(-1).slice('trade-order-'.length));
+    assert.match(letter.title, /crate of Writings/);
+    assert.match(letter.body, /Slagahu/); assert.match(letter.body, /Monastery of the One-Thousand-Year Sloth/);
+    assert.equal(w.barrels.accept(offer.id).ok, true);
+    const record = w.burdens.list()[0];
+    assert.equal(record.data.container, 'crate');
+    const stock = w.barrels.stock('writings');
+    assert.equal(stock.find(e => e.key === 'techniqueScroll').soleUnknown, true);
+    const filled = w.barrels.fillSurplus(record.id);
+    assert.equal(filled.amount, 2, 'known manuals pack, sole unknown scroll stays');
+    assert.equal(w.state.inventory.techniqueScroll, 1);
+    assert.equal(w.barrels.add(record.id, { source: 'pack', key: 'techniqueScroll' }, 1).ok, true, 'manual packing allowed');
+    assert.equal(w.barrels.isFull(w.burdens.get(record.id)), true);
+  }
+  { // Pelts: specimen price and record ride in the crate and come back exactly.
+    const w = world({ save: { inventory: { gold: 0, garWolfHide: 3, uumkaoiiShell: 2 } } });
+    const record = w.burdens.create({ kind: 'tradeBarrel', data: { sender: 'jubmir', category: 'pelts', container: 'crate', amount: 3, contents: [] }, area: 'farm', x: 5, z: 5 });
+    const hide = w.barrels.stock('pelts').find(e => e.key === 'garWolfHide');
+    assert.equal(hide.unit, 42, 'specimen price, not baseline');
+    assert.equal(w.barrels.add(record.id, hide, 2).ok, true);
+    assert.equal(w.state.inventory.garWolfHide, 1);
+    const inside = w.burdens.get(record.id).data.contents[0];
+    assert.equal(inside.records.length, 2); assert.equal(inside.unit, 42);
+    assert.equal(w.barrels.takeBack(record.id, inside, 1).ok, true);
+    assert.equal(w.state.inventory.garWolfHide, 2);
+    assert.equal(w.state.restoredHides.length, 1, 'exact specimen restored');
+  }
+  { // Multi-container order: one letter, several burdens, courier queue, active-container cap.
+    const w = world({ save: { townValue: 12 } });
+    const offer = w.barrels.devOrder({ sender: 'ikmc', category: 'vegetable', amount: 5, containers: 3, townValue: 12 });
+    w.state.received = w.state.sent.slice();
+    const letter = w.state.letters.compose(w.state.sent.at(-1).slice('trade-order-'.length));
+    assert.match(letter.body, /3 barrels/);
+    assert.equal(w.barrels.accept(offer.id).ok, true);
+    assert.equal(w.burdens.list().length, 3);
+    await w.run(16);
+    assert.equal(w.barrels.debugSnapshot().courier, null);
+    assert.ok(w.burdens.list().every(r => w.burdens.live(r)), 'all containers landed');
+    const over = w.barrels.devOrder({ sender: 'ikmc', category: 'rawCloth', amount: 5, containers: 4, townValue: 0 });
+    w.state.received = w.state.sent.slice();
+    assert.equal(w.barrels.accept(over.id).ok, false, 'active-container cap at snapshot Town Value');
   }
   console.log('delivery, trade barrel and raider tests passed');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -98,6 +98,11 @@
   function received() {
     return [...letters.values()].filter(letter => keyItems().has(receivedKey(letter.id)));
   }
+  // Orders tab view: every received letter with its read state. Ownership stays in KeyItemSystem.
+  function lettersList() {
+    return received().map(letter => ({ id: letter.id, title: letter.title, from: letter.from, body: letter.body,
+      read: keyItems().has(readKey(letter.id)) }));
+  }
   function markRead(id) {
     if (!keyItems().has(receivedKey(id)) || keyItems().has(readKey(id))) return;
     const result = keyItems().grant(readKey(id)); // Persist read state only after the common reader renders the letter.
@@ -241,7 +246,7 @@
       catch (_) { global.__farmLog?.('[mail] ' + report, 'items'); deps.showToast('Mail diagnostics written to debug log.', true); }
     };
   }
-  global.MailDelivery = Object.freeze({ register, registerSeries, sendSeries, send, open, received, snapshot, init });
+  global.MailDelivery = Object.freeze({ register, registerSeries, sendSeries, send, open, received, letters: lettersList, snapshot, init });
   register(devLetter); // The only built-in message is explicitly a developer test; story authors register their own content.
   document.addEventListener('hobunjiPlayerReady', () => { cancel(); loading = null; retryAt = 0; restoreSeries(); refreshQueue(); });
   const style = document.createElement('style'); // CSS derives every ancestor pulse from body.mail-unread-present, which KeyItems.renderPackKeys sets from the actual unread key chips (no polling, no :has()).
@@ -249,15 +254,13 @@
     @keyframes mail-unread-pulse { 0%,100% { box-shadow: inset 0 0 0 1px #f5d58b66; } 50% { box-shadow: inset 0 0 0 2px #ffe3a1, 0 0 8px #eac36aaa; } }
     body.mail-unread-present #menuBtn,
     body.mail-unread-present .mp-tab[data-mpanel="inventory"],
-    body.mail-unread-present #invTabPack,
-    body.mail-unread-present [data-menu-section-id="invKeySection"],
-    body.mail-unread-present #invKeySection > .inv-key-header,
-    #invKeyList .mail-unread { animation: mail-unread-pulse 1.5s ease-in-out infinite; }
+    body.mail-unread-present #invTabOrders,
+    #invOrdersList .ord-unread { animation: mail-unread-pulse 1.5s ease-in-out infinite; }
     #invKeyList .mail-scroll-icon { width: 1.8em; height: 1.8em; object-fit: contain; vertical-align: middle; }
     @media (prefers-reduced-motion: reduce) {
       body.mail-unread-present #menuBtn,
       body.mail-unread-present .mp-tab[data-mpanel="inventory"],
-      body.mail-unread-present #invTabPack,
+      body.mail-unread-present #invTabOrders,
       body.mail-unread-present [data-menu-section-id="invKeySection"],
       body.mail-unread-present #invKeySection > .inv-key-header,
       #invKeyList .mail-unread { animation: none; outline: 2px solid #f5d58b; outline-offset: -2px; }

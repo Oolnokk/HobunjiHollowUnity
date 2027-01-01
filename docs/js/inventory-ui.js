@@ -84,6 +84,7 @@
       #mpInventory .inv-sub-tab { flex:1 1 0; min-width:0; height:calc(1.75 * var(--inv-row)); padding:0 4px; border:1px solid transparent; border-radius:calc(.78 * var(--inv-row)); display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.03; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,color 100ms ease,box-shadow 100ms ease; }
       #mpInventory .inv-sub-tab::after { display:block; margin-top:1px; font-size:var(--inv-font-xs); letter-spacing:.12em; opacity:.62; }
       #mpInventory #invTabPack::after { content:'WORLD'; }
+      #mpInventory #invTabOrders::after { content:'LETTERS'; }
       #mpInventory #invTabGear::after { content:'CHARACTER'; }
       #mpInventory .inv-sub-tab:hover { background:#ffffff12; }
       #mpInventory .inv-sub-tab:active { transform:translateY(1px) scale(.975); }
@@ -526,8 +527,10 @@
 
   function decorateModeTabs() {
     const pack = document.getElementById('invTabPack'); // Pack mode button receives save-scope semantics.
+    const orders = document.getElementById('invTabOrders'); // Orders mode: active orders, unread/read letters.
     const gear = document.getElementById('invTabGear'); // Gear mode button receives save-scope semantics.
     if (pack) setModeSemantics(pack, 'Pack inventory — saved with this world', 'Pack — saved with this world');
+    if (orders) setModeSemantics(orders, 'Orders — active orders and letters', 'Orders — active, unread and read');
     if (gear) setModeSemantics(gear, 'Gear inventory — saved with this character', 'Gear — follows this character between worlds');
     // These action buttons are also watched by arch-button-labels.js's document-wide
     // aria-label/class/title MutationObserver; writing the same value on every
