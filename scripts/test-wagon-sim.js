@@ -295,3 +295,94 @@ test('wagon workshop startup assets survive feature-branch integration', () => {
   const game = html.search(/src="game\.js\?v=[^"]+"/);
   assert.ok(workshop >= 0 && game > workshop, 'workshop runtime is loaded before game initialization');
 });
+
+// Actual square tile footprint (the game's canOccupyAt), not a circle against the tile.
+function squareWoods(tiles) {
+  return { blocked: (x, z, r) => tiles.some(([c, t]) => x + r > c && x - r < c + 1 && z + r > t && z - r < t + 1),
+    wall: (c, t) => tiles.some(([x, z]) => x === c && z === t), ground: () => 0, onRoad: () => false };
+}
+
+test('the longer new chassis cannot leave the animal stuck while the rear is still tipped', () => {
+  const env = squareWoods([[8, -1], [8, 1], [11, 1], [12, -1]]);
+  // Old 1.9-tail wagon cleared this at the old draft settings. Extending the probe to 2.15
+  // kept it rolled, disabled the animal's steering, and left it stuck at x=11.24.
+  for (const draft of [defs.drafts.uumkaoii, defs.draftFor('ordinary')]) {
+    for (const speed of [238 / 55 * 0.6, defs.wagon.cruiseSpeed, 238 / 55 * 1.32]) {
+      const s = sim.create(0, 0.51, -0.11, defs.wagon, draft);
+      let roll = 0;
+      for (let i = 0; i < 720; i++) {
+        sim.step(s, { drive: i === 0, course: -0.11, hands: false, cruiseSpeed: speed }, env, 1 / 60);
+        roll = Math.max(roll, Math.abs(s.roll));
+      }
+      assert.ok(s.x > 16 && roll > 1.4 && Math.abs(s.roll) < 0.05, `speed ${speed}: x=${s.x}, roll=${roll}`);
+    }
+  }
+});
+
+test('stock neutral draft gets through the gap the old species handling used to find, reins held or released', () => {
+  const env = squareWoods([[5, 0], [6, 2], [8, 0], [12, 1], [12, 3]]);
+  const course = 0.03;
+  for (const held of [false, true]) for (const speed of [238 / 55 * 0.6, defs.wagon.cruiseSpeed, 238 / 55 * 1.32]) {
+    const s = sim.create(0, 0.7, course, defs.wagon, defs.draftFor('ordinary'));
+    let roll = 0;
+    for (let i = 0; i < 720; i++) {
+      const input = held ? sim.courseReins(s, course, course, { drive: true, cruiseSpeed: speed })
+        : { drive: i === 0, course, hands: false, cruiseSpeed: speed };
+      sim.step(s, input, env, 1 / 60);
+      roll = Math.max(roll, Math.abs(s.roll));
+    }
+    assert.ok(s.x > 16 && roll > 1.4 && s.bumps === 0, `held ${held}, speed ${speed}: x=${s.x}, roll=${roll}, bumps=${s.bumps}`);
+  }
+});
+
+test('holding a bearing through a squeeze does not fight the AI, but a new direction takes over', () => {
+  const s = make();
+  s.threading = true;
+  s.heading = 0.6;
+  assert.deepEqual(sim.courseReins(s, 0, 0, {}), { course: 0, hands: false, steer: 0 });
+  assert.deepEqual(sim.courseReins(s, 1.5, 0, {}), { course: 1.5, steer: 1 });
+});
+
+test('a gap hidden behind another obstacle does not trap the animal trying to line up', () => {
+  const env = squareWoods([[5, 0], [8, -1], [8, 1]]);
+  const s = sim.create(0, 0.09, 0.12, defs.wagon, defs.draftFor('ordinary'));
+  run(s, { drive: true, course: 0.12, hands: false }, env, 12);
+  assert.ok(s.x > 16 && s.bumps === 0, `x=${s.x}, bumps=${s.bumps}`);
+});
+
+test('a narrow pocket with a wall at its far end is not a passage', () => {
+  const env = squareWoods([[5, -1], [5, 1], [6, 0]]);
+  const s = sim.create(0, 0.5, 0, defs.wagon, defs.draftFor('ordinary'));
+  let pocket = false;
+  for (let i = 0; i < 720; i++) {
+    sim.step(s, { drive: true, course: 0, hands: false }, env, 1 / 60);
+    pocket ||= s.rail?.entry === 5 && s.rail?.centre === 0.5;
+  }
+  assert.equal(pocket, false, 'do not capture the blind pocket');
+  assert.ok(s.x > 16, `detoured to x=${s.x}`);
+});
+
+test('corner recovery lets the animal thread a narrow side route, even without a tile gap', () => {
+  const env = squareWoods([[5, -3], [7, -1], [7, 2]]);
+  const s = sim.create(0, -0.39, -0.21, defs.wagon, defs.draftFor('ordinary'));
+  run(s, { drive: true, course: -0.21, hands: false }, env, 12);
+  assert.ok(s.x > 16 && Math.abs(s.roll) < 0.05, `x=${s.x}, roll=${s.roll}`);
+});
+
+test('jump, reverse and a hard rein pull release the active gap rail immediately', () => {
+  const env = squareWoods([[7, -1], [7, 1]]);
+  for (const action of ['jump', 'reverse', 'steer']) {
+    const s = sim.create(0, 0.3, 0, defs.wagon, defs.draftFor('ordinary'));
+    for (let i = 0; i < 240 && !s.rail; i++) sim.step(s, { drive: true, course: 0, hands: false }, env, 1 / 60);
+    assert.ok(s.rail, 'already aligned to a gap');
+    if (action === 'jump') {
+      sim.step(s, { jump: true }, env, 1 / 60);
+      assert.ok(s.air);
+      sim.step(s, {}, env, 1 / 60);
+    } else if (action === 'reverse') {
+      run(s, { brake: true }, env, 1);
+      sim.step(s, { reverse: true }, env, 1 / 60);
+    } else sim.step(s, { drive: true, steer: 1 }, env, 1 / 60);
+    assert.equal(s.rail, null, action);
+  }
+});

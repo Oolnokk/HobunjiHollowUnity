@@ -178,7 +178,8 @@ Holding the stick hard over at speed swings the rear out (`VehicleDefs.wagon.dri
   speed. Only blast damage hurts the wagon: at 0 HP its wheels shatter and it
   is repaired by holding interact anywhere on the chassis, 0/10 wood in
   permanent stages. Blueprint upgrades (fort/cave/tent chests; jump springs
-  super-rare in buried chests) set speed (base 0.60xRUN, max 1.40), jump
+  super-rare in buried chests) set speed (base 1.10xRUN, max 1.32 to match a fully trained
+  unbuffed mount at both cruise and wheat-boost speeds), jump
   height (max x2.4), cargo, handling and health; the draft animal is
   cosmetic for stats, though a stable mount in the shafts earns mount XP.
 

@@ -1168,6 +1168,14 @@
     }
     const resourceRingsDebug = window.ResourceRings?.debugSnapshot?.(); // Shows dashed ring batching during combat on mobile.
     if (resourceRingsDebug) lines.push(`Resource rings: ${resourceRingsDebug.dashedArcsBuilt} dash batches, ${resourceRingsDebug.dashMeshesAvoided} dash meshes avoided; outline draws avoided=${resourceRingsDebug.outlineMeshesAvoided || 0}, idle HUD skips=${resourceRingsDebug.idleHudSkips || 0}; shared GPU arc buffers=${resourceRingsDebug.liveSharedGeometries || 0}, shared reuse=${resourceRingsDebug.sharedGeometryHits || 0}, arcs rebuilt=${resourceRingsDebug.resourceArcRebuilds || 0}, reused=${resourceRingsDebug.resourceArcReuses || 0}, target halos=${resourceRingsDebug.targetHaloRebuilds || 0}, cap checks=${resourceRingsDebug.capacityChecks || 0}, cap changes=${resourceRingsDebug.capacityInvalidations || 0}; parametric draws created/reused=${resourceRingsDebug.gpuArcBatchesCreated || 0}/${resourceRingsDebug.gpuArcBatchesReused || 0}, range writes=${resourceRingsDebug.gpuArcRecordWrites || 0}, CPU arc vertex writes avoided=${resourceRingsDebug.gpuArcVertexWritesAvoided || 0}`);
+    const statusVfxDebug = window.StatusVfx?.debugSnapshot?.(); // Report cold/missing/rejected VFX even before the compositor has registered its own probe.
+    if (statusVfxDebug) lines.push('Status VFX: ' + JSON.stringify(statusVfxDebug));
+    const impactRefractionDebug = window.ImpactRefraction?.debugSnapshot?.();
+    if (impactRefractionDebug) lines.push('Impact refraction: ' + JSON.stringify({...impactRefractionDebug,outlinesEnabled:window.WorldRenderPipeline?.outlinesEnabled}));
+    const outcomeFeedback = window.WorldPopupText?.debugSnapshot?.()?.outcomeCallouts;
+    if (outcomeFeedback) lines.push('Attack outcome callouts: ' + JSON.stringify(outcomeFeedback));
+    const dodgeFeedback = window.EnemyDodge?.debugSnapshot?.();
+    if (dodgeFeedback) lines.push('Enemy dodge: ' + JSON.stringify({count:dodgeFeedback.dodgeCount,last:dodgeFeedback.lastEvent}));
     const burningVfxDebug = window.BurningAfflictionVfx?.debugSnapshot?.(); // Confirms authored furniture fire emitters are attached without requiring a console.
     if (burningVfxDebug) {
       lines.push(`Burning VFX: active=${burningVfxDebug.activeEntities || 0} template=${burningVfxDebug.templateReady ? 'ready' : (burningVfxDebug.loading ? 'loading' : 'missing')} last=${burningVfxDebug.lastEvent?.phase || '-'} entity=${burningVfxDebug.lastEvent?.entity || '-'}`);
@@ -1444,7 +1452,7 @@
     if (mountedRide && window.Mounts?.rideState !== 'none') {
       const mountActor = window.Mounts.rideEntity; // Distinguish physical heading from camera-relative sprite rotation.
       const mountDeg = value => Number.isFinite(value) ? (value * 180 / Math.PI).toFixed(1) : '-';
-      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
+      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cameraAlign=${!!mountedRide.cameraAlignForward} reinsHeld=${!!mountedRide.reinsHeld} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
       if (mountedRide.lastVault) lines.push(`Mount vault: ${JSON.stringify(mountedRide.lastVault)}`); // Phone-readable committed pitch, earned speed, travel and actual landing elevation.
       lines.push(`Mount speed sources: playerRun=${Number(mountedRide.playerRunSpeedPxS || 0).toFixed(1)}px/s unboostedRiding=${Number(mountedRide.topSpeedPxS || 0).toFixed(1)}px/s wheatPeak=${Number(mountedRide.wheatPeakPxS || 0).toFixed(1)}px/s (live player run x1.1 x training x1.42 for wheat)`); // Phone-visible proof of current speed inheritance independent of actual coasting velocity.
     }

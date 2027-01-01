@@ -173,6 +173,32 @@ ResourceSystem.recordCombatImpact(targetNew,{attacker:other},1);
 ResourceSystem.initEntity(targetNew);
 ResourceSystem.finishAttackOutcome(staleOutcome);
 assert(!evaluate().opportunistJab,'an old attack cannot resolve into a reused actor life');
+// Feedback shares the exact committed outcome, not the loadout or dodge animation.
+const callouts=[];
+context.WorldPopupText={showMissCallout:a=>callouts.push(['MISS!',a]),showEvadeCallout:a=>callouts.push(['EVADE!',a])};
+ResourceSystem.resolveTrackedStrike(targetNew,()=>{},null,attackerNew);
+assert(evaluate().opportunistJab);
+assert.deepEqual(callouts,[['MISS!',targetNew],['EVADE!',attackerNew]]);
+callouts.length=0;
+ResourceSystem.resolveTrackedStrike(attackerNew,()=>{},null,targetNew);
+assert.deepEqual(callouts,[['MISS!',attackerNew],['EVADE!',targetNew]],'player and NPC share reciprocal feedback');
+callouts.length=0;
+const two=ResourceSystem.createAttackOutcome(targetNew,attackerNew);
+ResourceSystem.withAttackOutcome(two,()=>ResourceSystem.noteStrikeTarget(attackerNew));
+ResourceSystem.withAttackOutcome(two,()=>ResourceSystem.noteStrikeContact(targetNew));
+ResourceSystem.finishAttackOutcome(two);
+assert.equal(callouts.length,0,'a later connected echo/pellet disqualifies the whole attack');
+ResourceSystem.finishAttackOutcome(ResourceSystem.createAttackOutcome(targetNew,attackerNew),true);
+assert.equal(callouts.length,0,'cancellation is not a miss');
+ResourceSystem.resolveTrackedStrike(targetNew,()=>{});
+assert.deepEqual(callouts,[['MISS!',targetNew]],'empty swing without an intended victim does not reward random bystanders');
+callouts.length=0;
+const deduped=ResourceSystem.createAttackOutcome(targetNew,attackerNew);
+ResourceSystem.withAttackOutcome(deduped,()=>ResourceSystem.noteStrikeTarget(attackerNew));
+ResourceSystem.finishAttackOutcome(deduped);ResourceSystem.finishAttackOutcome(deduped);
+assert.deepEqual(callouts,[['MISS!',targetNew],['EVADE!',attackerNew]],'one callout per actor and committed attack');
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+delete context.WorldPopupText;
 assert(!evaluate().crossStrike,'a reused actor cannot inherit prior-life hit history');
 
 // Flaskers and projectile/summon liches cannot produce an opening just by releasing a cast.

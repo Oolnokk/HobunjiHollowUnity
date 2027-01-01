@@ -14,7 +14,7 @@
     "js/outline-node-materials.js?v=20261225ha80cb6f", // TSL shell/target/material-ID outline overrides under WebGPURenderer (world-render-pipeline.js, outline-render-performance.js).
     "js/character-visuals.js?v=20270101h2fd6f7b", // Character enumeration + visual capability table; game.js registers the provider.
     "js/portrait-backface-skip.js?v=20261213backface1", // Render scope: back-facing portrait/body cards are not submitted (world-render-pipeline.js).
-    "js/character-held-tools.js?v=20261225hf16a40b", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
+    "js/character-held-tools.js?v=20270101h4a89bf0", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261229he596081", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261231h93bad80", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261226h7369df1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).

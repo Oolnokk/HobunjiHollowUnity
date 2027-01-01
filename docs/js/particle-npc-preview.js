@@ -21,7 +21,7 @@
   "config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2",
   "js/weapon-sprite-assemblies.js?v=20261227h787996e",
   "js/motif-store.js?v=20261231hd4b0abf",
-  "js/pattern-library.js?v=20261026hPlayerDefaults5",
+  "js/pattern-library.js?v=20270101hf727959",
   "js/repo-pattern-library.js?v=20261111h873ccf1",
   "js/pattern-authoring.js?v=20261213h9617047",
   "js/furniture-pattern-surfaces.js?v=20261231h2484223",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261230h1819bce",
   "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261230hab452af",
-  "js/held-action-animations.js?v=20261231h99e0961"
+  "js/held-action-animations.js?v=20270101h719d9f9"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

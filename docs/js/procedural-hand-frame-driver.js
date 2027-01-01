@@ -143,6 +143,10 @@
     return inAttackEditor() && global.HobunjiAttackEditorHandCalibrationMode?.active === true; // Dedicated editor tab bypasses every animation/tool/shoulder-derived hand transform.
   }
 
+  function playerTnakatongTarget(record) {
+    return !inAttackEditor() && gameDeps?.playerMesh && record?.rig?.parent===gameDeps.playerMesh
+      ? global.TnakatongInstrument?.target?.() : null;
+  }
   function playerFluteTarget(record) {
     if (inAttackEditor() || !gameDeps?.playerMesh || record?.rig?.parent !== gameDeps.playerMesh) return null;
     return global.KurrayaInstrument?.fluteHandTarget?.() || null; // Match the actual mouth-mounted flute rather than a stale weapon-slot holder.
@@ -170,6 +174,7 @@
     if (inAttackEditor()) {
       return toolGrips.toolKeyFor(document.getElementById('toolSpriteSelect')?.value || '');
     }
+    if (playerTnakatongTarget(record)) return 'tnakatong';
     const flute = playerFluteTarget(record); // Live instrument playback owns the player's hand grip while a note is sounding.
     if (flute) return toolGrips.toolKeyFor(flute.toolKey);
     if (playerKurrayaActive(record) || playerKurrayaTarget(record)) return 'kurraya'; // Playing OR simply carrying Kurraya uses its own editor-authored grips, not the previous weapon.
@@ -180,6 +185,7 @@
   function currentGripContext(record = null) {
     const ownedContext = record?.avatarRoot?.userData?.proceduralHandGripContext; // Hostile tool owners explicitly select melee/ranged instead of inheriting the player's active slot.
     if (ownedContext === 'ranged' || ownedContext === 'melee') return ownedContext;
+    if (playerTnakatongTarget(record)) return 'melee';
     const flute = playerFluteTarget(record); // The supplied flute hand calibration is the Ranged grip, not Melee.
     if (flute) return flute.gripContext;
     if (playerKurrayaActive(record) || playerKurrayaTarget(record)) return 'melee'; // Same nut-to-bridge grip frame while carried or performed.
@@ -193,6 +199,8 @@
     if (inAttackEditor()) return findEditorToolHolder(record);
     const ownedHolder = record?.avatarRoot?.userData?.proceduralHandToolHolder; // Shared humanoid hostiles publish the exact animated holder their final-render hands must follow.
     if (ownedHolder?.parent) return ownedHolder;
+    const tnakatong=playerTnakatongTarget(record);
+    if(tnakatong) return tnakatong.holder;
     const flute = playerFluteTarget(record); // Actual holder comes from the mouth mount and follows head-relative pose changes.
     if (flute) return flute.holder;
     const kurrayaTarget = playerKurrayaTarget(record); // The actual held assembly is the tool-space grip authority, including authored Neutral.
@@ -211,7 +219,7 @@
   function heldItemTarget(record) {
     if (inAttackEditor()) return null;
     if (gameDeps?.playerMesh && record?.rig?.parent === gameDeps.playerMesh
-        && (playerKurrayaActive(record) || playerKurrayaTarget(record) || global.KurrayaInstrument?.fluteDiagnostics?.().active)) return null; // A visible carried Kurraya owns Neutral hands even between music sessions; generic bags cannot replace its grip.
+        && (playerTnakatongTarget(record) || playerKurrayaActive(record) || playerKurrayaTarget(record) || global.KurrayaInstrument?.fluteDiagnostics?.().active)) return null; // A visible carried Kurraya owns Neutral hands even between music sessions; generic bags cannot replace its grip.
     const authoredHostileItem = record?.avatarRoot?.userData?.proceduralHeldItemTarget; // Enemy-carried physical Burdens use the same authored two-hand grip as player carryables.
     if (authoredHostileItem?.holder?.parent) return authoredHostileItem;
     if (record?.avatarRoot?.userData?.proceduralHandToolHolder) return null;
@@ -878,6 +886,17 @@
     const dualSolve = {}; // One synchronous multi-hand solve: the dual-wield weapon pose is synced once for both hands.
     try {
       const toolKey = currentToolKey(record);
+      if(toolKey==='tnakatong'){
+        const preview=inAttackEditor()?global.HobunjiAttackEditorToolContext?.tnakatongPreview?.():null;
+        if(global.TnakatongInstrument?.placeHands(record,toolHolder,modelCalibrationForRecord(record),preview,handHeightForRecord(record))){
+          record.secondaryActive=true;
+          record.lastToolKey=toolKey;
+          record.lastVisualGripBasis=null; // Never retain the former weapon's grip basis.
+          const owners=ensureFallbackState(record).owners; owners.left=owners.right='tnakatong-palm';
+          return diagnostic?{direct:true,toolVisible:true,secondaryActive:true}:null;
+        }
+        applyFallbackBoth(record); record.secondaryActive=false; record.lastToolKey=null; record.lastVisualGripBasis=null; return null; // Model loading: never grab a stale weapon.
+      }
       const gripContext = currentGripContext(record);
       const scaleIdentity = { speciesId: record.speciesId, gender: record.gender, rigScaleY: Number(record.avatarRoot?.userData?.proceduralHandRigScaleY) || null }; // Authored per-enemy body height (Maskbound troops), so grip targets match the resized weapon. Used by grip targets so they expand with the same calculated-height weapon scale as the visible item.
       if (playerKurrayaActive(record)) {

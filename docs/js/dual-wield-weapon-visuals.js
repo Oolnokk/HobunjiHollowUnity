@@ -10,8 +10,8 @@
 // replay it with the authored short lag); only their visible weapon children carry
 // the local +/-Z sandwich offsets. Hands resolve sockets from those visible child
 // weapon matrices, never from the hidden source or a root-only approximation.
-// During idle, the offhand root may additionally take the explicitly authored
-// opposite-hand stance while preserving the shared body yaw.
+// Neutral reflects the finished main-hand weapon across the body. During
+// attacks, blend that arrangement into the original parallel, lagged pair.
 (function (global) {
   'use strict';
 
@@ -74,6 +74,7 @@
       return {
         influence: clamp01(direct.influence),
         idleBlend: clamp01(direct.idleBlend ?? direct.dualWieldIdleBlend),
+        attack: direct.attack === true,
         offhandIdle: clamp01(direct.offhandIdle),
         offhandPose: direct.offhandPose || null,
         source: direct.source || 'animation',
@@ -83,6 +84,7 @@
     return {
       influence: clamp01(fallback?.dualWieldInfluence),
       idleBlend: clamp01(fallback?.dualWieldIdleBlend),
+      attack: fallback?.dualWieldAttack === true,
       offhandIdle: clamp01(fallback?.offhandIdleBlend),
       offhandPose: fallback?.offhandIdlePose || null,
       source: fallback?.source || 'animation',
@@ -108,7 +110,7 @@
   // The actor's own animation grip (hand-tool-grips animationGripAt, evaluated against ITS weapon and swing).
   function actorDualState(record) {
     const grip = record?.avatarRoot?.userData?.proceduralHandAnimationGrip || null;
-    return { influence: clamp01(grip?.dualWieldInfluence), idleBlend: clamp01(grip?.dualWieldIdleBlend), offhandIdle: clamp01(grip?.offhandIdleBlend), offhandPose: grip?.offhandIdlePose || null, source: grip?.source || 'animation' }; // Invisible idle offhand: the actor's own animation grip says when (the carried pose comes from its swing sampler).
+    return { influence: clamp01(grip?.dualWieldInfluence), idleBlend: clamp01(grip?.dualWieldIdleBlend), attack: grip?.dualWieldAttack === true, offhandIdle: clamp01(grip?.offhandIdleBlend), offhandPose: grip?.offhandIdlePose || null, source: grip?.source || 'animation' }; // Invisible idle offhand: the actor's own animation grip says when (the carried pose comes from its swing sampler).
   }
 
   function materialList(material) {
@@ -257,7 +259,9 @@
       offTargetPosition: v(), offTargetQuaternion: q(),
       mirrorWristLocal: q(), mirrorWristInverse: q(), mirrorWristRightBasis: q(), mirrorWristLeftBasis: q(), // Reused calibrated frame reflection scratch.
       reflection: m(), mirrorLocal: m(), mirrorX: m().makeScale(-1,1,1), // Reused by the reflected weapon and socket.
+      mirrorNormal: m().makeScale(1,1,-1), // Equivalent proper rotation for a planar reflected sprite during attack blends.
       currentPose: { position: v(), quaternion: q() },
+      mirrorTargetWorld: m(), mirrorTargetQuaternion: q(), mirrorTargetPosition: v(), wristOffset: q(), // Attack-blend wrist correction.
     };
     return current.frameScratch;
   }
@@ -438,12 +442,12 @@
       ? 2*Math.atan2(quaternion.y,quaternion.w) : 0;
   }
 
-  function mirrorSolvedWeapon(current) {
+  function mirrorSolvedWeapon(current, attackBlend = false) {
     const s=frameScratch(current); // Reflect in the portrait's body frame, including its current facing.
     current.bodyRoot.updateWorldMatrix?.(true,false); // Read the current body, not last frame's lean.
     const body=current.bodyRoot.matrixWorld;
     body.decompose(s.bodyPosition,s.bodyQuaternion,s.ignoredScale);
-    const upright=current.source==='runtime'&&current.idleBlend>=1-ACTIVE_EPSILON; // Neutral player hafts exclude movement lean, so their mirror must too.
+    const upright=current.source==='runtime'&&(current.idleBlend>=1-ACTIVE_EPSILON||attackBlend); // Neutral player hafts exclude movement lean, so their mirror must too.
     current.uprightMirror=upright;
     if(upright){
       const posterior=global.PlayerBodyTransformComposer?.getPosteriorY?.()||0; // Walking lean pivots around this point, not the feet/root origin.
@@ -455,13 +459,36 @@
     s.reflection.copy(s.targetHolderWorld).multiply(s.mirrorX).multiply(s.inverseHolderWorld.copy(s.targetHolderWorld).invert());
     const root=current.offRoot;
     current.offMesh.updateMatrix();
-    root.matrix.copy(s.inversePlaneWorld.copy(current.plane.matrixWorld).invert())
-      .multiply(s.reflection).multiply(current.mainMesh.matrixWorld)
-      .multiply(s.mirrorLocal.copy(current.offMesh.matrix).invert());
+    const reflected=s.planeRelative.copy(s.inversePlaneWorld.copy(current.plane.matrixWorld).invert())
+      .multiply(s.reflection).multiply(current.mainMesh.matrixWorld);
+    // A reflected sprite has negative determinant. Flip its local plane normal
+    // (not its artwork X/Y) before interpolating a proper rotation into the
+    // parallel clone. This keeps the projected neutral artwork continuous.
+    if(attackBlend)reflected.multiply(s.mirrorNormal);
+    reflected.multiply(s.mirrorLocal.copy(current.offMesh.matrix).invert());
+    if(attackBlend){
+      reflected.decompose(s.offTargetPosition,s.offTargetQuaternion,s.ignoredScale);
+      // q and -q are the same pose but opposite arcs from the parallel clone. Pick
+      // the sign by how the sprite faces (a = body lateral axis in plane space), so
+      // the arc stays continuous while the facing swings past edge-on.
+      const a=s.bodyRight.setFromMatrixColumn(s.targetHolderWorld,0).transformDirection(s.inversePlaneWorld);
+      const t=s.offTargetQuaternion;
+      if(t.y*a.x-t.x*a.y+t.w*a.z<0)t.set(-t.x,-t.y,-t.z,-t.w);
+      // The fully mirrored offhand's world matrix; the wrist measures its correction against it.
+      s.mirrorTargetWorld.compose(s.offTargetPosition,t,s.unitScale).premultiply(current.plane.matrixWorld).multiply(current.offMesh.matrix);
+      setRootAlongArc(root,s.offTargetPosition,t,current.attackMirrorBlend);
+      return;
+    }
+    root.matrix.copy(reflected);
     root.matrix.decompose(root.position,root.quaternion,root.scale);
     root.matrixAutoUpdate=false; // Preserve the exact reflection even under a scaled parent.
     root.matrixWorldNeedsUpdate=true;
     root.updateMatrixWorld(true);
+  }
+
+  function prepareAttackOffhand(current) {
+    mirrorSolvedWeapon(current,true);
+    current.offRoot.updateMatrixWorld?.(true);
   }
 
   // Reuse the ranged weapon's authored Neutral/Windup/Strike deltas, mirrored onto the
@@ -502,6 +529,20 @@
   function setRootToward(root, targetPosition, targetQuaternion, influence) {
     root.position.copy(targetPosition).multiplyScalar(influence);
     root.quaternion.identity().slerp(targetQuaternion, influence);
+    root.scale.set(1, 1, 1);
+    root.updateMatrix?.();
+  }
+
+  // Like setRootToward, but follows the quaternion's sign: a negative w turns the
+  // long way round instead of jumping to whichever arc is currently shorter.
+  function setRootAlongArc(root, targetPosition, targetQuaternion, influence) {
+    const { x, y, z, w } = targetQuaternion;
+    const length = Math.hypot(x, y, z);
+    root.position.copy(targetPosition).multiplyScalar(influence);
+    if (length > 1e-9) {
+      const half = Math.atan2(length, w) * influence, scale = Math.sin(half) / length;
+      root.quaternion.set(x * scale, y * scale, z * scale, Math.cos(half));
+    } else root.quaternion.identity();
     root.scale.set(1, 1, 1);
     root.updateMatrix?.();
   }
@@ -662,9 +703,14 @@
     // Authoring the offhand stance: the gizmo/Neutral sliders move the offhand weapon directly (it stays
     // on the holder), and the main-hand copy is placed from its saved stance instead.
     const authoringOffhand = editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON;
-    current.mirrorOffhand=active&&!authoringOffhand&&!!current.bodyRoot; // All visible pairs share the same rigid reflection.
+    const quickThrow=key===PLAYER_KEY&&!inAttackEditor()?global.BattleTactics?.quickThrowGesture?.():null; // Keep the independent throw gesture on its existing reflected base.
+    const parallelAttack=active&&dual.attack&&current.idleBlend<1-ACTIVE_EPSILON&&!quickThrow&&!authoringOffhand;
+    current.parallelAttack=parallelAttack; // Pixel Probe reports the selected presentation mode.
+    current.mirrorOffhand=active&&!parallelAttack&&!authoringOffhand&&!!current.bodyRoot;
+    const mirrorBlend=parallelAttack&&current.bodyRoot?current.idleBlend*current.influence:0; // Weight of the exact Neutral reflection during the transition.
+    current.attackMirrorBlend=mirrorBlend>ACTIVE_EPSILON?mirrorBlend:0; // Neutral weight fades to the legacy clone transform.
     current.offRoot.matrixAutoUpdate=true;
-    const idleTransform = !current.mirrorOffhand && current.idleBlend > ACTIVE_EPSILON && !authoringOffhand ? idleOffhandLocalTransform(current) : null;
+    const idleTransform = !current.mirrorOffhand && !current.attackMirrorBlend && current.idleBlend > ACTIVE_EPSILON && !authoringOffhand ? idleOffhandLocalTransform(current) : null;
     const idleAmount = clamp01(current.idleBlend);
     const targetPosition = idleTransform ? scratch.offTargetPosition.copy(idleTransform.position).multiplyScalar(idleAmount) : scratch.offTargetPosition.set(0, 0, 0);
     const targetQuaternion = idleTransform
@@ -696,15 +742,16 @@
         setRootToward(current.mainRoot, scratch.offTargetPosition, scratch.offTargetQuaternion, current.influence); // No lag: a stance is authored directly.
       }
     } else if (active && !invisible) applyMainLag(current);
-    current.offRoot.updateMatrixWorld?.(true);
     current.mainRoot.updateMatrixWorld?.(true);
-    if(key===PLAYER_KEY){
-      const clearance=global.HeldGroundPose;
-      if(!active){clearance?.releaseDualCopy?.(current.mainMesh);clearance?.releaseDualCopy?.(current.offMesh);}
-      if(active||(invisible&&!current.freeOffhandAnchor))clearance?.constrainDualCopies?.(current); // Editor free-hand target does not inherit the main weapon's clearance fit.
-    }
+    const prepareOffhand=current.attackMirrorBlend>ACTIVE_EPSILON?prepareAttackOffhand:null; // Only transitional attacks need the corrected main matrix.
+    if(!prepareOffhand)current.offRoot.updateMatrixWorld?.(true);
+    const clearance=key===PLAYER_KEY?global.HeldGroundPose:null;
+    if(clearance&&!active){clearance.releaseDualCopy?.(current.mainMesh);clearance.releaseDualCopy?.(current.offMesh);}
+    if(clearance?.constrainDualCopies&&(active||(invisible&&!current.freeOffhandAnchor))){
+      clearance.constrainDualCopies(current,prepareOffhand); // Solve main clearance, prepare the blended offhand, then solve its own clearance.
+    }else prepareOffhand?.(current);
     if(current.mirrorOffhand)mirrorSolvedWeapon(current);
-    current.quickThrowGesture=key===PLAYER_KEY&&!inAttackEditor()&&applyQuickThrowGesture(current,global.BattleTactics?.quickThrowGesture?.()); // Independent offhand pose; the main-hand matrix is unchanged.
+    current.quickThrowGesture=!!quickThrow&&applyQuickThrowGesture(current,quickThrow); // Independent offhand pose; the main-hand matrix is unchanged.
     current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
     return current;
   }
@@ -715,7 +762,7 @@
   // The model's left/right geometry is already mirrored across local X.
   function mirrorPairedWristOrientation(record, solve, mainQuaternion, out) {
     const current = solve?.dualWieldState;
-    if (!current?.mirrorOffhand || current.invisible || current.quickThrowGesture || solve.dualWieldRecord !== record) return false; // The animated offhand owns its own wrist frame during a throw.
+    if (!(current?.mirrorOffhand || current?.attackMirrorBlend>0) || current.invisible || current.quickThrowGesture || solve.dualWieldRecord !== record) return false; // The animated offhand owns its own wrist frame during a throw.
     const s = current.frameScratch; // Body basis was captured by mirrorSolvedWeapon for these exact weapon matrices.
     const rig = record.rig;
     if (!s || !rig?.copyGripWristBasis) return false;
@@ -723,8 +770,25 @@
       || !rig.copyGripWristBasis('left', s.mirrorWristLeftBasis, 'right')) return false;
     s.mirrorWristLocal.copy(s.bodyQuaternion).invert().multiply(mainQuaternion).multiply(s.mirrorWristRightBasis);
     mirrorQuaternionAcrossLocalX(s.mirrorWristLocal, s.mirrorWristLocal);
-    out.copy(s.bodyQuaternion).multiply(s.mirrorWristLocal)
-      .multiply(s.mirrorWristInverse.copy(s.mirrorWristLeftBasis).invert()).normalize();
+    s.mirrorWristInverse.copy(s.mirrorWristLeftBasis).invert();
+    const mirrored=s.mirrorWristRightBasis.copy(s.bodyQuaternion).multiply(s.mirrorWristLocal).multiply(s.mirrorWristInverse).normalize();
+    if(current.mirrorOffhand)out.copy(mirrored);
+    else if(solve.mirrorTargetHand){
+      // `out` already turns with the weapon. Blend only the grip-local offset
+      // from the mirrored hand, which the swing does not change. Slerping `out`
+      // straight toward `mirrored` would flip arcs whenever they pass 180 deg apart.
+      const d=s.wristOffset.copy(solve.mirrorTargetHand).invert().multiply(mirrored).normalize();
+      let lead=d.w;
+      if(Math.abs(lead)<0.1){ // A half turn: either arc is shortest, so choose by the axis, not by noise in w.
+        lead=Math.abs(d.x)>=Math.abs(d.y)&&Math.abs(d.x)>=Math.abs(d.z)?d.x:Math.abs(d.y)>=Math.abs(d.z)?d.y:d.z;
+      }
+      if(lead<0)d.set(-d.x,-d.y,-d.z,-d.w);
+      const length=Math.hypot(d.x,d.y,d.z);
+      if(length>1e-9){
+        const half=Math.atan2(length,d.w)*current.attackMirrorBlend,scale=Math.sin(half)/length;
+        out.multiply(d.set(d.x*scale,d.y*scale,d.z*scale,Math.cos(half))).normalize();
+      }
+    }
     return true;
   }
 
@@ -752,8 +816,17 @@
     const inversePlaneWorld = current.plane.matrixWorld.clone().invert();
     const planeLocalPosition = socketFrame.position.clone().applyMatrix4(inversePlaneWorld);
     const position = planeLocalPosition.clone().applyMatrix4(weapon.matrixWorld);
-    if(side==='right'&&solve&&current.mirrorOffhand)solve.mirrorSourceGrip=planeLocalPosition;
-    if(side==='left'&&current.mirrorOffhand&&solve?.mirrorSourceGrip)position.copy(solve.mirrorSourceGrip).applyMatrix4(weapon.matrixWorld);
+    if(side==='right'&&solve&&(current.mirrorOffhand||current.attackMirrorBlend>ACTIVE_EPSILON))solve.mirrorSourceGrip=planeLocalPosition;
+    if(side==='left'&&solve?.mirrorSourceGrip){
+      if(current.mirrorOffhand)position.copy(solve.mirrorSourceGrip).applyMatrix4(weapon.matrixWorld);
+      else if(current.attackMirrorBlend>ACTIVE_EPSILON){
+        // The proper-rotation blend reverses local Z, so use the equivalent
+        // reflected grip point at its neutral end, fading to the legacy offset.
+        const source=frameScratch(current).mainPoseOffset.copy(solve.mirrorSourceGrip);
+        source.z=-source.z;
+        position.copy(planeLocalPosition).lerp(source,current.attackMirrorBlend).applyMatrix4(weapon.matrixWorld);
+      }
+    }
 
     const Quaternion = weapon.quaternion.constructor;
     const planeWorldQ = bakedWorldQuaternion(current.plane, new Quaternion(), current);
@@ -766,6 +839,11 @@
     if (mirroredChild && !current.invisible) {
       // Correct the half-turn on the visible offhand's local grip X axis. The grip point and weapon pose already match.
       childLocalQ.multiply(planeLocalQ.set(1, 0, 0, 0));
+    }
+    if(side==='left'&&solve&&current.attackMirrorBlend>ACTIVE_EPSILON){
+      const s=frameScratch(current); // Same grip frame, on the fully mirrored weapon.
+      s.mirrorTargetWorld.decompose(s.mirrorTargetPosition,s.mirrorTargetQuaternion,s.ignoredScale);
+      solve.mirrorTargetHand=s.mirrorTargetQuaternion.multiply(childLocalQ).normalize();
     }
     const quaternion = weaponWorldQ.multiply(childLocalQ).normalize();
 
@@ -843,6 +921,8 @@
       influence: state?.influence || 0,
       idleBlend: state?.idleBlend || 0,
       source: state?.dualSource || state?.source || null,
+      parallelAttack: state?.parallelAttack === true, // True only for a paired attack, not mirrored idle or Quick Throw.
+      attackMirrorBlend: state?.attackMirrorBlend || 0,
       duplicateZGap: DUPLICATE_Z_GAP,
       halfZSeparation: HALF_Z_SEPARATION,
       mainHandLagMs: MAIN_HAND_LAG_MS,

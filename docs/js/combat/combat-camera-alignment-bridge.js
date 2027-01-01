@@ -175,7 +175,7 @@
 
   function committedMeleeTargetSnapshot() {
     const target = activeCommittedMeleeTarget(); // Reads expiry once so a debug snapshot cannot cross the expiry boundary between object fields.
-    return target ? { ...target, point: { ...target.point } } : null;
+    return cloneReticleTarget(target);
   }
 
   function activeLungeTarget() {
@@ -184,11 +184,38 @@
 
   function activeLungeTargetSnapshot() {
     const target = activeLungeTarget(); // Keeps movement diagnostics separate from the newest attack's strike endpoint.
-    return target ? { ...target, point: { ...target.point } } : null;
+    return cloneReticleTarget(target);
   }
 
   function cloneReticleTarget(target) {
-    return target ? { ...target, point: { ...target.point } } : null;
+    return target ? { ...target, point: { ...target.point }, ...(target.forwardDirection ? { forwardDirection: { ...target.forwardDirection } } : {}) } : null;
+  }
+
+  // A committed strike may converge on its fixed point while approaching it.
+  // Once past that point the cone must never turn back into travelled space.
+  // Both the movement sweep and physical strike use this same allocation-free solve.
+  function resolveCommittedDirection(target, origin, out) {
+    if (!target?.point || !origin || !out) return false;
+    let dx = target.point.x - origin.x, dy = target.point.y - origin.y, dz = target.point.z - origin.z;
+    const forward = target.forwardDirection; // Unit vector captured at lunge commitment.
+    if (forward && dx * forward.x + dy * forward.y + dz * forward.z <= EPSILON) {
+      dx = forward.x; dy = forward.y; dz = forward.z;
+    }
+    const length = Math.hypot(dx, dy, dz);
+    if (!(length > EPSILON)) return false;
+    out.x = dx / length; out.y = dy / length; out.z = dz / length;
+    return true;
+  }
+
+  function activeLungeDirection(player) {
+    const target = activeLungeTarget();
+    if (!target?.forwardDirection) return null;
+    const center = window.RangedWeapons?.actorHitbox?.(player)?.center;
+    if (!Number.isFinite(center?.y)) return null; // Preserve existing compatibility fallback for missing rigs.
+    const tile = Number(window.Combat?.deps?.TILE) || 64;
+    const origin = { x: player.x / tile, y: center.y, z: player.y / tile }; // Logical movement position may be newer than the portrait.
+    const direction = {};
+    return resolveCommittedDirection(target, origin, direction) ? direction : null;
   }
 
   function meleeHitTargetSnapshot() {
@@ -279,6 +306,7 @@
           stagedStrikeContextActive = true;
           activeStrikeReticleTarget = cloneReticleTarget(strikeTarget);
           try {
+            window.ResourceSystem?.noteStrikeTarget?.(commit.targetActor); // Exact committed reticle target, even when it has since moved away.
             return rawStrike.apply(this, args);
           } finally {
             activeStrikeReticleTarget = previousTarget;
@@ -496,6 +524,7 @@
       } : null; // Always overwrite/clear the prior attack endpoint so denied lunges can never reuse stale aim.
       const stagedCommit = {
         target: cloneReticleTarget(committedMeleeReticleTarget),
+        targetActor: exactActor || null, // Private committed target identity for the miss/evade receipt.
         committedAt,
       }; // Handed to the staged strike created immediately after this lunge request, whether native movement starts or is denied.
       pendingStagedMeleeCommit = stagedCommit;
@@ -550,6 +579,12 @@
         const nx = dx / vectorLength; // Normalized X used for ground travel and debug.
         const ny = dy / vectorLength; // Normalized Y used by vertical lunge profile logic.
         const nz = dz / vectorLength; // Normalized Z used for ground travel and debug.
+        if (activeLungeReticleTarget) {
+          const forwardDirection = { x: nx, y: ny, z: nz }; // Frozen initial 3D bearing, independent of later camera and target movement.
+          activeLungeReticleTarget.forwardDirection = forwardDirection;
+          committedMeleeReticleTarget.forwardDirection = { ...forwardDirection };
+          stagedCommit.target = cloneReticleTarget(committedMeleeReticleTarget);
+        }
         const horizontal = Math.hypot(nx, nz);
         if (!(horizontal > EPSILON) && !cookie) return result;
 
@@ -722,14 +757,14 @@
     const currentArea = liveDeps?.getCurrentArea?.();
     const candidates = []; // Eligible roster only; no coordinate/range culling.
     const pursuit = hitTest?.comboPursuit === true; // Match native lunge-targeting eligibility before any expensive swept box probes.
-    const strikeNow = pursuit && typeof performance !== 'undefined' ? performance.now() : 0;
+    const strikeNow = typeof performance !== 'undefined' ? performance.now() : 0; // A dodge is not a valid early halt, even for a standard attack.
     const willLeave = pursuit ? combat.comboData?.knockbackWillLeaveRange : null;
     const hookActive = window.BattleTactics?.hasHook?.() === true;
     for (const target of liveDeps?.hostileObjects || []) {
       if (!target || !(target.health > 0) || target.areaId !== currentArea || target._denHidden) continue;
       if (hookActive && window.BattleTactics.hookOwnsMovement(target)) continue;
-      if (pursuit && (target._downed || target._deathTransitionStarted || target._inCutscene
-        || Number(target.invulnUntil) > strikeNow)) continue;
+      if (target._downed || target._deathTransitionStarted || target._inCutscene
+        || target.stableRole === 'shoulderPet' || Number(target.invulnUntil) > strikeNow) continue;
       const moving = !!willLeave && (target.knockbackT > 0 || target.proneThrowT > 0); // Only moving pursuit candidates need projection.
       candidates.push({ target, moving, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }
@@ -755,18 +790,9 @@
     direction.z = Number(base.direction.z) || 0;
     let resolvedYaw = Number(base.yaw) || sweep.yaw;
     let resolvedPitch = Number(base.pitch) || sweep.pitch;
-    if (committedTarget?.point) {
-      const dx = committedTarget.point.x - origin.x;
-      const dy = committedTarget.point.y - origin.y;
-      const dz = committedTarget.point.z - origin.z;
-      const length = Math.hypot(dx, dy, dz);
-      if (length > EPSILON) {
-        direction.x = dx / length;
-        direction.y = dy / length;
-        direction.z = dz / length;
-        resolvedYaw = Math.atan2(direction.z, direction.x);
-        resolvedPitch = Math.asin(Math.max(-1, Math.min(1, direction.y)));
-      }
+    if (resolveCommittedDirection(committedTarget, origin, direction)) {
+      resolvedYaw = Math.atan2(direction.z, direction.x);
+      resolvedPitch = Math.asin(Math.max(-1, Math.min(1, direction.y)));
     }
     collider.yaw = resolvedYaw;
     collider.pitch = resolvedPitch;
@@ -774,7 +800,7 @@
       collider.horizontalRangeWorld = (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch);
       collider.verticalRiseWorld = (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch);
     }
-    return collider; // Re-root toward the same frozen endpoint at every sample.
+    return collider; // Re-root while approaching, never reverse after overrunning the committed point.
   }
 
   function hostileInsideLungeAt(sweep, sampleX, sampleY, alpha = 1) {
@@ -1077,6 +1103,7 @@
     committedMeleeTarget: committedMeleeTargetSnapshot,
     activeLungeTarget: activeLungeTargetSnapshot,
     meleeHitTarget: meleeHitTargetSnapshot,
+    resolveCommittedDirection, activeLungeDirection,
     noteHostileLungeStop,
     takeLungeMomentumKnockback,
     debugSnapshot: () => ({

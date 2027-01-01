@@ -769,6 +769,7 @@
       const dungeonFire = window.DungeonFire?.consumeNextProjectile?.() === true; // One brazier charge follows exactly one projectile, even for multi-shot volleys.
       const volley = spawnVolley(action.itemKey, deps.player.x, deps.player.y, angle, 'player', deps.player, ammoPayload, pitch, {
         damageScale: action.damageScale,
+        intendedTarget: aim?.reticleTarget,
         textureSource: heldTexture,
         sourceTransform: heldTransform,
         preserveSourceOrientation: action.def.rangedType === 'thrown',
@@ -1522,7 +1523,7 @@
         textureSource, sourceTransform, visualScale: authoredScale, preserveSourceOrientation: false, dungeonFire: true,
       }); // The flight-frame quaternion makes the PNG point along the actual world trajectory; the sampled hand frame cannot steer it.
     if (projectile) {
-      const outcome = window.ResourceSystem?.createAttackOutcome?.(projectile.owner); // Single thrown torch uses the same terminal impact owner.
+      const outcome = window.ResourceSystem?.createAttackOutcome?.(projectile.owner, aim.reticleTarget); // Single thrown torch uses the same terminal impact owner.
       if (outcome) projectile.attackOutcomeGroup = { outcome, remaining: 1, cancelled: false };
       lastTorchThrow = {
         origin: { x: projectile.mesh.position.x, y: projectile.mesh.position.y, z: projectile.mesh.position.z },
@@ -1557,7 +1558,7 @@
         : shotOptions; // A spread volley consumes one brazier charge, not one charge per arrow/dart.
       made.push(spawnProjectile(itemKey, x, y, angle + (u - 0.5) * spread, team, owner, ammoPayload, pitch, projectileOptions));
     }
-    const outcome = window.ResourceSystem?.createAttackOutcome?.(owner); // A scatterbow volley is one attack, not one opportunity per pellet.
+    const outcome = window.ResourceSystem?.createAttackOutcome?.(owner, shotOptions?.intendedTarget || shotOptions?.stagedTarget); // A scatterbow volley is one attack, not one opportunity per pellet.
     if (team === 'player' && itemKey !== 'torch' && made.some(Boolean)) {
       const enchantment = window.EnchantmentSystem?.prepareRangedAttack?.(owner || deps.player, itemKey);
       if (enchantment) for (const projectile of made) if (projectile) projectile.rangedEnchantment = enchantment; // One committed enchantment context per volley.
@@ -1897,7 +1898,7 @@
     const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height}; // Use authored offhand plane dimensions without inheriting its mirrored idle rotation.
     const payload=playerAmmoPayload(itemKey);
     const volley=spawnVolley(itemKey,owner.x,owner.y,Math.atan2(direction.z,direction.x),'player',owner,payload,Math.asin(THREE.MathUtils.clamp(direction.y,-1,1)),{
-      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,
+      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,intendedTarget:target,
     });
     if(!volley.some(Boolean))return false;
     consumeSpecialAmmo(payload);
@@ -2623,7 +2624,7 @@
       if (terrainImpact) {
         invalidateGrid();
         settleProjectileAttack(p);
-        hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
+        hit?.coverHit?.onImpact?.(p); // A cover target reacts only once the live sweep selects it as the impact.
         const fraction = THREE.MathUtils.clamp(Number(terrainImpact.t) || 0, 0, 1); // Collision fraction identifies the last real terrain impact in world coordinates.
         lastTerrainImpact = {
           team: p.team, kind: terrainImpact.kind, weapon: p.itemKey, area: p.areaId,
@@ -2640,7 +2641,7 @@
         }
         if (hit?.kind !== 'cover') playProjectileImpactSfx(p, terrainImpact.t, true);
         if (p.shatter) shatterProjectile(p, terrainImpact.t);
-        if (!embedProjectile(p, terrainImpact)) disposeProjectile(p);
+        if (hit?.coverHit?.consume || !embedProjectile(p, terrainImpact)) disposeProjectile(p);
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {
@@ -3012,7 +3013,7 @@
         if (c.isTribeHunter) c._tribeChargeS = 5; // Tribe hunters throw once, then get 5s to rush in with the melee weapon.
         if (def.rangedType !== 'thrown') setLoaded(itemKey, false, c); // A thrown weapon never enters the reload state; a fresh throwable is available after recovery.
         playRangedActionSfx(itemKey, 'fire', c);
-        spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0, staged ? { stagedTarget: targetPlayer } : null);
+        spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0, staged ? { stagedTarget: targetPlayer } : { intendedTarget: targetPlayer });
         if (staged) staging.noteStagedShot();
       }
       if (action.t >= action.durationS) {

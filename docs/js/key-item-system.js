@@ -88,7 +88,8 @@
       const liveProfile = profile(); // Current character/world determines which keys are visible.
       const worldKeys = ownedWorldKeys(liveProfile); // World grants are shared by characters in this world, without repeated JSON.parse.
       const characterKeysOwned = new Set(Array.isArray(liveProfile?.gearInventory?.keyItems) ? liveProfile.gearInventory.keyItems : []); // Personal keys travel with this character.
-      const owned = [...definitions.values()].filter(definition => !definition.hidden && (definition.scope === 'world' ? worldKeys : characterKeysOwned).has(definition.id));
+      const owned = [...definitions.values()].filter(definition => !definition.hidden && !definition.id.startsWith('mail:')
+        && (definition.scope === 'world' ? worldKeys : characterKeysOwned).has(definition.id)); // Letters live in the Orders tab now.
       const ordered = [...owned.filter(definition => definition.scope === 'character'), ...owned.filter(definition => definition.scope === 'world')]; // Character heirlooms have their own section ahead of world unlocks.
       const expandedKey = list.querySelector?.('.inv-key-chip[aria-expanded="true"]')?.dataset?.keyItemId || ''; // Preserve a tapped key's description across refreshes.
       const fragment = document.createDocumentFragment();
@@ -141,11 +142,12 @@
       // mail-delivery.js keys its menu-path pulse off this body class. It used to be
       // body:has(#invKeyList .mail-unread), and that descendant :has() made Chrome
       // restyle extra elements on unrelated DOM text writes. Written only on change.
-      const hasUnread = !!list.querySelector('.mail-unread');
+      const hasUnread = [...definitions.values()].some(definition => definition.isUnread?.() && has(definition.id)); // Orders tab pulse, even though letters no longer render here.
       const body = document.body;
       if (body && body.classList.contains('mail-unread-present') !== hasUnread) body.classList.toggle('mail-unread-present', hasUnread);
       const badge = list.parentElement?.querySelector?.('.inv-key-badge'); // The original world-only badge must describe the player-save section too.
       if (badge && badge.textContent !== 'Character + world') badge.textContent = 'Character + world'; // Avoid unnecessary MutationObserver churn on repeated menu renders.
+      global.OrdersPanel?.render?.(); // Letter ownership/read changes refresh the Orders tab and its badge.
       return true;
     } catch (error) {
       global.__farmLog?.('[key-items] Could not refresh Pack key list: ' + String(error?.message || error), 'warn'); // Mobile-visible log rather than a silent UI exception.

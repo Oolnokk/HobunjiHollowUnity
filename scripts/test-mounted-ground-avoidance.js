@@ -76,31 +76,22 @@ assert.equal(window.Mounts.rideState, 'mounted', 'mount reaches steady ride stat
 const mount = window.Mounts.rideEntity;
 mount.x = player.x; mount.y = player.y; // Start east of free terrain and west of one obstructing rock.
 input.x = 1;
+window.Mounts.updateMountedMovement(1 / 60); // Command the bearing, then let go: only released reins plan a route.
+assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.plans, 0, 'held reins never run the route planner');
+const headingAtRelease = window.Mounts.ridingDebug.cruiseHeadingDeg; // Remember the commanded bearing rather than the temporary physical heading.
+input.x = 0;
 let redirected = false; // Checks real mount angular response to a route-bearing change.
 let clearedRock = false; // Checks forward progress after a lateral path segment.
-let releasedDuringDetour = false; // Must let go while the path is still needed, not after reaching open ground.
-let headingAtRelease = 0; // Remember the commanded bearing rather than the temporary physical heading.
 for (let frame = 0; frame < 360; frame++) {
   window.Mounts.updateMountedMovement(1 / 60);
   assert(free(mount.x, mount.y), 'carrier never overlaps the rock or map boundary');
   assert.equal(player.x, mount.x, 'the player follows the final obstacle-corrected carrier X');
   assert.equal(player.y, mount.y, 'the player follows the final obstacle-corrected carrier Y');
   if (Math.abs(mount.y - 6.5 * TILE) > 12) redirected = true;
-  const nav = window.GroundObstacleAvoidance.debugSnapshot().mounted;
-  if (!releasedDuringDetour && nav.status === 'detouring' && mount.x < 6*TILE) {
-    releasedDuringDetour = true;
-    headingAtRelease = window.Mounts.ridingDebug.cruiseHeadingDeg;
-    input.x = 0;
-    continue;
-  }
-  if (releasedDuringDetour) {
-    assert.equal(window.Mounts.ridingDebug.steeringOwner, 'autonomous');
-    assert.equal(window.Mounts.ridingDebug.cruiseHeadingDeg, headingAtRelease, 'detour cannot overwrite the requested bearing');
-    assert.notEqual(nav.status, 'idle', 'releasing the reins does not reset the active real planner');
-  }
+  assert.equal(window.Mounts.ridingDebug.steeringOwner, 'autonomous');
+  assert.equal(window.Mounts.ridingDebug.cruiseHeadingDeg, headingAtRelease, 'detour cannot overwrite the requested bearing');
   if (mount.x > 9 * TILE) { clearedRock = true; break; }
 }
-assert(releasedDuringDetour, 'released reins while an actual path was active');
 assert(redirected, 'mount visibly steers around the solid rock');
 assert(clearedRock, 'hands-free travel reaches clear tiles beyond the obstacle');
 assert(Math.abs(deps.angleDiff(mount.facing, headingAtRelease*Math.PI/180)) < .2, 'mount returns to its requested heading after clearing the rock');
@@ -126,7 +117,7 @@ input.x = 1;
 window.Mounts.updateMountedMovement(1/60);
 assert.equal(window.Mounts.ridingDebug.steeringOwner, 'reins');
 assert(mount.x > stoppedX, 'directional command restarts travel');
-assert.notEqual(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle', 'directional command restores obstacle avoidance');
+assert.notEqual(window.GroundObstacleAvoidance.debugSnapshot().mountedReins.status, 'idle', 'directional command restores the walking nudge');
 input.x = 0;
 window.Mounts.updateMountedMovement(1/60);
 
@@ -148,7 +139,7 @@ window.Mounts.updateMountedMovement(1/60);
   assert(Math.abs(deps.angleDiff(intent0, 0)) < 0.3, 'the ride is heading toward the rock');
   const az0 = azimuthOffsetDeg;
   let maxDeflection = 0;
-  input.y = 0; // Release forward: full mount pathing only runs hands-free or on side reins.
+  input.y = 0; // Release forward: full mount pathing only runs hands-free.
   for (let frame = 0; frame < 240 && mount.x < 9 * TILE; frame++) {
     window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60);
     maxDeflection = Math.max(maxDeflection, Math.abs(deps.angleDiff(window.Mounts.heading, intent0)));

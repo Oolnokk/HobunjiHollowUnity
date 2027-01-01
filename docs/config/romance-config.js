@@ -182,8 +182,8 @@
       // (pngPlaneAvatar.childScaleMultiplier / childHeadScaleMultiplier) as
       // Gantami and every other authored child.
       phaseScales: {
-        basket: { body: 0.288, width: 0.531, height: 0.288, head: 0.7794, hand: 1.494, foot: 1.458, widthConvergence: 0, heightConvergence: 0 }, // Baby global derived from the toddler global: width/head/hand/foot x0.9, height x0.8. Fallback only; individual baby profiles derive the same way.
-        toddler: { body: 0.36, width: 0.59, height: 0.36, head: 0.866, hand: 1.66, foot: 1.62, widthConvergence: 0, heightConvergence: 0 }, // Exported toddler global; species+gender multipliers compose on top of these values.
+        basket: { body: 0.1728, width: 0.3186, height: 0.1728, head: 0.46764, hand: 1.494, foot: 1.458, widthConvergence: 0, heightConvergence: 0 }, // Baby global derived from the toddler global: width/head/hand/foot x0.9, height x0.8, then the x0.6 baby overall size (STAGE_OVERALL in js/character-age-rig-config.js). Fallback only; individual baby profiles derive the same way.
+        toddler: { body: 0.252, width: 0.413, height: 0.252, head: 0.6062, hand: 1.66, foot: 1.62, widthConvergence: 0, heightConvergence: 0 }, // Exported toddler global (.59/.36/.866) at the x0.7 toddler overall size; species+gender multipliers compose on top of these values.
         child: null, // Child body/head fall back to the shared pngPlaneAvatar defaults.
       },
       childLimbModifiers: { hand: 1, foot: 1 }, // Family child GLB proportions; 1 preserves adult-authored species limb visuals.

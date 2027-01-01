@@ -73,12 +73,12 @@ async function main() {
   );
 
   const helm = await api.buildVariantGarmentCanvas('helm', 'mao-ao', 'male', 128, 128);
-  assert.equal(helm._layers.length, 3, 'Replica Bzabag Helm preserves cloth cap, faceguard and rear metal override');
+  assert.equal(helm._layers.length, 4, 'Replica Bzabag Helm preserves cloth cap, faceguard and both rear overrides');
   assert.deepEqual(helm._layers.map(layer => layer.name), [
-    'head.layers.front_cap', 'head.layers.front', 'head.layers.front.behindImage'
+    'head.layers.front_cap', 'head.layers.front_cap.behindImage', 'head.layers.front', 'head.layers.front.behindImage'
   ]);
-  assert(helm._layers[2].url.endsWith('headband.png'), 'Metal rear image uses the distinct circlet asset');
-  assert.deepEqual(Array.from(helm._layers[2].path), ['parts', 'head', 'layers', 'front', 'behindImage']);
+  assert(helm._layers[3].url.endsWith('helm-band_m_behind.png'), 'Metal rear image uses its own baked band');
+  assert.deepEqual(Array.from(helm._layers[3].path), ['parts', 'head', 'layers', 'front', 'behindImage']);
   assert(helm._layers.every(layer => layer.canvas.width === 128 && layer.canvas.height === 128));
 
   // The game sizes portrait layers by height and centers them, so a 540x484 hat
@@ -257,18 +257,18 @@ async function main() {
   archiveGarment = cosmetics[0];
   selection = {sourceSpecies:'mao-ao',sourceGender:'male',targetSpecies:'harlyao',targetGender:'female'};
   plan = archiveApi.buildFittedLayerArchivePlan(helm._layers, selection);
-  assert.equal(plan.files.length, 3, 'Front cloth, faceguard and alternate rear metal all get individual paths');
+  assert.equal(plan.files.length, 4, 'Cloth, faceguard and both rear images all get individual paths');
   assert(plan.files[0].outputName.endsWith("replica_bzabag's_helm-cap_harlyao_f.png"),
     'A new target name retains the original -cap material name');
-  assert(plan.files[1].outputName.endsWith("replica_bzabag's_helm-faceguard_harlyao_f.png"),
+  assert(plan.files[2].outputName.endsWith("replica_bzabag's_helm-faceguard_harlyao_f.png"),
     'A new target name retains the original -faceguard material name');
-  assert(plan.files[2].outputName.endsWith('headband_harlyao_f.png'),
-    'The distinct rear headband image retains its source image name');
+  assert(plan.files[1].outputName.includes('helm-cap') && plan.files[3].outputName.includes('helm-band'),
+    'The rear cap and rear band keep their own names: '+plan.files.map(file=>file.outputName).join(', '));
   assert.equal(plan.config.speciesVariants.harlyao_female.parts.head.layers.front_cap.behindImage.url,
-    './'+plan.files[0].outputName, 'An equal front/behind cap asset continues pointing to the same new PNG');
+    './'+plan.files[1].outputName, 'The back-view cap PNG gets its own target config URL');
   assert.equal(plan.config.speciesVariants.harlyao_female.parts.head.layers.front.behindImage.url,
-    './'+plan.files[2].outputName, 'The separate back-view metal PNG gets its own target config URL');
-  const rearNamed=archiveApi.buildFittedLayerArchivePlan([{...helm._layers[2],
+    './'+plan.files[3].outputName, 'The separate back-view metal PNG gets its own target config URL');
+  const rearNamed=archiveApi.buildFittedLayerArchivePlan([{...helm._layers[3],
     url:'./assets/cosmetics/clothes/hat/tl_headband_behind.png'}],
     {sourceSpecies:'mao-ao',sourceGender:'male',targetSpecies:'tletingan',targetGender:'female'});
   assert(rearNamed.files[0].outputName.endsWith('/tl_headband_tletingan_f_behind.png'),
@@ -353,7 +353,7 @@ async function main() {
   await exportFn();
   assert.equal(exported.length,1,'One downloadable ZIP is produced');
   const entryNames=exported[0].entries.map(entry=>entry.name);
-  assert.deepEqual(entryNames.slice(0,3),
+  assert.deepEqual(entryNames.slice(0,4),
     archiveApi.buildFittedLayerArchivePlan(helm._layers,selection).files.map(file=>file.outputName),
     'The downloaded PNG entry names match the install plan');
   assert(entryNames.includes('config/cosmetics/clothes/hat/replica_bzabag_helm.json'),

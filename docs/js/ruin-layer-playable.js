@@ -650,7 +650,7 @@
       for(const [floor,rootGroup] of floorRoots)rootGroup.visible=floor*plan.options.floorHeight<=y+.8;
       for(const flame of wingFlameVisuals)
         if(roomSession.isRoomActive(flame.roomId))flame.update?.(Math.max(0,Math.min(.05,dt))); // Particle work sleeps in every closed room.
-      for(const secret of secrets)if(roomSession.isRoomActive(secret.roomId))secret.tick?.(dt);
+      for(const secret of secrets)if(roomSession.isRoomActive(secret.roomId))secret.tick?.(dt);else secret.sleepingBrood?.tick(); // A hatchling whose art failed once is retried from any floor.
       for(const treasure of treasures)treasure.tick(dt);
       for(const record of states){
         const current=record.challenges[record.solved];

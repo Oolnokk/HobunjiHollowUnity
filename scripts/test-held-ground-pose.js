@@ -313,7 +313,13 @@ if(THREE){
   const shaftBefore=new THREE.Vector3().setFromMatrixColumn(offMesh.matrixWorld,1); // Compare the shaft bearing across clearance.
   const holderBefore=holder.matrix.clone();
   const hullBuilds=solver.snapshot().contactHullBuilds;
-  solver.constrainDualCopies({plane,mainRoot,offRoot,mainMesh,offMesh,invisible:false});
+  let preparedOffhand=0; // Called after the main fit and before the independent offhand fit.
+  solver.constrainDualCopies({plane,mainRoot,offRoot,mainMesh,offMesh,invisible:false},()=>{
+    preparedOffhand++;
+    assert.ok(solver.snapshot().dual.right.angleDeg!==0);
+    assert.equal(solver.snapshot().dual.left,undefined);
+  });
+  assert.equal(preparedOffhand,1);
   const d=solver.snapshot().dual;
   assert.equal(solver.snapshot().contactHullBuilds,hullBuilds,'neither hand rebuilds the shared contact hull');
   assert.ok(d.right.angleDeg!==0&&d.left.angleDeg!==0,'each weapon independently rotates to clear the floor');

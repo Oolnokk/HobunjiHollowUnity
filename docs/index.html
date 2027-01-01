@@ -206,7 +206,7 @@
   <script src="js/dev-companion-appearance.js?v=20261129perchedAudit1"></script>
   <script src="js/dev-companion-visual-configs.js?v=20261215visualAudit2"></script>
   <script src="js/xray-hierarchy.js?v=20261216h5813181"></script>
-  <script src="js/held-ground-pose.js?v=20261210hdddcfe7"></script>
+  <script src="js/held-ground-pose.js?v=20270101h1bea6fe"></script>
   <script src="js/held-ground-pose-trace.js?v=20261210bootShellAudit1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261208h82a86f7"></script> <!-- Opt-in render-only idle-time optimization. -->
@@ -221,7 +221,7 @@
   <script src="js/building-door.js?v=20261225h4bfbbe8"></script>
   <script src="js/tile-pathfinding.js?v=20261229h87585a5"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
-  <script src="js/ground-obstacle-avoidance.js?v=20261222h11392fe"></script>
+  <script src="js/ground-obstacle-avoidance.js?v=20270101h1d2d5e3"></script>
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
@@ -347,7 +347,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261231h682d63c"></script>
-  <script src="config/scratchbones-config.js?v=20261231h5cbf1be"></script>
+  <script src="config/scratchbones-config.js?v=20261231h739bc08"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -372,7 +372,7 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261231h0605771"></script>
+  <script src="js/portrait-utils.js?v=20270101h85df126"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -391,7 +391,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261231h99e0961"></script>
+  <script src="js/held-action-animations.js?v=20270101h719d9f9"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261230h8e8197c"></script>
@@ -436,7 +436,7 @@
   <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
   <script src="js/animal-attack-mastery.js?v=20261231h210d28b"></script>
   <script src="js/veteran-wildlife.js?v=20261231h28e2d2f"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
-  <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
+  <script src="js/animal-hides.js?v=20270101h5cba7fc"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
   <script src="js/creature-texture-cache.js?v=20261210residency2"></script>
   <script src="js/creature-genetics-render.js?v=20261213coatInversion3"></script>
@@ -461,10 +461,10 @@
   <script src="js/roadside-koma-hedges.js?v=20261231h52046cf"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261229hdc65611"></script>
+  <script src="js/procedural-furniture.js?v=20270101hd097cd6"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261223h153edab"></script>
   <script src="js/game-feel.js?v=20261229h3b1b5bd"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
-  <script src="js/auto-target-cycle.js?v=20261227h532e909"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
+  <script src="js/auto-target-cycle.js?v=20270101hf05660b"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261224hc82b516"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
   <script src="js/interior-door-tiles.js?v=20261225hd5f06c4"></script>
@@ -474,7 +474,7 @@
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
   <script src="js/furniture-table-system.js?v=20261231h622418c"></script>
-  <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
+  <script src="js/furniture-surface-png-runtime.js?v=20270101hffb8469"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
   <script src="js/authored-furniture-runtime.js?v=20261231hbb73f7b"></script>
   <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
@@ -570,14 +570,14 @@
   <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
   <script src="js/combat/resource-system.js?v=20270101ha707729"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
-  <script src="js/combat/knockback-collision-impact.js?v=20261231h2e76350"></script>
+  <script src="js/combat/knockback-collision-impact.js?v=20270101h1de546d"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
   <script src="js/combat/burning-affliction-vfx.js?v=20261129perchedAudit1"></script>
   <script src="js/combat/resource-rings.js?v=20261220hf01d428"></script>
   <script src="js/movement-streak-renderer.js?v=1"></script> <!-- GPU condition movement streaks (pooled instanced quads). -->
-  <script src="js/impact-refraction.js?v=1"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
+  <script src="js/impact-refraction.js?v=20270101h5cf5178"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
   <script src="js/combat/weapon-glow.js?v=1"></script> <!-- Weapon silhouette glow extracted from Counter Shield presentation. -->
   <script src="js/combat/condition-visuals.js?v=1"></script> <!-- Condition registry/leases: streak + weapon-glow presentation owner. -->
   <!-- Shared attack-pose math (window.SharedAttackPose): swing interpolation, per-style rest poses, pose / legacy-arc sampling and Light/Heavy stance baking.
@@ -643,14 +643,14 @@
   <script src="js/particle-anatomy.js?v=20261210statusVfxAudit4"></script>
   <script src="js/particle-compositor.js?v=20261210statusVfxAudit4"></script>
   <script src="js/status-vfx-recipes.js?v=20261210statusVfxAudit4"></script> <!-- Seven tiny canonical recipes; no combat-time network requests. -->
-  <script src="js/status-vfx.js?v=20261210h01e2077"></script> <!-- Only active blood/puffs and punishment bursts. -->
+  <script src="js/status-vfx.js?v=20270101h291ba6a"></script> <!-- Only active blood/puffs and punishment bursts. -->
   <!-- Wearer-only trinket hooks: imported from PR #1421 and child #1426, before Combat.init in game.js. -->
   <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261222h47643f4"></script>
   <script src="js/combat/double-edged-combat-trinkets.js?v=20261209additivePerkTrinkets2"></script>
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="cooking-runtime"></script>
-  <script src="js/key-item-system.js?v=20261212h0dbb2c1"></script>
+  <script src="js/key-item-system.js?v=20270101h276d6fd"></script>
   <!-- Alchemy (reagent/effect defs, potion brewing, shared timed effects) —
        window.AlchemySystem. Self-contained aside from deps injected via
        init(), so load order relative to the other systems above doesn't
@@ -903,7 +903,7 @@
        offers (today: metal-craft-shop.js's verdigris-removal patterns).
        Needs init(deps) from game.js, so must load before it, same as
        dye-system.js. -->
-  <script src="js/pattern-library.js?v=20261026hPlayerDefaults5"></script>
+  <script src="js/pattern-library.js?v=20270101hf727959"></script>
   <script src="js/procedural-mask-patterns.js?v=20261029maskpat1"></script> <!-- Procedural glyph pattern stacks for masks (Hachutu mask). -->
   <!-- Dev-mode Settings exporter for the active character's saved PatternLibrary entries. -->
   <script src="js/pattern-library-dev-export.js?v=20260920export1"></script>
@@ -913,7 +913,7 @@
   <!-- Banubu Color Pools: max-level Stable animal paint UI + cave pool visuals.
        Uses PatternAuthoring/PatternLibrary now; the shared weaving compositor
        is resolved at interaction/render time after combat-config-loader loads it. -->
-  <script src="js/color-pools-system.js?v=20261213coatInversion3"></script>
+  <script src="js/color-pools-system.js?v=20270101h087645f"></script>
   <!-- Sloomi/Kzubug's smithing counter (window.MetalCraftShop) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -924,7 +924,7 @@
   <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261227h2508996"></script>
-  <script src="js/mail-delivery.js?v=20261231h61e8626"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
+  <script src="js/mail-delivery.js?v=20270101h42e7d14"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
   <script src="js/foundry-shop.js?v=20261213he7d0134"></script>
   <script src="js/metal-reinforcement.js?v=20261230haed9d4c"></script>
@@ -978,7 +978,7 @@
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
   <script src="js/vehicles/vehicle-defs.js?v=20261230h1ea2bab"></script>
   <script src="js/path-follow.js?v=0"></script> <!-- Mounts and wagons keep to paths when the reins are let go. -->
-  <script src="js/vehicles/wagon-sim.js?v=20261231he7798dc"></script>
+  <script src="js/vehicles/wagon-sim.js?v=20270101h79cf9b5"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
   <script src="js/vehicles/wagon-audio.js?v=20261229hfd55a1d"></script>
   <script src="js/wall-tumble.js?v=20261230h40a6187"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
@@ -998,7 +998,7 @@
   <script src="js/vehicles/wagon-garage.js?v=20270101h63ec09b"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
-  <script src="js/vehicles/wagon-workshop.js?v=20261231h91779dd"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
+  <script src="js/vehicles/wagon-workshop.js?v=20270101hb58e5c4"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
@@ -1098,7 +1098,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261228h2993f89"></script>
+  <script src="js/equipment-panel.js?v=20270101h347c1ee"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1195,6 +1195,7 @@
   <script src="js/persistent-burdens.js?v=0"></script>
   <script src="js/burden-deliveries.js?v=0"></script>
   <script src="js/trade-barrels.js?v=0"></script>
+  <script src="js/orders-panel.js?v=20270101h53fc2b4"></script> <!-- Orders tab: active orders, unread/read letters. -->
   <script src="js/barrel-raiders.js?v=0"></script>
   <script src="js/hronal-witch-bombs.js?v=20270101h612e375"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1210,7 +1211,7 @@
   <script src="js/ruin-solver.js?v=20261223h0dafc1b"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
   <script src="js/room-plan.js?v=1"></script>
   <script src="js/ruin-composer.js?v=20261223h49c950d"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
-  <script src="js/ruin-encounters.js?v=20261223h1143754"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
+  <script src="js/ruin-encounters.js?v=20270101h9405887"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
   <script src="js/ruin-composer-playable.js?v=20261220slotPlanner1"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261224h573fe61"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261224h0ec7bb7"></script>
@@ -1658,6 +1659,7 @@
         <!-- Gear / Pack sub-tab toggle: x:15/54 y:1/28 w:20 h:2 -->
         <div class="inv-sub-tabs" data-ctrl-tabs>
           <button class="inv-sub-tab active" id="invTabPack">🎒 Pack</button>
+          <button class="inv-sub-tab" id="invTabOrders">📜 Orders <span class="inv-orders-badge" id="invOrdersBadge" hidden></span></button>
           <button class="inv-sub-tab" id="invTabGear">⚙️ Gear</button>
         </div>
 
@@ -1704,6 +1706,17 @@
           <div class="inv-key-list" id="invKeyList">
             <div class="inv-key-empty">No key items yet.</div>
           </div>
+        </div>
+
+        <!-- Orders (Orders only): active orders plus unread/read letters. An order starts as an
+             unread letter, becomes a read letter, then an active order once accepted. -->
+        <div class="inv-orders-section" id="invOrdersSection" aria-label="Orders">
+          <div class="inv-orders-subtabs" data-ctrl-tabs role="tablist" aria-label="Orders">
+            <button type="button" class="inv-orders-subtab active" data-ord-subtab="active" aria-pressed="true">Active</button>
+            <button type="button" class="inv-orders-subtab" data-ord-subtab="unread" aria-pressed="false">Unread</button>
+            <button type="button" class="inv-orders-subtab" data-ord-subtab="read" aria-pressed="false">Read</button>
+          </div>
+          <div class="inv-orders-list" id="invOrdersList"></div>
         </div>
 
         <!-- Equipment slots (Gear only): x:1/54 y:6/28 w:35 h:7 -->
@@ -3398,12 +3411,12 @@
   <!-- Completed world-space loot and XP rewards move into the five-row, screen-fixed reading queue. -->
   <script src="js/reward-readout.js?v=20261201compendiumDiscovery1"></script>
   <!-- World-space Float+ combat text and centered five-row reward lists. -->
-  <script src="js/world-popup-text.js?v=20261231hbe83ce2"></script>
+  <script src="js/world-popup-text.js?v=20270101hecaf035"></script>
   <!-- Quick Attack opportunity reticle needs WorldPopupText's avatar centroid
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
        registers in RuntimeFrameScheduler's pre-game phase. -->
-  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261225h072148a"></script>
+  <script src="js/combat/quick-attack-bonus-indicator.js?v=20270101hc0d3ec4"></script>
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
@@ -3435,7 +3448,8 @@
   <!-- Kurraya hold-assembly + reactive-twitch visuals (window.KurrayaInstrument)
        — must load before game.js, which calls window.KurrayaInstrument.init(...)
        during its own setup, mirroring window.Fishing above. -->
-  <script src="js/kurraya-instrument.js?v=20261225h723fe70"></script>
+  <script src="js/kurraya-instrument.js?v=20270101h70c64a6"></script>
+  <script src="js/tnakatong-instrument.js?v=20270101h58700c5"></script>
   <!-- Music (Lyre) performance minigame (window.MusicMinigame) — must
        load before game.js, which calls window.MusicMinigame.init(...)
        during its own setup, mirroring window.Fishing above. -->
@@ -3443,7 +3457,7 @@
   <script src="js/picking-patterns.js?v=20261224howl1"></script>
   <script src="js/picking-pattern-game-ui.js?v=20261226h8b1ed97"></script>
   <script src="js/instrument-pattern-loadout.js?v=20261224howl1"></script>
-  <script src="js/music-minigame.js?v=20261231hd704682"></script>
+  <script src="js/music-minigame.js?v=20270101hc50f2ce"></script>
   <!-- NPC Agenda + Activity Planner redesign (window.NpcAgenda/
        NpcActivities/NpcSocialStimuli/NpcActivityPlanner) — flexible agenda
        beats + a free-time/fallback planner that replaces "freeze if an
@@ -3518,9 +3532,9 @@
   <!-- Dating / marriage / children + the hold-Action-1 NPC command wheel.
        romance-family.js must load before romance-system.js (whose init()
        wires the family module in); game.js calls both init()s. -->
-  <script src="config/romance-config.js?v=20261231h87105e8"></script>
-  <script src="js/character-age-rig-config.js?v=20261231ha7e3702"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
-  <script src="config/family-baby-carry-pose.js?v=20261123babyMidpoint7"></script>
+  <script src="config/romance-config.js?v=20270101h97414f9"></script>
+  <script src="js/character-age-rig-config.js?v=20270101h1256306"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
+  <script src="config/family-baby-carry-pose.js?v=20270101ha548113"></script>
   <script src="js/family-baby-limbs.js?v=20261202rigAnimal1"></script> <!-- Kicking hands/feet cloned from the hidden baby walker onto the carried proxy. -->
   <script src="js/family-baby-burdens.js?v=20261231h75806c0"></script>
   <script src="js/family-baby-ambient-voice.js?v=20261231h6bf5a02"></script> <!-- Voice adapter; physical baby carry code unchanged. -->
@@ -3548,19 +3562,19 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="qol"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="guild"></script>
   <script src="js/bed-lie-pose.js?v=20261202rigBed1"></script> <!-- Scheduled NPC mattress presentation; before game.js. -->
-  <script src="js/lunge-targeting.js?v=20261219ha0014ce"></script>
+  <script src="js/lunge-targeting.js?v=20270101hc4717bf"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h2b1fe0d"></script>
+  <script src="game.js?v=20270101h2a7c852"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
   <script src="js/banubu-snore.js?v=20261230h229ee9f"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>
+  <script src="js/controller-ui-nav.js?v=20270101h3cd6dba"></script>
   <script src="js/controller-keyboard.js?v=20261226osk1"></script> <!-- Controller on-screen keyboard. -->
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261220hc0049bf"></script>
@@ -3568,15 +3582,19 @@
     // Inventory Gear / Pack sub-tab toggle
     (function () {
       var packTab = document.getElementById('invTabPack');
+      var ordersTab = document.getElementById('invTabOrders');
       var gearTab = document.getElementById('invTabGear');
       var pane    = document.getElementById('mpInventory');
       function setMode(mode) {
         pane.classList.toggle('inv-mode-pack', mode === 'pack');
+        pane.classList.toggle('inv-mode-orders', mode === 'orders');
         pane.classList.toggle('inv-mode-gear', mode === 'gear');
         packTab.classList.toggle('active', mode === 'pack');
+        ordersTab.classList.toggle('active', mode === 'orders');
         gearTab.classList.toggle('active', mode === 'gear');
       }
       packTab.addEventListener('click', function () { setMode('pack'); });
+      ordersTab.addEventListener('click', function () { setMode('orders'); window.OrdersPanel?.render?.(); });
       gearTab.addEventListener('click', function () { setMode('gear'); window.EquipmentPanel?.buildPendingEquipmentSlots?.(); });
     })();
   </script>

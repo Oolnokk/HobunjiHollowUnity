@@ -549,7 +549,7 @@
       prevX: velocity.start.x * deps.TILE, prevY: velocity.start.z * deps.TILE, prevWorldY: velocity.start.y,
       vx: velocity.vx, vy: velocity.vz, vyWorld: velocity.vyWorld,
       ageS: 0, payload: def.projectile,
-      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(lich), // Release is not impact; the projectile owns its final outcome.
+      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(lich, target), // Release is not impact; the projectile owns its final outcome.
     }; // Custom projectile record updated from RangedWeapons.update's normal gameplay cadence.
     launch(projectile);
     window.CoopCombat?.noteMagic?.('bolt', lich, [velocity.start.x, velocity.start.y, velocity.start.z, velocity.vx, velocity.vyWorld, velocity.vz], target);

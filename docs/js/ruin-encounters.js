@@ -70,8 +70,23 @@
     entity.surfaceYOverride = () => { const y = Number(enc.surfaceY(entity.x / t, entity.y / t)); return Number.isFinite(y) ? y : NaN; };
   }
 
+  // Building a skeleton (portrait, rig, first draw) costs a long frame, and a wave asks for several at once. They
+  // are built one after another, some drawn frames apart, so a wave arrives as small hitches instead of one long
+  // freeze. Where nothing draws (headless tests) there is no frame to protect and they are not spaced.
+  const SPAWN_GAP_FRAMES = 15;
+  let spawnGate = Promise.resolve();
+  function afterFrames(count) {
+    if (typeof window.requestAnimationFrame !== 'function') return Promise.resolve();
+    return new Promise(done => { const step = () => (count-- > 0 ? window.requestAnimationFrame(step) : done()); step(); });
+  }
+  function spawnTurn() {
+    const mine = spawnGate;
+    spawnGate = mine.then(() => afterFrames(SPAWN_GAP_FRAMES));
+    return mine;
+  }
   registerEnemyKind('skeleton', {
     async spawn(enc, entry, spawner) {
+      await spawnTurn();
       const o = spawnOptions(enc, spawner);
       const statue=enc.statuePoint(); // Face the defense objective at spawn rather than an arbitrary compass direction.
       const roomSpan=Math.max(0,...enc.spawners.map(other=>dist(spawner.x,spawner.z,other.x,other.z)),statue?dist(spawner.x,spawner.z,statue.x,statue.z):0);

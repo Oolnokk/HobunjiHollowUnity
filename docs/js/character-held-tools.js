@@ -125,7 +125,7 @@
 
   function ensureToolTexture(key) {
     const def = deps.TOOL_ITEM_DEFS[key];
-    if (!def || toolTextures[key]) return toolTextures[key] || null;
+    if (!def || def.authoredModel || toolTextures[key]) return toolTextures[key] || null; // Mesh-only instruments do not request a nonexistent PNG.
     if (def.modular) {
       const canvas = document.createElement('canvas'); // Placeholder uses the donor frame until asynchronous composition finishes.
       canvas.width = 450; canvas.height = 1204;

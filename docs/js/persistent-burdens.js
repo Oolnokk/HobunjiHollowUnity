@@ -7,7 +7,7 @@
 // (js/burden-deliveries.js) are both built on it.
 //
 //   { id, kind, tag, label, data, where, at: { area, x, z }, camp?: { zoneId, key, session } }
-//   where: 'ground' | 'carried' (by the player) | 'wagon' | 'thief' | 'camp'
+//   where: 'ground' | 'carried' (carrySlot: 'hands' | 'back', carrierId) | 'wagon' | 'thief' | 'camp'
 //
 // `at` is always the last place on a map that keeps its shape between visits. A burden left in a den, mine or ruin
 // (rebuilt on every visit) turns up again where it was last seen outside.
@@ -24,17 +24,19 @@
   const held = new Set();    // Records a courier is bringing: saved where they will land, whatever the model is doing.
   const busy = id => pending.has(id) || held.has(id);
   let deps = null, records = [], worldId = null, clock = 0, saveClock = 0, dirty = false, lastArea = '';
-  const debug = { spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
+  const debug = { latestChange: 'Saved carry slots survive login and registry resets; committed wagon cargo takes precedence', registryRepairs: 0, spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
 
   const burdens = () => window.Shattercasks;
   const area = () => String(deps?.getArea?.() || '');
+  const characterId = () => window.__hobunjiPlayerProfile?.characterId || null; // A shared farm's saved carry belongs to its character.
   const clone = value => JSON.parse(JSON.stringify(value));
   const isStable = id => !!id && !UNSTABLE.test(id);
   const get = id => records.find(record => record.id === id) || null;
   const liveFor = record => {
     const burden = live.get(record?.id);
     if (!burden) return null;
-    if (burden.exploded || !(burden.carried || burden.group?.parent)) { live.delete(record.id); return null; }
+    if (burden.exploded) { live.delete(record.id); return null; }
+    if (!(burden.group?.parent || burdens().isPlayerCarried(burden))) return null; // Keep the stale reference for reconcileRegistry to retire.
     return burden;
   };
   const recordOf = burden => (burden?.payloadId ? get(burden.payloadId) : null);
@@ -99,15 +101,24 @@
   async function spawn(record, place = {}) {
     if (!record || liveFor(record)) return liveFor(record);
     pending.add(record.id);
+    const spawnWorld = worldId, spawnCharacter = characterId(); // Reject async restoration into a different save.
     try {
-      const mapId = area(), spot = place.exact ? record.at : deps.openSpot(record.at.x, record.at.z) || record.at;
+      const mapId = area(), origin = place.carrySlot ? deps.playerTile() : record.at;
+      const spot = place.exact ? origin : deps.openSpot(origin.x, origin.z) || origin;
       const x = place.x ?? spot.x, z = place.z ?? spot.z;
       const burden = await burdens()?.createHangingBurden?.({
         id: record.id, kind: record.kind, payloadId: record.id, mapId, hanging: false,
         x, y: place.y ?? deps.groundY(x, z), z,
+        isCurrent: () => spawnWorld === deps.worldId() && spawnCharacter === characterId() && mapId === area(),
       });
       if (!burden) return null;
-      if (!get(record.id)) { burdens().discardBurden(burden); return null; }
+      if (spawnWorld !== deps.worldId() || spawnCharacter !== characterId() || !get(record.id)) {
+        burdens().discardBurden(burden); return null;
+      }
+      if (place.carrySlot && !burdens().restorePlayerCarry(burden, place.carrySlot)) {
+        // A competing carry (or an area transition during loading) must never be overwritten.
+        burdens().discardBurden(burden); live.delete(record.id); return null;
+      }
       live.set(record.id, burden);
       debug.spawned++;
       return burden;
@@ -166,8 +177,21 @@
     if (camp) {
       assignCamp(record, camp);
       if (at) { record.at = { area: at.area, x: at.x, z: at.z }; delete record.camp.inside; }
+      kinds.get(record.kind)?.onCamp?.(record);
     } else moveToRandomCamp(record);
     flush();
+  }
+  // The wagon is being called or sent home with this aboard: it stays where the wagon stood (or where it was last
+  // seen) and is marked on the map until the player has it again (BurdenDeliveries.mapMarkers).
+  function dropped(id, at = null) {
+    const record = sync() && get(id);
+    if (!record) return false;
+    record.where = 'ground'; record.dropped = true;
+    delete record.carrySlot; delete record.carrierId;
+    delete record.camp; delete record.sighting;
+    if (at && isStable(at.area)) record.at = { area: at.area, x: at.x, z: at.z };
+    if (!flush()) dirty = true;
+    return true;
   }
   function moveToRandomCamp(record) {
     const all = deps.zoneIds().flatMap(campsIn).filter(camp => camp.instance?.id !== record.camp?.key);
@@ -175,6 +199,8 @@
     if (all.length) assignCamp(record, pick(all));
     else assignCamp(record, null, pick(deps.zoneIds())); // No camp seen yet this session: settled when that zone is entered.
     debug.relocated++;
+    saveClock = Infinity; // The news below is permanent, so the move it reports is saved at once.
+    kinds.get(record.kind)?.onCamp?.(record);
   }
   // A stolen burden follows its bandits. When their camp is struck or reshaped, another gang somewhere has it.
   function settleCamps(zoneId) {
@@ -189,26 +215,65 @@
   }
 
   // ── Following them around ────────────────────────────────────────────
-  const onSavedWagon = id => (deps.loadWagons?.() || []).some(wagon => (wagon.cargo || []).some(slot => slot?.payloadId === id));
+  // Only the wagon's successfully committed cargo slots are authoritative; the ledger may be one sample behind.
+  const savedWagonPayloads = () => new Set((deps.loadWagons?.() || []).flatMap(wagon => (wagon.cargo || []).map(slot => slot?.payloadId).filter(Boolean)));
   function track(record, burden) {
     const player = burdens().isPlayerCarried(burden), here = area();
+    const carrySlot = player ? (burdens().backCarriedInfo()?.payloadId === record.id ? 'back' : 'hands') : null;
+    const carrierId = player ? characterId() : null;
+    if (player && record.where === 'carried' && record.carrierId && record.carrierId !== carrierId) return; // Never transfer a logged-out character's carry to a newly selected avatar.
     const onWagon = !player && burden.plinthAttached && burden.plinthSurfaceId === 'wagon-bed';
     const where = player ? 'carried' : onWagon ? 'wagon' : burden.enemyCarrier ? 'thief' : record.where === 'camp' ? 'camp' : 'ground';
     const spot = player ? deps.playerTile() : burden.group.getWorldPosition(scratch ||= new window.THREE.Vector3());
     const moved = isStable(burden.mapId) && (record.at.area !== burden.mapId || Math.hypot(record.at.x - spot.x, record.at.z - spot.z) > 0.6);
-    if (where !== record.where) {
+    const changedPlacement = where !== record.where; // Snap actual drop/transfer coordinates even within the movement tolerance.
+    if (changedPlacement || (player && (record.carrySlot !== carrySlot || (record.carrierId || null) !== carrierId))) {
       record.where = where;
-      if (where === 'carried' || where === 'wagon') delete record.camp; // Taken back.
+      if (player) { record.carrySlot = carrySlot; record.carrierId = carrierId; }
+      else { delete record.carrySlot; delete record.carrierId; }
+      if (where === 'carried' || where === 'wagon') { delete record.camp; delete record.dropped; delete record.sighting; } // Taken back.
       saveClock = Infinity; dirty = true;
     }
-    if (moved && !burden.flying && burden.mapId === here) {
+    if ((moved || changedPlacement) && isStable(burden.mapId) && (!burden.flying || changedPlacement) && burden.mapId === here) {
       record.at = { area: burden.mapId, x: spot.x, z: spot.z };
       if (where === 'ground') saveClock = Infinity;
       dirty = true;
     }
   }
+  // Slot changes are infrequent, so save immediately rather than waiting for a frame or browser exit.
+  function captureCarryChange(burden) {
+    if (!burden?.payloadId || !deps || worldId !== deps.worldId() || busy(burden.payloadId)) return;
+    const record = recordOf(burden);
+    if (!record || liveFor(record) !== burden) return;
+    track(record, burden);
+    if (dirty && saveClock === Infinity) flush();
+  }
   let scratch = null;
+  // Scene/cycle eviction drops the physical registry, not the durable cargo. Never track an orphan as ground.
+  function reconcileRegistry(mapId) {
+    const api = burdens(), scene = deps.getScene?.();
+    for (const record of records) {
+      const burden = live.get(record.id);
+      if (!burden || burden.exploded) continue;
+      const registered = api.isRegisteredBurden(burden, burden.mapId === mapId ? scene : null);
+      const player = api.isPlayerCarried(burden);
+      if (player && record.where === 'carried' && record.carrierId && characterId() && record.carrierId !== characterId()) {
+        discardModel(record.id); // A same-world character switch can leave the old physical slot on the local avatar.
+        continue;
+      }
+      if (registered && (burden.group?.parent || player)) continue;
+      if (player) {
+        if (burden.mapId === mapId && api.rebindRegisteredBurden(burden)) debug.registryRepairs++;
+        continue; // The real carry slot remains authoritative until the physical map migration runs.
+      }
+      // The wagon alone repairs its anchored cargo, or suspends it while preserving the saved slot.
+      if (burden.plinthAttached && burden.plinthSurfaceId === 'wagon-bed' && burden.group?.parent) continue;
+      discardModel(record.id);
+      debug.registryRepairs++;
+    }
+  }
   function reconcile(mapId) {
+    let wagonPayloads = null; // Read garage storage at most once, only when a missing model may need restoration.
     for (const record of records) {
       const burden = liveFor(record);
       if (burden) { // Left behind somewhere that will not look the same again: back to the last lasting place.
@@ -216,9 +281,30 @@
         continue;
       }
       if (record.where === 'thief') { moveToRandomCamp(record); continue; } // Nobody saw where the thief went.
-      if (record.at.area !== mapId || busy(record.id)) continue;
-      if (record.where === 'wagon' && onSavedWagon(record.id)) continue; // The wagon rebuilds its own cargo.
-      if (record.where === 'wagon' || record.where === 'carried') record.where = 'ground';
+      if (busy(record.id)) continue;
+      if (record.at.area !== mapId && record.where !== 'carried' && record.where !== 'wagon') continue;
+      wagonPayloads ||= savedWagonPayloads();
+      if (wagonPayloads.has(record.id)) {
+        // An exit between committing the wagon load and saving the ledger must not spawn a second copy.
+        if (record.where !== 'wagon') {
+          record.where = 'wagon'; delete record.carrySlot; delete record.carrierId;
+          delete record.camp; delete record.dropped; delete record.sighting;
+          dirty = true; saveClock = Infinity;
+        }
+        continue;
+      }
+      if (record.where === 'carried') {
+        if (record.carrierId && record.carrierId !== characterId()) continue; // Another character's load is not ours.
+        const slot = record.carrySlot === 'hands' ? 'hands' : 'back'; // Legacy records did not remember the slot; prefer the back.
+        const occupied = slot === 'back' ? burdens().backCarriedInfo() : burdens().heldBurdenInfo();
+        if (!occupied) { void spawn(record, { carrySlot: slot }); continue; }
+        if (occupied.payloadId === record.id) continue; // Already restored by its original owner.
+        // A full slot leaves the saved item at its last stable location instead of replacing the current load.
+        record.where = 'ground'; delete record.carrySlot; delete record.carrierId;
+        dirty = true; saveClock = Infinity;
+      }
+      if (record.at.area !== mapId) continue;
+      if (record.where === 'wagon') { record.where = 'ground'; dirty = true; saveClock = Infinity; }
       if (record.camp?.inside) {
         const spot = deps.farthestSpot();
         if (!spot) continue; // The room is still being laid out.
@@ -234,6 +320,7 @@
     if (!sync()) return;
     if (!records.length) { if (dirty) flush(); return; }
     const mapId = area();
+    reconcileRegistry(mapId);
     settleCamps(mapId);
     reconcile(mapId);
     for (const record of records) { const burden = liveFor(record); if (burden && !busy(record.id)) track(record, burden); }
@@ -244,13 +331,21 @@
   function init(injected) {
     deps = { random: Math.random, ...injected };
     window.RuntimeFrameScheduler?.register?.('persistent-burdens', tick, { phase: 'pre-render', owner: 'PersistentBurdens', description: 'Keeps saved burdens (trade barrels, delivery cargo) in step with their models, wagons and camps.' });
-    window.addEventListener?.('pagehide', () => { if (dirty) flush(); });
+    window.addEventListener?.('pagehide', () => {
+      // Catch a pickup, stow, retrieval or drop made since the previous 400ms sample.
+      if (!worldId || worldId !== deps.worldId()) return;
+      if (deps.ready?.()) for (const record of records) {
+        const burden = liveFor(record);
+        if (burden && !busy(record.id) && (burdens().isPlayerCarried(burden) || burdens().isRegisteredBurden(burden))) track(record, burden);
+      }
+      if (dirty) flush();
+    });
   }
 
   const debugSnapshot = () => ({ ...debug, world: worldId, area: lastArea, dirty, records: clone(records), live: [...live.keys()], pending: [...pending], held: [...held] });
   window.PersistentBurdens = Object.freeze({
-    STORE_KEY, init, registerKind, create, spawn, remove, discardModel, refresh, get, transaction, flush, tick,
-    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, debugSnapshot,
+    STORE_KEY, init, registerKind, create, spawn, remove, discardModel, refresh, get, transaction, flush, tick, captureCarryChange,
+    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, dropped, debugSnapshot,
     hold: id => held.add(id), unhold: id => held.delete(id),
     markDirty: () => { dirty = true; },
   });

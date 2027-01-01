@@ -2025,8 +2025,16 @@
   function noteStrikeContact(actor = null) {
     if (activeStrike && (!actor || sameCombatActor(actor, activeStrike.actor))) activeStrike.contact = true;
   }
-  function createAttackOutcome(actor) {
-    return actor && typeof actor === 'object' ? { actor, contact: false, finished: false, life: lifeVersions.get(actor) || 0 } : null; // One record per committed attack or volley.
+  function noteStrikeTarget(target, strike = activeStrike) {
+    if (!strike || strike.finished || !target || typeof target !== 'object' || sameCombatActor(strike.actor, target)) return;
+    const targets = strike.targets ||= new Map(); // Allocate only when the strike has a real target.
+    if (!targets.has(target)) targets.set(target, lifeVersions.get(target) || 0); // Only explicitly aimed-at/evading actors, never unrelated bystanders.
+  }
+  function createAttackOutcome(actor, target = null) {
+    if (!actor || typeof actor !== 'object') return null;
+    const strike = { actor, contact: false, finished: false, life: lifeVersions.get(actor) || 0 }; // One record per committed attack or volley.
+    noteStrikeTarget(target, strike);
+    return strike;
   }
   function withAttackOutcome(strike, callback) {
     if (!strike || strike.finished) return callback();
@@ -2038,10 +2046,19 @@
   function finishAttackOutcome(strike, cancelled = false) {
     if (!strike || strike.finished) return;
     strike.finished = true;
-    if (!cancelled && strike.life === (lifeVersions.get(strike.actor) || 0)) lastAttackOutcome.set(strike.actor, { missed: !strike.contact, at: performance.now() }); // Local-only clocks never jump on co-op resync.
+    if (cancelled || strike.life !== (lifeVersions.get(strike.actor) || 0)) return;
+    lastAttackOutcome.set(strike.actor, { missed: !strike.contact, at: performance.now() }); // Same completed outcome as Opportunist Strike.
+    if (!strike.contact) {
+      try { window.WorldPopupText?.showMissCallout?.(strike.actor); } catch (_) { /* Cosmetic only. */ }
+      if (strike.targets) for (const [target, life] of strike.targets) {
+        if (life !== (lifeVersions.get(target) || 0) || target.health <= 0 || target._downed
+            || (target.areaId && strike.actor.areaId && target.areaId !== strike.actor.areaId)) continue;
+        try { window.WorldPopupText?.showEvadeCallout?.(target); } catch (_) { /* Cosmetic only. */ }
+      }
+    }
   }
-  function resolveTrackedStrike(actor, callback, cancelled = null) {
-    const strike = createAttackOutcome(actor);
+  function resolveTrackedStrike(actor, callback, cancelled = null, target = null) {
+    const strike = createAttackOutcome(actor, target);
     const result = withAttackOutcome(strike, callback);
     finishAttackOutcome(strike, !!cancelled?.() && !strike?.contact);
     return result;
@@ -2507,7 +2524,7 @@
     spendFooting,
     applyDamage,
     combatLifeVersion: actor => lifeVersions.get(actor) || 0, // Shared life token for pending combat opportunities.
-    createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
+    createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, noteStrikeTarget, hasRecentAttackMiss,
     recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, isLastReceivedDirectImpact, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
     applyAttackAfflictions, attackAfflictionMultiplier, footingLossMultiplier, addAttackAffliction, showAttackEffect, applyRangedHeadshotMastery, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.

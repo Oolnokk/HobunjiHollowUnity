@@ -179,24 +179,26 @@
         for(const entry of d.rotatingSegments){
           const segment=entry?.segment,index=Number(entry?.controlIndex);
           if(!segment||!Number.isInteger(index))continue;
-          control({kind:'v50NativeLinkedCube',object:segment,promptRoot:segment,range:2.05,
-            touchIcon:'↻',priority:26,floorY:levelAt(object),
+          control({kind:'v50NativeLinkedCube',object:segment,promptRoot:segment,floorY:levelAt(object),
             label:'Rotate Cube '+(d.labels?.[index]||index+1),
-            onPress:()=>{if(!nearFloor(object))return;
+            available:()=>false, // Turned by shooting it (js/ruin-cube-targets.js), from anywhere with a line to it.
+            rangedHit:()=>{
+              if(d.solved)return false; // A stray shot must not scramble a solved pair.
               api.rotateLinkedCube?.(object,index,1);
               host.RuinInteractionAudio?.mechanism?.(segment); // Each accepted linked-cube rotation moves real stone.
-              onStateChange?.();}});
+              onStateChange?.();
+              return true;}});
         }
       }else if(d.activatorType==='stackedObelisk'&&Array.isArray(d.rotatingSegments)){
         const rotations=d.rotatingSegments;
         for(const [index,entry] of rotations.entries()){
           const segment=entry?.segment;
           if(!segment)continue;
-          control({kind:'v50NativeObelisk',object:segment,promptRoot:segment,
-            range:2.05,priority:26,touchIcon:'↻',floorY:levelAt(object),
+          control({kind:'v50NativeObelisk',object:segment,promptRoot:segment,floorY:levelAt(object),
             label:'Turn Obelisk Ring '+(index+1),
-            onPress:()=>{
-              if(!nearFloor(object))return;
+            available:()=>false, // Turned by shooting it (js/ruin-cube-targets.js).
+            rangedHit:()=>{
+              if(state.target>.5)return false; // Aligned and opening: leave it solved.
               const old=Math.round(segment.rotation.y/(Math.PI*.5));
               segment.rotation.y=((old+1)%4)*(Math.PI*.5);
               host.RuinInteractionAudio?.mechanism?.(segment); // Rotating obelisk rings use size-scaled stone motion too.
@@ -207,6 +209,7 @@
                 showToast?.('The obelisk aligns.',true);
               }
               onStateChange?.();
+              return true;
             }});
         }
       }

@@ -1651,6 +1651,7 @@
         grappleFlail: { label: 'Grapple-Flail', icon: '🪝', sprite: 'assets/toolsprites/grapple-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', shapeKey: 'grappleFlail', metalKey: 'tinBronze' }, // Unique rope flail; reuses the same shaft-attached weapon assembly and hit logic.
         hachutuTorchFlail: { label: 'Hachutu Torch-Flail', icon: '🔥', sprite: 'assets/toolsprites/hachutu_torch-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', shapeKey: 'hachutuTorchFlail', metalKey: 'tinBronze' }, // Legacy unique-item key (kept for saves/dev grants); the smithable shape of the same name now crafts hachutuTorchFlail_<metal>. The haft remains its original grip/hitbox mesh.
         hachutuTorchStaff: { label: 'Hachutu Torch-Staff', icon: '🔥', sprite: 'assets/toolsprites/hachutu_torch-staff.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'sharp', weaponIdleClass: 'light', shapeKey: 'hachutuTorchStaff' }, // Legacy unique-item key (kept for saves/dev grants); the smithable shape of the same name now crafts hachutuTorchStaff_<metal>. B'shuakauitl melee stance/attacks; this bare key has no metalKey, so it never grows verdigris.
+        tnakatong:    { label: "T'nakatong", icon: '🥁', slots: ['instrument'], isInstrument: true, authoredModel: 'tnakatong', animStyle: 'strum' }, // Native furniture geometry, not a PNG weapon.
         kurraya:      { label: 'Kurraya',       icon: '🎵', sprite: 'assets/toolsprites/kurraya_front.png',        slots: ['instrument'], animStyle: 'strum', keepsShoulderPetOutward: true }, // Set keepsShoulderPetOutward on any instrument whose held art needs the outward shoulder pose.
       };
 
@@ -6294,7 +6295,10 @@
         if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Wall/furniture collision damage keeps death cleanup but is not a second attack.
-        if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
+        if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) {
+          window.ResourceSystem?.noteStrikeTarget?.(c);
+          return false;
+        } // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
         if (c?._downed) return false; // A downed companion is untargetable until it is revived (js/companion-downed.js).
         if (!environmentalImpact && window.Combat?.attach?.blocksDamage(c, dmgOpts, fromX, fromY)) return false; // A creature sitting on a host (honeyfuzzle Swarm) is immune to that host's attacks (js/combat/combat-attach.js).
         if (dmgOpts?.ranged && !environmentalImpact) window.RuinedFortPets?.noteRangedHit(c, dmgOpts.attacker);
@@ -6487,7 +6491,10 @@
           if (!environmentalImpact) window.Rootledoots?.noteDownedHit?.(dmgOpts?.attacker, amount);
           return environmentalImpact ? { applied: 0, lethal: false } : false;
         }
-        if (!environmentalImpact && performance.now() < player.invulnUntil) return false;
+        if (!environmentalImpact && performance.now() < player.invulnUntil) {
+          window.ResourceSystem?.noteStrikeTarget?.(player);
+          return false;
+        }
         if (!environmentalImpact) {
           const attacker = dmgOpts?.attacker || null; // Enemy modules pass their owning actor when available so Enfeebled follows the source rather than the victim.
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(attacker, amount, dmgOpts); // Same owner as NPC-versus-NPC hits; no player perk leakage.
@@ -6759,6 +6766,7 @@
         if (!best) return false;
         desktopLockOnActive = true;
         manualAutoTarget = best;
+        window.AutoTargetCycle.soft.reset();
         invalidateAutoTargetCache();
         window.GameFeel?.blip?.(1318.5, 0.2, 0.5);
         return true;
@@ -6870,6 +6878,8 @@
 
       function updateMobileAutoTargetCamera(dt) {
         if (!player.lunging) window.AutoTargetCycle?.killPause.tick(dt); // A kill mid-lunge still gets its full pause after landing.
+        const soft = window.AutoTargetCycle.soft;
+        soft.watchLook(cameraAzimuthOffsetDeg, dt);
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target && !window.AutoTargetCycle?.killPause.pending()) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
@@ -6908,6 +6918,13 @@
         // Keep independent look mode across cycling and landing: feeding its rotated
         // view into the legacy orbit controller creates a false angular error.
         if (mobileAutoElevatedTarget && mobileAutoElevatedTarget !== target) mobileAutoElevatedTarget = target;
+        camera.updateMatrixWorld?.();
+        if (soft.looking() && Math.abs(autoTargetViewBearing(target)) > autoTargetViewHalfAngle()) { // Turned away from it: let go.
+          manualAutoTarget = null;
+          invalidateAutoTargetCache();
+          resetAutoTargetCameraTracking();
+          return;
+        }
         mobileAutoCameraTarget = target;
         mobileAutoTrackingFrame = gameFrameSerial;
         // The legacy orbit can center ground targets, but an elevated target can
@@ -6927,7 +6944,8 @@
           // azimuth rather than spinning the player around an arbitrary heading.
           if (horizontalTiles > 0.15) {
             const yaw = angleDiff(activeCameraAzimuthRad(), Math.atan2(-dx, -dz));
-            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yaw, dt, distanceTiles, multiplier) * 180 / Math.PI);
+            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(softAutoTargetYaw(target, yaw), dt, distanceTiles, multiplier) * 180 / Math.PI);
+            soft.noteAssist(cameraAzimuthOffsetDeg);
           }
           const desiredOrbitPitch = Math.max(8, Math.min(70, basePitch - Math.atan2(mobileAutoElevation, Math.max(horizontalTiles, 0.15)) * 90 / Math.PI));
           const pitchError = (desiredOrbitPitch - basePitch - cameraAngleOffsetDeg) * Math.PI / 180;
@@ -6950,10 +6968,11 @@
         mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / cameraTrackingSpeed;
         const turnMultiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * cameraTrackingSpeed; // Retains post-attack recovery and the shared frame-rate-independent integrator.
         const orbitGain = Math.max(1, Math.hypot(horizontal, mobileAutoTargetView.y) / Math.max(0.5, distanceTiles)); // Compensates a long camera boom: orbiting the player moves a close target less than rotating a camera in place.
-        const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, yawError * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
-        const pitchCorrection = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitchError * orbitGain)); // Same bounded correction for a close target's vertical movement.
+        const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, softAutoTargetYaw(target, yawError) * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
+        const pitchCorrection = soft.looking() ? 0 : Math.max(-Math.PI / 2, Math.min(Math.PI / 2, soft.deadZone(pitchError, soft.CONFIG.pitchDeadZoneRad) * orbitGain)); // Same bounded correction for a close target's vertical movement.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yawCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
         cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI, basePitch);
+        soft.noteAssist(cameraAzimuthOffsetDeg);
         mobileAutoCameraActive = true;
         _cachedPerspectiveTargetAt = -1;
       }
@@ -7261,6 +7280,7 @@
           if (closestThreat) { manualAutoTarget = closestThreat; return closestThreat; }
           if (desktopLockOnActive) { manualAutoTarget = null; return null; } // Desktop lock-on cannot silently pass to passive prey.
         }
+        if (!preview) softRetargetAutoTarget();
         if (meleeWeaponOut()) {
           const target = meleeAttackTargetCandidate(preview); // The same selection serves attacks and the read-only prey availability preview.
           if (!preview) manualAutoTarget = target;
@@ -7276,6 +7296,47 @@
         }
         if (!preview) manualAutoTarget = best;
         return best;
+      }
+
+      const softTargetView = new THREE.Vector3(); // Scratch camera-local combat point for soft-assist bearings.
+      const softOtherBearings = []; // Reused list of the other on-screen attackers.
+      function autoTargetViewBearing(target) {
+        resolveAutoTargetAimPoint(target, softTargetView).applyMatrix4(camera.matrixWorldInverse);
+        return Math.atan2(softTargetView.x, -softTargetView.z);
+      }
+      function autoTargetViewHalfAngle() { // Slightly inside the screen edge.
+        return Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov || 50) / 2) * (camera.aspect || 1)) * 0.85;
+      }
+      function isAutoTargetThreat(c) {
+        return (c.state === 'chase' || c.state === 'searching') && !c.denDisplacedPrey
+          && c._porakanekiPlannerControlled !== true && !(c._chunkCombatTarget?.health > 0);
+      }
+      function softRetargetAutoTarget() {
+        if (!desktopLockOnActive || !manualAutoTarget || !autoTargetCandidateValid(manualAutoTarget, autoTargetRetentionRange())) return;
+        if (player.lunging || meleeAttackCurrentlyActive() || window.RangedWeapons?.isPlayerAttacking?.()) {
+          window.AutoTargetCycle.soft.extendPin();
+          return; // A committed swing keeps its target.
+        }
+        const range = Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES);
+        camera.updateMatrixWorld?.();
+        manualAutoTarget = window.AutoTargetCycle.soft.choose(manualAutoTarget, hostileObjects, c => {
+          const distance = autoTargetCandidateDistance(c, c === manualAutoTarget ? autoTargetRetentionRange() : range);
+          if (!Number.isFinite(distance) || (c !== manualAutoTarget && distance > range)) return null;
+          return { distance01: distance / range, bearingRad: autoTargetViewBearing(c), visible: autoTargetVisible(c), opening: !!c.prone, threat: isAutoTargetThreat(c), cueTier: window.QuickAttackBonusIndicator?.cueTier(c) || 0 };
+        });
+      }
+
+      // Nudge, don't drag: ignore small errors and never swing another on-screen attacker out of view.
+      function softAutoTargetYaw(target, errorRad) {
+        const soft = window.AutoTargetCycle.soft;
+        if (soft.looking()) return 0;
+        softOtherBearings.length = 0;
+        const range = TILE * LOCK_ON_ACQUIRE_TILES;
+        for (const c of hostileObjects) {
+          if (c === target || !isAutoTargetThreat(c) || !autoTargetCandidateValid(c, range)) continue;
+          softOtherBearings.push(autoTargetViewBearing(c));
+        }
+        return soft.limitYaw(soft.deadZone(errorRad, soft.CONFIG.yawDeadZoneRad), softOtherBearings, autoTargetViewHalfAngle());
       }
 
       function invalidateAutoTargetCache() {
@@ -7388,6 +7449,7 @@
         }
         if (!best) return false;
         manualAutoTarget = best;
+        window.AutoTargetCycle.soft.pin();
         invalidateAutoTargetCache();
         return true;
       }
@@ -7413,6 +7475,7 @@
         }
         if (!next) return false;
         manualAutoTarget = next;
+        window.AutoTargetCycle.soft.pin();
         invalidateAutoTargetCache();
         return true;
       }
@@ -9282,6 +9345,7 @@
                   if (hadNamedAttack) window.__farmLog?.(`[wildlife] ${c.creatureKey} (${c.id}): named attack failed to start against opponent (fallback: plain bite telegraph).`, 'wildlife');
                   const committedBiteDirection = window.Combat?.meleeAimSolution?.(c, targetPlayer, c.facing || 0, 0)?.direction; // Freeze the 3D bite bearing at windup.
                   window.Combat.telegraph.start(c, {
+                    target: targetPlayer,
                     windupS: BITE_TELEGRAPH_WINDUP_S,
                     strikeS: BITE_TELEGRAPH_STRIKE_S,
                     onStrike: () => {
@@ -10343,6 +10407,7 @@
       function startCompanionBite(c, target, def) {
         c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
         window.Combat.telegraph.start(c, {
+          target,
           windupS: BITE_TELEGRAPH_WINDUP_S,
           strikeS: BITE_TELEGRAPH_STRIKE_S,
           onStrike: () => {
@@ -12104,7 +12169,7 @@
         // the exact eligible frame never starts an ordinary moving dodge.
         if (player.prone) return backwardWhenIdle === true ? false : beginSomersaultRecovery();
         if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
-        if (window.Combat?.isStaggered?.(player) || player.knockbackT > 0) return false; // No roll, Stamina payment, or i-frames before standing recovery.
+        if (player.knockbackT > 0 && !window.Combat?.isStaggered?.(player)) return false; // A standing stagger can be escaped; other physical knockback retains ownership.
         if (player.dodging || player.dodgeCooldownT > 0) return false;
         let dirX, dirY;
         if (player.inputStrength > 0.001) {
@@ -12118,14 +12183,16 @@
           dirX = intent?.x ?? Math.cos(aimAngle);
           dirY = intent?.y ?? Math.sin(aimAngle);
         }
+        const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Base payment before the resource system applies dodge modifiers.
         const normalDodgeStaminaBefore = Number(player.stamina) || 0; // Used only to determine whether this roll is a paid escape from neck/root grapples.
         const dodgeSpendResult = window.ResourceSystem
-          ? window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge')
+          ? window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge')
           : null; // The authoritative spend result includes enhancements, discounts and black-Stamina overdraw.
-        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - dodgeCost);
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
-          : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+          : normalDodgeStaminaBefore >= dodgeCost); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+        window.Combat?.escapeStaggerWithDodge?.(player); // Only after the ordinary dodge actually passes its gates and pays.
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
@@ -12170,7 +12237,12 @@
         }
         if (window.Fishing?.state?.active) { window.Fishing.close(); return; } // Dodge dismisses every fishing phase through the shared camera/pose cleanup.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
-        if (!player.prone && window.Combat?.isStaggered?.(player)) return; // No cliff or ground dodge can bypass a standing stagger.
+        if (!player.prone && window.Combat?.isStaggered?.(player) && !player.climbing && !player.onClimbSurface && !player.onCliffBalcony) {
+          if (window.AttackCommit?.canCancel()) window.AttackCommit.cancelByDodge(); // A stagger escape cannot leave an earlier windup or lunge running.
+          refreshDodgeMoveIntent(); // Standing stagger can prevent the normal input-to-movement update.
+          performDodge();
+          return;
+        }
         // Dodge cancels an attack's windup or lunge. It only also rolls when movement is held.
         if (window.AttackCommit?.canCancel()) {
           const moving = refreshDodgeMoveIntent();
@@ -20231,6 +20303,7 @@
         soursapFruitFlesh: { icon: '🍈', label: 'Soursap Fruit Flesh', cat: 'crop', sellPrice: 10, tags: ['Fruit', 'Food', 'Foraged', 'Sellable'], desc: 'Sticky, sour pulp collected from a Soursap Fruit after its impact burst. The intact fruit is a physical burden, not an inventory stack.' },
         // Instrument metadata pairs with TOOL_ITEM_DEFS for permanent gear assignment.
         // Playback validates the equipped Instrument slot through MusicMinigame.
+        tnakatong: { icon: '🥁', label: "T'nakatong", cat: 'instrument', sellPrice: 250, tags: ['Instrument'], isInstrument: true, desc: "A Porakaneki bundle of resonant pipes, struck with the palms. Transfer to gear and assign as your Instrument." },
         kurraya: { icon: '🎵', label: 'Kurraya', cat: 'instrument', sellPrice: 250, tags: ['Instrument'], isInstrument: true, desc: "A simple lyre, like the one Foroji always has on him. Transfer it to gear, assign it as your Instrument, and play — solo, or fall in behind whoever's already playing nearby." },
         pineLog:      { icon: '🪵', label: 'Pine Log',      cat: 'material', sellPrice: 6,  tags: ['Material', 'Wood', 'Northern Cliffs'],   desc: "A rough-cut log felled from a Northern Cliffs crowned pine. Good building timber." },
         shadewoodLog: { icon: '🪵', label: 'Shadewood Log', cat: 'material', sellPrice: 9,  tags: ['Material', 'Wood', 'Cloud Forest'],       desc: 'A dense, dark log felled from a Southern Cloud Forest shadewood tree. Prized building timber.' },
@@ -27516,6 +27589,7 @@
 
       function disposeHeldItemPlaneMesh(plane, parent) {
         if (!plane) return;
+        if (plane.userData.tnakatongAssembly) { window.TnakatongInstrument?.dispose(plane); parent?.remove?.(plane); return; }
         plane.userData.disposed = true;
         const ownedTexture = plane.userData.ownsTexture ? plane.material?.map : null;
         parent?.remove?.(plane);
@@ -28101,6 +28175,7 @@
         const item = overrideItem || window.MusicMinigame?.state?.instrumentItem || vessel || getVisibleInventoryItem();
         if (!item) { heldItemHolder.visible = false; return; }
         const isKurraya = item.key === 'kurraya';
+        const isTnakatong = item.key === 'tnakatong'; // Native instrument has its own palm target.
         const heldPotion = String(item.key).startsWith('alchemy_') && !!window.AlchemySystem?.parseBrewedItemKey?.(item.key); // Only alchemy stacks have batch-majority pigments.
         if (heldPotion) window.AlchemySystem?.syncPotionStack?.(item.key); // Refresh the dominant liquid before checking the held plane.
         const appearanceSignature = heldPotion ? String(ITEM_DEFS[item.key]?.spriteColor) + '|' + String(ITEM_DEFS[item.key]?.spriteMode)
@@ -28115,13 +28190,15 @@
           // (recolors through window.SpriteRecolor). Uses the authored
           // crossed front+top plane assembly (see buildKurrayaAssembly)
           // instead of a single flat billboard.
-          _heldItemPlane = isKurraya ? buildKurrayaAssembly() : makeHeldItemPlaneMesh(item);
+          _heldItemPlane = isKurraya ? buildKurrayaAssembly() : isTnakatong ? window.TnakatongInstrument.buildAssembly(THREE) : makeHeldItemPlaneMesh(item);
           _heldItemKey = item.key;
           _heldItemAppearanceSignature = appearanceSignature; // Future frames retain this plane until its ingredients or selected item change.
           if (_heldItemPlane) heldItemHolder.add(_heldItemPlane);
           window.__farmLog?.(`[held-item] ${item.key}: pose=${isKurraya ? 'instrument' : usesThrustHeldPose(item) ? 'thrust-idle' : 'chest'} sprite=${isKurraya ? 'toolsprite' : (ITEM_DEFS[item.key]?.spriteIcon || 'emoji')}`);
         }
-        if (isKurraya) {
+        if (isTnakatong) {
+          window.TnakatongInstrument.applyHolder(heldItemHolder,_heldItemPlane,playerAvatarGroup,window.PlayerBodyTransformComposer?.getPosteriorY?.());
+        } else if (isKurraya) {
           // The Attack Editor's Neutral/Windup/Strike pose drives the REAL held
           // holder, not a decorative twitch on the crossed PNG planes. Hands
           // already follow this holder, so grips and instrument now move together.
@@ -28159,7 +28236,7 @@
           if (_heldItemPlane) _heldItemPlane.rotation.x = 0;
           _heldItemHandMode = 'large';
         }
-        if (isKurraya) _heldItemHandMode = null;
+        if (isKurraya || isTnakatong) _heldItemHandMode = null;
         else if (usesThrustHeldPose(item)) _heldItemHandMode = 'bottle';
         heldItemHolder.visible = !!_heldItemPlane;
       }
@@ -28403,7 +28480,7 @@
         if (typeof _quickHeldDrink !== 'undefined' && _quickHeldDrink && updateQuickHeldDrink(dt)) return;
         const musicInstrument = window.MusicMinigame?.state?.instrumentKey || null; // A live music session owns its prop without unlocking ordinary combat/tools.
         if (window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
-            && (musicInstrument !== 'kurraya' ||
+            && (!['kurraya','tnakatong'].includes(musicInstrument) ||
                 window.CharacterActionLocks?.isLockedIgnoringOwner?.(PLAYER_ACTION_LOCK_ID, 'tools', 'music-minigame') !== false)) {
           toolHolder.visible = false;
           heldItemHolder.visible = false;
@@ -28411,7 +28488,9 @@
         }
         if (musicInstrument) {
           toolHolder.visible = false;
-          if (musicInstrument === 'kurraya') {
+          if (musicInstrument === 'tnakatong') {
+            updateHeldItemHolder(dt); // Native mesh and both note-driven palms.
+          } else if (musicInstrument === 'kurraya') {
             window.KurrayaInstrument?.advancePlayerKurrayaNote?.(performance.now()); // One sample for holder, hands and pre-render knees.
             updateHeldItemHolder(dt); // Music locks attacks, not the Kurraya's appearance.
           } else {
@@ -38045,8 +38124,10 @@
       window.ClimbSystem?.init({
         beginCliffDodgeEffects: () => { // Same stamina/i-frames/cooldown as a normal dodge, without the roll movement.
           if (player.dodgeCooldownT > 0) return false;
-          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge');
-          else player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+          const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Balcony sidesteps use the same stagger-escape surcharge.
+          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge');
+          else player.stamina = Math.max(0, player.stamina - dodgeCost);
+          window.Combat?.escapeStaggerWithDodge?.(player); // A paid balcony sidestep also escapes standing stagger without overriding ledge movement.
           player.dodgeCooldownT = DODGE_COOLDOWN_S;
           player.invulnUntil = performance.now() + DODGE_IFRAME_MS;
           window.CombatVocalizations?.playDodge?.(player);

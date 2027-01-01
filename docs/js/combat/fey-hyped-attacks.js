@@ -180,7 +180,7 @@
     const activeArea = actor.areaId; // A removed/repositioned NPC cannot land a second swing in a later map.
     const intendedTarget = opts.feyHypedNpcTarget; // Same committed NPC target; the independent second cone must not hit an actor moved to another area.
     const sequence = { ratio: payment.ratio, share: payment.share ?? (1 + payment.ratio) / 2, used: payment.used, echo: false, echoHits: 0, firstHits: new Map() };
-    const ownedOutcome = !opts.data?.attackOutcome ? window.ResourceSystem?.createAttackOutcome?.(actor) : null; // A single NPC attack and its echo publish one receipt.
+    const ownedOutcome = !opts.data?.attackOutcome ? window.ResourceSystem?.createAttackOutcome?.(actor, intendedTarget || opts.data?.intendedTarget) : null; // A single NPC attack and its echo publish one receipt.
     if (ownedOutcome) opts = { ...opts, data: { ...(opts.data || {}), attackOutcome: ownedOutcome } };
     const finishOutcome = cancelled => { if (ownedOutcome) window.ResourceSystem?.finishAttackOutcome?.(ownedOutcome, cancelled && !ownedOutcome.contact); };
     const originalStrike = opts.onStrike, originalComplete = opts.onComplete, originalCancel = opts.onCancel;

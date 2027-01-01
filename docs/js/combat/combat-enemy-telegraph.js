@@ -13,8 +13,8 @@
   "use strict";
   if (!window.Combat) { console.error('combat-enemy-telegraph.js requires combat-core.js to load first'); return; }
 
-  function start(c, { windupS, strikeS, onStrike }) {
-    c._telegraph = { t: 0, windupS, strikeS, onStrike, struck: false };
+  function start(c, { windupS, strikeS, onStrike, target = null }) {
+    c._telegraph = { t: 0, windupS, strikeS, onStrike, target, struck: false };
     c.telegraphState = 'windup';
     if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-start', 'basic telegraph');
     window.Combat.deps?.requestThreatGrowl?.(c, 'attack-telegraph');
@@ -28,7 +28,7 @@
       tg.struck = true;
       c.telegraphState = 'strike';
       if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-strike', 'basic telegraph');
-      if (window.ResourceSystem?.resolveTrackedStrike) window.ResourceSystem.resolveTrackedStrike(c, () => tg.onStrike());
+      if (window.ResourceSystem?.resolveTrackedStrike) window.ResourceSystem.resolveTrackedStrike(c, () => tg.onStrike(), null, tg.target);
       else tg.onStrike();
     }
     if (tg.t >= tg.windupS + tg.strikeS) {

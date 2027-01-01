@@ -183,6 +183,26 @@
     }
   }
 
+  // Wilderness map and waypoint list: where each burden in hand is wanted (from the moment the job is taken on),
+  // barrels left behind by a departing wagon, and stolen ones the player has had a letter about.
+  function mapMarkers(zoneId) {
+    if (!deps) return [];
+    const out = new Map(), mail = new Set((window.MailDelivery?.received?.() || []).map(letter => letter.id));
+    const mark = (id, label, col, row, symbol, color) => out.set(id, { id, source: 'delivery', category: 'delivery', zoneId, label, col, row, symbol, color });
+    for (const record of saved()?.list?.() || []) {
+      const delivery = deliveryFor(record), point = delivery && where(delivery.pointId);
+      if (point?.area === zoneId) mark('delivery:' + delivery.pointId, 'Drop-off: ' + label(delivery.pointId), point.x, point.z, '◎', '#fbbf24');
+      const name = record.kind === CARGO_KIND ? record.label || 'delivery crate' : 'barrel';
+      if (record.dropped && record.where === 'ground' && record.at.area === zoneId) mark('lost:' + record.id, `Your ${name} (left behind)`, record.at.x, record.at.z, '◆', '#d08a46');
+      if (record.where === 'camp' && record.camp?.zoneId === zoneId && mail.has(record.sighting)) {
+        const layout = record.camp.key ? null : deps.layout(zoneId); // No camp picked yet: only the region is known.
+        mark('stolen:' + record.id, `Your stolen ${name}${layout ? ' (somewhere here)' : ''}`,
+          layout ? layout.cols / 2 : record.at.x, layout ? layout.rows / 2 : record.at.z, '✖', '#ef6657');
+      }
+    }
+    return [...out.values()];
+  }
+
   // Quest Log rows for deliveries kept by other systems.
   const listed = () => [...sources.values()].flatMap(source => source.list?.() || []);
   function compassTargets(areaId) {
@@ -208,7 +228,7 @@
   }
   const debugSnapshot = () => ({ ...debug, rings: rings.map(({ pointId, x, z }) => ({ pointId, x, z })), points: Object.fromEntries([...points.keys()].map(id => [id, deps ? where(id) : null])), carrying: deps ? carried().map(entry => ({ id: entry.record.id, pointId: entry.delivery.pointId, blocked: entry.delivery.blocked || null })) : [] });
   window.BurdenDeliveries = Object.freeze({
-    RADIUS, init, start, tick, where, label, directions, compassTargets, listed, debugSnapshot,
+    RADIUS, init, start, tick, where, label, directions, compassTargets, mapMarkers, listed, debugSnapshot,
     registerPoint: (id, point) => { points.set(id, point); },
     registerSource: source => { sources.set(source.id, source); },
     onComplete: (id, handler) => { completions.set(id, handler); },

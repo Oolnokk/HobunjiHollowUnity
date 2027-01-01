@@ -387,7 +387,7 @@
     state.reactAcc = 0;
     state.valid = hostAlive(host) && host !== c && attachedHostCount(host) < (cfg.maxPerHost ?? 3) && !host._attachment?.host && (!cfg.canStart || cfg.canStart(c,host)); // Hosts can't be riders themselves, and aren't buried under riders.
     if (!state.valid) return;
-    state.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(c); // Commit a valid approach; resolve at the latch or its interruption.
+    state.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(c, host); // Commit a valid approach; resolve at the latch or its interruption.
     c.facing = Math.atan2(host.y - c.y, host.x - c.x);
     const slot=cfg.reserveSlot?.(c,host); // Reserve before approach, never two animals on one hip.
     if(cfg.reserveSlot&&slot==null){state.valid=false;window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome,true);return;}

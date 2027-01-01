@@ -373,6 +373,7 @@
   function loadPerchSpline() {
     return loadRawRig().then(raw=>window.FlyingAnimalRig.normalize(raw).perchSpline||null); // Same authored curl the wild perched pose uses.
   }
+  const RIG_PRIORITY=2; // Live birds and hatchlings wait for this art; queued behind background garment work each yield took many seconds on a slow page.
   function loadRig() {
     if(!rigPromise)rigPromise=Promise.all([
       loadRawRig(),
@@ -380,15 +381,15 @@
       loadEyeLayers(),
     ]).then(async ([raw,flying,perched,wings,eyes])=>{
       const flight=separateEyeMarker(withEyes(flying,eyes.planebent)); // Expensive native-resolution masks are still built once, never in the render loop.
-      await window.PixelWorkYield?.maybeYield?.(); // Keep ruin entry responsive between individual full-size PNG passes.
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY); // Keep ruin entry responsive between individual full-size PNG passes.
       const rest=separateEyeMarker(withEyes(perched,eyes.planebent));
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       const naturalFlight=separateEyeMarker(withEyes(flying,eyes.natural)); // Natural Skeeri: same body, plain eye.
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       const naturalRest=separateEyeMarker(withEyes(perched,eyes.natural));
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       const wing=separateEyeMarker(wings,false); // The same two authored pigments occur on the skinned wings.
-      await window.PixelWorkYield?.maybeYield?.();
+      await window.PixelWorkYield?.maybeYield?.(RIG_PRIORITY);
       snapshot.eyeMarkerPixels=flight.marked+rest.marked;
       snapshot.furPatternPixels=flight.patternPixels+rest.patternPixels;
       snapshot.wingPatternPixels=wing.patternPixels;

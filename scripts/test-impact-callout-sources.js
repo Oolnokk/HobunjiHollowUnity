@@ -304,7 +304,7 @@ advance();
   const npcRoot = { parent: scene };
   const spawned = [];
   const gate = vm.runInNewContext(
-    source.slice(start, end) + '\n({ showImpactCallout, showHeadshotCallout });',
+    source.slice(start, end) + '\n({ showImpactCallout, showHeadshotCallout, showMissCallout, showEvadeCallout });',
     {
       window: { ActorRegistry: {
         isPlayer: e => e === player, isLocalPlayer: e => e === player,
@@ -322,6 +322,15 @@ advance();
   const npc = { root: npcRoot };
   assert.equal(gate.showImpactCallout(npc), 2, 'NPC IMPACT!!! still spawns on its own root');
   assert.equal(spawned[1].root, npcRoot);
+  assert.equal(gate.showMissCallout(player),3);
+  assert.equal(gate.showEvadeCallout(npc),4);
+  assert.equal(spawned[2].root,playerRoot);
+  assert.equal(spawned[3].root,npcRoot);
+  assert.equal(spawned[2].text,'MISS!');
+  assert.equal(spawned[3].text,'EVADE!');
+  assert(spawned[0].emphasis && !spawned[2].emphasis && !spawned[3].emphasis,'impact keeps the existing larger base size and peak animation');
+  assert.equal(gate.showMissCallout(npc),5);
+  assert.equal(gate.showEvadeCallout(player),6);
 }
 
 

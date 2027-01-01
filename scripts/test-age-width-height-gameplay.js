@@ -116,18 +116,19 @@ childFixture.avatarSpeciesAndGender = () => ({species:'wide',gender:'male'});
 childFixture.window.HobunjiCharacterRigScale = world.HobunjiCharacterRigScale;
 const measuredChild = childFixture.childScaleFor({npcRecord:{isChild:true}});
 assert.equal(measuredChild.width,wideMeasured.width); assert.equal(measuredChild.height,wideMeasured.height);
+const near=(a,b,message)=>assert.ok(Math.abs(a-b)<1e-12,message); // Baby/toddler rows = exported proportions x overall stage size (.6/.7).
 const preset = api.repositoryProfiles().baby;
-assert.equal(preset['kenkari::male'].width,.73868*.9,'baby width derives from the exported toddler width');
-assert.equal(preset['longoran::male'].height,.23189062674367825*.8,'baby height derives from the exported toddler height');
+near(preset['kenkari::male'].width,.73868*.9*.6,'baby width derives from the exported toddler width');
+near(preset['longoran::male'].height,.23189062674367825*.8*.6,'baby height derives from the exported toddler height');
 assert.equal(Object.keys(preset).length,26);
 const toddlerPreset=api.repositoryProfiles().toddler;
 assert.equal(Object.keys(toddlerPreset).length,26);
-assert.equal(toddlerPreset['kenkari::male'].head,.866,'exported toddler head installed as authored');
-assert.equal(toddlerPreset['mashtzarr::female'].head,.5802200000000001,'per-species toddler head exceptions survive install');
+near(toddlerPreset['kenkari::male'].head,.866*.7,'exported toddler head installed as authored');
+near(toddlerPreset['mashtzarr::female'].head,.5802200000000001*.7,'per-species toddler head exceptions survive install');
 for(const [key,row] of Object.entries(preset)) {
   for(const axis of ['width','head','hand','foot'])
-    assert.equal(row[axis],toddlerPreset[key][axis]*.9,key+' baby '+axis+' is 90% of toddler');
-  assert.equal(row.height,toddlerPreset[key].height*.8,key+' baby height is 80% of toddler');
+    near(row[axis],toddlerPreset[key][axis]*.9*(axis==='width'||axis==='head'?.6/.7:1),key+' baby '+axis+' is 90% of toddler at the baby stage size');
+  near(row.height,toddlerPreset[key].height*.8*.6/.7,key+' baby height is 80% of toddler');
 }
 const childPreset=api.repositoryProfiles().child;
 assert.equal(Object.keys(childPreset).length,26,'every species+gender gets a child profile interpolated between its toddler and adult rigs');
@@ -140,9 +141,9 @@ assert.deepEqual(JSON.parse(JSON.stringify(childPreset['mao-ao::female'])),{widt
 assert.equal(childPreset['kenkari::male'].width,.5402348146170932,'kenkari child width interpolated toward its adult rig');
 assert.equal(childPreset['kenkari::male'].height,.5529639049710883,'kenkari child height interpolated toward its adult rig');
 assert.equal(childPreset['longoran::female'].width,.4978258672838749,'longoran female child width interpolated toward its adult rig');
-assert.equal(childPreset['longoran::female'].height,.11098333886891398,'longoran female child height at the negative mao-ao female fraction');
+assert.equal(childPreset['longoran::female'].height,.47,'longoran female child height is authored, not the broken 11% interpolation');
 for(const [key,toddler] of Object.entries(toddlerPreset)) {
-  for(const [axis,childGlobal,toddlerGlobal] of [['head',.72,.866],['hand',1,1.66],['foot',1,1.62]])
+  for(const [axis,childGlobal,toddlerGlobal] of [['head',.72,.866*.7],['hand',1,1.66],['foot',1,1.62]])
     assert.ok(Math.abs(childPreset[key][axis]/childGlobal-toddler[axis]/toddlerGlobal)<1e-12,
       key+' child '+axis+' keeps its toddler species+gender ratio');
   for(const axis of ['width','height','head','hand','foot'])
@@ -150,8 +151,8 @@ for(const [key,toddler] of Object.entries(toddlerPreset)) {
       key+' child '+axis+' stays inside profile bounds');
 }
 const migrated=api.upgradePresetProfiles({baby:{'kenkari::male':{height:.9}},toddler:{},child:{'kenkari::male':{width:.8,height:.7,head:.6,hand:1,foot:1}}},1);
-assert.equal(migrated.baby['kenkari::male'].height,.4368663953925691*.8,'pre-V4 baby profiles adopt the derived preset');
-assert.equal(migrated.toddler['kenkari::male'].height,.4368663953925691,'pre-V4 toddler profiles adopt the exported preset');
+near(migrated.baby['kenkari::male'].height,.4368663953925691*.8*.6,'pre-V4 baby profiles adopt the derived preset');
+near(migrated.toddler['kenkari::male'].height,.4368663953925691*.7,'pre-V4 toddler profiles adopt the exported preset');
 assert.equal(migrated.child['kenkari::male'].height,childPreset['kenkari::male'].height,'pre-V5 child profiles adopt the mao-ao-standard child preset');
 assert.equal(api.upgradePresetProfiles({baby:{'kenkari::male':{...preset['kenkari::male'],height:.9}}},api.presetVersion).baby['kenkari::male'].height,.9,'later edits survive preset migration');
 assert.equal(preset['mao-ao::female'].hand,1.66*.9); assert.equal(preset['mao-ao::female'].foot,1.62*.9);
@@ -163,7 +164,7 @@ assert.equal(baked.width,.25); assert.equal(baked.height,1); assert.equal(baked.
 const scaled=api.scaledProfile(baked,1.5);
 assert.equal(scaled.width,.375); assert.equal(scaled.height,1.5); assert.equal(scaled.hand,1.1); assert.equal(scaled.foot,.9);
 api.applyOnThisDevice({child:full},basis,separate);
-assert.equal(api.profileFor('baby','mashtzarr','female').head,.5802200000000001*.9);
+assert.equal(api.profileFor('baby','mashtzarr','female').head,.5802200000000001*.9*.6);
 assert.equal(api.profileFor('child','wide','female'),null);
 const currentAdult={x:1,y:1,head:1};
 childFixture.window.HobunjiCharacterRigScale={scaleFor:()=>currentAdult};

@@ -15,8 +15,8 @@
     "js/combat/enemy-search-ai.js?v=20270101h11e7d97",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",
-    "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
-    "js/combat/combat-animal-attacks.js?v=20261231h611955f",
+    "js/combat/combat-enemy-telegraph.js?v=20270101h52a2268",
+    "js/combat/combat-animal-attacks.js?v=20270101h04e8add",
     "js/combat/boss-radial-throw.js?v=20270101ha781134",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261231h9d70b9d",
     "js/combat/combat-attach.js?v=20270101h831ad37",
@@ -44,7 +44,7 @@
     "js/combat/combat-enchantments.js?v=20261228h63b44f4",
     "js/combat/player-attack-reach.js?v=20261215reticleAudit4",
     "js/combat/fey-illusions.js?v=20261231h15ee4c3",
-    "js/combat/fey-hyped-attacks.js?v=20261231h5bdd2f6",
+    "js/combat/fey-hyped-attacks.js?v=20270101h1544142",
     "js/combat/weapon-enchantment-vfx.js?v=20261228h496bc9b",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.

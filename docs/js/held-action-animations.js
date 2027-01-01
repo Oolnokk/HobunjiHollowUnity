@@ -394,7 +394,14 @@
       },
     },
   };
-  window.HeldActionAnimations = Object.freeze({ torchIdle, blowgunReady, drink, heldItemSmall, heldItemLarge, throwFlask, weaponThrowSpin, weaponThrowSpearSpin, counterShield, flutePlayNote, kurrayaPlayNote });
+  // Separate left/right note actions are editable without changing Kurraya or Flute.
+  function tnakatongAction(side) {
+    const neutral = { x:0.212, y:0.2220000000000019, z:-0.042, pitch:17.797884287880493, yaw:66.08460740830934, roll:1.1722669430163717, scale:1, bodyYaw:-11, bodySink:0, shoulderAim:{grip:false,palmNormal:false} }; // User-authored neutral carry pose, shared across both strike cycles; the strapped instrument stays fixed while palms move.
+    return {version:1,kind:'hobunji_held_action_animation',name:"T'nakatong — "+side+" palm",actionId:'tnakatong_play_'+side,style:'thrust',sequence:'attack',durationS:.24,windupFrac:.22,strikeFrac:.42,holdFrac:.50,posteriorRelative:true,gripMode:'palm-parallel',
+      poses:{neutral:{...neutral,shoulderAim:{...neutral.shoulderAim}},windup:{...neutral,shoulderAim:{...neutral.shoulderAim}},strike:{...neutral,shoulderAim:{...neutral.shoulderAim}}}};
+  }
+  const tnakatongPlayLeft=tnakatongAction('left'), tnakatongPlayRight=tnakatongAction('right'); // The editor and live note owner sample these same phases.
+  window.HeldActionAnimations = Object.freeze({ tnakatongPlayLeft, tnakatongPlayRight, torchIdle, blowgunReady, drink, heldItemSmall, heldItemLarge, throwFlask, weaponThrowSpin, weaponThrowSpearSpin, counterShield, flutePlayNote, kurrayaPlayNote });
 
   // Shared direct-hand bootstrap. There are no arm bones or IK; ordinary held
   // objects may move with their grips to remain within measured wrist reach.
@@ -420,11 +427,11 @@
     new URL('config/hand-shoulder-points.js?v=20260818b', docsBase).href,
     new URL('config/hand-shoulder-pose-profiles.js?v=20261215bowAllPoseFollow5', docsBase).href,
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
-    new URL('js/hand-tool-grips.js?v=20261225h998b18e', docsBase).href,
+    new URL('js/hand-tool-grips.js?v=20270101he8513ac', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
     new URL('js/dual-wield-weapon-visuals.js?v=20270101h43bb63a', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261220ha7a1594', docsBase).href,
-    new URL('js/hand-shoulder-pose-runtime.js?v=20261225h60c5a00', docsBase).href,
+    new URL('js/hand-shoulder-pose-runtime.js?v=20261231h9af9df3', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261227h952e9f3', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
@@ -432,14 +439,14 @@
     new URL('js/wing-portrait-whisker.js?v=20261219hf035453', docsBase).href, // Portrait whisker: how long the wing may be without touching the portrait's opaque art.
     new URL('js/kenkari-wing-shape-keys.js?v=1', docsBase).href, // Kenkari wing shape keys: wing shortens as the hand nears its shoulder.
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20261229h051b4ec', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20270101h4bbbfd7', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261231hc30fdd4', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20270101h26add8d', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261229h87855ee', docsBase).href,
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.
     new URL('js/procedural-hand-shoulder-aim.js?v=20261229h00fd4a8', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261229h7f8ba82', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261231h986a5f7', docsBase).href,
   ];
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {
     // These standalone tools do not load the gameplay rig ledger. Share the
@@ -463,10 +470,10 @@
   } else if (!isAnimationAuthor && !isEnemyLoadoutEditor && !isParticleEditor) {
     handScripts.push(new URL('js/procedural-hand-grip-runtime.js?v=20260918throwcharge3', docsBase).href);
     handScripts.push(new URL('js/weapon-idle-body-yaw-runtime.js?v=20261115hposelease05', docsBase).href);
-    handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261224h9a6f6a3', docsBase).href);
+    handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261231hdb42f76', docsBase).href);
     handScripts.push(new URL('js/crossbow-strike-audio-trim.js?v=20260818a', docsBase).href);
     handScripts.push(new URL('js/weapon-png-scale.js?v=20261126fixedWeaponSize1', docsBase).href);
-    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261220h2f06722', docsBase).href);
+    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20270101h52c6d6d', docsBase).href);
   }
 
   function loadSequentially(urls) {

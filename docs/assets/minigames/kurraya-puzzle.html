@@ -82,7 +82,9 @@ button:focus-visible { outline: 2px solid #f3e6c8; outline-offset: 2px }
   const tuning = music.settings(); // Keep the example and response in the same key throughout a session.
   const sampler = isFlute
     ? music.createSampler('../audio/music/instruments/sfx_flute_note.m4a',{useCustomSample:false,fallback:'midi',sampleName:'Bundled flute note'})
-    : music.createSampler('../audio/music/instruments/sfx_kurraya_pluck.m4a'); // Flute sample is optional; MIDI synth takes over if absent.
+    : params.get('instrument') === 'tnakatong'
+      ? music.createSampler("../audio/music/instruments/sfx_t'nakatong_hit.m4a", {useCustomSample:false,sampleName:"Bundled T'nakatong strike"})
+      : music.createSampler('../audio/music/instruments/sfx_kurraya_pluck.m4a'); // Flute sample is optional; MIDI synth takes over if absent.
   const echoReplay = document.getElementById('echoReplay');
   let echoChallenge = null; // Active ruin echo and its attempted note index; ordinary song recognition is suspended while it exists.
   let echoGeneration = 0; // Cancels delayed playback when replaying or closing, preventing stale notes from changing the next attempt.

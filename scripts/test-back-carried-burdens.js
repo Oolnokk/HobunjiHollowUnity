@@ -148,7 +148,7 @@ function testCarryableAutomaticAvatarPreview() {
     'late main-avatar rebuild must not overlay a second avatar over the carry preview');
 }
 
-function testRuntime() {
+async function testRuntime() {
   const scene=new Group(),player={x:4.5*64,y:3.5*64,health:100,angle:0,lastAttackReceivedAt:100};
   const grid=Array.from({length:10},()=>Array.from({length:10},()=>({type:'grass'})));
   let activeScene=scene; // Simulates area unload during bomb detonation without creating WebGL art.
@@ -192,7 +192,67 @@ function testRuntime() {
   const context={window,console,performance:{now:()=>clock},localStorage:{getItem:()=>null,setItem(){}}};
   vm.runInNewContext(read('docs/js/portrait-plane-outline-parity.js'),context,{filename:'portrait-plane-outline-parity.js'});
   vm.runInNewContext(read('docs/js/shattercasks.js'),context,{filename:'shattercasks.js'});
-  window.Shattercasks.tick(.2); // Completes initial world-id loading before creating the test Burden.
+  // Saved cargo may be built before the first regular Shattercasks poll.
+  const sh = window.Shattercasks;
+  sh.registerBurdenFactory('savedTest', async () => ({ group: new Group(), data: { carryable: {} } }));
+  const restored = await sh.createHangingBurden({ id: 'saved-back', payloadId: 'saved-back', kind: 'savedTest', hanging: false, x: 4, y: 0, z: 3 });
+  assert(restored);
+  sh.tick(.2);
+  assert.equal(sh.getBurden(restored.id), restored, 'first poll must not erase a saved ground model from its interaction registry');
+  const hands = await sh.createHangingBurden({ id: 'saved-hands', payloadId: 'saved-hands', kind: 'savedTest', hanging: false, x: 4, y: 0, z: 3 });
+  assert(sh.restorePlayerCarry(hands, 'hands'));
+  assert(sh.restorePlayerCarry(restored, 'back'), 'restore a saved back burden even if the hands are already occupied');
+  assert.equal(sh.backCarriedInfo().payloadId, 'saved-back');
+  assert.equal(sh.heldBurdenInfo().payloadId, 'saved-hands');
+  assert.equal(restored.group.parent, portrait);
+  assert.equal(hands.group.parent, headJoint);
+  assert(sh.discardBurden(hands));
+  assert(sh.takeFromBack(), 'restored burden is retrievable');
+  assert(sh.discardBurden(restored));
+  // Exercise both real module owners together, including an invalid registry with a still-visible model.
+  vm.runInNewContext(read('docs/js/persistent-burdens.js'),context,{filename:'persistent-burdens.js'});
+  const saved = window.PersistentBurdens;
+  let store = {}, cycle = 1; // Durable world data outlives Shattercasks' cycle-scoped registry.
+  window.CalendarSystem = { tothalCycle: () => cycle };
+  window.__hobunjiPlayerProfile = { characterId: 'test-character' };
+  saved.init({
+    worldId: () => 'test-world', loadStore: () => store, saveStore: next => { store = next; return true; },
+    getArea: () => currentArea, getScene: () => activeScene, ready: () => true,
+    openSpot: (x,z) => ({x,z}), groundY: () => 0, playerTile: () => ({x:player.x/64,z:player.y/64}),
+    zoneIds: () => [], loadWagons: () => [],
+  });
+  saved.registerKind('savedTest', { build: async () => ({group:new Group(),data:{carryable:{}}}), label: () => 'Meat barrel', interaction: () => ({label:'Fill',run(){}}) });
+  const record = saved.create({kind:'savedTest',area:currentArea,x:4.5,z:3.5,data:{contents:[{key:'meat',count:20}]}});
+  const original = await saved.spawn(record);
+  assert(original && sh.isRegisteredBurden(original,scene));
+  sh.releaseZone(currentArea);
+  assert.equal(original.group.parent,scene,'reproduce the visible orphan after a registry eviction');
+  assert(!sh.isRegisteredBurden(original,scene));
+  const reconcileSaved = async () => { saved.tick({deltaMs:400}); for(let i=0;i<12;i++)await Promise.resolve(); };
+  await reconcileSaved();
+  const repaired = saved.live(record);
+  assert(repaired && repaired !== original && sh.isRegisteredBurden(repaired,scene));
+  assert.equal(original.group.parent,null,'old model is retired rather than duplicated');
+  assert.equal(repaired.primaryInteraction.label,'Fill','rebuilt barrel is interactable');
+  assert(sh.pickUp(repaired)); assert(sh.stowOnBack());
+  assert.equal(store.__persistentBurdens.records[0].carrySlot,'back','stowing writes immediately through real APIs');
+  sh.releaseZone(currentArea);
+  await reconcileSaved();
+  assert(sh.isRegisteredBurden(repaired,scene),'live player carry rebinds instead of being discarded');
+  assert.equal(saved.live(record),repaired);
+  cycle = 2;
+  sh.tick(.2);
+  assert.equal(sh.backCarriedInfo(),null,'cycle reset clears the physical slot');
+  await reconcileSaved();
+  const rebuiltCarry = saved.live(record);
+  assert(rebuiltCarry && rebuiltCarry !== repaired);
+  assert.equal(sh.backCarriedInfo().payloadId,record.id,'durable carry restores after a full cycle reset');
+  assert.equal(record.data.contents[0].count,20);
+  assert(sh.setDownAt(rebuiltCarry,5.5,3.5));
+  const ground = store.__persistentBurdens.records[0];
+  assert.equal(ground.where,'ground','direct set-down persists before another scheduler tick');
+  assert.equal(ground.at.x,5.5); assert.equal(ground.carrySlot,undefined);
+  saved.remove(record.id);
   const causes=[]; // Tracks the custom impact callback invoked by the real carrier-damage path.
   const charge=window.Shattercasks.registerBurden({mapId:'map_back_test',scene,group:new Group(),
     id:'test-carrier-charge',kind:'otherExplosive',hanging:false,
@@ -566,5 +626,4 @@ function testRuntime() {
 testEditorAuthoring();
 testCarryableTabBoot();
 testCarryableAutomaticAvatarPreview();
-testRuntime();
-console.log('PASS back-carried burdens: live portrait selection, deadzone parenting, carrier collision, transitions, rebuilds, explosions, editor');
+testRuntime().then(() => console.log('PASS back-carried burdens: live portrait selection, deadzone parenting, carrier collision, transitions, rebuilds, explosions, editor')).catch(error => { console.error(error); process.exitCode = 1; });

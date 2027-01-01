@@ -28,8 +28,8 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261224howl1&overworld=1';
-  const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261231tnAudit2&overworld=1';
+  const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261231tn1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
   // picker below alongside Free Play and the built-in practice patterns.
@@ -517,7 +517,7 @@
     }
     frameEl.title = next === 'puzzle' ? 'Eight-note melody puzzle' : 'Instrument performance';
     frameEl.src = next === 'puzzle'
-      ? PUZZLE_MINIGAME_SRC + (playerSession.instrumentKey === 'flute' ? '&instrument=flute' : '') +
+      ? PUZZLE_MINIGAME_SRC + (playerSession.instrumentKey === 'flute' ? '&instrument=flute' : playerSession.instrumentKey === 'tnakatong' ? '&instrument=tnakatong' : '') +
         (/(?:[?&])debugMusic=1(?:&|$)/.test(window.location?.search || '') ? '&debugMusic=1' : '')
       : MUSIC_MINIGAME_SRC + '&instrument-key=' + encodeURIComponent(playerSession.instrumentKey) + (playerSession.instrumentKey === 'flute' ? '&instrument=flute' : ''); // Player frame loads the equipped instrument's own four slots; NPC frames have none.
     if(next==='puzzle')startPuzzleInputs(); // Capture physical notes immediately; iframe load only attaches/restarts the audible instrument.
@@ -557,6 +557,7 @@
     switchInstrumentMode(initialMode); // Initialize directly, without loading or claiming the other mode first.
     startModeToggle();
     if (instrumentKey === 'flute') window.KurrayaInstrument?.beginFlute?.(); // A flute session has its own mouth-held gameplay animation.
+    else if (instrumentKey === 'tnakatong') window.TnakatongInstrument?.begin?.();
     else if (instrumentKey === 'kurraya') window.KurrayaInstrument?.beginPlayerKurraya?.(); // Enables player-only plucking-hand animation; NPCs have their own note clocks.
     deps.beginMusicCamera?.(null);
     deps.refreshActionBar?.();
@@ -568,6 +569,7 @@
     if (!playerSession) return;
     const { area, mode } = playerSession;
     playerSession = null;
+    window.TnakatongInstrument?.end?.();
     window.KurrayaInstrument?.endFlute?.(); // Stops the head-mounted flute without disturbing Kurraya or any other equipped gear.
     window.KurrayaInstrument?.endPlayerKurraya?.(); // Releases free-hand ownership when the player leaves the Kurraya session.
     overlayEl?.classList.remove('open');
@@ -658,14 +660,15 @@
     playerSession.announcedPlaying = true;
     window.HobunjiActivityEvents?.emit('kurraya_played', { mode: playerSession.mode });
   }
-  function animatePlayerNote() {
+  function animatePlayerNote(data) {
     if (!playerSession) return; // Only the local player's sounded notes animate their equipped instrument.
     if (playerSession.instrumentKey === 'flute') window.KurrayaInstrument?.playFluteNote?.();
+    else if (playerSession.instrumentKey === 'tnakatong') window.TnakatongInstrument?.note?.(data);
     else window.KurrayaInstrument?.playPlayerKurrayaNote?.(); // One authored note drives holder, independent hand, grip spans and leg stance. No second twitch on the sprite.
   }
   function onSoundedNote(data, source) {
     if (source === frameEl?.contentWindow) {
-      animatePlayerNote(); // This iframe never speaks for an NPC, even when the player is jamming alongside one.
+      animatePlayerNote(data); // This iframe never speaks for an NPC, even when the player is jamming alongside one.
       announcePlayerPlaying();
       return;
     }
@@ -1616,6 +1619,7 @@
       player:playerSession?{mode:playerSession.mode,instrumentMode:playerSession.instrumentMode,instrumentKey:playerSession.instrumentKey,echoChallengeId:playerSession.echoChallenge?.id||null,npcId:playerSession.npcId||null}:null,
       lastPuzzleSong:lastPuzzleSong,puzzleBeatClock,lastPuzzleInputTiming, // Mobile diagnostics show the actual physical note timing and audio transport.
       flute:window.KurrayaInstrument?.fluteDiagnostics?.()||null,
+      tnakatong:window.TnakatongInstrument?.diagnostics?.()||null,
       npcPerformances:[...ambientFrames].map(([npcId,frame])=>({npcId,distanceGain:ambientFrameGains.get(frame)??null,...bridgeOf(frame)?.ambientPerformanceState?.()}))}),
   };
 })();

@@ -25,6 +25,10 @@ assert.equal(desktop.isAutoTargetEnabled(), false, 'desktop cannot enable assist
 
 const targetContext = { isDesktop:false,enabled:true,window:{Combat:{input:{autoTargetAvailable:true,isAutoTargetEnabled:()=>targetContext.enabled},attackAlignmentStep:(p,c,dt,o)=>({eligible:Math.abs(Math.atan2(c.y-p.y,c.x-p.x)-o.facing)<=o.halfConeRad,deltaRad:Math.atan2(c.y-p.y,c.x-p.x)-o.facing})},RangedWeapons:{playerLockRangePx:()=>100}},heldMode:'tool',activeTool:'ranged',equipmentSlots:{weapon:'sword',ranged:'bow'},TILE:10,combatConfig:()=>({autoTargetRangeTiles:4}),player:{x:0,y:0},currentArea:'farm',hostileObjects:[],manualAutoTarget:null,meleeAttackTargetLock:null,mobileArchCombatAim:null,currentMeleeAimAngle:()=>0,angleDiff:(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b)),invalidateAutoTargetCache(){} }; // Executes the shared selector against changing actor state.
 { const cycle = {}; vm.runInNewContext(fs.readFileSync('docs/js/auto-target-cycle.js', 'utf8'), { window: cycle }); targetContext.window.AutoTargetCycle = cycle.AutoTargetCycle; } // The real ordering helper game.js loads first.
+targetContext.THREE={Vector3:class{set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}applyMatrix4(){return this;}},MathUtils:{degToRad:d=>d*Math.PI/180}};
+targetContext.camera={fov:50,aspect:16/9,matrixWorldInverse:{}};
+targetContext.resolveAutoTargetAimPoint=(c,out)=>out.set(c.y/10,0,-c.x/10); // Camera faces +x.
+targetContext.meleeAttackCurrentlyActive=()=>false;
 vm.createContext(targetContext);
 function load(start,end) { vm.runInContext(game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start))),targetContext); }
 targetContext.resetAutoTargetCameraTracking=()=>{}; // Selector-only fixture has no camera pose state.
