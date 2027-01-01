@@ -13,7 +13,7 @@
     if (status.phase === 'searching' || status.phase === 'refused') return 'Co-op: ' + (status.note || 'looking for a host…');
     const names = status.players.map(player => player.name + (player.hidden ? ' (window hidden, paused)' : ''));
     if (status.role === 'host') return names.length ? 'Co-op host · with ' + names.join(', ') : 'Co-op host · nobody has joined yet';
-    return 'Co-op guest · with ' + (names.join(', ') || 'the host') + ' · test copy, nothing is saved';
+    return 'Co-op guest · with ' + (names.join(', ') || 'the host') + ({ saved: ' · your farmer is saved by the host', refused: ' · not saved: the host could not take this farmer', failed: ' · your farmer is not being saved' }[window.CoopWorld?.saveState()] || ' · not saved yet');
   }
 
   function render() {

@@ -3106,6 +3106,7 @@
           },
           onAction(action) {
             if (action !== 'obj_process_' + furnitureKey) return { ok: false, message: 'Unknown processor action.' };
+            if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use this for now.' }; // Its job is not shared yet, so the ingredients would be lost.
             if (def.specialMode === 'teaGrinder') return window.TeaGrinder?.open?.() || { ok: false, message: 'Tea Grinder failed to initialize.' }; // Uses the processor's normal world interaction while delegating three-herb recipe UI/state.
             if (job) {
               const remainingHours = jobRemainingHours();
@@ -3158,6 +3159,7 @@
           // re-validates everything itself (held item, job state, and the
           // ItemProcessing result) from scratch rather than trusting this.
           beginHeldInsertion() {
+            if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can use this for now.' };
             if (def.specialMode === 'teaGrinder') return { ok: false, message: 'Use the Tea Grinder interaction to choose three herbs.' }; // Tea Grinder never consumes a single held item through the generic drink-style insertion animation.
             if (job) return { ok: false, message: `${def.name} is busy right now.` };
             if (heldMode !== 'item') return { ok: false, message: def.name + ' needs a held ingredient.' };
@@ -11081,7 +11083,7 @@
         defaultWorldMemberState, isFarmOwner,
       } = window.FarmAccess;
       function hasFarmPermission(action) {
-        if (action === 'placeFurniture' && currentArea === 'interior') {
+        if (action === 'placeFurniture' && currentArea === 'interior' && !window.CoopWorld?.isGuest()) {
           return window.FarmAccess.ownsHome(playerCabinHomeId());
         }
         return window.FarmAccess.hasFarmPermission(action);
@@ -15359,6 +15361,22 @@
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
+      window.CoopWorld?.init({ // One farm, storage, wilderness and set of townspeople for every co-op window (js/coop-world.js).
+        TileType, CropType, MAX_WATER, COLS, ROWS, calendar, npcWalkers,
+        zoneScenes: _zoneScenes, felled: _zoneFelledTreePersist, mined: _zoneMinedRockPersist,
+        getGrid: () => grid, getCurrentArea: () => currentArea, isZoneArea: _isZoneArea,
+        getDialogueWalker: () => (dialogueOpen ? _dialogueWalker : null),
+        markTileDirty: (col, row) => markTileDirty(col, row),
+        scheduleSave: farmChanged => scheduleLootMemberSave(farmChanged),
+        saveMember: () => saveMemberWorldData(true),
+        loadStorage: _loadWorldStorage, saveStorage: _saveWorldStorage,
+        getPendingOrders: () => pendingOrders,
+        serializeTerrain: () => ({ chunks: serializeWildernessChunkState(), felled: serializeZoneFelledTreeState(), mined: serializeZoneMinedRockState() }),
+        restoreTerrain: saved => { restoreWildernessChunkState(saved.chunks); restoreZoneFelledTreeState(saved.felled); restoreZoneMinedRockState(saved.mined); },
+        storeZoneTile: storeWildernessChunkTile,
+        onGuestMorning: () => { worldObjectMorningTick(); window.ZoneRegrowth.tickFelledTreeRegrowth(); window.ZoneRegrowth.tickMinedRockRegrowth(); },
+        showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
+      });
       window.CoopCreatures?.init({ // One set of creatures for every co-op window in an area (js/coop-creatures.js).
         TILE, hostileObjects, companionObjects, makeCreatureEntity, despawnCreature, damageCreature, transitionCreatureToDeath, updateCreatureMesh, updateCreatureAnimFrame,
         getPlayer: () => player, getCurrentArea: () => currentArea,
@@ -18620,13 +18638,7 @@
         if (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()) return false;
         const tile = _zoneScenes.get(mapId)?.grid?.[row]?.[col];
         if (!tile) return false;
-        const chunkTiles = wildernessChunkTileSize();
-        const chunkKey = Math.floor(col / chunkTiles) + ',' + Math.floor(row / chunkTiles);
-        let zone = _wildernessChunkTileDeltas.get(mapId);
-        if (!zone) _wildernessChunkTileDeltas.set(mapId, zone = new Map());
-        let chunk = zone.get(chunkKey);
-        if (!chunk) zone.set(chunkKey, chunk = new Map());
-        chunk.set(col + ',' + row, {
+        const saved = {
           col, row,
           type: tile.type,
           elevTier: tile.elevTier || 0,
@@ -18641,7 +18653,22 @@
           cropReady: !!tile.cropReady,
           stress: tile.stress || '',
           variation: Number(tile.variation) || 0,
-        });
+        };
+        window.CoopWorld?.noteZoneEdit('ground', mapId, col, row, saved);
+        return storeWildernessChunkTile(mapId, saved);
+      }
+
+      // Also takes a tile another co-op player dug (js/coop-world.js), whether or not the zone is loaded here.
+      function storeWildernessChunkTile(mapId, saved) {
+        if (_tothalShiftInFlight || _dirtyZoneScenes.has(mapId)) return false;
+        if (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()) return false;
+        const chunkTiles = wildernessChunkTileSize();
+        const chunkKey = Math.floor(saved.col / chunkTiles) + ',' + Math.floor(saved.row / chunkTiles);
+        let zone = _wildernessChunkTileDeltas.get(mapId);
+        if (!zone) _wildernessChunkTileDeltas.set(mapId, zone = new Map());
+        let chunk = zone.get(chunkKey);
+        if (!chunk) zone.set(chunkKey, chunk = new Map());
+        chunk.set(saved.col + ',' + saved.row, saved);
         _wildernessChunkTileStateYear = currentTothalYear();
         invalidateHerdTerrain(mapId);
         return true;
@@ -23038,8 +23065,9 @@
             // their visual refresh from refreshZoneGroundVisuals instead
             // (see applyAction's callers), once per completed action rather
             // than per cleared tile.
-            if (currentArea === 'farm') markTileDirty(t.col, t.row);
+            if (currentArea === 'farm') { markTileDirty(t.col, t.row); window.CoopWorld?.noteFarmEdit(t.col, t.row); }
             else if (_isZoneArea(currentArea)) {
+              window.CoopWorld?.noteZoneEdit('cut', currentArea, t.col, t.row);
               zoneVisualsUpdated = window.ZoneRegrowth.updateClearedZoneVegetationVisual(currentArea, t.col, t.row, previousType) && zoneVisualsUpdated;
             }
             cleared++;
@@ -23078,8 +23106,8 @@
             const previousType = tile.type; // Used to remove/cover the matching runtime visual.
             tile.type = TileType.GRASS;
             inventory.mulch = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.mulch || 0) + 1);
-            if (farm) markTileDirty(col, row);
-            else if (zone) window.ZoneRegrowth.updateClearedZoneVegetationVisual(currentArea, col, row, previousType);
+            if (farm) { markTileDirty(col, row); window.CoopWorld?.noteFarmEdit(col, row); }
+            else if (zone) { window.ZoneRegrowth.updateClearedZoneVegetationVisual(currentArea, col, row, previousType); window.CoopWorld?.noteZoneEdit('cut', currentArea, col, row); }
             cleared++;
           }
         }
@@ -23750,6 +23778,7 @@
           const _felledEntries = _zoneFelledTreePersist.get(currentArea) || [];
           _felledEntries.push({ col, row, feltDay: calendar.day });
           _zoneFelledTreePersist.set(currentArea, _felledEntries);
+          window.CoopWorld?.noteZoneEdit('tree', currentArea, col, row);
           invalidateHerdTerrain(currentArea);
           inventory[logKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[logKey] || 0) + amount);
           inventory.mulch = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.mulch || 0) + 1);
@@ -23795,6 +23824,7 @@
             const _minedEntries = _zoneMinedRockPersist.get(currentArea) || [];
             _minedEntries.push({ col, row, minedDay: calendar.day });
             _zoneMinedRockPersist.set(currentArea, _minedEntries);
+            window.CoopWorld?.noteZoneEdit('rock', currentArea, col, row);
             invalidateHerdTerrain(currentArea);
           }
           inventory.stone = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.stone || 0) + amount);
@@ -24216,7 +24246,7 @@
         if (currentArea !== 'farm') return null;
         if (action.startsWith('plant_')) return 'plant';
         if (action === 'harvest') return 'harvest';
-        if (tool === 'shovel' || tool === 'hoe' || tool === 'pick' || tool === 'machete' || tool === 'axe') return 'alterFarm';
+        if (tool === 'shovel' || tool === 'hoe' || tool === 'pick' || tool === 'machete' || tool === 'axe') return 'alterSoil';
         return null;
       }
 
@@ -24277,7 +24307,7 @@
           // done through ordinary gameplay was silently lost on reload, and
           // could get wiped out mid-session by anything that re-applies the
           // (stale, still-unsaved) layout on top of the live grid.
-          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); }
+          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); window.CoopWorld?.noteFarmEdit(col, row); }
         } else if (_isZoneArea(currentArea) && result.ok !== false && !result.zoneVisualsUpdated && (tool === 'shovel' || tool === 'pick' || tool === 'hoe' || tool === 'axe')) {
           // Vegetation-only changes remove/cover their indexed tile visuals
           // directly and report zoneVisualsUpdated, so they skip this costly
@@ -27140,7 +27170,7 @@
           // See the matching branch in firePendingAction — a completed dig/
           // fill charge (new trench, fill-in) needs the same window.FarmEditor.saveFarmLayout()
           // fix, or it's just as silently lost as a single-tap action.
-          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); }
+          if (result.ok !== false) { markTileDirty(col, row); window.FarmEditor.saveFarmLayout(); window.CoopWorld?.noteFarmEdit(col, row); }
         } else if (_isZoneArea(currentArea) && result.ok !== false && !result.zoneVisualsUpdated && (tool === 'shovel' || tool === 'pick' || tool === 'hoe' || tool === 'axe')) {
           // See the matching branch in firePendingAction — this is the charge-
           // action completion path (a brand-new trench dig or a fill-in is a
@@ -38693,7 +38723,8 @@
         },
       });
       window.FarmProduction.init({ getPlayerData: () => _playerData, calendar, inventory, ITEM_DEFS, cropData, COLS, ROWS, TileType, MAX_WATER,
-        scene, worldObjects, processingFurnitureObjects, hasFarmPermission, isFarmOwner, showToast, debugLog, getGrid: () => grid,
+        scene, worldObjects, processingFurnitureObjects, hasFarmPermission: action => !window.CoopWorld?.isGuest() && hasFarmPermission(action), isFarmOwner, // Its jobs are not shared with a co-op guest yet.
+        showToast, debugLog, getGrid: () => grid,
         loadStorage: _loadWorldStorage, saveStorage: _saveWorldStorage, consumeInput: consumeProcessingInput,
         surfaceY: farmSurfaceYAtWorld, markOutline: _markOutline,
         saveFarmLayout: window.FarmEditor.saveFarmLayout, saveMemberWorldData });

@@ -1,12 +1,13 @@
-// CoopSession: the co-op session, stage 3 (see "Two-window co-op" in MULTIPLAYER.md).
+// CoopSession: the co-op session, stage 4 (see "Two-window co-op" in MULTIPLAYER.md).
 //
 //   index.html?coop=host    this window hosts           index.html?coop=join    this window joins
 //   &coopRoom=name          separate rooms              &coopLag=80 &coopJitter=40 &coopLoss=0.1   fake a bad connection
 //
 // What is shared now: who is here, where they are, what they look like, the pose they are drawn in with
 // whatever they hold (js/player-pose-stream.js), chat, being downed and revived, the host's clock,
-// sleep/wait votes, and outdoors the creatures, companions, mounts, shots and damage
-// (js/coop-creatures.js, whose messages this file only carries). NOT shared yet: NPCs, crops, items, and
+// sleep/wait votes, outdoors the creatures, companions, mounts, shots and damage (js/coop-creatures.js),
+// and the farm, storage, wilderness ground, townspeople and the guest's save (js/coop-world.js). This file
+// only carries the messages of those two. NOT shared: loot and chests (each player has their own), and
 // creatures indoors. A remote player is `presenceOnly` (seen and voting, never a target) except
 // while this window runs the creatures their window shows.
 //
@@ -16,7 +17,7 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 3;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 4;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
   const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
@@ -139,6 +140,7 @@
   function removePeer(id, reason) {
     const peer = peers.get(id);
     if (!peer) return;
+    window.CoopWorld?.peerLeft(id);
     peers.delete(id);
     if (peer.entity) { window.RemotePlayerState?.detach?.(peer.entity); registry().unregisterPlayer(peer.entity); window.RemotePlayerAvatar?.sync?.(); toast(`${peer.name} ${reason || 'left'}.`, false); }
     changed();
@@ -199,7 +201,7 @@
     window.PlayerDowned?.applyRevivePulses?.(pulses, 'assisted-revive', { rescuerName: rescuer.name });
   }
 
-  // ── Creatures (js/coop-creatures.js) ──────────────────────────────────
+  // ── Creatures and world (js/coop-creatures.js, js/coop-world.js) ──────────────────────────────────
   const creatureLink = {
     get selfId() { return selfId; },
     rank: id => (id === (role === 'host' ? selfId : hostId) ? '' : id), // The host first, then guests by id.
@@ -208,11 +210,15 @@
     offsetOf: id => peers.get(id)?.offset ?? 0,
     entityOf: id => peers.get(id)?.entity || null,
     isHidden: id => peers.get(id)?.hidden === true,
+    get isHost() { return role === 'host'; },
+    get hostId() { return role === 'host' ? selfId : hostId; },
+    profileOf: id => peers.get(id)?.profile || null,
+    changed,
     send(body, target, options) { if (peers.size) send('world', { by: selfId, for: target || null, m: body }, options); },
   };
-  const receiveWorld = message => {
+  const receiveWorld = message => { // false: refused, so a host does not pass it on.
     if (!message.m || message.by === selfId || (message.for && message.for !== selfId)) return;
-    try { window.CoopCreatures?.receive(message.by, message.m); } catch (error) { console.warn('[coop] creature message failed', message.m.k, error); }
+    try { return (String(message.m.k).startsWith('w:') ? window.CoopWorld : window.CoopCreatures)?.receive(message.by, message.m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
   };
 
   // ── Host ──────────────────────────────────────────────────────────────
@@ -240,6 +246,7 @@
         const refuse = text => send('refused', { to: message.from, note: text });
         if (!ready()) return refuse('The host is still loading.');
         if (message.worldId !== worldId()) return refuse(`The host is playing “${window.__hobunjiPlayerProfile.worldLabel || 'another world'}”. Load that world with a different farmer to join.`);
+        if (message.profile?.characterId && message.profile.characterId === window.WorldMetaStore?.readField?.(worldId(), 'ownerCharacterId')) return refuse('That farmer owns this world, so they have to be the one hosting. Join with a different farmer.');
         if (!known && peers.size >= registry().MAX_PLAYERS - 1) return refuse('The host’s game is full.');
         const peer = addPeer(message.from);
         touch(peer, message);
@@ -261,11 +268,10 @@
         return;
       case 'world': {
         if (!known || message.by !== known.id) return;
-        receiveWorld(message);
-        if (message.for === selfId) return;
+        if (receiveWorld(message) === false || message.for === selfId) return;
         for (const other of peers.values()) { // Positions only concern whoever is in that area.
           if (other === known || (message.for && message.for !== other.id) || (message.m?.area && other.entity?.areaId !== message.m.area)) continue;
-          send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: message.m?.k !== 'move' && message.m?.k !== 'shot' });
+          send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: !['move', 'shot', 'w:npc'].includes(message.m?.k) });
         }
         return;
       }
@@ -378,6 +384,7 @@
     const now = performance.now();
     for (const peer of peers.values()) applySamples(peer, now);
     window.CoopCreatures?.frame();
+    window.CoopWorld?.frame();
     if (!peers.size) return;
     if (now - lastStateAt >= sendInterval()) {
       lastStateAt = now;
@@ -423,6 +430,7 @@
     window.addEventListener('hobunji-player-chat-send', onLocalChat);
     detachers.push(() => window.removeEventListener('hobunji-player-chat-send', onLocalChat));
     window.CoopCreatures?.begin(creatureLink);
+    window.CoopWorld?.begin(creatureLink);
     beatTimer = setInterval(beat, BEAT_MS);
     setPhase('loading');
     beat();
@@ -431,6 +439,7 @@
 
   function stop() {
     if (role === 'off') return;
+    window.CoopWorld?.leaving();
     send('bye', {}, { immediate: true });
     clearInterval(beatTimer);
     for (const detach of detachers) detach();
@@ -438,6 +447,7 @@
     window.RuntimeFrameScheduler.unregister?.(FRAME_ID);
     window.PlayerPoseStream?.cancel();
     window.CoopCreatures?.end();
+    window.CoopWorld?.end();
     for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
     if (role === 'join') window.CalendarSystem?.setClockAuthority?.('host');
     role = 'off'; hostId = null;
@@ -457,7 +467,7 @@
     return { room: params.get('coopRoom') || 'local', simulate: { latencyMs: params.get('coopLag'), jitterMs: params.get('coopJitter'), loss: params.get('coopLoss') } };
   }
 
-  window.addEventListener('pagehide', () => { if (role !== 'off') send('bye', {}, { immediate: true }); });
+  window.addEventListener('pagehide', () => { if (role === 'off') return; window.CoopWorld?.leaving(); send('bye', {}, { immediate: true }); });
 
   window.CoopSession = {
     start, stop, getStatus,

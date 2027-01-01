@@ -219,7 +219,7 @@ player in another zone does not hold it awake. **Purely visual LOD** (wildlife
 avatar hiding, NPC leg suppression, tree/brick/grass LOD, outline budget) stays
 keyed to the *local* player/camera on purpose — each client renders for itself.
 
-### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 3
+### Two-window co-op (`js/coop-session.js`, `window.CoopSession`): stage 4
 
 Play-test co-op on one computer, before anything goes online. Settings → **Co-op (test, two windows)** (developer
 mode) has *Host* and *Open second window*; the same by URL:
@@ -239,6 +239,7 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
 | `js/coop-transport.js` | how messages travel. `createLocal` is a `BroadcastChannel`; online play adds another `create*()` with the same `send(message, { reliable })` shape |
 | `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
 | `js/coop-creatures.js` | one set of outdoor creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
+| `js/coop-world.js` | the shared farm, storage, wilderness ground, townspeople and weather, and saving the guest's farmer |
 | `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
 | `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
 | `js/storage-isolation.js` | the storage stand-ins, shared with `precreator-arena.js` |
@@ -273,15 +274,32 @@ frame loop of a hidden tab, so a hidden window freezes (the other one says so).
 - **Chat.** Sent from `PlayerChat`, relayed by the host, shown in the log and over the speaker's head (a toast when they
   are in another area).
 - **Clock.** The guest runs `setClockAuthority('guest')` and gets the host's time four times a second through
-  `restoreClock`. That runs no day/hour effects, so the guest's crops and weather do not follow.
+  `restoreClock`. That runs no day/hour effects: crops and weather come from the host, and `onGuestMorning` runs the few
+  personal ones (orders, regrowth).
 - **Sleep/Wait.** A guest's vote joins the host's `TimeConsensus`; the host advances the clock and sends the finished
   passage back, which the guest replays with `CalendarSystem.receiveRemotePassage`.
-- **The guest saves nothing.** A reload keeps its changes (character creation reloads); opening the link again is a fresh copy.
+- **The farm is the host's grid.** The host compares it with what it last sent four times a second and sends the changed
+  tiles, whoever changed them. A guest sends only its player's own edits: code that changes a farm tile for a player's
+  tool, seed or harvest must call `CoopWorld.noteFarmEdit(col, row)`, or the change is undone a second later. The host
+  refuses an edit when the tile is no longer what the guest saw, or without the farmhand grant.
+- **What a guest may do on the farm** is `GUEST_MAY` in `coop-world.js`: plant, harvest, storage and tool work
+  (`alterSoil`, the `alterFarm` grant without buildings). Furniture, livestock, processors and expansion are the
+  host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
+- **Storage and world records** (`SHARED_FIELDS`: storage, crafting mastery, museum, map discoveries, key items) travel as
+  what was added or taken, never as the whole value.
+- **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
+  goes; digging is caught in `recordWildernessChunkTileDelta`.
+- **Loot is per player, on purpose:** corpses, chests, dig spots, berries, herbs, and progress inside ruins. Do not
+  share their state. The shipping box and supply orders are per player too (`member.coopPrivate`).
+- **Townspeople** run everywhere; the window that runs an area (same rule as creatures, indoors too) sends where they
+  are and the others pull theirs there. Whoever follows, romances or guides one player stays that player's.
+- **The guest's farmer is saved by the host** into the real save: at joining, then at most every 30 seconds, and when the
+  guest leaves. World-level fields always stay the host's. The farmer who owns the world can only host it.
 
 **Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
 captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
-pose. Each player loots their own corpse, so drops are doubled until they are shared. Farming, drops, NPCs and guest
-saves (stage 4); online transport (stage 5). Data from another
+pose. Ruins, mines and caves
+are separate per window, and so are processors and livestock. Online transport (stage 5). Data from another
 window is checked for shape only: before it comes from other people's computers, names, looks and areas need validation.
 Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 

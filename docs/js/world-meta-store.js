@@ -462,6 +462,8 @@
     loadHerdMigration(worldId) { // World/cycle-scoped animal identities travel with portable world snapshots.
       try { return readWorldField(worldId,'herdMigration') || null; } catch { return null; }
     },
+    readField: (worldId, field) => { try { return worldId ? readWorldField(worldId, field) : undefined; } catch { return undefined; } }, // A detached copy of one field (js/coop-world.js).
+    saveField: writeField,
     captureHotReadFields, primeHotReadFields, // Optional seed after an exact canonical metadata commit.
     loadDiscoveredLocales: worldId => worldId ? readWorldField(worldId, 'discoveredLocales') : null,
     loadCraftingMastery: worldId => worldId ? readWorldField(worldId, 'craftingMastery') : null, // Shared blueprint/rank reads reuse the guarded save revision.
