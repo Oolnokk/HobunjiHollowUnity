@@ -252,18 +252,29 @@ In the second window load the **same world with a different farmer**. Either win
 - **One window runs an area's creatures** (farm, town, wilderness zones, dev arena): the host when they are there,
   otherwise the guest there with the lowest id. Nothing changes in that window: its own AI, spawners and deaths. The
   others follow: their own creatures there are parked (hidden, area id set aside), their spawners wait, and they show
-  copies. When the host walks into an area a guest was alone in, the host's creatures replace the guest's. Indoors
+  copies. Indoors
   (ruins, mines, caverns, buildings) every window still runs its own.
+- **Handing over.** When the runner leaves, the next one takes over the very creatures on screen (`settle()` in
+  `coop-creatures.js`): same bodies, health, statuses and target, with their den, herd or camp ids (`HOME`) so its own
+  spawners count them. Somebody better placed who walks in follows for about a second and then takes over the same way.
+  `coopId` names a creature for the whole session: a window that ran it before lends its own entity as the copy, and removes
+  it without corpse or loot if it died while somebody else ran it. Camp hunters and flyers keep their own per-window driver
+  and only take over the health. A new per-creature id that a spawner counts by belongs in `HOME`.
 - **A copy is a real creature entity** in `hostileObjects`/`companionObjects` with `coopCopy` set, so aiming, lock-on,
-  vitals and projectiles work on it. Code that *changes* a creature must go through `damageCreature` or
-  `ResourceSystem.addAffliction`, which send it to the window that runs it. Writing to a copy directly does nothing: the next
-  position update overwrites it.
+  vitals and projectiles work on it. Code that *changes* a creature must go through `damageCreature` or `ResourceSystem`
+  (`addAffliction`, `applyTimedDebuff`, `bleedOut`, `spendFooting`, `applyHealthRecovery`), which send it to the window that
+  runs it. Writing to a copy directly does nothing: the next position update overwrites it.
 - **Hits.** Hitting a copy applies the attacker's own bonuses, then sends the hit; guard, resistance, stagger, knockback
-  and death are decided where the creature runs. A creature hitting another window's player
+  and death are decided where the creature runs. The attacker's copy loses the estimated Health at once
+  (`estimateHealthLoss`), because Spirit Heal, Mirrored and the like read "damage dealt" off it; the real number follows.
+  A creature hitting another window's player
   (`RemotePlayerState.applyHit`) is sent to that window, which judges dodge, counter and damage. The runner says when a
   creature died; each window then makes its own corpse, loot and XP.
 - **Companions and mounts** are run by their owner's window everywhere and copied to the others, where enemies can attack them.
 - **Shots** are redrawn in the other windows with `showOnly`: they hit nothing there.
+- **What creatures know of another window's player:** place, Health, Stamina, prone, riding, rolling (and whether the roll was
+  fully paid, which shakes off grips) and brief invulnerability travel with the position (`bodyFlags` in `coop-session.js`).
+  Anything else enemy AI reads off a player must be added there.
 - **Presence only.** `presenceOnly` is a function: a remote player is a target here only while this window runs the
   creatures their window shows (`CoopCreatures.simulatesFor`).
 - **Poses are copied, not replayed.** Each window reads its own player right after drawing them (body height, yaw and

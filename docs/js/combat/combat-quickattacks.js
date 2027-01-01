@@ -50,7 +50,7 @@
     if (!(distanceSq > 0.0001)) return false;
     if (target.prone || target._downed || target._denHidden) return false;
     let vx = Number(target.vx) || 0, vy = Number(target.vy) || 0; // Ordinary motion already uses gameplay pixels/sec.
-    const riderCarrier = window.Mounts?.isMountedActor?.(target) ? window.Mounts.rideEntity : null; // Player rider inherits collision-tested carrier motion.
+    const riderCarrier = !target.coopOwner && window.Mounts?.isMountedActor?.(target) ? window.Mounts.rideEntity : null; // Player rider inherits collision-tested carrier motion.
     if (riderCarrier) { vx = Number(riderCarrier.vx) || 0; vy = Number(riderCarrier.vy) || 0; }
     const flightVelocity = window.FlyingAnimalFlight?.getVelocity?.(target); // Native bird legs move their perch support, not ordinary velocity.
     if (flightVelocity) { vx = flightVelocity.x; vy = flightVelocity.y; }

@@ -15481,6 +15481,7 @@
         isSharedArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
         floorYAt: (x, y) => { const floor = knockbackSurfaceAtPixel(x, y); return Number.isFinite(floor) ? floor + (window.RuinedForts?.floorHeightAt?.(currentArea, x / TILE, y / TILE) || 0) : null; },
         updateVisualLod: c => updateWildlifeVisualLod(c, Math.hypot(player.x - c.x, player.y - c.y) / TILE),
+        estimateLoss: (c, amount, opts, guarding) => window.ResourceSystem?.estimateHealthLoss?.(c, hitResourceDamage(amount * (window.ResourceSystem.getProneAttackMultiplier?.(c) ?? 1), opts).health * (guarding ? 1 - window.BanditCombat.GUARD_DAMAGE_ABSORB : 1), opts) || 0,
         showLeapFrame: c => {
           const url = c.def.sprites?.run?.[0];
           if (!url) return;

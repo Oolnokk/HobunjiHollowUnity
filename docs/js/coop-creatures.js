@@ -1,7 +1,10 @@
 // CoopCreatures: one set of creatures for every window in the same area (co-op stage 3, see MULTIPLAYER.md).
 //
 // Who runs an area's creatures ("the runner"): the host when they are there, otherwise the guest there with the lowest
-// id. The runner's game is untouched: its own AI, spawners, combat, loot and deaths. The other windows FOLLOW: their own
+// id. When the runner leaves, the next one takes over the very creatures on screen (settle()); a better-placed player who
+// walks in follows for a moment first and then takes them over the same way, so a fight never vanishes. `coopId` names one
+// creature for the whole session: a window that ran it before uses its own entity as the copy, and removes it if it died
+// while somebody else ran it. The runner's game is untouched: its own AI, spawners, combat, loot and deaths. The other windows FOLLOW: their own
 // creatures of that area are parked (hidden, out of every area check), their spawners wait, and they show copies.
 // Every player runs their own companion and mount everywhere; the others show copies of those too.
 //
@@ -14,7 +17,7 @@
 // dodge, counter and damage.
 //
 // Messages (all `world`, routed by js/coop-session.js): move (positions, 20-40/s, may be lost), ask/spec (how to build a
-// copy, sent only when someone lacks it), died, hit, hurt, afflict, shot (an arrow to draw, never to hit with).
+// copy, sent only when someone lacks it), died, hit, hurt, afflict, effect, shot (an arrow to draw, never to hit with).
 (() => {
   'use strict';
 
@@ -28,13 +31,19 @@
   const SNAP_TILES = 4;
   const MAX_HIT_TILES = 32;      // A hit from further away than any weapon reaches is not believed.
   const FLOOR_EPSILON = 0.12;    // Drawn height this close to the floor is the floor: each window finds its own.
+  const HOLD_MS = 600;           // How long our own hit's estimated damage stands until the runner's number covers it.
+  const GRACE_MS = 1500;         // Arrived together: rank decides. Otherwise whoever already ran the area goes on until taken over.
+  const SETTLED_MS = 4000;
+  const TAKEOVER_MIN_MS = 1200, TAKEOVER_MAX_MS = 3000; // Longer than FULL_MS, so every creature has been heard of.
   const PARK_AREA = '__coop_parked__';
-  const FLAG = Object.freeze({ PRONE: 1, DOWNED: 2, RANGED: 4, FLASK: 8, LOADED: 16, LEAP_FRAME: 32, SLEEPING: 64, LUNGING: 128 });
+  const FLAG = Object.freeze({ PRONE: 1, DOWNED: 2, RANGED: 4, FLASK: 8, LOADED: 16, LEAP_FRAME: 32, SLEEPING: 64, LUNGING: 128, GUARDING: 256 });
   const TELEGRAPH = [null, 'windup', 'strike'];
 
   let deps = null;               // See init() in game.js.
   let link = null;               // From CoopSession while a session is open: { selfId, rank(id) (lower runs the area), peers(), areaOf(id), offsetOf(id), entityOf(id), isHidden(id), send(body, target, options) }.
-  let following = null, followHeardAt = 0;
+  let following = null, followHeardAt = 0, followedAt = 0, followedAge = 0, takingOver = false;
+  let inArea = null, runningSince = 0;
+  const shared = new Map();      // coopId -> creature of ours that other windows have shown.
   let lastSendAt = -Infinity, busy = false, nextNum = 0;
   let mine = new Map();          // entity -> { num, json, sentAt, seen }
   let byNum = new Map();
@@ -42,9 +51,10 @@
   const buried = new Set();      // Keys that died here: a late position must not raise them.
   const parked = new Map();      // entity -> { area, sleeping }
   const asked = new Map();       // key -> when its spec was last asked for
-  const stats = { sent: 0, hitsSent: 0, hitsTaken: 0, hurtsSent: 0, hurtsTaken: 0, built: 0, died: 0, shots: 0, rejected: 0 };
+  const stats = { sent: 0, hitsSent: 0, hitsTaken: 0, hurtsSent: 0, hurtsTaken: 0, built: 0, died: 0, shots: 0, effectsSent: 0, adopted: 0, rejected: 0 };
 
   const now = () => performance.now();
+  const clock = () => window.SimClock?.now?.() ?? performance.now(); // What timed effects count by.
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const num = (value, fallback = 0) => (finite(value) ? value : fallback);
   const r1 = value => Math.round(value * 10) / 10;
@@ -74,12 +84,105 @@
   const sharedArea = area => !!area && deps.isSharedArea(area);
 
   // ── Who runs what ─────────────────────────────────────────────────────
-  function stopFollowing() { following = null; for (const copy of Array.from(copies.values())) if (!copy.pet) drop(copy); unparkAll(); }
+  function stopFollowing() { following = null; takingOver = false; runningSince = now(); for (const copy of Array.from(copies.values())) if (!copy.pet) drop(copy); unparkAll(); }
 
   function updateFollowing(area) {
     if (!following) return;
+    if (area !== inArea) { stopFollowing(); return; } // We left.
     const silent = now() - followHeardAt > FOLLOW_TIMEOUT_MS && !link.isHidden(following); // A hidden tab is frozen, not gone.
-    if (silent || link.areaOf(following) !== area) stopFollowing();
+    if (silent || link.areaOf(following) !== area) { if (isNext(area)) settle(area); else stopFollowing(); return; }
+    if (!takingOver || now() - followedAt < TAKEOVER_MIN_MS) return;
+    let waiting = false;
+    for (const copy of copies.values()) if (copy.author === following && !copy.pet && !copy.c && !copy.missingAt && !copy.failedAt) waiting = true;
+    if (!waiting || now() - followedAt > TAKEOVER_MAX_MS) settle(area);
+  }
+
+  function isNext(area) { // Of those still here, are we the one to run it?
+    for (const id of link.peers()) if (id !== following && link.areaOf(id) === area && link.rank(id) < link.rank(link.selfId)) return false;
+    return true;
+  }
+
+  function follow(author, age, takeOver) {
+    if (following) stopFollowing();
+    following = author; followedAt = now(); followedAge = age; takingOver = takeOver;
+  }
+
+  // `author` says it runs our area. Do we follow?
+  function considerRunner(author, age) {
+    const better = link.rank(author) < link.rank(link.selfId), settled = age > SETTLED_MS;
+    if (following === author) followedAge = age;
+    else if (following) { if (link.rank(author) < link.rank(following) && (settled || age + GRACE_MS >= followedAge)) follow(author, age, false); }
+    else {
+      const own = now() - runningSince;
+      if (better ? settled || age + GRACE_MS >= own : own < SETTLED_MS && age > own + GRACE_MS) follow(author, age, !better);
+    }
+    if (following === author) followHeardAt = now();
+  }
+
+  // ── Taking over ───────────────────────────────────────────────────────
+  // Where a creature belongs, so den, nest, herd and camp bookkeeping counts it in the window that takes it over.
+  const HOME = ['homeX', 'homeY', 'denKey', 'denEntranceX', 'denEntranceY', 'herdKey', 'herdHomeX', 'herdHomeY', 'herdSleepX', 'herdSleepY', 'herdSleepOffsetX', 'herdSleepOffsetY', 'nestTreeKey',
+    'veteranSourceDenKey', 'veteranSourceHerdKey', 'wildlifeRole', 'isDenMother', 'isHerdMother', 'banditCampInstanceId', 'banditCampZoneId', 'banditCampRank', 'isAmbushBandit', 'banditAmbushSourceId'];
+  const groupOf = c => c.denKey || c.herdKey || c.nestTreeKey || c.banditCampInstanceId || c.veteranSourceDenKey || c.veteranSourceHerdKey || null;
+  const hasOwnDriver = c => !!(c.isPorakanekiHunter || c.isTribeHunter || c._porakanekiPlannerControlled || c.def?.isFlyingSpecies); // A camp planner or flight owner moves it in each window.
+  // May our own entity stand in as the copy? Not while something else places its body.
+  const reusable = c => c.health > 0 && !c._deathTransitionStarted && !hasOwnDriver(c) && !c.surfaceYOverride && !c.onBranch && !c._cliffClimb && !c._attachment && !c.mountedBy && !c.rider && !c.avatarRef?.riderMount;
+  function parkedWith(id) { if (id) for (const c of parked.keys()) if (c.coopId === id) return c; return null; }
+
+  function discard(c) { // Not a death: no corpse, loot or credit.
+    parked.delete(c); shared.delete(c.coopId);
+    if (!deps.hostileObjects.delete(c)) return;
+    c.health = 0;
+    deps.despawnCreature(c);
+  }
+
+  function release(c, copy) { // No longer a copy: an ordinary creature of this window, mid-stride.
+    copies.delete(copy.key); copy.c = null;
+    c.coopCopy = null; c.coopOwner = null; delete c.surfaceYOverride;
+    c.vx = c.vy = 0; c.telegraphState = null; c._banditAction = null; c._banditLunging = false; c._banditLungeHopCurrent = 0; c._animalSleeping = false; c.scaleY = 1;
+    if (c.footing > 0) c.prone = false;
+    const group = c.avatarRef?.group; if (group) group.rotation.x = group.rotation.z = 0;
+    if (c.avatarRef?.frontPlane && copy.pitched) c.avatarRef.frontPlane.rotation.x = 0;
+  }
+
+  function adopt(copy) {
+    const c = copy.c, s = copy.samples[copy.samples.length - 1], fighting = s.st === 'chase' || s.st === 'searching';
+    release(c, copy);
+    c.health = Math.max(0.1, s.h);
+    c.coopId = copy.spec.u || c.coopId;
+    if (c.coopId) shared.set(c.coopId, c); // Whoever ran it before still has it asleep.
+    if (!copy.original) for (const key of HOME) { const value = copy.spec.home?.[key]; if (['string', 'number', 'boolean'].includes(typeof value)) c[key] = value; }
+    c.state = fighting ? 'chase' : 'idle'; c.targetPlayer = fighting ? deps.getPlayer() : null; c.targetCreature = null;
+    c.attackCooldownT = Math.max(num(c.attackCooldownT), 0.6);
+    stats.adopted++;
+  }
+
+  // The runner is gone, or hands over to us: what we see becomes ours.
+  function settle(area) {
+    const author = following, taken = new Set(), groups = new Set();
+    for (const copy of Array.from(copies.values())) {
+      if (copy.author !== author || copy.pet) continue;
+      const c = copy.c, own = copy.original ? null : parkedWith(copy.spec?.u);
+      if (!c || copy.missingAt || copy.area !== area || !deps.hostileObjects.has(c)) { drop(copy); continue; }
+      if (own && hasOwnDriver(own) || !copy.original && (c.isPorakanekiHunter || c.isTribeHunter)) { if (own) own.health = Math.max(0.1, c.health); drop(copy); continue; }
+      adopt(copy);
+      if (c.coopId) taken.add(c.coopId);
+      if (!copy.original && groupOf(c)) groups.add(groupOf(c)); // Ours of the same den or camp would be that pack a second time.
+    }
+    for (const [c, was] of Array.from(parked)) if (was.area === area && (taken.has(c.coopId) || (!c.coopId && groups.has(groupOf(c))))) discard(c);
+    following = null; takingOver = false; runningSince = now() - Math.max(SETTLED_MS + GRACE_MS, followedAge); // We carry on an old run.
+    unparkAll();
+  }
+
+  // Deaths of creatures other windows still keep a sleeping entity of, also where nobody else is watching.
+  function reportGone() {
+    let list = null;
+    for (const [id, c] of shared) {
+      if (c.coopCopy || (c.health > 0 && !deps.hostileObjects.has(c))) { shared.delete(id); continue; }
+      if (c.health > 0 && !c._deathTransitionStarted) continue;
+      shared.delete(id); (list ||= []).push({ u: id });
+    }
+    if (list) link.send({ k: 'died', area: null, list });
   }
 
   function hideRoots(c, hidden) {
@@ -143,7 +246,7 @@
     const tg = TELEGRAPH.indexOf(c.telegraphState || null); if (tg > 0) state.tg = tg;
     const leaping = !!c.def?.sprites && window.Combat?.animalAttacks?.isBusy?.(c) && c.currentFrameUrl === c.def.sprites.run?.[0];
     const flags = (c.prone ? FLAG.PRONE : 0) | (c._downed ? FLAG.DOWNED : 0) | (c._rangedMode ? FLAG.RANGED : 0) | (c._banditFlaskActionActive ? FLAG.FLASK : 0)
-      | (c._rangedLoaded ? FLAG.LOADED : 0) | (leaping ? FLAG.LEAP_FRAME : 0) | (c._animalSleeping ? FLAG.SLEEPING : 0) | (c._banditLunging ? FLAG.LUNGING : 0);
+      | (c._rangedLoaded ? FLAG.LOADED : 0) | (leaping ? FLAG.LEAP_FRAME : 0) | (c._animalSleeping ? FLAG.SLEEPING : 0) | (c._banditLunging ? FLAG.LUNGING : 0) | (c._banditGuardUntil > performance.now() ? FLAG.GUARDING : 0);
     if (flags) state.f = flags;
     const scaleY = num(c.scaleY, 1); if (Math.abs(scaleY - 1) > 0.01) state.q = r3(scaleY);
     const hop = num(c._banditLungeHopCurrent) + num(c._warningHopY); if (hop > 0.01) state.j = r3(hop);
@@ -158,6 +261,8 @@
     let afflictions = null;
     for (const id in c.afflictions) if (c.afflictions[id] > 0) (afflictions ||= {})[id] = r1(c.afflictions[id]);
     if (afflictions) state.af = afflictions;
+    const effects = c._timedCombatDebuffs; // db: [id, stacks, power, when it ends by our clock].
+    if (effects) { const at = clock(); for (const id in effects) if (effects[id].expiresAtMs > at) (state.db ||= []).push([id, effects[id].stacks, r3(effects[id].power), Math.round(now() + effects[id].expiresAtMs - at)]); }
     return state;
   }
 
@@ -165,7 +270,9 @@
   function specOf(c, n) {
     const extra = {};
     for (const key of EXTRA) { const value = plain(c[key]); if (value !== undefined && value !== null) extra[key] = value; }
-    const spec = { n, name: String(c.name || ''), extra };
+    const home = {};
+    for (const key of HOME) if (c[key] != null) home[key] = plain(c[key]);
+    const spec = { n, name: String(c.name || ''), extra, home, u: c.coopId || null };
     if (c.isBandit) {
       const rig = c.avatarRef?.rigScale;
       Object.assign(spec, { humanoid: true, rank: c.banditRank, tier: c.banditTier, roster: plain(c.rosterRecord), def: plain(c.def),
@@ -176,13 +283,14 @@
   }
 
   function publish(area) {
+    reportGone();
     const local = deps.getPlayer(), list = [], ids = [];
     let audience = false;
     for (const id of link.peers()) if (link.areaOf(id) === area) { audience = true; break; }
     if (!audience) { if (mine.size) { mine = new Map(); byNum = new Map(); } return; }
     let outranked = false;
     for (const id of link.peers()) if (link.areaOf(id) === area && link.rank(id) < link.rank(link.selfId)) outranked = true;
-    const at = now(), runs = !following && !outranked && sharedArea(area);
+    const at = now(), runs = !following && (!outranked || at - runningSince > GRACE_MS) && sharedArea(area); // Outranked by somebody who has just come in: they take over from us.
     busy = false;
     const add = c => {
       const rec = track(c), state = describe(c), json = JSON.stringify(state);
@@ -192,15 +300,15 @@
       rec.json = json; rec.sentAt = at; state.n = rec.num; list.push(state);
     };
     for (const rec of mine.values()) rec.seen = false;
-    if (runs) for (const c of deps.hostileObjects) if (c.areaId === area && !c.coopCopy && c.health > 0 && !c._denHidden && !c._wildernessLodSleeping && !isPrivate(c)) add(c);
+    if (runs) for (const c of deps.hostileObjects) if (c.areaId === area && !c.coopCopy && c.health > 0 && !c._denHidden && !c._wildernessLodSleeping && !isPrivate(c)) { add(c); if (!c.coopId) c.coopId = keyOf(link.selfId, mine.get(c).num); shared.set(c.coopId, c); }
     for (const c of deps.companionObjects) if (c.areaId === area && !c.coopCopy && (c.health > 0 || c._downed) && c.master === local && !c.banditCompanion && !isPrivate(c)) add(c);
     const died = [];
     for (const [c, rec] of mine) if (!rec.seen) {
-      if ((!c.isCompanion || c.banditCompanion) && (c._deathTransitionStarted || c.health <= 0)) died.push({ n: rec.num, x: r1(num(c.x)), y: r1(num(c.y)), cause: String(c._lethalDamageCause || '').slice(0, 40) });
+      if ((!c.isCompanion || c.banditCompanion) && (c._deathTransitionStarted || c.health <= 0)) died.push({ n: rec.num, u: c.coopId || null, x: r1(num(c.x)), y: r1(num(c.y)), cause: String(c._lethalDamageCause || '').slice(0, 40) });
       mine.delete(c); byNum.delete(rec.num);
     }
     if (died.length) link.send({ k: 'died', area, list: died });
-    link.send({ k: 'move', area, t: at, runs, ids, list }, null, { reliable: false });
+    link.send({ k: 'move', area, t: at, runs, age: runs ? Math.round(at - runningSince) : 0, ids, list }, null, { reliable: false });
     stats.sent++;
   }
 
@@ -209,20 +317,25 @@
     copies.delete(copy.key);
     const c = copy.c; copy.c = null;
     if (!c) return;
+    if (copy.original && deps.hostileObjects.has(c)) { // Ours, lent to the runner's creature: put it back where we left it parked.
+      release(c, copy);
+      c.health = Math.max(0.1, num(copy.samples[copy.samples.length - 1]?.h, c.health)); c.state = 'idle'; c.targetPlayer = null;
+      parked.set(c, copy.original); c._wildernessLodAreaId = copy.original.area; c._wildernessLodSleeping = true; c.areaId = PARK_AREA;
+      hideRoots(c, true);
+      return;
+    }
     const had = deps.hostileObjects.delete(c) | deps.companionObjects.delete(c);
     if (had) deps.despawnCreature(c);
   }
 
   const validState = s => !!s && Number.isSafeInteger(s.n) && finite(s.x) && finite(s.y) && finite(s.a) && finite(s.h) && finite(s.hm)
-    && (!s.w || (Array.isArray(s.w) && s.w.length === 10 && s.w.every(Number.isFinite))) && (!s.g || (Array.isArray(s.g) && s.g.length === 2 && s.g.every(Number.isFinite)));
+    && (!s.w || (Array.isArray(s.w) && s.w.length === 10 && s.w.every(Number.isFinite))) && (!s.db || (Array.isArray(s.db) && s.db.length <= 60 && s.db.every(e => Array.isArray(e) && typeof e[0] === 'string' && finite(e[1]) && finite(e[2]) && finite(e[3]))))
+    && (!s.g || (Array.isArray(s.g) && s.g.length === 2 && s.g.every(Number.isFinite)));
 
   function onMove(author, message) {
     const area = deps.getCurrentArea();
     if (message.area !== area || !finite(message.t) || !Array.isArray(message.list) || !Array.isArray(message.ids)) return;
-    if (message.runs === true && sharedArea(area) && link.rank(author) < link.rank(link.selfId) && !(following && following !== author && link.rank(following) < link.rank(author))) {
-      if (following !== author) { stopFollowing(); following = author; }
-      followHeardAt = now();
-    }
+    if (message.runs === true && sharedArea(area)) considerRunner(author, num(message.age));
     const present = new Set(message.ids), missing = [];
     for (const copy of copies.values()) if (copy.author === author) copy.missingAt = present.has(copy.num) ? 0 : copy.missingAt || now();
     for (const s of message.list) {
@@ -230,7 +343,7 @@
       const key = keyOf(author, s.n);
       if (buried.has(key)) continue;
       let copy = copies.get(key);
-      if (!copy) { copy = { key, author, num: s.n, spec: null, pet: false, c: null, building: false, failedAt: 0, area, samples: [], missingAt: 0, surf: NaN, leapFrame: false, af: null, out: {} }; copies.set(key, copy); }
+      if (!copy) { copy = { key, author, num: s.n, spec: null, pet: false, c: null, original: null, building: false, failedAt: 0, area, samples: [], missingAt: 0, surf: NaN, leapFrame: false, af: null, db: null, guarding: false, held: 0, heldUntil: 0, out: {} }; copies.set(key, copy); }
       const samples = copy.samples, last = samples[samples.length - 1];
       if (last && message.t <= last.t) continue;
       if (last && message.t - last.t > IDLE_GAP_MS) samples.push({ ...last, t: message.t - SEND_MS });
@@ -251,6 +364,13 @@
 
   async function build(copy) {
     const { spec, author } = copy, s = copy.samples[copy.samples.length - 1], area = deps.getCurrentArea();
+    const own = copy.pet || following !== author ? null : parkedWith(spec.u);
+    if (own && reusable(own) && parked.get(own).area === area) { // We ran this very creature before.
+      copy.original = parked.get(own); parked.delete(own);
+      own.areaId = area; own._wildernessLodSleeping = false; delete own._wildernessLodAreaId; hideRoots(own, false);
+      show(copy, own, area);
+      return;
+    }
     copy.building = true;
     let c = null;
     try {
@@ -272,7 +392,11 @@
       return;
     }
     if (spec.name) c.name = spec.name;
-    c.coopCopy = copy; c.coopOwner = author;
+    show(copy, c, area);
+  }
+
+  function show(copy, c, area) {
+    c.coopCopy = copy; c.coopOwner = copy.author;
     c.surfaceYOverride = () => (finite(copy.surf) ? copy.surf : deps.floorYAt(c.x, c.y));
     copy.c = c; copy.area = area;
     (copy.pet ? deps.companionObjects : deps.hostileObjects).add(c);
@@ -320,12 +444,18 @@
     const moving = s.speed > 5, heading = moving ? Math.atan2(s.y - c.y, s.x - c.x) : 0;
     c.vx = moving ? Math.cos(heading) * s.speed : 0; c.vy = moving ? Math.sin(heading) * s.speed : 0;
     c.x = s.x; c.y = s.y; c.facing = s.a; c.scaleY = s.q; c.state = near.st; c._banditLungeHopCurrent = s.j;
-    if (near.h < c.health - 0.05) c.hitFlashT = 0.25;
-    c.health = Math.max(0.1, near.h); c.maxHealth = near.hm; c.stamina = num(near.s); c.maxStamina = num(near.sm, 1); // Death is the runner's word (`died`), never a number reaching zero.
+    const health = now() < copy.heldUntil ? Math.min(near.h, copy.held) : near.h;
+    if (health < c.health - 0.05) c.hitFlashT = 0.25;
+    c.health = Math.max(0.1, health); c.maxHealth = near.hm; c.stamina = num(near.s); c.maxStamina = num(near.sm, 1); // Death is the runner's word (`died`), never a number reaching zero.
     if (finite(near.o)) { c.footing = near.o; c.maxFooting = near.om; }
     c.telegraphState = TELEGRAPH[near.tg || 0] || null;
     c.prone = !!(flags & FLAG.PRONE); c._downed = !!(flags & FLAG.DOWNED); c._animalSleeping = !!(flags & FLAG.SLEEPING); c._banditLunging = !!(flags & FLAG.LUNGING);
     if (copy.af !== near.af && c.afflictions) { copy.af = near.af; for (const id in c.afflictions) c.afflictions[id] = num(near.af?.[id]); }
+    copy.guarding = !!(flags & FLAG.GUARDING);
+    if (copy.db !== near.db) {
+      copy.db = near.db;
+      if (near.db) { const at = now() - num(link.offsetOf(copy.author)); window.ResourceSystem?.mirrorTimedDebuffs?.(c, near.db.map(([id, stacks, power, ends]) => [id, stacks, power, (ends - at) / 1000])); }
+    }
     const support = finite(s.u) ? s.u : deps.floorYAt(c.x, c.y);
     if (finite(support)) copy.surf = finite(copy.surf) && Math.abs(support - copy.surf) < 2 ? copy.surf + (support - copy.surf) * Math.min(1, dt * 12) : support;
 
@@ -373,6 +503,15 @@
     deps.transitionCreatureToDeath(c, finite(entry.x) ? entry.x : c.x, finite(entry.y) ? entry.y : c.y);
   }
 
+  function onDied(author, message) {
+    if (!Array.isArray(message.list)) return;
+    for (const entry of message.list.slice(0, 400)) {
+      if (message.area && message.area === deps.getCurrentArea()) bury(author, entry);
+      if (typeof entry?.u !== 'string') continue;
+      for (const c of deps.hostileObjects) if (c.coopId === entry.u && !c.coopCopy && !c._deathTransitionStarted) { discard(c); break; } // We ran it once and left it behind.
+    }
+  }
+
   // ── Hits ──────────────────────────────────────────────────────────────
   const attackerRef = attacker => (attacker && mine.get(attacker)?.num) || 0; // 0: the player themself.
   function plainHit(opts) {
@@ -387,6 +526,8 @@
     const copy = c.coopCopy;
     if (!link || !copy || !finite(amount)) return false;
     c.hitFlashT = 0.25;
+    const loss = num(deps.estimateLoss?.(c, amount, opts, copy.guarding)); // The caller reads "damage dealt" off its health.
+    if (loss > 0) { copy.held = Math.max(0.1, c.health - loss); copy.heldUntil = now() + HOLD_MS; c.health = copy.held; }
     link.send({ k: 'hit', n: copy.num, by: attackerRef(opts?.attacker), amount, x: num(fromX, c.x), y: num(fromY, c.y), kb: num(knockback), o: plainHit(opts) }, copy.author);
     stats.hitsSent++;
     return true;
@@ -406,6 +547,15 @@
     if (!link || !finite(amount) || !(amount > 0) || (!entity.coopCopy && !simulatesFor(entity))) return 0;
     link.send({ k: 'afflict', n: entity.coopCopy?.num || 0, id: String(id), amount }, entity.coopOwner);
     return amount;
+  }
+
+  // Other things done to a creature or player another window runs: a timed effect, Bleedout, healing, lost Footing.
+  // False when nobody will act on it. `data`: see onEffect.
+  function sendEffect(entity, op, data) {
+    if (!link || (!entity.coopCopy && op !== 'heal' && !simulatesFor(entity))) return false;
+    link.send({ k: 'effect', op, n: entity.coopCopy?.num || 0, ...plain(data) }, entity.coopOwner);
+    stats.effectsSent++;
+    return true;
   }
 
   function near(author, c) {
@@ -436,6 +586,19 @@
     if (Object.hasOwn(window.ResourceSystem?.AFFLICTIONS || {}, message.id)) window.ResourceSystem.addAffliction(target, message.id, message.amount);
   }
 
+  function onEffect(author, message) {
+    const R = window.ResourceSystem, me = deps.getPlayer(), { op, a: amount } = message;
+    const target = message.n ? byNum.get(message.n) : op === 'heal' || author === following ? me : null;
+    if (!R || !target || !(target.health > 0) || (target === me && window.PlayerDowned?.isDowned?.()) || !near(author, target)) { stats.rejected++; return; }
+    if (op === 'status') {
+      if (!Object.hasOwn(R.TIMED_DEBUFFS || {}, message.id) || ![message.s, message.c, message.p].every(finite) || message.s > 120 || message.c > 1000 || message.p > 100) { stats.rejected++; return; }
+      R.applyTimedDebuff(target, message.id, message.s, { stacks: message.c, power: message.p, fromX: num(message.x, undefined), fromY: num(message.y, undefined), source: String(message.by || '').slice(0, 60) || undefined });
+    } else if (!finite(amount) || !(amount > 0) || amount > 1e4) stats.rejected++;
+    else if (op === 'bleedout') R.bleedOut(target, amount, { source: 'co-op' });
+    else if (op === 'heal') R.applyHealthRecovery(target, amount);
+    else if (op === 'footing') { R.spendFooting(target, amount, String(message.why || 'co-op').slice(0, 40)); if (!(target.footing > 0)) window.HobunjiKnockdown?.ifDepleted?.(target, num(message.x, target.x), num(message.y, target.y)); }
+  }
+
   // ── Arrows and other shots: drawn in the other windows, never able to hit there ──
   function noteShot(p) {
     if (!link || p.areaId !== deps.getCurrentArea()) return;
@@ -461,10 +624,11 @@
         return;
       }
       case 'spec': if (Array.isArray(message.list)) onSpecs(author, message.list); return;
-      case 'died': if (message.area === deps.getCurrentArea() && Array.isArray(message.list)) for (const entry of message.list) bury(author, entry); return;
+      case 'died': onDied(author, message); return;
       case 'hit': onHit(author, message); return;
       case 'hurt': onHurt(author, message); return;
       case 'afflict': onAfflict(author, message); return;
+      case 'effect': onEffect(author, message); return;
       case 'shot': onShot(message); return;
     }
   }
@@ -473,6 +637,7 @@
     if (!deps || !link) return;
     const area = deps.getCurrentArea(), at = now();
     updateFollowing(area);
+    if (area !== inArea) { inArea = area; runningSince = at; }
     if (following) parkOwn(area); else if (parked.size) unparkAll();
     for (const copy of Array.from(copies.values())) {
       const lost = copy.c && !deps.hostileObjects.has(copy.c) && !deps.companionObjects.has(copy.c); // Cleared with its area.
@@ -487,7 +652,7 @@
   function end() {
     if (!link) return;
     if (deps) { stopFollowing(); for (const copy of Array.from(copies.values())) drop(copy); }
-    link = null; following = null; lastSendAt = -Infinity; mine = new Map(); byNum = new Map(); buried.clear(); asked.clear();
+    link = null; following = null; lastSendAt = -Infinity; mine = new Map(); byNum = new Map(); buried.clear(); asked.clear(); shared.clear(); inArea = null;
   }
 
   // May this window's creatures notice and hurt that player? Only once their window shows our creatures.
@@ -495,7 +660,7 @@
 
   window.CoopCreatures = Object.freeze({
     init(injected) { deps = injected; },
-    begin, end, receive, frame, tickCopy, strike, strikePlayer, afflict, noteShot, simulatesFor,
+    begin, end, receive, frame, tickCopy, strike, strikePlayer, afflict, sendEffect, noteShot, simulatesFor,
     isFollowing: () => following !== null, following: () => following,
     debug: () => ({ following, parked: parked.size, published: mine.size, copies: Array.from(copies.values(), copy => ({ key: copy.key, kind: copy.spec?.kind || copy.spec?.rank || null, pet: copy.pet, built: !!copy.c, x: copy.c?.x, y: copy.c?.y, health: copy.c?.health, state: copy.c?.state })), ...stats }),
   });

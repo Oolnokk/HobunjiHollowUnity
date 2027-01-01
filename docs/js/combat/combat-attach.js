@@ -519,7 +519,7 @@
 
   function hostDodgeEscapes(host) {
     const rolling = !!(host?.dodging || Number(host?.dodgeT) > 0 || host?._enemyDodge); // Shared active-roll predicate for attach and Headtaker landing.
-    return rolling && (host !== deps().player || host?._grappleEscapeDodgePaid === true); // Player needs the actual successful dodge payment, NPCs retain their ordinary dodge.
+    return rolling && ((host !== deps().player && !host?.coopOwner) || host?._grappleEscapeDodgePaid === true); // Player needs the actual successful dodge payment, NPCs retain their ordinary dodge.
   }
 
   function updateAttach(c, state, dt) {

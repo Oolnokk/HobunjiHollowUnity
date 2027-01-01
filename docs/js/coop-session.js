@@ -63,12 +63,17 @@
   }
 
   // ── What this window says about its own player ────────────────────────
+  // What the creatures of another window may see of our player: rolling (and able to shake off a grip), riding, untouchable, prone.
+  const BODY = Object.freeze({ DODGING: 1, PAID_DODGE: 2, MOUNTED: 4, INVULNERABLE: 8, PRONE: 16 });
+  const bodyFlags = me => (me.dodging ? BODY.DODGING | (me._grappleEscapeDodgePaid === true ? BODY.PAID_DODGE : 0) : 0)
+    | (window.Mounts?.isMountedActor?.(me) ? BODY.MOUNTED : 0) | (performance.now() < (Number(me.invulnUntil) || 0) ? BODY.INVULNERABLE : 0) | (me.prone ? BODY.PRONE : 0);
   function localState(pose) {
     const me = localPlayer(), down = window.PlayerDowned?.bleedOut?.();
     return {
       t: performance.now(), x: me.x, y: me.y, a: me.angle, area: registry().areaOf(me),
       g: window.CoopWorld?.mapCycle?.(registry().areaOf(me)) ?? null, feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
-      p: pose || null, f: window.CoopCreatures?.following() ?? null, w: isAway() ? 1 : 0, d: down ? [down.remainingS, down.totalS] : null,
+      p: pose || null, f: window.CoopCreatures?.following() ?? null, w: isAway() ? 1 : 0,
+      s: me.stamina, sm: me.maxStamina, v: bodyFlags(me), d: down ? [down.remainingS, down.totalS] : null,
     };
   }
 
@@ -179,6 +184,12 @@
     entity.coopMapCycle = from.g ?? null; // Which Tothal cycle's map they stand on.
     entity._away = from.w === 1;
     entity.physicalFeetY = finite(from.feet) ? from.feet : null;
+    const body = Number.isSafeInteger(from.v) ? from.v : 0;
+    entity.dodging = !!(body & BODY.DODGING); entity._grappleEscapeDodgePaid = !!(body & BODY.PAID_DODGE);
+    entity.coopMounted = !!(body & BODY.MOUNTED); entity.prone = !!(body & BODY.PRONE);
+    entity.invulnUntil = body & BODY.INVULNERABLE ? performance.now() + 60 : 0; // Said again with every sample.
+    if (finite(from.s)) entity.stamina = from.s;
+    if (finite(from.sm)) entity.maxStamina = from.sm;
     if (finite(from.h)) entity.health = from.h;
     if (finite(from.mh)) entity.maxHealth = from.mh;
     const down = Array.isArray(from.d) && finite(from.d[0]) && finite(from.d[1]) ? from.d : null;

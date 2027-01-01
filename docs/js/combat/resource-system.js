@@ -481,6 +481,11 @@
     const incomingPower = Math.max(0, Number.isFinite(Number(options.power)) ? Number(options.power) : 1); // For knockdown, mastery power scales duration.
     const durationOnly = def.durationStacksInstead === true; // Repeated knockdown applies additional seconds, not increased severity.
     if (!(incomingPower > 0) && (durationOnly || !def.multiplicativeStacks)) return null; // Zero-power status grants must not borrow a previous application's stronger potency or refresh its duration.
+    if (entity.coopOwner && window.CoopCreatures && options.mirrored !== true) { // Another co-op window runs them: it applies the effect, a copy here shows it until that window's own word arrives.
+      const stacks = durationOnly ? 1 : Math.max(1, Math.floor(Number(options.stacks) || 1));
+      if (!window.CoopCreatures.sendEffect(entity, 'status', { id, s: duration, c: Math.max(1, Math.floor(Number(options.stacks) || 1)), p: incomingPower, x: options.fromX, y: options.fromY, by: options.source })) return null;
+      if (durationOnly || !entity.coopCopy) return { id, name: def.name, durationS: duration, remainingS: duration, power: incomingPower, stacks, maxStacks: Number(def.maxStacks) || 1, modifiers: {}, source: options.source || null };
+    }
     const appliedAtMs = nowMs(); // Statuses use one monotonic runtime clock.
     cleanupTimedDebuffs(entity, appliedAtMs);
     const store = timedDebuffStore(entity, true); // Existing runtime-only status store.
@@ -506,6 +511,24 @@
     window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
+  }
+
+  // A co-op copy's effects as the window that runs the creature last said: `list` is [[id, stacks, power, seconds left]].
+  function mirrorTimedDebuffs(entity, list) {
+    for (const [id, stacks, power, remainingS] of list) {
+      if (!Object.hasOwn(TIMED_DEBUFFS, id) || id === 'knockdown') continue; // Prone is sent as a pose.
+      if (entity._timedCombatDebuffs) delete entity._timedCombatDebuffs[id];
+      applyTimedDebuff(entity, id, remainingS, { stacks, power, mirrored: true });
+    }
+  }
+
+  // Health a hit will probably take from a creature another co-op window runs, so "damage dealt" effects work at once here.
+  function estimateHealthLoss(entity, amount, opts = {}) {
+    if (!(amount > 0) || !(entity?.health > 0)) return 0;
+    let loss = amount * timedDebuffModifier(entity, 'incomingDamage') * exhaustionIncomingMultiplier(entity) * statModifier(entity, 'incomingHealthDamage');
+    if (opts.heavy) loss += Math.min(getAffliction(entity, 'bruisedHealth'), amount) * VULNERABILITY_CONVERSION_RATE;
+    for (const id in entity.afflictions) { const def = ENHANCED_RESOURCE_DEFS[id]; if (def?.resource === 'health') loss -= getAffliction(entity, id) * def.conversionRate; } // Reserves pay first.
+    return round1(clamp(loss, 0, entity.health));
   }
 
   // Read one materialized modifier without scanning, allocating or changing state.
@@ -1179,6 +1202,10 @@
   function bleedOut(entity, amount, options = {}) {
     const requested = Math.max(0, Number(amount) || 0); // Requested Bleeding Health conversion shown in Quick Attack diagnostics.
     const available = getAffliction(entity, "bleedingHealth"); // Existing buildup is the only legal source; Bleedout never invents Bleeding.
+    if (entity?.coopOwner && window.CoopCreatures) {
+      const sent = window.CoopCreatures.sendEffect(entity, 'bleedout', { a: requested }) ? round1(Math.min(requested, available)) : 0;
+      return { requested: round1(requested), available: round1(available), consumed: sent, damage: sent, source: options.source || null };
+    }
     const safe=wildlifeDotRecord(entity,'bleedingHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
     const consumed = removeAffliction(entity, "bleedingHealth", Math.min(requested, available)); // Exact buildup removed before its normal gradual tick can resolve it.
     const damage = consumed > 0 ? applySplitWildlifeDot(entity,'bleedingHealth',consumed,safeBefore,safeFloor,false) : 0; // Realizes consumed Bleeding immediately through the same enhanced-Health-aware damage path as normal Bleeding ticks.
@@ -1361,6 +1388,10 @@
   function applyHealthRecovery(entity, amount, regenerationKeys) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(entity?.health > 0)) return 0;
+    if (entity.coopOwner && window.CoopCreatures) { // Their own co-op window heals them.
+      const healed = Math.min(Math.max(0, Number(amount) || 0), Math.max(0, (Number(entity.maxHealth) || 0) - entity.health));
+      return healed > 0 && window.CoopCreatures.sendEffect(entity, 'heal', { a: Math.max(0, Number(amount) || 0) }) ? round1(healed) : 0;
+    }
     const before = Number(entity.health) || 0; // Used to keep resource-tick recovery from resurrecting dead actors or rounding tiny living Health to zero.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used so recovery and cap maintenance honor every installed maximum-Health reducer.
     const livingFloor = Math.min(before, effectiveMax); // Used to allow a lowered max-Health cap to reduce current Health while never reducing it further merely because recovery is rounded to tenths.
@@ -1732,6 +1763,7 @@
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Newborns do not enter prone/footing damage from combat.
     if (entity.prone) return 0;
+    if (entity.coopOwner && window.CoopCreatures) return amount > 0 && window.CoopCreatures.sendEffect(entity, 'footing', { a: amount, why: reason }) ? round1(amount) : 0; // Taken in the co-op window that runs them.
     if (!(amount > 0) || !Number.isFinite(entity.footing)) return 0;
     if (!options.effectiveCost) {
       amount *= footingLossMultiplier(entity); // Wind's accumulator already contains the mitigated cost; never apply resistance twice.
@@ -2393,7 +2425,7 @@
     getStackEffects,
     getHypedReserve,
     TIMED_DEBUFFS,
-    applyTimedDebuff,
+    applyTimedDebuff, mirrorTimedDebuffs, estimateHealthLoss,
     getTimedDebuff,
     sampleTimedDebuffModifier,
     getTimedDebuffs,
