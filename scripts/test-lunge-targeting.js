@@ -92,6 +92,14 @@ reset();
 assert.equal(LT.hasTargetInCone(cone),true);
 assert.equal(probes[0].opts.direction,cameraAim,'the hostile probe gets committed camera aim');
 assert.equal(impacts[4].direction,cameraAim,'the crate/burden AOE uses precisely the same aim direction');
+const frozenAim={x:1,y:0,z:0}; // The native probe must prefer the active lunge over the live aim callback.
+globalThis.HobunjiCombatCameraAlignment={activeLungeDirection:()=>frozenAim};
+player.lungeOriginMs=1008;
+reset();
+assert.equal(LT.hasTargetInCone(cone),true);
+assert.equal(probes[0].opts.direction,frozenAim);
+assert.equal(impacts[5].direction,frozenAim);
+delete globalThis.HobunjiCombatCameraAlignment;
 delete globalThis.Combat.deps;
 
 // Production's shared strike probe constructs one collider per contact query and retains roster order.

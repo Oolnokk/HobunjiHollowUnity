@@ -12104,7 +12104,8 @@
         }
         if (window.Fishing?.state?.active) { window.Fishing.close(); return; } // Dodge dismisses every fishing phase through the shared camera/pose cleanup.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
-        if (!player.prone && window.Combat?.isStaggered?.(player)) {
+        if (!player.prone && window.Combat?.isStaggered?.(player) && !player.climbing && !player.onClimbSurface && !player.onCliffBalcony) {
+          if (window.AttackCommit?.canCancel()) window.AttackCommit.cancelByDodge(); // A stagger escape cannot leave an earlier windup or lunge running.
           refreshDodgeMoveIntent(); // Standing stagger can prevent the normal input-to-movement update.
           performDodge();
           return;
@@ -37857,6 +37858,7 @@
           if (player.dodgeCooldownT > 0) return false;
           if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge');
           else player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+          window.Combat?.escapeStaggerWithDodge?.(player); // A paid balcony sidestep also escapes standing stagger without overriding ledge movement.
           player.dodgeCooldownT = DODGE_COOLDOWN_S;
           player.invulnUntil = performance.now() + DODGE_IFRAME_MS;
           window.CombatVocalizations?.playDodge?.(player);

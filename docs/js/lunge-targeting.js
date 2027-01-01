@@ -36,7 +36,7 @@
     };
     // Camera alignment freezes a reticle endpoint when the attack starts. Use
     // that same direction for enemies, crates, burdens and the committed AOE.
-    const aimed = root.Combat?.deps?.getPlayerMeleeAimDirection?.(); // Shared camera-aware bearing used by this lunge's exact collision probes.
+    const aimed = !hitTest.horizontalOnly && (root.HobunjiCombatCameraAlignment?.activeLungeDirection?.(player) || root.Combat?.deps?.getPlayerMeleeAimDirection?.()); // Native probes must share the frozen forward-only lunge bearing.
     if (!hitTest.horizontalOnly && Number.isFinite(aimed?.x) && Number.isFinite(aimed?.y) && Number.isFinite(aimed?.z)
       && Math.hypot(aimed.x, aimed.y, aimed.z) > 1e-6) opts.direction = aimed;
     const strikeNow = typeof performance !== 'undefined' ? performance.now() : 0; // Every attack ignores targets currently evading.

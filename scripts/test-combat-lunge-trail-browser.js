@@ -190,6 +190,7 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
             const tile=new THREE.Mesh(tileGeometry,tileMaterials[(x+z)%2]);tile.rotation.x=-Math.PI/2;tile.position.set((x-7.5)*.25,0,(z-7.5)*.25);ground.add(tile);
           }
           scene.add(ground);
+          camera.position.set(0,8,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);camera.updateMatrixWorld(true); // Restore the ground-facing view after the portrait test.
           const basePixels=await readPixels();
           ImpactRefraction.setModeSetting('full');
           ImpactRefraction.spawn({position:[0,.1,0],normal:[0,1,0],radius:1.2,strength:1,life:.55,scene});
@@ -204,6 +205,21 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
             if(Math.abs(refracted[i]-basePixels[i])>16){if(Math.hypot(x-size/2,y-size/2)<90)changed++;else outside++;}
           }
           const impact={drew,changed,outside,debug:ImpactRefraction.debugStats()};
+          ImpactRefraction.clear(); // Test a wall impact from an oblique view as well as a directly overhead ground impact.
+          ground.rotation.x=Math.PI/2;
+          camera.position.set(2,1,8);camera.up.set(0,1,0);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+          const wallBefore=await readPixels();
+          ImpactRefraction.spawn({position:[0,0,.1],normal:[0,0,1],tangent:[1,0,0],radius:1.2,strength:1,life:.55,scene});
+          ImpactRefraction.update(performance.now()+100);
+          const wallDrew=ImpactRefraction.renderPass(renderer,camera,target,scene);
+          const wallAfter=nodeMaterials?await renderer.readRenderTargetPixelsAsync(target,0,0,size,size):new Uint8Array(size*size*4);
+          if(!nodeMaterials)renderer.readRenderTargetPixels(target,0,0,size,size,wallAfter);
+          let wallChanged=0,wallOutside=0;
+          for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+            const i=(y*size+x)*4;
+            if(Math.abs(wallAfter[i]-wallBefore[i])>16){if(Math.hypot(x-size/2,y-size/2)<90)wallChanged++;else wallOutside++;}
+          }
+          impact.wall={drew:wallDrew,changed:wallChanged,outside:wallOutside};
           ImpactRefraction.dispose();scene.remove(ground);tileGeometry.dispose();tileMaterials.forEach(m=>m.dispose());
           // A live unrigged actor should still emit a visible authored
           // punishment burst even with no semantic mouth/limb sockets.
@@ -230,6 +246,7 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
       console.log(backend+' impact/status pixels: '+JSON.stringify({impact:result.impact,status:result.status}));
       assert.ok(result.impact.drew && result.impact.changed>30,backend+': refraction actually changes nearby pixels');
       assert.ok(result.impact.outside<20,backend+': no unrelated full-frame colour changes');
+      assert.ok(result.impact.wall.drew && result.impact.wall.changed>30 && result.impact.wall.outside<20,backend+': oblique wall impact changes nearby pixels only');
       assert.ok(result.status.debug.startedBursts===1&&result.status.debug.fallbackBirths>0&&result.status.particles.particles>0&&result.status.pixels>5,backend+': missing rig socket still produces visible authored particles');
       assert.deepEqual(errors, [], backend + ': no shader/page errors');
       assert.equal(result.early.meshes, 1, backend + ': one batched mesh');

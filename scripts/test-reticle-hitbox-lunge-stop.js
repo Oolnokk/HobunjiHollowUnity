@@ -414,6 +414,30 @@ player.x=128;windowStub.Combat.update(.016);
 assert.equal(player.x,128,'invulnerable target cannot rewind an ordinary lunge');
 assert.equal(player.lunging,true);
 delete target.invulnUntil;
+
+// Freeze an exact hostile endpoint while it is hittable, then dodge through
+// the lunge and regain vulnerability behind its already-travelled position.
+player.x=0;player.y=0;player.lunging=false;
+targetBox={min:{x:1.4,y:0,z:-.05},max:{x:1.6,y:1,z:.05}};
+deps.beginCombatLunge(192,.4,0,{rangePx:64,halfConeRad:.2});
+const bridge=windowStub.HobunjiCombatCameraAlignment; // The same production direction solver owns native and swept probes.
+const frozen=bridge.activeLungeTarget();
+assert.equal(frozen.source,'screen-reticle-box3');
+assert(frozen.forwardDirection.x>.99);
+target.invulnUntil=Infinity;
+player.x=128;windowStub.Combat.update(.016);
+assert.equal(player.x,128);
+delete target.invulnUntil;
+targetBox={min:{x:1.65,y:0,z:-.05},max:{x:1.8,y:1,z:.05}};
+const overshotDirection={}; // A strike fired here must keep facing forward.
+assert(bridge.resolveCommittedDirection(frozen,{x:2,y:.5,z:0},overshotDirection));
+assert(overshotDirection.x>.99);
+frozen.forwardDirection.x=-1;
+assert(bridge.activeLungeTarget().forwardDirection.x>.99,'diagnostic snapshots cannot mutate the committed bearing');
+player.x=144;windowStub.Combat.update(.016);
+assert.equal(player.x,144,'a victim recovering behind the overshot reticle cannot rewind the lunge');
+assert.equal(player.lunging,true);
+targetBox={min:{x:1.4,y:0,z:.02},max:{x:1.6,y:1,z:.12}};
 // The combo executor awards the extra travel, but this independent swept
 // stop must not cancel it on a victim still moving outside the strike.
 player.x = 0;
