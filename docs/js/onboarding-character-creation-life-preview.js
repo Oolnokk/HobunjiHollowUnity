@@ -67,7 +67,6 @@
     style.textContent = `
 #ob-overlay .ob-3d-view-toggle{position:absolute;right:8px;top:8px;z-index:4;padding:5px 7px;border:1px solid rgba(249,226,138,.38);border-radius:7px;background:rgba(0,0,0,.68);color:#f9e28a;font:8px/1.2 'DM Mono',ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
 #ob-overlay .ob-3d-canvas{transition:transform .18s ease;transform-origin:50% 30%}
-#ob-overlay .ob-3d-shell.ob-face-view .ob-3d-canvas{transform:translateY(18%) scale(2.25)}
 `;
     document.head.appendChild(style);
   }

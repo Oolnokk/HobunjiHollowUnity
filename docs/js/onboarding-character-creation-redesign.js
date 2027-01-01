@@ -579,7 +579,7 @@
   function renderPreviewFrame(sceneState) {
     const { renderer, scene, camera, shellOutlineMaterial, root } = sceneState;
     // One composition transaction covers base and outline. Gameplay renderers never see it.
-    const restoreComposition = window.hobunjiOnboardingCharacterCreationCameraComposition?.beginPreviewPose?.(root, camera);
+    const restoreComposition = window.hobunjiOnboardingCharacterCreationCameraComposition?.beginPreviewPose?.(root, camera, sceneState.zoom);
     try {
       const baseMask = camera.layers.mask;
       renderer.render(scene, camera);
@@ -732,7 +732,7 @@
       shell.addEventListener('click', event => {
         const control = event.target.closest('[data-ob-zoom]');
         if (!control || previewScene?.canvas !== canvas) return;
-        previewScene.zoom = Math.max(0.75, Math.min(2.5, previewScene.zoom * (control.dataset.obZoom === 'in' ? 1.25 : 0.8)));
+        previewScene.zoom = Math.max(0.75, Math.min(4, previewScene.zoom * (control.dataset.obZoom === 'in' ? 1.25 : 0.8)));
         updatePreviewCamera(previewScene);
       });
     }

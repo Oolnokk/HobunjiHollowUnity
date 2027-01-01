@@ -164,7 +164,8 @@ def build_mao(gender, boxes):
         eyes[side] = fit_eye(target, side == "left")
         out[area] = 0
     save(f"{folder}/ur-head_noeyes.png", out)
-    return {"eyeless": f"{folder}/ur-head_noeyes.png", "eyes": eyes}
+    return {"eyeless": f"{folder}/ur-head_noeyes.png", "overlays": "cosmetics/appearance/mao-ao/eyes/",  # Eye rings bend with the eyes.
+            "eyes": eyes}
 
 
 # ----------------------------------------------------- eyes painted on a surface

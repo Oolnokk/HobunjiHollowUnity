@@ -112,13 +112,13 @@
     const raw = rec?.appearance?.speciesId ? rec.appearance : rec?.avatarEditor?.rawExport?.appearance || null;
     const speciesId = String(raw?.speciesId || rec?.species || '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '') || null;
     const gender = raw?.gender === 'female' || raw?.gender === 'male' ? raw.gender : (rec?.gender === 'female' || rec?.gender === 'male' ? rec.gender : null);
-    return { speciesId, gender, bodyColors: raw?.bodyColors || null };
+    return { speciesId, gender, bodyColors: raw?.bodyColors || null, eyeLook: raw?.eyeLook || null };
   }
   function npcAppearance(npcId) { return appearanceOf(npcRecord(npcId)); }
   function playerAppearance() {
     const profile = window.__hobunjiPlayerProfile || {};
     const ap = profile.appearance || {};
-    return { speciesId: ap.speciesId || null, gender: ap.gender || null, bodyColors: ap.bodyColors || null, name: profile.nickname || profile.name || 'you' };
+    return { speciesId: ap.speciesId || null, gender: ap.gender || null, bodyColors: ap.bodyColors || null, eyeLook: ap.eyeLook || null, name: profile.nickname || profile.name || 'you' };
   }
   function likesFor(npcId) { return Array.isArray(cfg().likes?.[npcId]) ? cfg().likes[npcId] : []; }
   // Command-wheel previews use cached reservations; actual interactions read

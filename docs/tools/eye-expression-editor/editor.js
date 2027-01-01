@@ -94,7 +94,7 @@
   }
   function emptyValue() {
     return current.kind === 'mask' ? { upper: { x: 0, y: 0, rot: 0 }, lower: { x: 0, y: 0, rot: 0, curve: 0 } }
-      : { points: [[0, 0], [0, 0], [0, 0]], curves: [0, 0], thickness: 1, tip: 100, ends: [undefined, undefined] };
+      : { points: [[0, 0], [0, 0], [0, 0]], bend: 0, thickness: 1, tip: 100, ends: [undefined, undefined] };
   }
   // The eye the sliders drive: mirrored looks are always authored on the left.
   const editSide = () => editableSides().length < 2 ? editableSides()[0] : look().mirrored ? 'left' : byId('side').value;
@@ -112,11 +112,12 @@
     }
     const names = current.kind === 'stripe' ? ['Root (fixed to disk edge)', 'Middle point', 'Tip'] : ['Outer point', 'Middle point', 'Inner point'];
     range.points.forEach((point, i) => {
-      if (!point) return;
-      add(names[i], 'x', point.x, value.points[i], 0);
-      add(names[i], 'y (down +)', point.y, value.points[i], 1);
+      if (point) { // A stripe's root cannot move, but it can still bend.
+        add(names[i], 'x', point.x, value.points[i], 0);
+        add(names[i], 'y (down +)', point.y, value.points[i], 1);
+      }
+      if (i === 1 && range.bend) add(names[i], 'bend (− arch, + peak)', range.bend, value, 'bend', 0, 0.05);
     });
-    range.curves.forEach((limit, i) => add('Curves', `segment ${i + 1} (up +)`, limit, value.curves, i));
     if (current.kind === 'stripe') {
       add('Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
       add('Thickness', 'tip % of middle', range.tip, value, 'tip', 100, 1);
@@ -139,7 +140,7 @@
     const left = fields('left'); // Same ordering for both sides.
     const flat = current.kind === 'mask'
       ? ['upper', 'lower'].flatMap(w => Object.keys(speciesLimits()[w]).map(p => mirrored[w][p]))
-      : [...mirrored.points.flatMap(p => p ? [p.x, p.y] : []), ...mirrored.curves, ...[mirrored.thickness, mirrored.tip].filter(Boolean), ...(mirrored.ends || []).filter(Boolean)];
+      : [...mirrored.points.flatMap(p => p ? [p.x, p.y] : []), ...[mirrored.bend, mirrored.thickness, mirrored.tip].filter(Boolean), ...(mirrored.ends || []).filter(Boolean)];
     return left.length === flat.length ? flat[index] : field.limit;
   }
 
@@ -274,7 +275,7 @@
       if (current.kind === 'stripe') shape.points[0] = base.points[0];
       ctx.strokeStyle = side === editing ? '#ffd166' : 'rgba(255,209,102,.35)';
       ctx.beginPath();
-      Eyes.samplePath(shape.points, shape.curves).forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...toView([p.x, p.y])));
+      Eyes.samplePath(shape.points, shape.curves, null, shape.bend).forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...toView([p.x, p.y])));
       ctx.stroke();
       const range = Eyes.limitsForSide(current.kind, geo, speciesLimits(), side);
       shape.points.forEach((point, i) => {
@@ -439,7 +440,7 @@
   function merge(base, draft, madeFrom = base) {
     const out = structuredClone(base);
     for (const kind of ['mask', 'spline', 'stripe']) for (const key of Object.keys(out[kind])) {
-      if (draft?.[kind]?.[key] && JSON.stringify(madeFrom?.[kind]?.[key]) === JSON.stringify(base[kind][key])) out[kind][key] = draft[kind][key];
+      if (draft?.[kind]?.[key] && JSON.stringify(madeFrom?.[kind]?.[key]) === JSON.stringify(base[kind][key])) out[kind][key] = { ...out[kind][key], ...draft[kind][key] }; // Drafts saved before a setting existed keep its shipped range.
     }
     return out;
   }

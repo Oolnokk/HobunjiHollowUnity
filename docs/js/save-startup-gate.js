@@ -262,6 +262,8 @@
       ...(character.appearance?.bodyColors || {}),
     };
 
+    if (character.appearance?.eyeLook) profile.eyeLook = character.appearance.eyeLook; // Custom neutral eyes (js/custom-eyes.js).
+
     const gearClothing = savedPortraitClothing(character.gearInventory); // Same physical article as gameplay, without persisting migrations.
     if (!gearClothing || typeof gearClothing !== 'object') {
       profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor

@@ -958,6 +958,7 @@
       profile[key] = selected;
     }
     if (bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...bodyColors };
+    if (ap.eyeLook) profile.eyeLook = ap.eyeLook; // Custom neutral eyes (js/custom-eyes.js).
 
     // Apply equipped clothing (collections tab)
     const catalog    = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
@@ -1820,6 +1821,8 @@
         <div class="ob-section-label" style="margin-top:10px;">Cosmetics</div>
         <div class="ob-cosmetics">${slotsHtml || '<div class="ob-muted">None available.</div>'}</div>
 
+        <div id="ob-eyes" style="margin-top:10px;"></div>
+
         <div class="ob-section-label" style="margin-top:10px;">Primary Color</div>
         <div class="ob-swatches">${swatchRow(colorOpts, _colorAIdx, 'data-ob-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Color</div>
@@ -1944,6 +1947,7 @@
       const gData = spec[newG];
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
+      delete _state.appearance.eyeLook; // Eye shapes and their ranges belong to one species and gender.
       _state.appearance.speciesId = sid;
       _state.appearance.gender    = newG;
       _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
@@ -1963,6 +1967,7 @@
       const gData = SPECIES_DATA[_state.appearance.speciesId]?.[g];
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
+      delete _state.appearance.eyeLook;
       _state.appearance.gender    = g;
       _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
@@ -1981,6 +1986,12 @@
       else     { _state.appearance.cosmetics[slot] = null; } // Explicit None must clear the slot instead of re-enabling randomized defaults.
       schedulePreviewRender();
     }));
+
+    window.HobunjiCustomEyesControls?.mount(_el.querySelector('#ob-eyes'), {
+      speciesId: _state.appearance.speciesId, gender: _state.appearance.gender,
+      getLook: () => _state.appearance.eyeLook,
+      setLook: look => { if (look) _state.appearance.eyeLook = look; else delete _state.appearance.eyeLook; schedulePreviewRender(); },
+    });
 
     _el.querySelectorAll('[data-ob-a]').forEach(btn => btn.addEventListener('click', () => {
       const i    = parseInt(btn.dataset.obA);

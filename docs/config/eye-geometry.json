@@ -123,6 +123,7 @@
   "spline": {
     "mao-ao:male": {
       "eyeless": "fightersprites/mao-ao-m/untinted_regions/ur-head_noeyes.png",
+      "overlays": "cosmetics/appearance/mao-ao/eyes/",
       "eyes": {
         "left": {
           "points": [
@@ -180,6 +181,7 @@
     },
     "mao-ao:female": {
       "eyeless": "fightersprites/mao-ao-f/untinted_regions/ur-head_noeyes.png",
+      "overlays": "cosmetics/appearance/mao-ao/eyes/",
       "eyes": {
         "left": {
           "points": [

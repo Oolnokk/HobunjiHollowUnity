@@ -111,7 +111,7 @@
     ['js/npc-gifting.js?v=20261231hbcea1db', () => !!window.NpcGifting],
     ['js/favor-heart-balance.js?v=20261122tribalHeldMerge1', () => Number(window.NpcFavorBalance?.version) >= 1],
     ['config/npcs/clothing-patterns.js?v=20260924npcweave1', () => Number(window.HobunjiNpcClothingPatterns?.version) >= 1],
-    ['js/npc-wardrobe.js?v=20261227hf34a6e7', () => !!window.NpcWardrobe],
+    ['js/npc-wardrobe.js?v=20270101h2705d94', () => !!window.NpcWardrobe],
     ['js/clothing-weaving-npc-compat.js?v=20261105commissionaccept1', () => Number(window.ClothingWeavingNpcCompat?.version) >= 1],
     ['js/npc-furniture-wardrobe-bridge-v5.js?v=20261231hd751b07', () => Number(window.NpcFurnitureWardrobes?.version) >= 5],
     ['config/npcs/social-relations.js?v=20261225h22dd422', () => !!window.HobunjiNpcSocialRelationsConfig],

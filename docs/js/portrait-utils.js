@@ -211,6 +211,8 @@ function blinkUrlFor(headOverlayUrl) {
   return headOverlayUrl.replace(/\.png$/i, '_blink.png');
 }
 
+window.blinkUrlForPortraitLayer = blinkUrlFor; // Baked custom eyes (js/custom-eyes.js) supply their own blink frame.
+
 function getBlinkState(headUrl) {
   if (!headUrl) return null;
   let state = BLINK_STATE_BY_HEAD_URL.get(headUrl);
@@ -810,6 +812,7 @@ function getShadeFillCanvas(img, sourceKey, tint) {
 }
 
 function _imageForTint(img, sourceKey, tint) {
+  if (img?.hobunjiEyeKey) sourceKey = `${sourceKey}|${img.hobunjiEyeKey}`; // Baked custom-eye art shares its source URL.
   if (tint?.mode === 'hueSatFill') return getHueSatFillCanvas(img, sourceKey, tint);
   if (tint?.mode === 'shadeFill') return getShadeFillCanvas(img, sourceKey, tint);
   return img;
@@ -2150,6 +2153,17 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       if (!_mouthCached || (_mouthCached.portraitRetryAtMs && Date.now() >= _mouthCached.portraitRetryAtMs)) {
         loadImg(mouthSpriteUrl, PORTRAIT_OPTIONAL_LOAD).catch(() => {}); // Trigger only; pending/cooldown frames allocate nothing here.
       }
+    }
+  }
+  // Custom neutral eyes: sprites baked once per look (js/custom-eyes.js) stand in
+  // for the authored head overlay or goggle art, including the blink frame.
+  if (profile.eyeLook && window.HobunjiCustomEyes && !onlyOverwear && !onlyTorsoSprite && !onlyHeadSprite && !hatOnly) {
+    const eyeSprites = await window.HobunjiCustomEyes.bake({
+      speciesId: resolvedFighter?.speciesId || fighter?.speciesId, gender: resolvedFighter?.gender || fighter?.gender,
+      look: profile.eyeLook, urls: _allUrls, loadImage: loadImg,
+    });
+    if (eyeSprites) for (const [url, sprite] of eyeSprites) {
+      if (_allUrls.includes(url) && !layerImageOverrides?.has(url)) imgMap.set(url, sprite);
     }
   }
 

@@ -47,6 +47,13 @@ assert.deepStrictEqual(geometry.mask['rakakoan:male'].coveredEyes, ['right']);
 assert.ok(Eyes.controlPoint([0, 0], [10, 0], 2)[1] < 0);
 assert.ok(Eyes.controlPoint([10, 0], [0, 0], 2)[1] < 0);
 
+// Bend: 0 is the drawn curve, +1 a straight-sided peak, -1 an arch with steep legs.
+const peak = [[0, 10], [10, 0], [20, 10]];
+assert.deepStrictEqual(Eyes.samplePath(peak, [1, 1], null, 0), Eyes.samplePath(peak, [1, 1], null));
+assert.ok(Eyes.samplePath(peak, [1, 1], null, 1).every(p => Math.abs(p.y - Math.abs(p.x - 10)) < 1e-6), 'peak follows the chords');
+const arch = Eyes.samplePath(peak, [0, 0], null, -1);
+assert.ok(Math.abs(arch[0].tx) < 1e-6 && Math.abs(arch[24].ty) < 1e-6 && arch[12].y < 3.5, 'arch leaves the ends upright and crosses the middle flat');
+
 // Mirroring flips x/rotation, scales to the far eye, and mirrored limits contain mirrored values.
 for (const [kind, table] of [['mask', limits.mask], ['spline', limits.spline], ['stripe', limits.stripe]]) {
   for (const [key, range] of Object.entries(table)) {
@@ -56,14 +63,14 @@ for (const [kind, table] of [['mask', limits.mask], ['spline', limits.spline], [
     assert.ok(scale > 0.2 && scale < 1.2, `${key} scale ${scale}`);
     const left = kind === 'mask'
       ? { upper: { x: range.upper.x[1], y: range.upper.y[1], rot: range.upper.rot[1] }, lower: { x: range.lower.x[1], y: range.lower.y[0], rot: range.lower.rot[1], curve: range.lower.curve[1] } }
-      : { points: range.points.map(p => p ? [p.x[1], p.y[0]] : [0, 0]), curves: range.curves.map(c => c[1]) };
+      : { points: range.points.map(p => p ? [p.x[1], p.y[0]] : [0, 0]), bend: range.bend[1] };
     const right = Eyes.offsetsForSide(kind, entry, { mirrored: true, left }, 'right');
     const allowed = Eyes.limitsForSide(kind, entry, range, 'right');
     const inside = (v, [a, b]) => assert.ok(v >= a - 1e-9 && v <= b + 1e-9, `${key}: ${v} outside [${a},${b}]`);
     if (kind === 'mask') for (const lid of ['upper', 'lower']) for (const prop of Object.keys(allowed[lid])) inside(right[lid][prop], allowed[lid][prop]);
     else {
       allowed.points.forEach((p, i) => { if (p) { inside(right.points[i][0], p.x); inside(right.points[i][1], p.y); } });
-      allowed.curves.forEach((c, i) => inside(right.curves[i], c));
+      inside(right.bend, allowed.bend);
     }
   }
 }

@@ -38,7 +38,7 @@
   "js/sprite-recolor.js?v=20261231h5008c47",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261227engraving5",
-  "js/npc-wardrobe.js?v=20261227hf34a6e7",
+  "js/npc-wardrobe.js?v=20270101h2705d94",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
   "js/pants-garment-renderer.js?v=20261227h736d65f",

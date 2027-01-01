@@ -7,8 +7,10 @@
 //
 // A custom eye is stored as offsets from the species default:
 //   mask   { upper:{x,y,rot}, lower:{x,y,rot,curve} }   eyelid cut-outs
-//   spline { points:[[dx,dy]×3], curves:[c0,c1] }       drawn eyes
+//   spline { points:[[dx,dy]×3], bend }     drawn eyes
 //   stripe the same, with points[0] pinned to the face-disk edge
+// `bend` is the middle point's, -1..1: 0 is as drawn, -1 turns the whole line
+// into an arch, +1 into a sharp peak.
 // A stripe value also carries `thickness`, the middle's multiplier (1 = as
 // drawn), and `tip`, the inner end's thickness as a percentage of the middle's.
 // Engh-sho's drawn slits have `thickness` too, with `ends`: [outer, inner] as
@@ -43,18 +45,48 @@
     return [(a[0] + b[0]) / 2 + nx * curve * 2, (a[1] + b[1]) / 2 + ny * curve * 2];
   }
 
+  // The two cubic segments of an eye line. `curves` is the drawn shape; `bend`
+  // pulls its handles toward a dome (negative: legs leaving the ends square to
+  // the eye's width, flat over the middle) or a pointed peak (positive).
+  const DOME = 0.5523; // Handle length that makes a cubic a quarter ellipse.
+  function segments(points, curves, bend = 0) {
+    const [p0, p1, p2] = points;
+    const width = Math.hypot(p2[0] - p0[0], p2[1] - p0[1]) || 1;
+    const along = [(p2[0] - p0[0]) / width, (p2[1] - p0[1]) / width], across = [-along[1], along[0]];
+    const amount = clamp(bend, -1, 1);
+    const toward = (h, target, k) => [h[0] + (target[0] - h[0]) * k, h[1] + (target[1] - h[1]) * k];
+    return [0, 1].map(seg => {
+      const a = points[seg], b = points[seg + 1], c = controlPoint(a, b, curves[seg]);
+      const end = seg ? b : a;
+      const drawn = vertex => [vertex[0] + (c[0] - vertex[0]) * 2 / 3, vertex[1] + (c[1] - vertex[1]) * 2 / 3];
+      let atEnd = drawn(end), atMiddle = drawn(p1);
+      if (amount < 0) {
+        const run = (p1[0] - end[0]) * along[0] + (p1[1] - end[1]) * along[1];
+        const rise = (p1[0] - end[0]) * across[0] + (p1[1] - end[1]) * across[1];
+        atEnd = toward(atEnd, [end[0] + across[0] * rise * DOME, end[1] + across[1] * rise * DOME], -amount);
+        atMiddle = toward(atMiddle, [p1[0] - along[0] * run * DOME, p1[1] - along[1] * run * DOME], -amount);
+      } else if (amount > 0) {
+        atEnd = toward(atEnd, [end[0] + (p1[0] - end[0]) / 3, end[1] + (p1[1] - end[1]) / 3], amount);
+        atMiddle = toward(atMiddle, [p1[0] + (end[0] - p1[0]) / 3, p1[1] + (end[1] - p1[1]) / 3], amount);
+      }
+      return seg ? [a, atMiddle, atEnd, b] : [a, atEnd, atMiddle, b];
+    });
+  }
+
   // Samples along both segments: position, unit tangent, arc length and radius.
-  function samplePath(points, curves, radii, perSegment = 24) {
+  function samplePath(points, curves, radii, bend, perSegment = 24) {
     const out = [];
     let length = 0;
+    const cubics = segments(points, curves, bend);
     for (let seg = 0; seg < 2; seg++) {
-      const a = points[seg], b = points[seg + 1], c = controlPoint(a, b, curves[seg]);
+      const [a, c, d, b] = cubics[seg];
       for (let i = seg ? 1 : 0; i <= perSegment; i++) {
         const t = i / perSegment, u = 1 - t;
-        const x = u * u * a[0] + 2 * u * t * c[0] + t * t * b[0];
-        const y = u * u * a[1] + 2 * u * t * c[1] + t * t * b[1];
-        let tx = 2 * u * (c[0] - a[0]) + 2 * t * (b[0] - c[0]);
-        let ty = 2 * u * (c[1] - a[1]) + 2 * t * (b[1] - c[1]);
+        const x = u * u * u * a[0] + 3 * u * u * t * c[0] + 3 * u * t * t * d[0] + t * t * t * b[0];
+        const y = u * u * u * a[1] + 3 * u * u * t * c[1] + 3 * u * t * t * d[1] + t * t * t * b[1];
+        let tx = 3 * u * u * (c[0] - a[0]) + 6 * u * t * (d[0] - c[0]) + 3 * t * t * (b[0] - d[0]);
+        let ty = 3 * u * u * (c[1] - a[1]) + 6 * u * t * (d[1] - c[1]) + 3 * t * t * (b[1] - d[1]);
+        if (Math.hypot(tx, ty) < 1e-6) { tx = b[0] - a[0]; ty = b[1] - a[1]; }
         const tl = Math.hypot(tx, ty) || 1;
         tx /= tl; ty /= tl;
         const previous = out[out.length - 1];
@@ -78,7 +110,8 @@
   function applyOffsets(base, offsets) {
     return {
       points: base.points.map((p, i) => [p[0] + (offsets?.points?.[i]?.[0] || 0), p[1] + (offsets?.points?.[i]?.[1] || 0)]),
-      curves: base.curves.map((c, i) => c + (offsets?.curves?.[i] || 0)),
+      curves: base.curves,
+      bend: offsets?.bend || 0,
       radii: base.radii && radiiFor(base.radii, offsets),
     };
   }
@@ -86,7 +119,7 @@
   // Black hand-drawn stroke as antialiased RGBA in its own bounding box.
   // `thin` (< 1) narrows the line, which is all a blink is.
   function renderStroke(eye, { seed = 1, wobble = WOBBLE_PX, thin = 1 } = {}) {
-    const path = samplePath(eye.points, eye.curves, eye.radii);
+    const path = samplePath(eye.points, eye.curves, eye.radii, eye.bend);
     for (const p of path) {
       const bend = (noise(p.s * 0.22, seed) * 0.72 + noise(p.s * 0.75, seed + 202) * 0.28) * wobble;
       p.x -= p.ty * bend; p.y += p.tx * bend;
@@ -306,12 +339,12 @@
   function warpStripe(prepared, base, offsets, { thin = 1 } = {}) {
     const { stripe, disk, depth, fill, bounds } = prepared;
     const { width, height } = stripe;
-    const moved = applyOffsets({ ...base, radii: null }, { points: [null, offsets?.points?.[1], offsets?.points?.[2]], curves: offsets?.curves });
+    const moved = applyOffsets({ ...base, radii: null }, { points: [null, offsets?.points?.[1], offsets?.points?.[2]], bend: offsets?.bend });
     const thickness = offsets?.thickness || 1, tip = (offsets?.tip ?? 100) / 100;
-    const from = samplePath(base.points, base.curves, null), to = samplePath(moved.points, moved.curves, null);
+    const from = samplePath(base.points, base.curves, null), to = samplePath(moved.points, moved.curves, null, moved.bend);
     const total = from[from.length - 1].s;
     const middle = from[(from.length - 1) / 2].s; // The samples split evenly between the two segments.
-    const changed = thin !== 1 || thickness !== 1 || tip !== 1 || moved.points.some((p, i) => p[0] !== base.points[i][0] || p[1] !== base.points[i][1]) || moved.curves.some((c, i) => c !== base.curves[i]);
+    const changed = thin !== 1 || thickness !== 1 || tip !== 1 || moved.points.some((p, i) => p[0] !== base.points[i][0] || p[1] !== base.points[i][1]) || moved.bend !== 0;
     if (!changed) return { width, height, data: new Uint8ClampedArray(stripe.data) };
     // The middle node also carries the root half along with it, not just in
     // proportion to the distance from the root.
@@ -358,6 +391,64 @@
     return inkOutline(out, disk, depth, (base.outline || 3) * (thin < 1 ? 0.7 : 1), box);
   }
 
+  // ── Eye decorations ──────────────────────────────────────
+  // Connected blobs of paint, as lists of pixel indices.
+  function blobs({ width, height, data }) {
+    const seen = new Uint8Array(width * height), out = [];
+    for (let start = 0; start < width * height; start++) {
+      if (seen[start] || !data[start * 4 + 3]) continue;
+      const list = [start];
+      seen[start] = 1;
+      for (let n = 0; n < list.length; n++) {
+        const x = list[n] % width, y = (list[n] - x) / width;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const px = x + dx, py = y + dy, i = py * width + px;
+          if (px < 0 || py < 0 || px >= width || py >= height || seen[i] || !data[i * 4 + 3]) continue;
+          seen[i] = 1;
+          list.push(i);
+        }
+      }
+      out.push(list);
+    }
+    return out;
+  }
+
+  // Bend art drawn around the eyes (the Mao'ao eye rings) the way its eye was bent.
+  // `eyes` is [{ base, moved }]; each blob follows the eye it sits nearest.
+  function warpOverlay(image, eyes) {
+    const { width, height } = image;
+    const out = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    const paths = eyes.map(({ base, moved }) => ({ from: samplePath(base.points, base.curves, null), to: samplePath(moved.points, moved.curves, null, moved.bend), middle: base.points[1] }));
+    for (const blob of blobs(image)) {
+      const only = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+      let x0 = width, y0 = height, x1 = 0, y1 = 0, cx = 0, cy = 0;
+      for (const i of blob) {
+        const x = i % width, y = (i - x) / width;
+        only.data.set(image.data.subarray(i * 4, i * 4 + 4), i * 4);
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); cx += x; cy += y;
+      }
+      cx /= blob.length; cy /= blob.length;
+      const far = p => Math.hypot(p.middle[0] - cx, p.middle[1] - cy);
+      const { from, to } = paths.reduce((a, b) => far(b) < far(a) ? b : a);
+      const vertex = (x, y) => {
+        let dx = 0, dy = 0, sum = 0;
+        for (let i = 0; i < from.length; i++) {
+          const k = 1 / ((x - from[i].x) ** 2 + (y - from[i].y) ** 2 + 8) ** 2;
+          dx += (to[i].x - from[i].x) * k; dy += (to[i].y - from[i].y) * k; sum += k;
+        }
+        return { u: x, v: y, x: x + dx / sum, y: y + dy / sum };
+      };
+      const columns = x1 - x0 + 3, mesh = [];
+      for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) mesh.push(vertex(x, y));
+      for (let j = 0; j + 1 < mesh.length / columns; j++) for (let i = 0; i + 1 < columns; i++) {
+        const k = j * columns + i;
+        drawTriangle(only, out, mesh[k], mesh[k + 1], mesh[k + columns + 1]);
+        drawTriangle(only, out, mesh[k], mesh[k + columns + 1], mesh[k + columns]);
+      }
+    }
+    return out;
+  }
+
   // ── Looks and limits ─────────────────────────────────────
   // Size of the right eye relative to the left, so a mirrored (or limited) far
   // eye moves in proportion. A lid-mask eye has its own height ratio (`ry`): the
@@ -376,7 +467,7 @@
       const lid = v => v && { x: -(v.x || 0) * scale, y: (v.y || 0) * tall, rot: -(v.rot || 0), ...(v.curve === undefined ? {} : { curve: v.curve * tall }) };
       return { upper: lid(value.upper), lower: lid(value.lower) };
     }
-    return { points: (value.points || []).map(p => p && [-p[0] * scale, p[1] * scale]), curves: (value.curves || []).map(c => c * scale), thickness: value.thickness, tip: value.tip, ends: value.ends && [...value.ends] };
+    return { points: (value.points || []).map(p => p && [-p[0] * scale, p[1] * scale]), bend: value.bend, thickness: value.thickness, tip: value.tip, ends: value.ends && [...value.ends] };
   }
 
   function offsetsForSide(kind, entry, look, side) {
@@ -395,11 +486,11 @@
       const lid = l => l && { x: flip(l.x), y: same(l.y), rot: flip(l.rot, 1), ...(l.curve ? { curve: same(l.curve) } : {}) };
       return { upper: lid(limits.upper), lower: lid(limits.lower) };
     }
-    return { points: limits.points.map(p => p && { x: flip(p.x), y: same(p.y) }), curves: limits.curves.map(same), thickness: limits.thickness, tip: limits.tip, ends: limits.ends };
+    return { points: limits.points.map(p => p && { x: flip(p.x), y: same(p.y) }), bend: limits.bend, thickness: limits.thickness, tip: limits.tip, ends: limits.ends };
   }
 
   global.HobunjiEyeShapes = Object.freeze({
     SIDES, controlPoint, samplePath, applyOffsets, drawnEnd, renderStroke, lidOutline, cutLids,
-    prepareStripe, warpStripe, sideScale, mirrorOffsets, offsetsForSide, limitsForSide,
+    prepareStripe, warpStripe, warpOverlay, sideScale, mirrorOffsets, offsetsForSide, limitsForSide,
   });
 })(typeof window === 'object' ? window : globalThis);
