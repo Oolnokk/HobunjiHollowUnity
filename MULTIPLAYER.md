@@ -326,6 +326,9 @@ In the second window load the **same world with a different farmer**. Either win
   function. What the guest gives leaves their bag when they ask and returns if the host refuses; what they receive comes
   with the host's yes, graded with the guest's skills. Functions the host runs for a guest take `given` and then must not
   touch the host's bag. A new way to change an animal must ask through this module or refuse guests.
+- **Taking an animal.** One the owner marked "Farmhands may take it" can be taken by any farmhand, without the livestock
+  grant (`take` in `coop-farm-animals.js`, `releaseStableableLivestock` in `farm-panel-core.js`). It leaves the host's farm
+  and its breeding pairs, then goes into the stable in the guest's window, which saves that farmer at once.
 - **The larger farm buildings** (`coop-farm-buildings.js`: mills, smokehouse, jerky house, compost bin, Seed Maker). A farmhand
   with the storage grant may queue, collect and deliver, and with the planting grant spread compost. Same rule as the animals:
   `farm-production.js` changes nothing in a guest's window and asks the host. Ingredients leave the guest's bag with their
@@ -350,7 +353,7 @@ In the second window load the **same world with a different farmer**. Either win
   guest leaves. World-level fields always stay the host's. The farmer who owns the world can only host it.
 
 **Not done yet:** Guests see outdoor furniture, buildings, processors and animals change but cannot place
-or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
+or build them outdoors, cannot sell or buy animals, pair one from their stable, use
 incubators or Honeyfuzzle Houses, and cannot change
 the walls of their cabin. Farm plot plans are not
 sent live.

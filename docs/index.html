@@ -563,8 +563,8 @@
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-indoors.js?v=1"></script> <!-- Caves, mines, forts and ruins shared by the co-op windows in them: which build of a floor, rocks, holes, puzzles, levers. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
-  <script src="js/coop-farm-objects.js?v=1"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
-  <script src="js/coop-farm-animals.js?v=1"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
+  <script src="js/coop-farm-objects.js?v=20270101h7cc90d7"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
+  <script src="js/coop-farm-animals.js?v=20270101hf888df4"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
   <script src="js/coop-farm-buildings.js?v=1"></script> <!-- A co-op guest working the larger farm buildings. Initialised by game.js; asked by farm-production.js, answered through coop-farm-objects.js. -->
   <script src="js/coop-world.js?v=1"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-session.js?v=20270101hf8a1f1e"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
@@ -1061,7 +1061,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20270101h87b68d1"></script>
+  <script src="js/farm-panel.js?v=20270101h616dd3f"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -3424,7 +3424,7 @@
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
-  <script src="js/loading-screen-runtime.js?v=20261228hb8cecc1"></script>
+  <script src="js/loading-screen-runtime.js?v=20270101h583faf0"></script>
   <script id="hobunjiBootHandoff">
     // If the lore loader is late or failed, keep the diagnostic splash only
     // until another real foreground (save menu, recovery gate, game) exists.
