@@ -21,7 +21,7 @@
   // Euler values are the gameplay ANCHOR (Shattercasks applies their inverse to the infant).
   const DEFAULT_PROFILE = {
     held: { pivot: 'posterior', position: { x: 0, y: 0, z: 0 }, rotation: { x: 4.95, y: -50.46, z: -64.53 }, size: 1,
-      posteriorOffset: { x: .11, y: .075, z: .13 } },
+      posteriorOffset: { x: .066, y: .075, z: .12 } }, // X keeps the 60%-size newborn centered on the chest.
     // Back pivots at the NECK: whatever the newborn's size, its head peeks over the shoulder line
     // (same pose as a posterior pivot at {.065,.19,-.07} for the verified Mao'ao newborn).
     back: { pivot: 'neck', position: { x: 0, y: 0, z: 0 }, rotation: { x: -174.07, y: -.94, z: 171.05 }, size: 1,
@@ -32,6 +32,9 @@
     },
     elbows: { left: null, right: null }, // Attack Animation Editor convention: shoulder-relative XYZ; unset retains legacy arm aiming.
   };
+  // Held default tuned on the newborn before its 60% stage size (STAGE_OVERALL in
+  // character-age-rig-config.js). Grips clear the carrier's hands, so they did not change.
+  const PREVIOUS_HELD_OFFSET = { x: .11, y: .075, z: .13 };
   const PIVOTS = new Set(['posterior', 'neck']); // Anatomical mount pivots; anything else is legacy portrait space.
   const axes = ['x', 'y', 'z']; // Shared coordinate axes in the authoring schema and live carryable definition.
   const finite = (value, fallback, limit = 10) => {
@@ -95,6 +98,11 @@
       if (parsed.back.posteriorOffset && typeof parsed.back.posteriorOffset === 'object'
           && parsed.back.posteriorOffset.x === .0581) {
         parsed.back.posteriorOffset.x = DEFAULT_PROFILE.back.posteriorOffset.x;
+        migrated = true;
+      }
+      const savedHeld = parsed.held.posteriorOffset;
+      if (savedHeld && axes.every(axis => savedHeld[axis] === PREVIOUS_HELD_OFFSET[axis])) {
+        parsed.held.posteriorOffset = { ...DEFAULT_PROFILE.held.posteriorOffset };
         migrated = true;
       }
       profile = normalize(parsed);

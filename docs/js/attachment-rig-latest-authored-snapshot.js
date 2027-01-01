@@ -12,8 +12,8 @@
   const urls = [
     new URL('../config/character-rig-scale-defaults.js?v=20261230had1a7c2', base).href,
     ...(needsAgeAuthoring ? [
-      new URL('../config/romance-config.js?v=20261231h87105e8', base).href, // Authoring stage defaults precede lineup registration.
-      new URL('character-age-rig-config.js?v=20261231ha7e3702', base).href, // Shared runtime/author age proportions.
+      new URL('../config/romance-config.js?v=20270101h97414f9', base).href, // Authoring stage defaults precede lineup registration.
+      new URL('character-age-rig-config.js?v=20270101h1256306', base).href, // Shared runtime/author age proportions.
     ] : []),
     new URL('mammakhbuur-species-runtime.js?v=20261221hcc60c37', base).href,
     new URL('nuhongan-species-runtime.js?v=20261221h488a347', base).href,
