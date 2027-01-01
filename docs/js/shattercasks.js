@@ -164,6 +164,7 @@
     for(const burden of [held,backCarried])burden?.group?.parent?.remove?.(burden.group);
     storeIdentity=identity;persisted.clear();terrainHistory.clear();pileHistory.clear();looseFruitHistory.clear();retiredWagonFruitIds.clear();records.clear();placementCache.clear();
     held=null;backCarried=null;observedCarrier=null;observedAttackAt=null; // A different world must not inherit physical charges.
+    window.WagonPrototype?.cargoRegistryReset?.(); // Like a zone eviction, a cycle change invalidates the wagon's registry entries.
     promptClaim='';
     if (identity.startsWith('session|')) return;
     try {
@@ -1624,6 +1625,10 @@
   }
   // A zone scene may be rebuilt while a nonpersistent physical Burden lives on a family NPC.
   // Repair only the registry entry; never create a duplicate Burden, move a held object, or reset its grip.
+  function isRegisteredBurden(burden, targetScene=null) {
+    const rec=records.get(burden?.mapId); // Registry identity, not the presence of a visible model, proves interaction ownership.
+    return !!burden&&!burden.exploded&&!!rec&&(!targetScene||rec.scene===targetScene)&&rec.vases.get(burden.id)===burden;
+  }
   function rebindRegisteredBurden(burden) {
     const mapId=area(),targetScene=scene();
     if(!burden||burden.exploded||burden.mapId!==mapId||!targetScene)return false;
@@ -1785,19 +1790,22 @@
   function handToCarrier(burden,carrier) {
     const rec=records.get(burden?.mapId);
     if(!rec||burden.exploded||burden.flying)return false;
-    if(burden===held||burden===backCarried)claimFromPlayer(burden);
+    const wasPlayer=isPlayerCarried(burden); // Persist the completed hand-off, not the intermediate detached state.
+    if(wasPlayer)claimFromPlayer(burden);
     rec.scene.add(burden.group);
     burden.group.quaternion?.identity?.();burden.group.scale?.setScalar?.(1);
     burden.carried=true;burden.enemyCarrier=carrier||null;
     burden.plinthAttached=false;burden.plinthAnchor=null;burden.plinthSurfaceId='';
     prompt();
+    if(wasPlayer&&burden.payloadId)window.PersistentBurdens?.captureCarryChange?.(burden);
     return true;
   }
   // Sets any burden down on open ground nearest (x, z) and makes it an ordinary loose burden again.
   function setDownAt(burden,x,z) {
     const rec=records.get(burden?.mapId);
     if(!rec||burden.exploded)return false;
-    if(burden===held||burden===backCarried)claimFromPlayer(burden);
+    const wasPlayer=isPlayerCarried(burden); // Save the final ground position even if the next tick never runs.
+    if(wasPlayer)claimFromPlayer(burden);
     const origin=nearestOpen(grid(),Math.floor(x),Math.floor(z),4)||{col:Math.floor(x),row:Math.floor(z)};
     downwardFalls.delete(burden.id);
     burden.col=origin.col;burden.row=origin.row;
@@ -1808,6 +1816,7 @@
     burden.plinthAttached=false;burden.plinthAnchor=null;burden.plinthSurfaceId='';
     refreshMeshBounds(burden);
     prompt();
+    if(wasPlayer&&burden.payloadId)window.PersistentBurdens?.captureCarryChange?.(burden);
     return true;
   }
   // Is this scene group a burden in someone's arms or on their back (any carrier)?
@@ -1862,6 +1871,7 @@
     setHeldRearXray(burden);
     Object.assign(lastEquipment, switchEquipment());
     lastEvent = 'retrieved ' + burden.id + ' from burden plinth';
+    if(burden.payloadId)window.PersistentBurdens?.captureCarryChange?.(burden);
     prompt();
     deps()?.refreshActionBar?.();
     deps()?.showToast?.('Carrying ' + burden.displayName + ' — Action 1: hold and release to throw; Action 2: drop.', false);
@@ -2165,6 +2175,7 @@
     flight={vase:c,origin,target,profile,state,t:0};
     try{c.onThrow?.(c,active);}catch(error){console.warn('[burden] throw callback failed',error);}
     lastEvent='launched ' + c.displayName + ' ' + c.id;
+    if(c.payloadId)window.PersistentBurdens?.captureCarryChange?.(c);
     return true;
   }
   function updateShatterThrow(dt){
@@ -3395,7 +3406,7 @@
     init,releaseZone,RADIUS,FRUIT_RADIUS,Burden,registerFruit,rebindFruitBranch,pickUpFruit,discardFruit,releaseFruitFromTree,
     backCarriedInfo,backCarrierPosition,
     hasBackBurden:()=>!!backCarried&&!backCarried.exploded, // Allocation-free per-frame form of backCarriedInfo.
-    stowOnBack,takeFromBack,restorePlayerCarry,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
+    stowOnBack,takeFromBack,restorePlayerCarry,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,isRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
     claimFromPlayer,handToCarrier,setDownAt,isPlayerCarried,isCarriedGroup,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
