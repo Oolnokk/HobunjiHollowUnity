@@ -1,0 +1,91 @@
+// Custom neutral eyes: the shared shape rules, and that the shipped geometry,
+// limits and generated art agree. Run: node scripts/run-tests.js eye-shapes
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const docs = path.join(__dirname, '..', 'docs');
+require(path.join(docs, 'js', 'eye-shapes.js'));
+const Eyes = globalThis.HobunjiEyeShapes;
+const read = name => JSON.parse(fs.readFileSync(path.join(docs, 'config', name), 'utf8'));
+const geometry = read('eye-geometry.json'), limits = read('eye-limits.json');
+
+// Every generated asset exists, and every editable species has limits.
+const files = [];
+for (const entry of Object.values(geometry.mask)) files.push(entry.urHead);
+for (const entry of Object.values(geometry.spline)) files.push(entry.eyeless);
+for (const entry of Object.values(geometry.stripe)) files.push(entry.eyeless, ...Object.values(entry.eyes).map(e => e.image));
+for (const file of files) assert.ok(fs.existsSync(path.join(docs, 'assets', file)), `missing ${file}`);
+for (const kind of ['spline', 'stripe']) assert.deepStrictEqual(Object.keys(limits[kind]).sort(), Object.keys(geometry[kind]).sort());
+assert.deepStrictEqual(Object.keys(limits.mask).sort(), Object.keys(geometry.mask).filter(k => !k.startsWith('rakakoan')).sort());
+
+// The default pose is always allowed.
+const walk = (node, visit) => Array.isArray(node) && typeof node[0] === 'number' ? visit(node) : node && typeof node === 'object' && Object.values(node).forEach(v => walk(v, visit));
+walk({ m: limits.mask, s: limits.spline, t: limits.stripe }, ([a, b]) => assert.ok(a <= 0 && b >= 0, `range [${a},${b}] excludes the default`));
+
+// A stripe's root is pinned to the disk edge.
+for (const value of Object.values(limits.stripe)) assert.strictEqual(value.points[0], null);
+
+// Every default spline runs one way: outer → middle → inner, never folded back.
+for (const [key, entry] of Object.entries(geometry.spline)) {
+  for (const [side, eye] of Object.entries(entry.eyes)) {
+    const [a, b, c] = eye.points.map(p => p[0]);
+    assert.ok(side === 'left' ? a < b && b < c : a > b && b > c, `${key} ${side} is folded: ${a}, ${b}, ${c}`);
+  }
+}
+
+// Rakako'an patches cover one eye.
+assert.deepStrictEqual(geometry.mask['rakakoan:male'].coveredEyes, ['right']);
+
+// Positive curve bulges up in either drawing direction.
+assert.ok(Eyes.controlPoint([0, 0], [10, 0], 2)[1] < 0);
+assert.ok(Eyes.controlPoint([10, 0], [0, 0], 2)[1] < 0);
+
+// Mirroring flips x/rotation, scales to the far eye, and mirrored limits contain mirrored values.
+for (const [kind, table] of [['mask', limits.mask], ['spline', limits.spline], ['stripe', limits.stripe]]) {
+  for (const [key, range] of Object.entries(table)) {
+    const entry = geometry[kind][key];
+    if (!entry.eyes.right) continue;
+    const scale = Eyes.sideScale(kind, entry, 'right');
+    assert.ok(scale > 0.2 && scale < 1.2, `${key} scale ${scale}`);
+    const left = kind === 'mask'
+      ? { upper: { x: range.upper.x[1], y: range.upper.y[1], rot: range.upper.rot[1] }, lower: { x: range.lower.x[1], y: range.lower.y[0], rot: range.lower.rot[1], curve: range.lower.curve[1] } }
+      : { points: range.points.map(p => p ? [p.x[1], p.y[0]] : [0, 0]), curves: range.curves.map(c => c[1]) };
+    const right = Eyes.offsetsForSide(kind, entry, { mirrored: true, left }, 'right');
+    const allowed = Eyes.limitsForSide(kind, entry, range, 'right');
+    const inside = (v, [a, b]) => assert.ok(v >= a - 1e-9 && v <= b + 1e-9, `${key}: ${v} outside [${a},${b}]`);
+    if (kind === 'mask') for (const lid of ['upper', 'lower']) for (const prop of Object.keys(allowed[lid])) inside(right[lid][prop], allowed[lid][prop]);
+    else {
+      allowed.points.forEach((p, i) => { if (p) { inside(right.points[i][0], p.x); inside(right.points[i][1], p.y); } });
+      allowed.curves.forEach((c, i) => inside(right.curves[i], c));
+    }
+  }
+}
+
+// Drawn eyes: a default stroke has ink, and a blink is the same line, thinner.
+const eye = geometry.spline['mao-ao:male'].eyes.left;
+const ink = stroke => stroke.data.reduce((sum, v, i) => (i % 4 === 3 ? sum + v : sum), 0);
+const open = Eyes.renderStroke(eye), shut = Eyes.renderStroke(eye, { thin: 0.5 });
+assert.ok(ink(open) > 0 && ink(shut) < ink(open) * 0.75, 'blink thins the line');
+assert.deepStrictEqual(Eyes.renderStroke(eye).data, open.data, 'wobble is deterministic');
+
+// Stripes: untouched at default; when moved, pixels flush with the disk edge stay put.
+const width = 60, height = 40;
+const image = test => {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (test(x, y)) data[(y * width + x) * 4 + 3] = 255;
+  return { width, height, data };
+};
+const disk = image((x, y) => x >= 5 && x < 55 && y >= 5 && y < 35);
+const stripe = image((x, y) => x >= 5 && x < 35 && y >= 17 && y < 23);
+const base = { points: [[5, 20], [20, 20], [34, 20]], curves: [0, 0] };
+const prepared = Eyes.prepareStripe(stripe, disk);
+assert.deepStrictEqual(Eyes.warpStripe(prepared, base, { points: [[0, 0], [0, 0], [0, 0]], curves: [0, 0] }).data, stripe.data);
+const moved = Eyes.warpStripe(prepared, base, { points: [[0, 0], [0, 4], [0, 8]], curves: [0, 0] });
+const alpha = (img, x, y) => img.data[(y * img.width + x) * 4 + 3];
+assert.strictEqual(alpha(moved, 5, 20), 255, 'flush edge keeps its place');
+assert.strictEqual(alpha(moved, 5, 16), 0, 'flush edge does not grow');
+assert.ok(alpha(moved, 30, 26) > 128, 'tip follows the spline');
+assert.strictEqual(alpha(moved, 30, 18), 0, 'tip leaves its old place');
+
+console.log('eye shapes: ok');

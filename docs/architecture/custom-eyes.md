@@ -1,0 +1,34 @@
+# Custom neutral eyes
+
+Players and NPCs get their own resting eye shape. **Status: art and limits tool
+are built; the portrait renderer, character creator and NPC data do not use them
+yet.** The game still draws the original baked eyes.
+
+| Family | Species | Customization |
+|---|---|---|
+| Lid masks | Kenkari, Rakako'an, Porakaneki, Mashtzarr, Mammakhbuur | upper lid x/y/rotation; lower lid x/y/rotation/convexity. Added on top of the expression masks |
+| Drawn eyes | Mao'ao, Engh-sho (on snow goggles, no blink), Omgurku | 3 points and 2 segment curves; a blink is the line thinned |
+| Stripes | Tletingan, Longoran, Nuhongan | stripe sprite bent on a 3-point spline; root pinned to the disk edge |
+
+Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
+(screen-left) eye.
+
+## Pieces
+
+- `scripts/build-eye-assets.py` writes the eyeless / stripe PNGs beside the
+  originals and `config/eye-geometry.json` (dot-eye positions, default splines
+  fitted to the baked eyes, stripe rigs). Rerun it after changing source art.
+- `config/eye-limits.json`: allowed offsets from the default, authored for the
+  screen-left eye.
+- `js/eye-shapes.js` (`window.HobunjiEyeShapes`): lid cuts, wobbly stroke,
+  stripe warp, mirroring. The renderer must use this, not a second copy.
+- `tools/eye-expression-editor/`: previews every species and edits the limits.
+
+## Still to do when wiring it in
+
+- Swap in the eyeless art only for the species above, and draw eyes in
+  `portrait-utils.js` `renderProfile` (front view, including blink frames).
+- Blink for lid-mask species keeps the existing `_blink` art.
+- Save a look with the character (player creator, NPC database), and include it
+  in portrait cache keys.
+- Porakaneki have no expression masks today.

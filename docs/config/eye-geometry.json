@@ -1,0 +1,508 @@
+{
+  "canvas": [
+    234,
+    173
+  ],
+  "mask": {
+    "kenkari:male": {
+      "urHead": "fightersprites/kenkari-m/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    },
+    "kenkari:female": {
+      "urHead": "fightersprites/kenkari-f/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    },
+    "porakaneki:male": {
+      "urHead": "fightersprites/kenkari-m/untinted_regions/ur-head_porakaneki.png",
+      "eyes": {
+        "left": {
+          "cx": 116.5,
+          "cy": 78.5,
+          "rx": 8,
+          "ry": 7
+        },
+        "right": {
+          "cx": 166,
+          "cy": 79,
+          "rx": 6,
+          "ry": 6.5
+        }
+      }
+    },
+    "mashtzarr:male": {
+      "urHead": "fightersprites/mashtzarr-m/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119,
+          "cy": 91.5,
+          "rx": 7.5,
+          "ry": 7
+        }
+      }
+    },
+    "mashtzarr:female": {
+      "urHead": "fightersprites/mashtzarr-f/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119,
+          "cy": 91.5,
+          "rx": 7.5,
+          "ry": 7
+        }
+      }
+    },
+    "rakakoan:male": {
+      "urHead": "fightersprites/kenkari-m/untinted_regions/ur-head.png",
+      "eyepatch": "cosmetics/appearance/kenkari/woven_eyepatch_rakakoan_m.png",
+      "coveredEyes": [
+        "right"
+      ],
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    },
+    "rakakoan:female": {
+      "urHead": "fightersprites/kenkari-f/untinted_regions/ur-head.png",
+      "eyepatch": "cosmetics/appearance/kenkari/woven_eyepatch_rakakoan_f.png",
+      "coveredEyes": [
+        "right"
+      ],
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    }
+  },
+  "spline": {
+    "mao-ao:male": {
+      "eyeless": "fightersprites/mao-ao-m/untinted_regions/ur-head_noeyes.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              111.11,
+              68.34
+            ],
+            [
+              119.1,
+              68.65
+            ],
+            [
+              126.89,
+              70.5
+            ]
+          ],
+          "curves": [
+            0.05,
+            -0.2
+          ],
+          "radii": [
+            1.46,
+            1.31,
+            1.21
+          ],
+          "fitOverlap": 0.915
+        },
+        "right": {
+          "points": [
+            [
+              151.06,
+              69.09
+            ],
+            [
+              149.1,
+              68.82
+            ],
+            [
+              147.04,
+              69.35
+            ]
+          ],
+          "curves": [
+            0.0,
+            0.0
+          ],
+          "radii": [
+            1.29,
+            1.14,
+            1.29
+          ],
+          "fitOverlap": 0.944
+        }
+      }
+    },
+    "mao-ao:female": {
+      "eyeless": "fightersprites/mao-ao-f/untinted_regions/ur-head_noeyes.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              106.51,
+              71.07
+            ],
+            [
+              115.4,
+              70.29
+            ],
+            [
+              124.49,
+              72.25
+            ]
+          ],
+          "curves": [
+            0.5,
+            0.0
+          ],
+          "radii": [
+            2.16,
+            1.66,
+            1.41
+          ],
+          "fitOverlap": 0.838
+        },
+        "right": {
+          "points": [
+            [
+              150.19,
+              68.57
+            ],
+            [
+              147.55,
+              69.74
+            ],
+            [
+              144.96,
+              70.45
+            ]
+          ],
+          "curves": [
+            0.0,
+            0.15
+          ],
+          "radii": [
+            1.56,
+            1.21,
+            1.21
+          ],
+          "fitOverlap": 0.952
+        }
+      }
+    },
+    "engh-sho:male": {
+      "eyeless": "cosmetics/appearance/engh-sho-m/snowgoggles_noslits.png",
+      "slitSource": "cosmetics/appearance/engh-sho-m/snowgoggles_flat.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              115.82,
+              71.19
+            ],
+            [
+              120.4,
+              70.46
+            ],
+            [
+              125.18,
+              69.88
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            2.57,
+            2.07,
+            1.82
+          ],
+          "fitOverlap": 0.881
+        },
+        "right": {
+          "points": [
+            [
+              151.3,
+              68.49
+            ],
+            [
+              146.5,
+              68.85
+            ],
+            [
+              141.65,
+              68.18
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            1.95,
+            2.0,
+            1.75
+          ],
+          "fitOverlap": 0.941
+        }
+      }
+    },
+    "engh-sho:female": {
+      "eyeless": "cosmetics/appearance/engh-sho-f/snowgoggles_noslits.png",
+      "slitSource": "cosmetics/appearance/engh-sho-f/snowgoggles.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              115.82,
+              71.19
+            ],
+            [
+              120.4,
+              70.46
+            ],
+            [
+              125.18,
+              69.88
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            2.57,
+            2.07,
+            1.82
+          ],
+          "fitOverlap": 0.881
+        },
+        "right": {
+          "points": [
+            [
+              151.3,
+              68.49
+            ],
+            [
+              146.5,
+              68.85
+            ],
+            [
+              141.65,
+              68.18
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            1.95,
+            2.0,
+            1.75
+          ],
+          "fitOverlap": 0.941
+        }
+      }
+    },
+    "omgurku:male": {
+      "eyeless": "fightersprites/engh-sho-m/untinted_regions/ur-head_noeyes_omgurku_m.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              114.6,
+              87.25
+            ],
+            [
+              116.65,
+              86.02
+            ],
+            [
+              120.95,
+              85.62
+            ]
+          ],
+          "curves": [
+            1.4,
+            0.25
+          ],
+          "radii": [
+            4.0,
+            3.6,
+            3.4
+          ],
+          "fitOverlap": 0.876
+        },
+        "right": {
+          "points": [
+            [
+              144.11,
+              87.89
+            ],
+            [
+              143.1,
+              84.46
+            ],
+            [
+              142.29,
+              85.59
+            ]
+          ],
+          "curves": [
+            -0.25,
+            -0.15
+          ],
+          "radii": [
+            3.39,
+            3.39,
+            3.39
+          ],
+          "fitOverlap": 0.8
+        }
+      }
+    }
+  },
+  "stripe": {
+    "tletingan:male": {
+      "eyeless": "fightersprites/tletingan/untinted_regions/ur-head_noeyes.png",
+      "eyes": {
+        "left": {
+          "image": "fightersprites/tletingan/untinted_regions/eye-stripe_left.png",
+          "points": [
+            [
+              105.5,
+              84.5
+            ],
+            [
+              117,
+              76
+            ],
+            [
+              128,
+              70
+            ]
+          ],
+          "curves": [
+            0,
+            0
+          ]
+        },
+        "right": {
+          "image": "fightersprites/tletingan/untinted_regions/eye-stripe_right.png",
+          "points": [
+            [
+              150,
+              79
+            ],
+            [
+              147,
+              74
+            ],
+            [
+              145,
+              70
+            ]
+          ],
+          "curves": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "tletingan:female": {
+      "eyeless": "fightersprites/tletingan_f/untinted_regions/ur-head_noeyes.png",
+      "eyes": {
+        "left": {
+          "image": "fightersprites/tletingan_f/untinted_regions/eye-stripe_left.png",
+          "points": [
+            [
+              109.5,
+              87.5
+            ],
+            [
+              120,
+              80
+            ],
+            [
+              130,
+              74
+            ]
+          ],
+          "curves": [
+            0,
+            0
+          ]
+        },
+        "right": {
+          "image": "fightersprites/tletingan_f/untinted_regions/eye-stripe_right.png",
+          "points": [
+            [
+              153,
+              83
+            ],
+            [
+              150,
+              78
+            ],
+            [
+              148,
+              74
+            ]
+          ],
+          "curves": [
+            0,
+            0
+          ]
+        }
+      }
+    }
+  }
+}
