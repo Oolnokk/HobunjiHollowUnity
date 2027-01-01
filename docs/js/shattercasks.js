@@ -1483,8 +1483,14 @@
     if (window.MusicMinigame?.state?.active) window.MusicMinigame.close?.(); // Release instrument grips and the music action lock before claiming both hands.
     window.ActionArcUI?.stowForCarry?.();
   }
+  // Burdens no direct pickup may take: wagon cargo (the wagon unloads it) and a
+  // Key Statue seated in a plinth, which stays there for good. Every direct
+  // pickup path (Tool Select, contextual actions, scripts) goes through here.
+  function pickupLocked(cask) {
+    return !!cask.plinthAttached&&(cask.plinthSurfaceId==='wagon-bed'||cask.kind==='keyStatue');
+  }
   function pickUp(cask) {
-    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area()||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))return false;
+    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area()||pickupLocked(cask))return false;
     // The contextual Tool Select press stows whatever is held automatically.
     stowEquipmentForCarry();
     held=cask;cask.carried=true;
@@ -1826,6 +1832,7 @@
   }
   function retrievePlacedBurden(burden, anchor, beforeRetrieve = null) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
+    if (burden.kind === 'keyStatue' && burden.plinthSurfaceId !== 'wagon-bed') return false; // Seated for good.
     if (beforeRetrieve && !beforeRetrieve()) return false;
     stowEquipmentForCarry();
     held = burden;
@@ -1915,6 +1922,16 @@
     const angle=Number(d?.getAimAngle?.()??p?.angle??0);
     return {x:Math.cos(angle),z:Math.sin(angle),source:'player-aim'};
   }
+  // Where a committed burden throw leaves the hands: the carry position held
+  // at aim start, faced along the throw. The windup swings the drawn burden
+  // far to the side, so launching from the mesh made the flight depend on the
+  // release frame (a held throw could clip cover and drop at the feet).
+  function throwOrigin(){
+    const local=aimingThrow?.vase===held?aimingThrow?.carryLocal:null,body=carryDeps()?.playerMesh;
+    if(!local||!body?.getWorldPosition)return null;
+    const p=body.getWorldPosition(new THREE.Vector3()),h=throwHeading();
+    return new THREE.Vector3(p.x+h.x*local.z+h.z*local.x,p.y+local.y,p.z+h.z*local.z-h.x*local.x);
+  }
   function throwSurfaceProfile(burden,fromY){
     const bombs=window.HronalWitchBombs; // All three traditions use the same physical sphere landing profile.
     if(!bombs?.isWitchBombKind?.(burden?.kind)||!burden.fallGroundY)return null;
@@ -1958,7 +1975,7 @@
   function throwTarget(exact=false){
     const p=playerPosition(),d=deps();
     if(!p)return null;
-    const hand=held?.group?.getWorldPosition?.(new THREE.Vector3())||{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}; // One socket sample per aim update.
+    const hand=throwOrigin()||held?.group?.getWorldPosition?.(new THREE.Vector3())||{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}; // One origin sample per aim update.
     const profile=throwSurfaceProfile(held,hand.y);
     const groundAt=profile?.groundAt||thrownGround;
     const heading=throwHeading();
@@ -2065,6 +2082,7 @@
   }
   function startShatterAim(){
     if(!held||aimingThrow)return false;
+    const carryLocal=held.group.parent&&held.group.parent===carryDeps()?.playerMesh?held.group.position.clone?.():null; // Read before the swing moves it.
     let sharedPose=beginSharedThrowVisual(); // Seats the socket at authored neutral first.
     const socketBase=sharedPose?currentThrowSocketPose():null; // Capture that neutral socket; the burden follows its delta.
     const socketMissing=sharedPose&&!socketBase;
@@ -2076,7 +2094,8 @@
       lastEvent='throw socket missing for '+held.id+'; shared pose cancelled, fallback timing';
     }
     aimingThrow={vase:held,phase:'aim',elapsed:0,target:throwTarget(),rayElapsed:0,sharedPose,socketMissing,
-      socketBase:sharedPose?socketBase:null};
+      socketBase:sharedPose?socketBase:null,carryLocal};
+    aimingThrow.target=throwTarget()||aimingThrow.target; // Re-aim from the stable origin.
     showThrowRing(aimingThrow.target);
     if(!socketMissing)lastEvent='started ' + held.displayName + ' throw aim';
     return true;
@@ -2094,7 +2113,7 @@
     const c=held;
     let target=aimingThrow.target;
     c.group.updateWorldMatrix?.(true,true);
-    const origin=c.group.getWorldPosition?.(new THREE.Vector3())||c.group.position.clone();
+    const origin=throwOrigin()||c.group.getWorldPosition?.(new THREE.Vector3())||c.group.position.clone();
     const quat=c.group.getWorldQuaternion?.(new THREE.Quaternion())||c.group.quaternion.clone();
     const scale=c.group.getWorldScale?.(new THREE.Vector3())||c.group.scale.clone();
     // The held mesh starts a little IN FRONT of the player's posterior. A
@@ -2328,7 +2347,7 @@
     const mag=Math.hypot(forward.x,forward.z)||1;
     let result=null,closest=1.65;
     for(const cask of rec.vases.values()){
-      if(cask.exploded||cask.carried||cask.flying||cask.hanging||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))continue;
+      if(cask.exploded||cask.carried||cask.flying||cask.hanging||pickupLocked(cask))continue;
       const dx=cask.col+.5-p.x,dz=cask.row+.5-p.z,d=Math.hypot(dx,dz);
       if(d>=closest)continue;
       const vx=cask.col+.5-origin.x,vz=cask.row+.5-origin.z;

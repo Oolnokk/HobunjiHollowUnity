@@ -275,9 +275,11 @@
       target.object.updateWorldMatrix?.(true, true);
       HIT_BOX.setFromObject(target.object);
       if (HIT_BOX.isEmpty()) continue;
-      const padding = plumeRadius + Math.max(0, Number(target.contactPadding) || .12);
+      // plume:false targets sit behind stone: only the burning object itself counts, not the flame standing over it.
+      const bare = target.plume === false;
+      const padding = (bare ? Math.max(0, Number(projectileRadius) || 0) : plumeRadius) + Math.max(0, Number(target.contactPadding) || .12);
       HIT_BOX.expandByScalar(padding);
-      HIT_BOX.min.y -= FLAME_HEIGHT; // Expanding target bounds downward models fire rising above the projectile/alpha-pixel anchor.
+      if (!bare) HIT_BOX.min.y -= FLAME_HEIGHT; // Expanding target bounds downward models fire rising above the projectile/alpha-pixel anchor.
       const t = segmentBoxInterval(HIT_START, HIT_END, HIT_BOX);
       if (t != null) hits.push({ target, t });
     }

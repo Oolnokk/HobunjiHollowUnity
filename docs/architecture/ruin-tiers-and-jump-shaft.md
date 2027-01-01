@@ -22,6 +22,34 @@
 * The wing portal offset follows ShaftHub's small-shaft formula, and the Great Door site
   search adapts to short shaft walls (`RuinShaftConnector.sanctumDoorSite`).
 
+## Optional treasure (`js/ruin-side-treasures.js`)
+
+Nothing here counts toward wing progression.
+
+`RuinLayerPlan.addSideRooms` adds at most one side room per story (`MAX_SIDE_ROOMS`), opening sideways off a wing's
+brazier chamber. They are stored as `wing.sideRooms` / `wing.sideCorridors`, not in `wing.rooms`, which the challenge
+loop reads as "trials, then goal". Each story prefers a different `room.variant`:
+
+- **cubes:** the V50 linked rotating-block pillars; matching all four symbols raises a chest.
+- **obelisk:** the V50 stacked obelisk; three independent rings, so it is the easy one.
+- **pump:** pump a single wing rope from the doorway bank up to a ledge above head height.
+- **tower:** light the torch at the doorway bowl, swing to the far narrow pillar with it on the belt, and throw it into
+  the unlit bowl on the balcony over the doorway. A stone pillar then rises from the pit carrying the chest. Nothing
+  checks where the thrower stands: the balcony's depth, lip and side walls block throws from below, and the bowl is a `plume:false`
+  `DungeonFire` target (the torch itself must enter it, since a flame plume would reach through the stone).
+
+`pump` and `tower` rooms carry `pitBank`: everything past the doorway strip is a death pit (`RuinJumpShaft.buildDeathPit`),
+so every layer that plans pit floors must include them. Their perches are `DynamicSurfaces` footing the voxel grid does
+not know about; `dev-random-ruin-interior-map.js` reads the `ruin-side-treasures` surface scope for them on upper
+stories. The idle rope hangs on the line to
+the balcony, so its meshes set `userData.interactionAimIgnore`.
+
+**Hung chest:** at most two per ruin, against the ceiling of a wing's first room (the checkpoint brazier's room): a rope
+net in Hronal and Kanthic ruins, ice in Tothal. Any `DungeonFire` flame frees it and it drops to the floor.
+
+These replace the out-in-the-open chest caches: tier ruins pass `chestCaches:false` to `RuinHiddenSecrets`, which
+keeps only its Skeeri nests. Native V50 upper floors keep their own caches. Puzzle state is not saved.
+
 ## Wing braziers
 
 `DevRandomRuinSanctum.buildLichBrazier` is the sanctum seal's stone-bowl brazier, scaled
@@ -134,6 +162,10 @@ generated dungeons with a magenta scene background (see "Inspecting a ruin" belo
 Test: `scripts/test-ruin-shaft-visual-holes.js`.
 
 ## Entry loader and wall engravings
+
+Every shaft and wing wall (door lintels and entrance partitions included) is engraved, but only for the room, corridor
+or shaft the player is in (`js/ruin-wall-engraving.js`); leaving releases those atlases. It follows the one local
+player, so co-op needs it to take each client's own position.
 
 `DevRandomRuin.generate` raises the area loader (`LoadingScreenRuntime.show({reason:'npc-area-placement'})`) before it
 builds anything, so the world is paused (`worldPaused()` in game.js) and covered for the whole build. It also holds a

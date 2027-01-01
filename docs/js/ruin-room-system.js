@@ -17,7 +17,7 @@
   function planRooms(plan,pitForRoom){
     const rooms=[],doors=[],errors=[],ids=new Set(); // Used to validate all generated room/door identities once per ruin build.
     for(const floor of plan?.floors||[])for(const wing of floor.wings||[]){
-      const sources=wing.anteroom?[wing.anteroom,...wing.rooms]:wing.rooms; // Reuse the same manifest for the shaft room.
+      const sources=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...(wing.sideRooms||[])]; // Reuse the same manifest for the shaft room.
       for(let i=0;i<sources.length;i++){
         const source=sources[i],name=String(source.id||'');
         const entry=(floor.doorways||[]).find(port=>port.to===name);
@@ -25,7 +25,7 @@
         ids.add(name);
         if(![source.x,source.z,source.w,source.d,floor.y].every(Number.isFinite)
           ||source.w<DOOR_SPAN+2||source.d<DOOR_SPAN+2){errors.push(name+': invalid room rectangle');continue;}
-        const side=wing.side;
+        const side=source.entrySide||wing.side; // Treasure side rooms open sideways off their wing.
         const p=entry?.point;
         const correct=!!p&&(side==='E'?p.x===source.x
           :side==='W'?p.x===source.x+source.w-1
@@ -37,8 +37,9 @@
         if(!correct||!Number.isInteger(centre)||centre-1<lo||centre+1>=hi){
           errors.push(name+': entrance not aligned with enclosed three-cell aperture');continue;
         }
-        const pit=source.challenge==='ropeChain'?pitForRoom?.(source,side):null;
-        if(source.challenge==='ropeChain'&&!pit){errors.push(name+': missing declared rope pit');continue;}
+        const pits=source.challenge==='ropeChain'||!!source.pitBank;
+        const pit=pits?pitForRoom?.(source,side):null;
+        if(pits&&!pit){errors.push(name+': missing declared rope pit');continue;}
         const blocked=[]; // The one-cell-deep entrance partition leaves exactly the authored doorway unblocked.
         for(let coord=lo;coord<hi;coord++){
           if(Math.abs(coord-centre)<=1)continue;
@@ -57,7 +58,7 @@
         rooms.push(room);
         doors.push({id:name+':entry',roomId:name,from:entry.from,to:name,floor:floor.floor,
           x:p.x+.5,z:p.z+.5,y:floor.y,axis:room.entry.axis,span:DOOR_SPAN,
-          initiallyLocked:i>(wing.anteroom?1:0)}); // Anteroom and first puzzle are unlocked; later gates retain progression.
+          initiallyLocked:source.kind!=='side-room'&&i>(wing.anteroom?1:0)}); // Anteroom and first puzzle are unlocked; later gates retain progression.
       }
     }
     return {rooms,doors,errors,ok:errors.length===0};
@@ -146,7 +147,7 @@
     if(!faces.length)faces.push([]); // Retain the shell's original partition handle even for an empty opening.
     const walls=faces.map((face,index)=>{
       const mesh=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeWallQuads(face,wallOptions)),wallMaterial);
-      mesh.name=index===0?'ruin-room-entry-partition-'+room.id:'ruin-wing-partition-wall';
+      mesh.name=index===0?'ruin-room-entry-partition-wall-'+room.id:'ruin-wing-partition-wall';
       mesh.userData.ruinRoomId=room.id;
       if(partitionRoot)mesh.userData.ruinOrientationWall=true; // Explicit structural eligibility overrides the floor ID in the name.
       (partitionRoot||parent).add(mesh);

@@ -2789,7 +2789,7 @@
         startTopY:+(rope.startPlatform?.topY||0).toFixed(3),endTopY:+(rope.endPlatform?.topY||0).toFixed(3),
       })),
       ropeChains:state.ropeChains.map(chain=>({hallId:chain.id,axis:chain.axis,bounds:chain.bounds,
-        ropeCount:chain.ropes.length,checkpoints:chain.checkpointIds,instantDeath:true})),
+        ropeCount:chain.ropes.length,checkpoints:chain.checkpointIds,instantDeath:true,optional:chain.optional===true})),
       flight:state.flight?clonePoint(state.flight):null,
       ropeEquipment:{holstered:state.ropeEquipmentHolsterCount,restored:state.ropeEquipmentRestoreCount,currentlyStowed:!!state.ropeHeldToolSnapshot},
       trapHallways:state.trapHallways.map(trap=>({id:trap.id,axis:trap.axis,stations:trap.stations.length})),
@@ -2858,7 +2858,7 @@
     const active=window.DevRandomRuin?.getRuntimeContext?.(); // Prevent old sessions from claiming ropes during a fast generation reroll.
     lastExternalRopeError=null;
     if(!state||!inRuin()||state.root!==active?.root||!spec?.id
-      ||!Array.isArray(spec.anchors)||spec.anchors.length<3||!spec.bounds
+      ||!Array.isArray(spec.anchors)||spec.anchors.length<(spec.single?1:3)||!spec.bounds // single: one pumped rope (side rooms).
       ||!spec.entry||!spec.exit){
       lastExternalRopeError=!state?'puzzle state absent':!inRuin()?'not inside ruin':state.root!==active?.root?'stale puzzle scene':'invalid rope anchors or banks';
       return null;
@@ -2889,7 +2889,7 @@
         for(const object of [rope.mesh,rope.marker,rope.mount])spec.parent?.add?.(object);
         registerRuinRope(rope);
       }
-      const chain={id,external:true,scopeRoot:state.root,ropes,doorIds:new Set(),
+      const chain={id,external:true,optional:spec.single===true,scopeRoot:state.root,ropes,doorIds:new Set(), // optional: a lone side-room swing, not a required crossing.
         axis:spec.bounds.axis||'x',
         bounds:{minX:spec.bounds.minX,maxX:spec.bounds.maxX,minZ:spec.bounds.minZ,maxZ:spec.bounds.maxZ},
         entry:{...spec.entry},exit:{...spec.exit},floorY:Number(spec.floorY),

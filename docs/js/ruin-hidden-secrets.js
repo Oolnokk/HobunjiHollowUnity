@@ -46,6 +46,10 @@
       spec.babies=0;
       if(!spec.kind)return null; // A nest-only roll is empty once the brood budget is exhausted.
     }
+    if(options.chestCaches===false){ // Tier ruins: only the Skeeri nest remains; see ruin-side-treasures.js.
+      spec.kind=null;spec.trigger=null;
+      if(!spec.babies)return null;
+    }
     const chests=root.DevRandomRuinDungeonChests; // Canonical chest locks, world-save open flags and loot ownership.
     const DS=options.DynamicSurfaces||root.DynamicSurfaces; // Ordinary room collision, not a new pathing layer.
     const bus=root.DevRandomRuinSimplePuzzles; // Canonical swept projectile intersections and target hum.

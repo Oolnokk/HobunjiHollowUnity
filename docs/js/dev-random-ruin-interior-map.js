@@ -2494,7 +2494,8 @@
   // The native staged drop remains available when there is no input.
   function beginSteerableRuinFall(x,z) {
     const input=deps.getMovementInput?.()||{x:deps.player.inputX,y:deps.player.inputY};
-    if(Math.hypot(Number(input.x)||0,Number(input.y)||0)<=.05)return false;
+    // Stepping off a pit column has no timed-fall fallback, so it becomes a flight even without held input.
+    if(Math.hypot(Number(input.x)||0,Number(input.y)||0)<=.05&&!String(ruin.supportId||'').startsWith('ruin-side-'))return false;
     const safe=ruin.lastSafePx; // Last collision-approved floor point before the proposed step into open air.
     const flight=window.PlayerJump?.beginFlight?.({
       x,y:ruin.supportY,z,vx:0,vy:0,vz:0,
@@ -2574,6 +2575,19 @@
     // DynamicSurfaces support, so test its height-aware fatal pit FIRST.
     // Rope flight/attached motion returns above and is handled exclusively by
     // the native V50 rope engine until a landing or failed catch occurs.
+    // Treasure side rooms (js/ruin-side-treasures.js) stand columns in a death pit; the voxel grid knows neither.
+    const column=DS.sampleSupport?.(x,z,{scope:'ruin-side-treasures',minY:ruin.supportY-.3,maxY:ruin.supportY+MAX_STEP_HEIGHT+.02,pad:.02});
+    if(column&&!(grid&&shaftBlocks(grid,x,z,grid.yToLevel(ruin.supportY+1e-5)))){
+      ruin.supportY=column.y;ruin.supportId=column.id;
+      ruin.lastAcceptedPx={x:deps.player.x,y:deps.player.y};
+      syncRuinPresentationHeight(column.y);
+      return;
+    }
+    if(String(ruin.supportId||'').startsWith('ruin-side-')){ // Stepped off a column: fall unless real floor is level with it.
+      const pit=DS.pointInPit?.(x,z,0,null)?.record,drop=pit?ruin.supportY-pit.storyY:ruin.supportY-(grid?grid.levelToY(Math.max(0,grid.floorLevelAt(grid.xToCol(x),grid.zToRow(z),grid.yToLevel(ruin.supportY+1e-5)))):ruin.supportY);
+      if(drop>.3&&beginSteerableRuinFall(x,z))return;
+      ruin.supportId=null;
+    }
     if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)||Number.isFinite(DS.pointInPit?.(x,z,0,ruin.supportY)?.record?.storyY)){
       if(window.DevRandomRuinSimplePuzzles.instantRopeChainDeath?.()===true)return;
       return; // Never allow ordinary footing damage/downed state inside a floorless rope abyss.

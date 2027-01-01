@@ -11,6 +11,9 @@
       "scale": 8,
       "enabled": false
     },
+    "ruin-door-lintel-wall": {
+      "classes": { "broad": true, "narrow": true }
+    },
     "ruinDisplayPedestal › Shaft": {
       "enabled": false
     }

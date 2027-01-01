@@ -211,6 +211,7 @@
     owner.lightSources=()=>owner.disposed?[]:brazierLights; // Read-only compositor feed, owned by this native floor runtime.
     const disposeMeshes=new Set(),controls=[],scopes=[]; // These are owned by native V50 floors, not the existing one-floor V50 entry.
     const views=[];
+    const lintelColliders=[]; // Disposers for the solid stone above native gates.
     const benchOwners=[]; // Optional seat registrations belong to each native floor generation.
     function addControl(control){ruin.controls.push(control);controls.push(control);}
     function removeControl(control){
@@ -247,6 +248,7 @@
     }
     owner.dispose=()=>{
       if(owner.disposed)return;owner.disposed=true;
+      for(const dispose of lintelColliders.splice(0))dispose();
       for(const state of owner.records){
         for(const challenge of state.challenges)challenge.dispose?.();
         state.nativeMechanisms?.dispose?.(); // Unregister the native activator scan before disposing its actual geometry.
@@ -531,6 +533,18 @@
           const object=authoredGate?authoredGate.object:primitive(group,'v50-native-gate-'+item.floor+'-'+i,
             new THREE.BoxGeometry(door.axis==='x'?.8:span,gateHeight,door.axis==='x'?span:.8),
             gateMaterial,x,surfaceY+gateHeight/2,z);
+          // Walls here run up to the ceiling datum but the gate stops short of it: close the gap with stone.
+          const wallTop=floor.y+(Number(meta.floorSurfaceY)||0)+(Number(meta.wallHeight)||3),gapBottom=surfaceY+gateHeight;
+          if(wallTop-gapBottom>.01){
+            const across=door.axis==='x',w=across?.8:span,d=across?span:.8;
+            const engraved=new THREE.Group();engraved.name='ruin-door-lintel-walls';engraved.userData.ruinFeatureWalls=true;group.add(engraved);
+            const lintel=primitive(engraved,'ruin-door-lintel-wall',
+              new THREE.BoxGeometry(w,wallTop-gapBottom,d),material,x,(gapBottom+wallTop)/2,z);
+            root.HobunjiSurfaceStretchUV?.mapMesh?.(lintel,{label:'ruin-door-lintel',maxPatchWorldSize:6});
+            if(root.WorldCollision?.registerCollider)lintelColliders.push(root.WorldCollision.registerCollider({
+              area:'map_i_dev_random_ruin',id:'v50-native-lintel:'+item.floor+':'+i,role:'solid',overhead:true,
+              bounds:{minX:x-w/2,maxX:x+w/2,minY:gapBottom,maxY:wallTop,minZ:z-d/2,maxZ:z+d/2}})); // Stops shots while the gate is open.
+          }
           challenge.gate={tiles,object,grid,surfaceY,height:gateHeight,
             proximityDoor:{x,y:surfaceY,z}}; // Reused by the shared room-door policy; never recomputed from a retracting slab every frame.
           setGate(challenge,true);

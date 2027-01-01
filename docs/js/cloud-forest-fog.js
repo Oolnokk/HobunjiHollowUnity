@@ -349,6 +349,7 @@
     texture = createSprayTexture();
     group = new THREE.Group();
     group.name = 'cloud_forest_mist_cylinders';
+    group.userData.interactionAimIgnore = true; // Weather shells around the player must never stop the aiming reticle.
     redrawScene = new THREE.Scene();
     redrawScene.name = 'cloud_forest_mist_redraw';
     redrawScene.userData.cloudForestMistRedraw = true;

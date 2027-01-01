@@ -481,7 +481,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261229h0f246e2"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261231h2484223"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -581,7 +581,7 @@
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
   <script src="js/area-footprint-blockers.js?v=20261229h9164a6b"></script>
-  <script src="js/world-collision.js?v=20261227he6a8503"></script> <!-- Canonical collision queries; native providers register as before. -->
+  <script src="js/world-collision.js?v=20261231hb2428d2"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
   <script src="js/support-lunge.js?v=20261227a"></script> <!-- Lunges off fort roofs and decks: railings, height and landing. -->
@@ -822,8 +822,8 @@
   <script src="js/ruin-shaft-support-pillars.js?v=20261127hc667397"></script> <!-- Original square furniture, vertical IKMC-style span, slim square bases. -->
   <script src="js/ruin-jump-shaft.js?v=20261229h2278c32"></script> <!-- Free-jump platform staircase shaft traversal (replaces the reaching obelisks for generated ruins); before shaft-hub.js. -->
   <script src="js/ruin-rope-shaft.js?v=20261122h3c9a090"></script> <!-- Default central-shaft puzzle: spaced-out slabs + swing ropes (window.RuinRopeShaft); after ruin-jump-shaft.js, before shaft-hub.js. -->
-  <script src="js/shaft-hub.js?v=20261122h7fb6f80"></script>
-  <script src="js/ruin-layer-plan.js?v=20261223h070ee67"></script>
+  <script src="js/shaft-hub.js?v=20261231hf1b8bcc"></script>
+  <script src="js/ruin-layer-plan.js?v=20261231h90ccf47"></script>
   <script src="js/dev-ruin-single-room-trial.js?v=20261122airrope2"></script> <!-- One-room developer puzzle chooser and normal-plan weighted odds. -->
   <script src="js/ruin-puzzle-slots.js?v=20261220slotAudit4"></script> <!-- Shared generation-only puzzle placement. -->
   <script src="js/dev-ruin-find-blocks.js?v=20261224h5e7429f"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
@@ -1026,7 +1026,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261226h31bf687"></script>
+  <script src="js/cloud-forest-fog.js?v=20261231hec52964"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -1170,7 +1170,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=20261231h5910018"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261231hf99e63a"></script>
+  <script src="js/shattercasks.js?v=20261231h4adbb39"></script>
   <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
   <script src="js/persistent-burdens.js?v=0"></script>
   <script src="js/burden-deliveries.js?v=0"></script>
@@ -1194,7 +1194,7 @@
   <script src="js/ruin-composer-playable.js?v=20261220slotPlanner1"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261224h573fe61"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261224h0ec7bb7"></script>
-  <script src="js/dungeon-fire.js?v=20261213tribalAudit2"></script>
+  <script src="js/dungeon-fire.js?v=20261231hcd0caa2"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261231h0c45e1d"></script>
   <script src="js/life-sapling.js?v=20261227h689ed6b"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
