@@ -1195,6 +1195,7 @@
   }
 
   function delayMs(ms) {
+    if (window.CoopBackground) return window.CoopBackground.wait(ms); // On time in a hidden co-op window too.
     return new Promise(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
   }
 

@@ -99,7 +99,7 @@
 
   window.MobileRenderBudget = {
     mobile, attach, pixelRatio, setMode, sample, checkpoint,
-    shouldSuspend: () => lost || document.hidden,
+    shouldSuspend: () => window.CoopBackground?.running?.() ? false : lost || document.hidden, // A hidden co-op window keeps simulating (and draws nothing).
     snapshot: () => ({ mobile, automatic: auto, scale, fps: lastFps, contextLost: lost, contextLosses: losses, previousSession: previous, portraitPixels: window.__portraitPixelCacheDebug?.() || null, terrainStreaming: window.WildernessChunks?.snapshot?.() || null, terrainTextures: window.TerrainJigsawUV?.snapshot?.() || null, animalSources: window.PNGPlaneAvatar?.animalSourceTextureSnapshot?.() || null, wildlifeStreaming: window.WildlifeVisualLod?.snapshot?.() || null, animalComposition: window.CreatureGeneticsRender?.memorySnapshot?.() || null, characterBuilds: window.BanditCombat?.characterBuildSnapshot?.() || null, animalTextures: window.CreatureTextureCache?.snapshot?.() || null }),
   };
 })();

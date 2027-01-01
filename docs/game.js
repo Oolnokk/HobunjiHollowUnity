@@ -6426,6 +6426,7 @@
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // NPC-only bouts cannot damage the player.
+        if (player._away) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : false; // Their window is hidden (js/coop-background.js).
         if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : false; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
         if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no damage, knockback or stagger, and the bleed-out timer is untouched (js/player-downed.js).
@@ -8773,7 +8774,7 @@
           // persists for the rest of the chase so the creature doesn't
           // flicker between equally-near players every frame.
           if (c.state !== 'chase' && c.state !== 'searching') c.targetPlayer = null;
-          if (c.targetPlayer?._downed && !c.targetPlayer.isCompanion) { // A downed player is left alone, including a swing already winding up.
+          if ((c.targetPlayer?._downed || c.targetPlayer?._away) && !c.targetPlayer.isCompanion) { // A downed player is left alone, including a swing already winding up.
             window.Combat?.telegraph?.cancel?.(c);
             window.Combat?.animalAttacks?.cancel?.(c);
           }
@@ -8804,7 +8805,7 @@
           if(festivalOpponent)c.state='chase';
           const chunkCombatTarget = festivalOpponent || (c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null);
           let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
-          if (targetPlayer._downed && (c.state === 'chase' || c.state === 'searching')) { c.state = 'return'; c.targetPlayer = null; } // Nearest-player fallback must not resume a chase on a downed player.
+          if ((targetPlayer._downed || targetPlayer._away) && (c.state === 'chase' || c.state === 'searching')) { c.state = 'return'; c.targetPlayer = null; } // Nearest-player fallback must not resume a chase on a downed player.
           if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
           // (js/creature-cliff-climb.js); the scripted climb owns position.
@@ -30236,7 +30237,9 @@
         // Co-op: any UI hold (main menu, appearance editor, town proposals, the pause button) holds only the local player;
         // the world, the clock and everyone else keep running (a conversation never paused the world either).
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
-        const localPaused = paused;
+        // A hidden co-op window keeps the world going the same way (js/coop-background.js): its own player stands still and nothing is drawn.
+        const windowAway = window.CoopBackground?.running?.() === true;
+        const localPaused = paused || windowAway;
         const attackDt = localPaused ? 0 : (window.Combat?.playerAttackFrameDelta?.(elapsedFrameDt, dt, rawFrameDt, now) ?? dt); // Bounded real-time local action progression, retaining hit-stop.
         window.Combat?.setPlayerAttackFrameDelta?.(attackDt, now, rawFrameDt > 0 ? dt / rawFrameDt : 0);
         try { // The scoped local clock must never leak if a renderer or callback throws.
@@ -30723,7 +30726,8 @@
         const menuSkipRender = menuThrottled && now - _lastMenuWorldRenderAt < MENU_OPEN_WORLD_RENDER_INTERVAL_MS;
         if (menuSkipRender) _menuWorldRendersSkipped++;
         else if (menuThrottled) _lastMenuWorldRenderAt = now;
-        if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
+        if (windowAway) window.GridTileAccessors.getActiveScene()?.updateMatrixWorld?.(); // Drawing normally does this, and hit checks read it.
+        else if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.
@@ -30742,10 +30746,10 @@
         // ── 2D overlays (combat/debug/lightning, plus lighting) ──
         const overlayPerf = window.PerfProfiler?.begin('overlays+hud');
         const actionOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: action canvas'):null;
-        drawOverlays();
+        if (!windowAway) drawOverlays();
         window.PerfProfiler?.end(actionOverlayPerf);
         const lightOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: lighting canvas'):null;
-        window.WeatherFX.drawLightingOverlay();
+        if (!windowAway) window.WeatherFX.drawLightingOverlay();
         window.PerfProfiler?.end(lightOverlayPerf);
         const dialogueOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: dialogue portrait'):null;
         window.DialogueContent?.updateNpcDialoguePortrait(now);

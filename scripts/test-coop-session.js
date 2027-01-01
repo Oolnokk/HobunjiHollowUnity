@@ -99,6 +99,18 @@ const run = (windows, frames, ms = 16) => { for (let i = 0; i < frames; i++) { n
   assert.deepEqual({ ...host.w.RemotePlayerState.applyHit(bo, 50, 0, 0, 100, {}) }, { applied: 0, lethal: false });
   assert.equal(host.w.TimeConsensus.shouldGate(), true);
 
+  // A hidden window that is kept going: its player is away, and safe for a moment after coming back.
+  let background = true;
+  host.ctx.document.hidden = true;
+  host.w.CoopBackground = { running: () => background, install() {}, keep() {} };
+  run([host, guest], 30);
+  assert.equal(ana._away, true); assert.equal(host.me._away, true);
+  assert.deepEqual([guest.coop.getStatus().players[0].hidden, guest.coop.getStatus().players[0].away], [false, true]);
+  background = false; host.ctx.document.hidden = false; run([host, guest], 30);
+  assert.equal(ana._away, false); assert.equal(host.me._away, false);
+  assert(host.me.invulnUntil > nowMs);
+  delete host.w.CoopBackground;
+
   // New clothes rebuild the body once.
   guest.w.__hobunjiPlayerProfile.equippedCosmetics = ['hat']; run([host, guest], 150);
   assert.deepEqual(host.w.rebuilt, ['Bo']);

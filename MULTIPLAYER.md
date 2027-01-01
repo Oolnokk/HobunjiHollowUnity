@@ -231,8 +231,8 @@ mode) has *Host* and *Open second window*; the same by URL:
 | `&coopRoom=name` | separate rooms |
 | `&coopLag=80&coopJitter=40&coopLoss=0.1` | delay/drop what this window sends (ms, ms, 0..1) |
 
-In the second window load the **same world with a different farmer**. Keep both windows visible: browsers stop the
-frame loop of a hidden tab, so a hidden window freezes (the other one says so).
+In the second window load the **same world with a different farmer**. Either window may be hidden
+(see "Hidden windows" below).
 
 | Module | Owns |
 | --- | --- |
@@ -328,8 +328,40 @@ The same session over a direct WebRTC connection between two computers. There is
   except embedded PNG/JPEG/WebP. Messages travel as JSON, so do not send `undefined`, `NaN`, Maps or typed arrays.
 - **Losing the connection** keeps the guest's game open; a new invite link pasted there continues it. A host reload ends
   every connection.
-- **Limits.** No relay server, so some networks (strict company or mobile networks) cannot connect. Each invite is for one
+- **Limits.** Without a server in between, some networks (strict company or mobile networks) cannot connect; then use the
+  host's own server (next section). Each invite is for one
   friend, up to three. Google's and Cloudflare's public STUN servers are asked for the computer's public address.
+
+#### Your own server (`server/hobunji-server.js`, `js/coop-relay.js`)
+
+A program on the host's computer that passes messages between the host's game and the friends' join pages; players' steps are
+in `server/README.md`. The world still runs in the host's browser. One link for everybody, no reply codes, automatic reconnect.
+
+- `server/hobunji-server.js` is one file without dependencies. It listens on 127.0.0.1, starts `cloudflared` for a public
+  https address (or takes `--public`), and never reads game messages. The **key** (server code) makes a client the host, the
+  **token** (in the link) makes it a friend.
+- `CoopRelay.host/join` produce links of the same shape as `CoopRtc`, so `js/coop-online.js` treats a friend at the server as one
+  more connection, with the same identity rules and `clean()`.
+- When the host's game goes, friends stay at the server and are told; a reloaded host tab goes back to hosting by itself
+  (`sessionStorage`), friends say hello again and go on. When the server goes, both sides keep trying.
+- Kind `f` messages (positions) are dropped when a receiver falls behind; everything else is delivered in order.
+- Not for a friend's computer to trust blindly: a link can point to any https server, like any web link.
+
+### Hidden windows (`js/coop-background.js`, `CoopBackground`)
+
+Browsers stop `requestAnimationFrame` in hidden tabs and minimised or covered windows. While a co-op window with company is
+hidden, a worker beats every 33 ms and answers every waiting `requestAnimationFrame`, so the whole game goes on in its normal
+frame order. Single-player still pauses when hidden.
+
+- `CoopBackground.running()` is the one question to ask. `game.js` then skips drawing (but updates the scene's matrices, which
+  hit checks read) and holds the local player exactly as an open menu does in co-op (`localPaused`).
+- That player is **away**: `player._away`, also on the other windows' copies. Enemies ignore them, `damagePlayer` refuses, and
+  `TimeConsensus` does not wait for them at bedtime. They cannot be hurt for two seconds after coming back.
+- Nothing may wait for a click in a hidden window: the midnight Day Review counts as read. New blocking dialogs need the same.
+- Timers in a hidden tab are rounded to a second, later to a minute. Use `CoopBackground.wait(ms)` for delays the world
+  depends on, or count in the frame loop.
+- Phones that switch app and sleeping computers stop the page entirely; the others then lose the connection.
+- Testing: Playwright pages never become hidden. Use Chrome's new headless mode over plain CDP and bring another tab to the front.
 
 Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-guest-sandbox.js`.
 

@@ -46,7 +46,7 @@
       if (lastSeenTargets.get(c)?.target === target) lastSeenTargets.delete(c);
       return false;
     }
-    if (!target || target.health <= 0 || Math.hypot(target.x - c.x, target.y - c.y) > acquisitionRadiusPx) return false;
+    if (!target || target.health <= 0 || target._away || Math.hypot(target.x - c.x, target.y - c.y) > acquisitionRadiusPx) return false;
     const insideFacingCone = c.ruinWaveAwareness === true || (window.Combat?.targetInsideAttackCone?.(c, target, c.facing || 0) ?? true); // Wave-only awareness; still requires range and line of sight.
     if (!insideFacingCone) return false;
     const now = nowMs(); // Only geometry perception is leased; the cheap range and cone checks above run on every call.

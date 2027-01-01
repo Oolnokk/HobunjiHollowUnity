@@ -11,7 +11,7 @@
     if (status.phase === 'off') return '';
     if (status.phase === 'loading') return status.role === 'host' ? 'Co-op: hosting once your farm has loaded' : 'Co-op: choose a farmer and world to join';
     if (status.phase === 'searching' || status.phase === 'refused') return 'Co-op: ' + (status.note || 'looking for a host…');
-    const names = status.players.map(player => player.name + (player.hidden ? ' (window hidden, paused)' : ''));
+    const names = status.players.map(player => player.name + (player.hidden ? ' (window hidden, paused)' : player.away ? ' (away)' : ''));
     if (status.role === 'host') return names.length ? 'Co-op host · with ' + names.join(', ') : 'Co-op host · nobody has joined yet';
     return 'Co-op guest · with ' + (names.join(', ') || 'the host') + ({ saved: ' · your farmer is saved by the host', refused: ' · not saved: the host could not take this farmer', failed: ' · your farmer is not being saved' }[window.CoopWorld?.saveState()] || ' · not saved yet');
   }
@@ -39,7 +39,7 @@
 
   const fail = error => window.ToastNotifications?.showToast?.(String(error?.message || error), false);
 
-  // A separate window, not a tab: browsers pause the game in a tab that is not showing.
+  // A separate window, not a tab, so both games can be seen at once.
   function openGuestWindow() {
     if (session.getStatus().role !== 'host') session.host();
     const url = new URL(window.location.href);

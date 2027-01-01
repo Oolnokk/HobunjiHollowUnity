@@ -16,7 +16,7 @@ const frame = game.slice(c, d); // through the closing brace of the render gate
 const sb = {
   window: { LoadingScreenRuntime: { coversWorld: () => sb.covered } }, covered: false,
   mainMenuOpen: false, menuOpen: false, paused: false, COVERED_WORLD_RENDER_INTERVAL_MS: 250, _lastCoveredWorldRenderAt: -Infinity,
-  renders: 0, Infinity,
+  renders: 0, Infinity, windowAway: false,
 };
 vm.createContext(sb);
 vm.runInContext(state + '\nthis.__snap = window.HobunjiMenuWorldThrottle;', sb);
@@ -36,6 +36,11 @@ sb.mainMenuOpen = true; sb.__snap.setEnabled(false);
 assert.equal(count(2160, 2320, 16), 10, 'A/B switch restores per-frame rendering');
 sb.__snap.setEnabled(true); sb.mainMenuOpen = sb.menuOpen = sb.paused = false;
 assert.equal(count(2320, 2480, 16), 10, 'closing the menu renders on the very next frame');
+sb.window.GridTileAccessors = { getActiveScene: () => ({ updateMatrixWorld() { sb.updated = true; } }) };
+sb.windowAway = true;
+assert.equal(count(2480, 2640, 16), 0, 'a hidden co-op window draws nothing');
+assert.equal(sb.updated, true, '...but keeps its transforms current');
+sb.windowAway = false;
 console.log('PASS menu world render throttle: closed full rate, open ~10 Hz, modal gates unaffected, A/B switch, immediate resume');
 const prepStart=game.indexOf('let fullBootRequested =');
 const prepEnd=game.indexOf('function gameLoop(now)',prepStart);

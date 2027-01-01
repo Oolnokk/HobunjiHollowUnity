@@ -148,4 +148,18 @@ assert.equal(tc.shouldGate(), false);
   assert.equal(guest._downed, false);
   assert.ok(RPS);
 }
+// --- A player whose window is hidden (co-op) is not waited for at bedtime, but can still wait out a revive window.
+for (const authority of ['host', 'guest']) {
+  const ctx3 = { window: { CalendarSystem: { getClockAuthority: () => authority } }, performance: { now: () => nowMs }, console };
+  vm.createContext(ctx3);
+  for (const f of ['sim-clock', 'actor-registry', 'time-consensus']) vm.runInContext(read(`docs/js/${f}.js`), ctx3);
+  const { ActorRegistry: R, TimeConsensus: T } = ctx3.window;
+  const gone = { ...mk(0, 0), _away: true }, here = mk(30, 0);
+  R.registerPlayer(gone, { local: true }); R.registerPlayer(here, { playerId: 'G' });
+  assert.equal(R.nearestPlayer(0, 0, { aliveOnly: true }), here, 'an away player is not a target');
+  assert.equal(T.knockOut(here, { kind: 'blackout', minutes: 90, run() {} }).state, 'waiting', 'no instant skip');
+  nowMs += T.REVIVE_WINDOW_MS + 1; T.tick();
+  const rest = T.requestRest(here, { kind: 'sleep', minutes: 600, run() {} });
+  assert.equal(rest.state, authority === 'host' ? 'resolved' : 'waiting', 'only the clock owner decides');
+}
 console.log('time consensus tests passed');

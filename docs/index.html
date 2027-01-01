@@ -552,7 +552,9 @@
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/player-pose-stream.js?v=1"></script> <!-- One player's drawn pose as data (body, hands, held weapon/item), for the other co-op windows. Initialised by game.js. -->
+  <script src="js/coop-background.js?v=1"></script> <!-- Keeps a co-op window going while it is hidden. Inert without a co-op session. -->
   <script src="js/coop-webrtc.js?v=1"></script> <!-- Direct connection to another computer, invite/reply codes, and cleaning of what it sends. Inert until used. -->
+  <script src="js/coop-relay.js?v=1"></script> <!-- Co-op through the server program on the host's own computer. -->
   <script src="js/coop-online.js?v=1"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
@@ -1220,7 +1222,7 @@
   <!-- Minecraft-style finite wilderness streaming: owns 16x16 runtime
        terrain/vegetation chunks while the Tothal generator remains owner of
        each zone's deterministic complete tile blueprint. -->
-  <script src="js/mobile-render-budget.js?v=20261009ha68a47f"></script>
+  <script src="js/mobile-render-budget.js?v=20270101hc28ddc8"></script>
   <script src="js/player-tile-events.js?v=20261210tileCadence1"></script> <!-- Shared tile transitions for stationary-world caches. -->
   <script src="js/wilderness-chunks.js?v=20261213heeba67a"></script>
   <!-- PNG-plane avatar outline occluders: registry of sprite-plane meshes on
@@ -2242,7 +2244,7 @@
           <div class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Play online with a friend</div>
-              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open and visible.</div>
+              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open; it may be in the background.</div>
             </div>
             <button type="button" id="coopInviteBtn" class="settings-small-btn">Invite</button>
           </div>

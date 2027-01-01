@@ -141,7 +141,15 @@
         }
         counts.sent++;
         if (text.length < PIECE) queue.push('0' + text);
-        else { const id = ++serial, total = Math.ceil(text.length / PIECE); for (let i = 0; i < total; i++) queue.push(`1${id},${i},${total},` + text.slice(i * PIECE, (i + 1) * PIECE)); }
+        else {
+          const id = ++serial, pieces = [];
+          for (let at = 0; at < text.length;) {
+            let end = Math.min(text.length, at + PIECE);
+            if (end < text.length && (text.charCodeAt(end - 1) & 0xfc00) === 0xd800) end--; // Never cut an emoji in half.
+            pieces.push(text.slice(at, end)); at = end;
+          }
+          pieces.forEach((piece, i) => queue.push(`1${id},${i},${pieces.length},` + piece));
+        }
         drain();
         return true;
       },

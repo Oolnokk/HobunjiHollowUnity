@@ -109,7 +109,7 @@
   }
 
   const isPresenceOnly = entity => { const own = playerMeta.get(entity)?.presenceOnly; return typeof own === 'function' ? own(entity) === true : own === true; };
-  const isAlive = p => !isPresenceOnly(p) && Number(p?.health) > 0 && !p._downed && !p._inCutscene; // A player watching a shared cutscene is not a target.
+  const isAlive = p => !isPresenceOnly(p) && Number(p?.health) > 0 && !p._downed && !p._inCutscene && !p._away; // A player watching a shared cutscene is not a target.
 
   // Players that are in `areaId` (all of them when areaId is nullish).
   function playersInArea(areaId, opts = {}) {

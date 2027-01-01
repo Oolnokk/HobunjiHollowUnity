@@ -7,10 +7,10 @@
 // The guest's farmer is written back to this browser's own saves here, and only the farmer: the world stays the host's.
 (() => {
   'use strict';
-  const META_KEY = 'hobunjiSaveMeta', CONNECT_HELP_MS = 45000;
+  const META_KEY = 'hobunjiSaveMeta', CONNECT_HELP_MS = 45000, ASK_AGAIN_MS = 3000;
   const $ = id => document.getElementById(id);
   const own = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch (_) { return {}; } })();
-  let link = null, toGame = null, pack = null, helpTimer = 0, lastFromHost = null, leaving = false;
+  let link = null, toGame = null, pack = null, helpTimer = 0, lastFromHost = null, leaving = false, atServer = false, askTimer = 0;
 
   function show(step, note = '') {
     for (const section of document.querySelectorAll('[data-step]')) section.hidden = section.dataset.step !== step;
@@ -19,10 +19,24 @@
   }
   // Tell the game at once that the host is gone, so that it says hello again over the next connection.
   function hostGone() { if (lastFromHost) toGame?.({ v: lastFromHost.v, type: 'bye', from: lastFromHost.from, role: 'host' }); lastFromHost = null; }
+  function joinServer(invite) { // Comes back by itself, so there is nothing to type and nothing to send back.
+    const old = link; link = null;
+    if (old) { old.close(); hostGone(); }
+    show('working', 'Connecting…');
+    let made = null;
+    made = window.CoopRelay.join(invite, {
+      onMessage: message => { if (link === made) fromHost(message); },
+      onState: (state, text) => { if (made && link !== made) return; atServer = true; if (state === 'open') onState('open'); else { hostGone(); if (state === 'refused') fail(text); else if (!pack) show('working', text || 'Connecting…'); } },
+    });
+    link = made;
+  }
   const fail = error => { clearTimeout(helpTimer); show('invite', String(error?.message || error)); };
 
   async function start(inviteText) {
     try {
+      const server = window.CoopRelay.readInvite(inviteText);
+      if (server) { joinServer(server); return; }
+      atServer = false;
       const old = link; link = null; // First, or its closing would count as a lost connection.
       if (old) { old.close(); hostGone(); }
       show('working', 'Making your reply code…');
@@ -34,17 +48,24 @@
     } catch (error) { fail(error); }
   }
 
+  const askWorld = () => link?.send({ online: 'world?', own: (own.characters || []).map(({ id, playerId }) => ({ id, playerId })) });
+
   function onState(state) {
     clearTimeout(helpTimer);
     if (state === 'open') {
       if (pack) { show('playing'); return; } // Reconnected: the game is still there and says hello by itself.
       show('working', 'Connected. Getting the world…');
-      link.send({ online: 'world?', own: (own.characters || []).map(({ id, playerId }) => ({ id, playerId })) });
+      askWorld();
     } else if (state === 'closed' && !leaving) { link = null; hostGone(); fail('The connection to the host was lost. Ask for a new invite link to go on where you were.'); }
   }
 
   function fromHost(message) {
-    if (message?.online === 'no') { fail(message.note); return; }
+    if (message?.online === 'no') {
+      if (!atServer) { fail(message.note); return; }
+      show('working', 'Connected. The host is not in their world yet…'); // They may just be loading: keep asking.
+      clearTimeout(askTimer); askTimer = setTimeout(() => { if (!pack) askWorld(); }, ASK_AGAIN_MS);
+      return;
+    }
     if (message?.online === 'world') {
       if (pack || !message.world?.id) return;
       pack = message;

@@ -29,6 +29,7 @@
   const SNAP_PX = 165;            // Three tiles. Longer jumps (teleport, door) are not glided across.
   const MAX_SAMPLES = 40;
   const MAX_CHAT = 300;
+  const RETURN_GRACE_MS = 2000;   // Nobody can hurt a player in the first moments after their window is shown again.
   const REVIVE_TILES = 4;         // A rescuer further away than this (lag included) is not believed.
   const FRAME_ID = 'CoopSession';
 
@@ -46,11 +47,15 @@
   const localPlayer = () => registry()?.getLocalPlayer?.() || null;
   const worldId = () => window.__hobunjiPlayerProfile?.worldId ?? null;
   const ready = () => window.__hobunjiGameStarted === true && !!localPlayer() && !!window.__hobunjiPlayerProfile;
-  const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  const isAway = () => window.CoopBackground?.running?.() === true; // Hidden, but still running.
+  const isHidden = () => typeof document !== 'undefined' && document.hidden === true && !isAway(); // Hidden and therefore paused.
   const toast = (text, ok = true) => { try { window.ToastNotifications?.showToast?.(text, ok); } catch (_) {} };
   const finite = value => typeof value === 'number' && Number.isFinite(value);
 
-  function changed() { for (const fn of listeners) { try { fn(getStatus()); } catch (error) { console.warn('[coop] listener failed', error); } } }
+  function changed() {
+    window.CoopBackground?.keep?.(role !== 'off' && peers.size > 0);
+    for (const fn of listeners) { try { fn(getStatus()); } catch (error) { console.warn('[coop] listener failed', error); } }
+  }
   function setPhase(next, nextNote = '') { if (phase === next && note === nextNote) return; phase = next; note = nextNote; changed(); }
 
   function send(type, body, options) {
@@ -63,7 +68,7 @@
     return {
       t: performance.now(), x: me.x, y: me.y, a: me.angle, area: registry().areaOf(me),
       feet: finite(me.physicalFeetY) ? me.physicalFeetY : null, h: me.health, mh: me.maxHealth,
-      p: pose || null, f: window.CoopCreatures?.following() ?? null, d: down ? [down.remainingS, down.totalS] : null,
+      p: pose || null, f: window.CoopCreatures?.following() ?? null, w: isAway() ? 1 : 0, d: down ? [down.remainingS, down.totalS] : null,
     };
   }
 
@@ -94,7 +99,7 @@
 
   function addPeer(id) {
     let peer = peers.get(id);
-    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
+    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, away: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
     return peer;
   }
 
@@ -120,6 +125,7 @@
     // Sender clock -> our clock: the fastest delivery seen, allowed to creep up so a clock drift cannot strand it.
     const offset = performance.now() - s.t;
     peer.offset = peer.offset === null ? offset : Math.min(offset, peer.offset + 0.5);
+    if (peer.away !== (s.w === 1)) { peer.away = s.w === 1; changed(); }
     peer.samples.push(s);
     if (peer.samples.length > MAX_SAMPLES) peer.samples.shift();
     if (!peer.entity && peer.profile) spawn(peer, s);
@@ -170,6 +176,7 @@
     if (finite(angle)) entity.angle = angle;
     entity.areaId = from.area ?? null;
     entity.coopFollowing = from.f ?? null; // Whose creatures their window shows.
+    entity._away = from.w === 1;
     entity.physicalFeetY = finite(from.feet) ? from.feet : null;
     if (finite(from.h)) entity.health = from.h;
     if (finite(from.mh)) entity.maxHealth = from.mh;
@@ -343,7 +350,7 @@
   }
 
   // ── Timers ────────────────────────────────────────────────────────────
-  // Runs from a timer, not the frame loop, so a hidden window still says "I am here, but paused".
+  // Runs from a timer, not the frame loop, so a window that is paused (hidden, in a browser without background workers) still says "I am here".
   function beat() {
     const now = performance.now();
     const silentFor = peer => now - peer.heardAt > (peer.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS);
@@ -379,9 +386,17 @@
     send('snap', { players }, { reliable: false });
   }
 
+  function noteAway(now) {
+    const me = localPlayer(), away = isAway();
+    if (!!me._away === away) return;
+    me._away = away;
+    if (!away) me.invulnUntil = Math.max(Number(me.invulnUntil) || 0, now + RETURN_GRACE_MS);
+  }
+
   function frame() {
     if (role === 'off' || !ready()) return;
     const now = performance.now();
+    noteAway(now);
     for (const peer of peers.values()) applySamples(peer, now);
     window.CoopCreatures?.frame();
     window.CoopWorld?.frame();
@@ -390,7 +405,7 @@
       lastStateAt = now;
       const stream = window.PlayerPoseStream;
       stream?.cancel(); // Nothing was drawn since the last request (a loading screen): do not wait for it.
-      if (!stream?.request(sendState)) sendState(null); // Normally answered by the frame about to be drawn.
+      if (isAway() || !stream?.request(sendState)) sendState(null); // Normally answered by the frame about to be drawn.
     }
     if (role === 'host' && now - lastClockAt >= CLOCK_INTERVAL_MS) { lastClockAt = now; send('clock', { clock: clockNow() }, { reliable: false }); }
     if (now - lastProfileAt >= PROFILE_INTERVAL_MS) { lastProfileAt = now; if (refreshLocalProfile()) send('profile', { id: selfId, profile: selfProfile }); }
@@ -422,6 +437,7 @@
     if (role !== 'off') stop();
     transport = window.CoopTransport.create(nextRole, { room: options.room || 'local', simulate: options.simulate, onMessage });
     role = nextRole;
+    window.CoopBackground?.install?.();
     selfId = 'peer-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); // New every page load: a duplicated tab is another player.
     startedAt = Date.now(); hostId = null; sentProfileJson = ''; selfProfile = null;
     lastStateAt = lastClockAt = lastProfileAt = -Infinity;
@@ -451,6 +467,7 @@
     for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
     if (role === 'join') window.CalendarSystem?.setClockAuthority?.('host');
     role = 'off'; hostId = null;
+    const me = localPlayer(); if (me) me._away = false;
     transport.close(); transport = null;
     setPhase('off');
   }
@@ -458,7 +475,7 @@
   function getStatus() {
     return {
       role, phase, note, selfId, hostId,
-      players: Array.from(peers.values(), peer => ({ id: peer.id, name: peer.name, hidden: peer.hidden, area: peer.entity?.areaId ?? null, present: !!peer.entity })),
+      players: Array.from(peers.values(), peer => ({ id: peer.id, name: peer.name, hidden: peer.hidden, away: peer.away, area: peer.entity?.areaId ?? null, present: !!peer.entity })),
       transport: transport?.stats() || null,
     };
   }

@@ -1,2 +1,4 @@
 .claude/*
 !.claude/settings.json
+server/hobunji-server.json
+server/cloudflared*

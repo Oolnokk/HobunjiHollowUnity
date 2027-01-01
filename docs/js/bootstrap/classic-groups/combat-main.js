@@ -12,7 +12,7 @@
     "js/combat/battle-barricades.js?v=20261229h3183bd3",
     "js/bandit-cave-barricades.js?v=1",
     "js/combat/battle-tactics.js?v=20261228h7815fd5",
-    "js/combat/enemy-search-ai.js?v=20261227haa92d03",
+    "js/combat/enemy-search-ai.js?v=20270101h11e7d97",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
