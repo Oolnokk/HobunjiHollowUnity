@@ -24,7 +24,7 @@
   const NPC_MS = 100, NPC_ROSTER_MS = 1000, NPC_MOVED_MS = 4000, NPC_SNAP_TILES = 4, NPC_PULL = 8, TALK_MS = 1000, TALK_LOCK_MS = 2500;
   const GUEST_SAVE_MS = 10000, HOST_WRITE_MS = 30000, JOIN_RETRY_MS = 2000;
   const MAX_LIST = 20000, MAX_SAVE = 1500000, ONLINE_SAVE_MS = 60000, HOME_SAVE_MS = 3000;
-  const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil', 'ownHome', 'stations']); // ownHome: furnishing their own cabin. stations: processing stations, farmhands only. Everything else on the farm would only change the guest's copy.
+  const GUEST_MAY = new Set(['plant', 'harvest', 'storage', 'alterSoil', 'ownHome', 'stations', 'livestock']); // ownHome: furnishing their own cabin. stations: processing stations, farmhands only. livestock: js/coop-farm-animals.js. Everything else on the farm would only change the guest's copy.
   const HOST_MEMBER_FIELDS = ['residence', 'visiting', 'departure']; // The world's side of a membership: a guest's copy never replaces it.
 
   let deps = null;                // See init() in game.js.
@@ -484,7 +484,7 @@
       if (message.k === 'w:edit') return onGuestEdit(author, message);
       if (message.k === 'w:save') return onGuestSave(author, message);
       if (message.k === 'w:home') return farmObjects()?.takeHome(author, builtHomeOf(author), message);
-      if (message.k === 'w:work') return farmObjects()?.takeWork(author, grantOf(link.profileOf(author)?.characterId)?.characterId || null, message);
+      if (message.k === 'w:work') { const grant = grantOf(link.profileOf(author)?.characterId); return farmObjects()?.takeWork(author, grant?.characterId || null, message, grant?.permissions || null); }
     } else if (author === link.hostId) {
       if (message.k === 'w:sync') return onSync(message);
       if (!synced) return;

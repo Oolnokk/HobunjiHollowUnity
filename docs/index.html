@@ -559,6 +559,7 @@
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-farm-objects.js?v=1"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
+  <script src="js/coop-farm-animals.js?v=1"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
   <script src="js/coop-world.js?v=1"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-session.js?v=1"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
   <script src="js/coop-ui.js?v=1"></script> <!-- Co-op badge + Settings buttons; starts ?coop=host / ?coop=join. -->
@@ -718,7 +719,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.FarmCrates.init(...) during its
        own setup. -->
-  <script src="js/pending-animal-sales.js?v=20261122cancelAnimal2"></script> <!-- Reversible livestock sale marker; FarmPanel initializes it, FarmCrates settles it at shipping collection. -->
+  <script src="js/pending-animal-sales.js?v=20270101h0360c6a"></script> <!-- Reversible livestock sale marker; FarmPanel initializes it, FarmCrates settles it at shipping collection. -->
   <script src="js/farm-crates.js?v=20261218h3a18016"></script>
   <!-- Procedural tasks: bulletin board + trusted-NPC favors
        (window.ProceduralTasks) — self-contained aside from deps injected
@@ -1052,7 +1053,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20261231h5ea1e52"></script>
+  <script src="js/farm-panel.js?v=20270101h87b68d1"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read

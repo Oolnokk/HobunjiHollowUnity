@@ -285,13 +285,13 @@
   }
 
   function requestName(entry, options = {}) {
-    if (!entry?.id || typeof options.commit !== 'function') return false;
+    if (!entry?.id || typeof options.commit !== 'function' || window.CoopFarmAnimals?.serving) return false; // A co-op guest names their own.
     const kindLabel = window.CREATURE_DB?.[entry.kind]?.label || window.CreatureGenetics?.defaultLivestockName?.(entry.kind) || 'animal'; // Uses existing species names where possible.
     return enqueue({ type: 'name', id: String(entry.id), scope: options.scope || 'nursery', kind: String(entry.kind || '').toLowerCase().replace(/_/g, '-'), kindLabel, genotype: entry.genotype || entry.animalGenotype || entry.creatureGenotype || null, commit: options.commit, refresh: options.refresh });
   }
 
   function celebrateMaturation(entry) {
-    if (!entry?.id) return false;
+    if (!entry?.id || window.CoopFarmAnimals?.serving) return false;
     return enqueue({ type: 'maturation', id: String(entry.id), name: String(entry.name || 'Your animal'), kind: String(entry.kind || '') });
   }
 

@@ -15444,6 +15444,9 @@
         refreshActionBar: () => refreshActionBar(),
         showToast: (...args) => showToast(...args), debugLog: (...args) => debugLog(...args),
       });
+      window.CoopFarmAnimals?.init({ // A guest tending the host's animals (js/coop-farm-animals.js).
+        inventory, clampInventoryStack, refreshBag: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
+      });
       window.CoopWorld?.init({ // One farm, storage, wilderness and set of townspeople for every co-op window (js/coop-world.js).
         TileType, CropType, MAX_WATER, COLS, ROWS, calendar, npcWalkers,
         zoneScenes: _zoneScenes, felled: _zoneFelledTreePersist, mined: _zoneMinedRockPersist,
@@ -38820,7 +38823,7 @@
       // Honeyfuzzle House (1x1 egg/swarm slot on a FarmProduction entry) — js/honeyfuzzle-house.js.
       window.GameFeel?.init({ getCamera: () => camera, getPlayer: () => player, TILE, getCurrentArea: () => currentArea, getPlayerWorldY: () => Number(playerMesh?.position?.y) || 0, isPlayerInCombat: () => isPlayerInCombat() }); // Camera shake, hit-stop, hurt flash and the ruin puzzle reveal shot live in js/game-feel.js.
       window.HoneyfuzzleHouse?.init({ THREE, scene, getWorldId: _tothalWorldId, getCamera: () => camera, getCurrentArea: () => currentArea, inventory,
-        loadWorldLivestock: _loadWorldLivestock, saveWorldLivestock: _saveWorldLivestock, hasFarmPermission, showToast,
+        loadWorldLivestock: _loadWorldLivestock, saveWorldLivestock: _saveWorldLivestock, hasFarmPermission: action => !window.CoopWorld?.isGuest() && hasFarmPermission(action), showToast, // Houses are the host's in co-op, for now.
         saveFarmLayout: window.FarmEditor.saveFarmLayout, saveMemberWorldData, surfaceY: farmSurfaceYAtWorld,
         refreshInventory: () => { buildInventoryGrid(); refreshActionBar(); } });
       // Whole-farm structure layout editor now lives in js/farm-layout-editor.js.

@@ -1835,14 +1835,7 @@
   }
 
   function renameLivestock(id, name) {
-    if (!deps.hasFarmPermission('livestock')) return;
-    const trimmed = String(name || '').trim().slice(0, 30);
-    if (!trimmed) return;
-    const livestock = deps._loadWorldLivestock();
-    const entry = livestock.find(l => l.id === id);
-    if (!entry) return;
-    entry.name = trimmed;
-    deps._saveWorldLivestock(livestock);
+    window.FarmAnimals.renameLivestock(id, name);
   }
 
   function sellLivestock(id) {
@@ -1863,24 +1856,24 @@
   }
 
   function setBreedingPair(refA, refB) {
-    if (!deps.hasFarmPermission('livestock') || !refA || !refB || window.FarmAnimals.refsEqual(refA, refB)) return;
+    const say = (message, ok) => { if (!window.CoopFarmAnimals?.serving) deps.showToast(message, ok); return { ok, message }; };
+    if (!deps.hasFarmPermission('livestock') || !refA || !refB || window.FarmAnimals.refsEqual(refA, refB)) return { ok: false, message: 'Pick two different animals.' };
     const pairs = deps._loadWorldBreedingPairs();
     if (pairs.some(pair => [pair.parentA, pair.parentB].some(ref => window.FarmAnimals.refsEqual(ref, refA) || window.FarmAnimals.refsEqual(ref, refB)))) {
-      deps.showToast('One of those animals is already in a breeding pair.', false);
-      return;
+      return say('One of those animals is already in a breeding pair.', false);
     }
     const livestock = deps._loadWorldLivestock();
     const parentA = window.FarmAnimals.resolveBreedingParent(refA, livestock);
     const parentB = window.FarmAnimals.resolveBreedingParent(refB, livestock);
-    if (!parentA || !parentB) { deps.showToast('One of those animals is no longer available to breed.', false); return; }
+    if (!parentA || !parentB) return say('One of those animals is no longer available to breed.', false);
     if (!window.FarmAnimals.sameSpecies(parentA.kind, parentB.kind)) {
-      deps.showToast('Only animals of the same species can breed.', false);
-      return;
+      return say('Only animals of the same species can breed.', false);
     }
+    if (window.CoopFarmAnimals?.isGuest()) { const asked = window.CoopFarmAnimals.pair(refA, refB); return say(asked.message, asked.ok); }
     pairs.push({ id: 'pair_' + Math.random().toString(36).slice(2, 10), parentA: refA, parentB: refB, startedDay: deps.calendar.day, progress: 0 });
     deps._saveWorldBreedingPairs(pairs);
     window.FarmAnimals.invalidateBreedingFollowCache?.(); // Pair follow behavior starts on the next farm AI tick.
-    deps.showToast('Breeding pair set — track their progress bar in the Farm tab (keep them fed for a faster, luckier litter).', true);
+    return say('Breeding pair set — track their progress bar in the Farm tab (keep them fed for a faster, luckier litter).', true);
   }
 
   // ── Farm livestock <-> personal stable transfers ────────────────────
@@ -1999,10 +1992,15 @@
     } catch {}
   }
 
+  function notAsGuest() { // The host's farm would keep its animal as well.
+    if (!window.CoopFarmAnimals?.isGuest()) return false;
+    deps.showToast('Animals cannot move to your stable while you are visiting a co-op farm yet.', false);
+    return true;
+  }
   function buyLivestock(id) {
     const livestock = deps._loadWorldLivestock();
     const target = livestock.find(l => l.id === id);
-    if (!target?.forSale) return;
+    if (!target?.forSale || notAsGuest()) return;
     const price = target.forSale.price;
     if ((deps.inventory.gold || 0) < price) { deps.showToast(`Not enough gold (need ${price}g).`, false); return; }
     const entry = _removeWorldLivestockAndCleanup(id);
@@ -2023,7 +2021,7 @@
   function takeStableableLivestock(id) {
     const livestock = deps._loadWorldLivestock();
     const target = livestock.find(l => l.id === id);
-    if (!target?.stableable) return;
+    if (!target?.stableable || notAsGuest()) return;
     const entry = _removeWorldLivestockAndCleanup(id);
     if (!entry) return;
     _addToOwnStable(_stableEntryFromLivestock(entry));
@@ -2414,7 +2412,7 @@
   window.FarmPanel = {
     ensureStarterFurnitureStorage: ensureStarterWindowsInFarmStorage,
     init,
-    render: renderFarmPanel,
+    render: renderFarmPanel, setBreedingPair,
     showMap: showFarmMap,
     renderStablePanel,
     renderFarmProcessors, refreshProductionViews, renderFamilyProgress, refreshVisibleFamilyProgress,

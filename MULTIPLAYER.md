@@ -240,6 +240,7 @@ In the second window load the **same world with a different farmer**. Either win
 | `js/coop-session.js` | join/refuse/leave/reconnect, positions and poses with interpolation (20 a second, 40 while a hand or weapon moves), looks, chat, rescue, host clock, sleep/wait votes |
 | `js/coop-creatures.js` | one set of outdoor creatures for all windows: who runs them, copies, hits both ways, pets, mounts, shots |
 | `js/coop-farm-objects.js` | furniture, buildings, land and animals, live from the host to the guests |
+| `js/coop-farm-animals.js` | a guest tending the host's animals: what it asks, and what the host runs for it |
 | `js/coop-world.js` | the shared farm, storage, wilderness ground, townspeople and weather, and saving the guest's farmer |
 | `js/player-pose-stream.js` | one player's drawn pose as data, and putting it on their body in another window |
 | `js/coop-guest-sandbox.js` | the joined tab's private `localStorage`, `indexedDB` and private files, installed before any save code |
@@ -284,8 +285,8 @@ In the second window load the **same world with a different farmer**. Either win
   tool, seed or harvest must call `CoopWorld.noteFarmEdit(col, row)`, or the change is undone a second later. The host
   refuses an edit when the tile is no longer what the guest saw, or without the farmhand grant.
 - **What a guest may do on the farm** is `GUEST_MAY` in `coop-world.js`: plant, harvest, storage and tool work
-  (`alterSoil`, the `alterFarm` grant without buildings), `ownHome`, and `stations`. Outdoor furniture,
-  livestock, farm buildings and expansion are the host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
+  (`alterSoil`, the `alterFarm` grant without buildings), `ownHome`, `stations` and `livestock`. Outdoor furniture,
+  farm buildings and expansion are the host's for now. A farmer is a visitor until accepted in the Farm menu; the grant reaches a playing guest at once.
 - **Furniture, buildings and animals** (`coop-farm-objects.js`) go from the host to the guests, as the records the save
   uses (`FarmEditor.placedRecords`), compared about once a second by id. A guest rebuilds only the pieces whose record
   changed, and its private copy of the save gets the same records. Anything new that can be placed on the farm must be in
@@ -305,6 +306,12 @@ In the second window load the **same world with a different farmer**. Either win
   host. One that cannot (no storage grant, hides, potions) carries `job.coopOwner` and waits for that farmer's own window to
   collect it. The host remembers answers, so asking again after a lost connection runs nothing twice. A guest's window
   never finishes a batch that is not its own: code that completes a job must ask `ownBatch()` first.
+- **Tending the animals** (`coop-farm-animals.js`). Everyone may pet; a farmhand with the livestock grant may collect, feed
+  and empty troughs, house, assign vats, add animals from the bag, grow up, rename, pair and give potions. A guest's window
+  never changes an animal, trough or pair: it asks over the same `w:work` messages and the host runs the single-player
+  function. What the guest gives leaves their bag when they ask and returns if the host refuses; what they receive comes
+  with the host's yes, graded with the guest's skills. Functions the host runs for a guest take `given` and then must not
+  touch the host's bag. A new way to change an animal must ask through this module or refuse guests.
 - **Storage and world records** (`SHARED_FIELDS`: storage, crafting mastery, museum, map discoveries, key items) travel as
   what was added or taken, never as the whole value.
 - **Wilderness** edits go out one by one: call `CoopWorld.noteZoneEdit(kind, zone, col, row)` where a tree, rock or plant
@@ -319,8 +326,9 @@ In the second window load the **same world with a different farmer**. Either win
 **Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
 captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
 pose. Ruins, mines and caves
-are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place, build
-or tend them themselves, cannot use the larger farm buildings (mill, smokehouse, seed maker and so on), and cannot change
+are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place
+or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
+incubators or Honeyfuzzle Houses, cannot use the larger farm buildings (mill, smokehouse, seed maker and so on), and cannot change
 the walls of their cabin. Farm plot plans and hitched wagons are not
 sent live.
 

@@ -27,6 +27,7 @@
   }
 
   function queue(id, amount) {
+    if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can sell animals for now.' };
     if (!deps?.hasFarmPermission?.('livestock')) return { ok: false, message: 'Livestock permission required.' };
     const records = list();
     if (!records) return { ok: false, message: 'Farm livestock is unavailable.' };
@@ -55,6 +56,7 @@
   }
 
   function cancel(id) {
+    if (window.CoopWorld?.isGuest()) return { ok: false, message: 'Only the host can sell animals for now.' };
     if (!deps?.hasFarmPermission?.('livestock')) return { ok: false, message: 'Livestock permission required.' };
     const records = list();
     if (!records) return { ok: false, message: 'Farm livestock is unavailable.' };
@@ -73,6 +75,7 @@
   }
 
   function settle(reason = 'shipping collection') {
+    if (window.CoopWorld?.isGuest()) return { sold: 0, earned: 0 }; // The host's game sells the farm's animals.
     if (settling || !deps?.inventory || typeof deps.saveMemberWorldData !== 'function') return { sold: 0, earned: 0 };
     const records = list();
     if (!records) return { sold: 0, earned: 0 };
