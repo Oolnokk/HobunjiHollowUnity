@@ -83,15 +83,46 @@ const image = test => {
   return { width, height, data };
 };
 const disk = image((x, y) => x >= 5 && x < 55 && y >= 5 && y < 35);
-const stripe = image((x, y) => x >= 5 && x < 35 && y >= 17 && y < 23);
+const grey = image((x, y) => x >= 5 && x < 35 && y >= 17 && y < 23);
+for (let i = 0; i < grey.data.length; i += 4) grey.data[i] = grey.data[i + 1] = grey.data[i + 2] = 60;
+const stripe = grey;
 const base = { points: [[5, 20], [20, 20], [34, 20]], curves: [0, 0] };
-const prepared = Eyes.prepareStripe(stripe, disk);
+const prepared = Eyes.prepareStripe(stripe, disk, [[5, 17], [5, 18], [5, 19], [5, 20], [5, 21], [5, 22]]);
 assert.deepStrictEqual(Eyes.warpStripe(prepared, base, { points: [[0, 0], [0, 0], [0, 0]], curves: [0, 0] }).data, stripe.data);
 const moved = Eyes.warpStripe(prepared, base, { points: [[0, 0], [0, 4], [0, 8]], curves: [0, 0] });
 const alpha = (img, x, y) => img.data[(y * img.width + x) * 4 + 3];
 assert.strictEqual(alpha(moved, 5, 20), 255, 'flush edge keeps its place');
-assert.strictEqual(alpha(moved, 5, 16), 0, 'flush edge does not grow');
+assert.strictEqual(alpha(moved, 5, 12), 0, 'flush edge does not grow');
 assert.ok(alpha(moved, 30, 26) > 128, 'tip follows the spline');
 assert.strictEqual(alpha(moved, 30, 18), 0, 'tip leaves its old place');
+
+// Drawn slits: ends are a percentage of the middle, following it unless set apart.
+const radii = offsets => Eyes.applyOffsets(eye, offsets).radii;
+radii({}).forEach((r, i) => assert.ok(Math.abs(r - eye.radii[i]) < 1e-9, 'as drawn by default'));
+radii({ thickness: 2 }).forEach((r, i) => assert.ok(Math.abs(r - eye.radii[i] * 2) < 1e-9, 'ends follow the middle'));
+assert.deepStrictEqual(radii({ thickness: 2, ends: [50, 150] }), [eye.radii[1], eye.radii[1] * 2, eye.radii[1] * 3]);
+assert.ok(ink(Eyes.renderStroke(Eyes.applyOffsets(eye, { thickness: 1.4 }))) > ink(open), 'stroke thickness');
+
+// Stripes: the middle, and the tip as a % of it.
+const painted = Eyes.prepareStripe(grey, disk, [[5, 19], [5, 20]]);
+const shape = { ...base, outline: 3 };
+const covered = img => img.data.reduce((sum, v, i) => (i % 4 === 3 && v >= 128 && img.data[i - 3] >= 40 ? sum + 1 : sum), 0);
+const wide = Eyes.warpStripe(painted, shape, { thickness: 1.5 }), narrow = Eyes.warpStripe(painted, shape, { thickness: 0.6 });
+assert.ok(covered(wide) > covered(narrow), 'stripe thickness');
+assert.strictEqual(alpha(wide, 25, 13), 255, 'outline follows the wider fill');
+assert.strictEqual(wide.data[(13 * width + 25) * 4], 0, 'outline is pure black');
+const pointed = Eyes.warpStripe(painted, shape, { tip: 40 }), blunt = Eyes.warpStripe(painted, shape, { tip: 150 });
+assert.ok(covered(pointed) < covered(blunt), 'stripe tip thickness');
+for (const range of Object.values(limits.stripe)) assert.ok(range.thickness[0] <= 1 && range.thickness[1] >= 1 && range.tip[0] <= 100 && range.tip[1] >= 100);
+for (const [key, range] of Object.entries(limits.spline)) assert.strictEqual(!!range.thickness, key.startsWith('engh-sho'), 'only Engh-sho slits have thickness');
+
+// Each stripe's spine starts on the disk edge it follows and runs inward.
+for (const entry of Object.values(geometry.stripe)) {
+  for (const eye of Object.values(entry.eyes)) {
+    const toEdge = p => Math.min(...eye.edge.map(e => Math.hypot(e[0] - p[0], e[1] - p[1])));
+    assert.ok(toEdge(eye.points[0]) <= 5, 'root at the edge');
+    assert.ok(toEdge(eye.points[2]) > toEdge(eye.points[0]), 'tip is inward');
+  }
+}
 
 console.log('eye shapes: ok');

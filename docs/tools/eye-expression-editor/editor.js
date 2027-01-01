@@ -94,7 +94,7 @@
   }
   function emptyValue() {
     return current.kind === 'mask' ? { upper: { x: 0, y: 0, rot: 0 }, lower: { x: 0, y: 0, rot: 0, curve: 0 } }
-      : { points: [[0, 0], [0, 0], [0, 0]], curves: [0, 0] };
+      : { points: [[0, 0], [0, 0], [0, 0]], curves: [0, 0], thickness: 1, tip: 100, ends: [undefined, undefined] };
   }
   // The eye the sliders drive: mirrored looks are always authored on the left.
   const editSide = () => editableSides().length < 2 ? editableSides()[0] : look().mirrored ? 'left' : byId('side').value;
@@ -102,7 +102,7 @@
   // Every adjustable number: its value accessor and its [min,max] limit array.
   function fields(side = editSide()) {
     const value = look()[side], range = speciesLimits(), out = [];
-    const add = (group, name, limit, target, prop) => out.push({ group, name, limit, get: () => target[prop], set: v => { target[prop] = v; } });
+    const add = (group, name, limit, target, prop, rest = 0, step = 0.25) => out.push({ group, name, limit, rest, step, get: () => target[prop], set: v => { target[prop] = v; } });
     if (current.kind === 'mask') {
       for (const which of ['upper', 'lower']) for (const prop of Object.keys(range[which])) {
         const label = { x: 'x', y: 'y (down +)', rot: 'rotation', curve: 'convex (+)' }[prop];
@@ -117,6 +117,18 @@
       add(names[i], 'y (down +)', point.y, value.points[i], 1);
     });
     range.curves.forEach((limit, i) => add('Curves', `segment ${i + 1} (up +)`, limit, value.curves, i));
+    if (current.kind === 'stripe') {
+      add('Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
+      add('Thickness', 'tip % of middle', range.tip, value, 'tip', 100, 1);
+    } else if (range.thickness) {
+      add('Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
+      ['outer', 'inner'].forEach((end, i) => {
+        // Unset means "as drawn", which differs between the two eyes, so keep it unset at rest.
+        const drawn = Math.round(Eyes.drawnEnd(entry().eyes[side].radii, i));
+        out.push({ group: 'Thickness', name: `${end} % of middle`, limit: range.ends[i], rest: drawn, step: 1,
+          get: () => value.ends[i] ?? drawn, set: v => { value.ends[i] = v === drawn ? undefined : v; } });
+      });
+    }
     return out;
   }
 
@@ -127,7 +139,7 @@
     const left = fields('left'); // Same ordering for both sides.
     const flat = current.kind === 'mask'
       ? ['upper', 'lower'].flatMap(w => Object.keys(speciesLimits()[w]).map(p => mirrored[w][p]))
-      : [...mirrored.points.flatMap(p => p ? [p.x, p.y] : []), ...mirrored.curves];
+      : [...mirrored.points.flatMap(p => p ? [p.x, p.y] : []), ...mirrored.curves, ...[mirrored.thickness, mirrored.tip].filter(Boolean), ...(mirrored.ends || []).filter(Boolean)];
     return left.length === flat.length ? flat[index] : field.limit;
   }
 
@@ -147,15 +159,18 @@
       row.innerHTML = '<span></span><input type="number" step="0.5"><input type="range" step="0.25"><input type="number" step="0.5"><output></output>';
       const [label, min, range, max, output] = row.children;
       label.textContent = field.name;
+      range.step = field.step;
+      min.step = max.step = field.step === 0.25 ? 0.5 : field.step;
+      const digits = field.step === 0.05 ? 2 : field.step === 1 ? 0 : 1;
       const sync = () => {
         min.value = +limit[0].toFixed(2); max.value = +limit[1].toFixed(2);
         range.min = limit[0]; range.max = limit[1];
         field.set(Math.max(limit[0], Math.min(limit[1], field.get())));
-        range.value = field.get(); output.textContent = (+field.get()).toFixed(1);
+        range.value = field.get(); output.textContent = (+field.get()).toFixed(digits);
       };
       // Limits are stored for the left eye only, so the right eye shows them read-only.
       min.disabled = max.disabled = side === 'right' && !!entry().eyes.left && !covered('left');
-      range.oninput = () => { field.set(+range.value); output.textContent = field.get().toFixed(1); render(); };
+      range.oninput = () => { field.set(+range.value); output.textContent = field.get().toFixed(digits); render(); };
       for (const [input, end] of [[min, 0], [max, 1]]) input.onchange = () => {
         const v = Number(input.value);
         if (!Number.isFinite(v)) return sync();
@@ -224,7 +239,7 @@
         o.drawImage(disk, 0, 0);
         for (const side of Eyes.SIDES) {
           const spec = geo.eyes[side];
-          if (!stripes.has(spec.image)) stripes.set(spec.image, Eyes.prepareStripe(pixels(await load(spec.image)), pixels(disk)));
+          if (!stripes.has(spec.image)) stripes.set(spec.image, Eyes.prepareStripe(pixels(await load(spec.image)), pixels(disk), spec.edge));
           const warped = Eyes.warpStripe(stripes.get(spec.image), spec, Eyes.offsetsForSide('stripe', geo, state, side), { thin: blink ? 0.4 : 1 });
           o.drawImage(fromRgba(warped), 0, 0);
         }
@@ -349,7 +364,7 @@
     const side = editSide();
     fields().forEach((field, i) => {
       const [a, b] = effectiveLimit(field, i, side);
-      field.set(mode === 'min' ? a : mode === 'max' ? b : mode === 'random' ? a + Math.random() * (b - a) : Math.max(a, Math.min(b, 0)));
+      field.set(mode === 'min' ? a : mode === 'max' ? b : mode === 'random' ? a + Math.random() * (b - a) : Math.max(a, Math.min(b, field.rest)));
     });
     buildControls();
     render();

@@ -9,6 +9,10 @@
 //   mask   { upper:{x,y,rot}, lower:{x,y,rot,curve} }   eyelid cut-outs
 //   spline { points:[[dx,dy]×3], curves:[c0,c1] }       drawn eyes
 //   stripe the same, with points[0] pinned to the face-disk edge
+// A stripe value also carries `thickness`, the middle's multiplier (1 = as
+// drawn), and `tip`, the inner end's thickness as a percentage of the middle's.
+// Engh-sho's drawn slits have `thickness` too, with `ends`: [outer, inner] as
+// percentages of the middle (unset = as drawn).
 // A look is { mirrored, left, right }; "left"/"right" are screen sides.
 (function (global) {
   'use strict';
@@ -62,11 +66,20 @@
     return out;
   }
 
+  // The drawn thickness of an end point, as a percentage of the middle one.
+  const drawnEnd = (radii, end) => radii[end * 2] / radii[1] * 100;
+
+  function radiiFor(radii, offsets) {
+    const middle = radii[1] * (offsets?.thickness || 1);
+    const end = i => middle * (offsets?.ends?.[i] ?? drawnEnd(radii, i)) / 100;
+    return [end(0), middle, end(1)];
+  }
+
   function applyOffsets(base, offsets) {
     return {
       points: base.points.map((p, i) => [p[0] + (offsets?.points?.[i]?.[0] || 0), p[1] + (offsets?.points?.[i]?.[1] || 0)]),
       curves: base.curves.map((c, i) => c + (offsets?.curves?.[i] || 0)),
-      radii: base.radii,
+      radii: base.radii && radiiFor(base.radii, offsets),
     };
   }
 
@@ -128,28 +141,23 @@
   }
 
   // ── Tletingan stripes ────────────────────────────────────
-  // Distance from every disk pixel to the silhouette, and from there the stripe's
-  // "flush" pixels that must never move.
-  function prepareStripe(stripe, disk) {
+  // The stripe's "flush" pixels, along the disk-edge curve it follows (`edge`,
+  // from eye-geometry.json), must never move.
+  function prepareStripe(stripe, disk, edge) {
     const { width, height } = stripe;
-    const outside = [], flush = [];
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (disk.data[(y * width + x) * 4 + 3] <= 100) outside.push(x, y);
-    // Only the silhouette matters for the nearest-distance search.
-    const edge = [];
-    for (let i = 0; i < outside.length; i += 2) {
-      const x = outside[i], y = outside[i + 1];
-      const solid = (a, b) => a >= 0 && b >= 0 && a < width && b < height && disk.data[(b * width + a) * 4 + 3] > 100;
-      if (solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1)) edge.push(x, y);
-    }
+    const flush = [];
     let x0 = width, y0 = height, x1 = 0, y1 = 0;
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       if (!stripe.data[(y * width + x) * 4 + 3]) continue;
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-      for (let i = 0; i < edge.length; i += 2) {
-        if (Math.hypot(edge[i] - x, edge[i + 1] - y) <= 3.5) { flush.push(x, y); break; }
-      }
+      if (edge.some(p => Math.hypot(p[0] - x, p[1] - y) <= 3.5)) flush.push(x, y);
     }
-    return { stripe, disk, flush, bounds: { x0, y0, x1, y1 } };
+    // The grey paint without its ink: what gets bent before the outline is redrawn.
+    const fill = { width, height, data: new Uint8ClampedArray(stripe.data) };
+    for (let i = 0; i < fill.data.length; i += 4) {
+      if (Math.max(fill.data[i], fill.data[i + 1], fill.data[i + 2]) < 35) fill.data[i + 3] = 0;
+    }
+    return { stripe, disk, fill, flush, bounds: { x0, y0, x1, y1 } };
   }
 
   function bilinear(image, x, y, out, o) {
@@ -165,47 +173,83 @@
     out[o] = r / a; out[o + 1] = g / a; out[o + 2] = b / a; out[o + 3] = a * 255;
   }
 
+  // Ink the outline back around a bent fill, so it keeps one width at any
+  // bend or thickness.
+  function inkOutline(fill, disk, width, box) {
+    const { width: w, height: h } = fill;
+    const inside = [];
+    for (let y = box.y0; y <= box.y1; y++) for (let x = box.x0; x <= box.x1; x++) {
+      const a = fill.data[(y * w + x) * 4 + 3];
+      if (a >= 64) inside.push(x, y, 1 - a / 255); // Part-covered pixels sit that much further out.
+    }
+    const data = new Uint8ClampedArray(w * h * 4);
+    const pad = Math.ceil(width) + 1;
+    for (let y = Math.max(0, box.y0 - pad); y <= Math.min(h - 1, box.y1 + pad); y++) for (let x = Math.max(0, box.x0 - pad); x <= Math.min(w - 1, box.x1 + pad); x++) {
+      const o = (y * w + x) * 4;
+      let near = 1e9;
+      for (let i = 0; i < inside.length; i += 3) {
+        const dx = inside[i] - x, dy = inside[i + 1] - y;
+        if (dx * dx + dy * dy < near * near) near = Math.min(near, Math.sqrt(dx * dx + dy * dy) + inside[i + 2]);
+      }
+      const ink = clamp(width + 0.5 - near, 0, 1), paint = fill.data[o + 3] / 255;
+      const alpha = paint + ink * (1 - paint);
+      if (!alpha) continue;
+      for (let c = 0; c < 3; c++) data[o + c] = fill.data[o + c] * paint / alpha;
+      data[o + 3] = Math.min(alpha * 255, disk.data[o + 3]);
+    }
+    return { width: w, height: h, data };
+  }
+
   // Bend the stripe from its default spline onto the customized one. Returns a
-  // full-frame RGBA layer to draw over the eyeless disk.
+  // full-frame RGBA layer to draw over the eyeless disk. `thin` (< 1) is a blink.
   function warpStripe(prepared, base, offsets, { thin = 1 } = {}) {
-    const { stripe, disk, flush, bounds } = prepared;
+    const { stripe, disk, fill, flush, bounds } = prepared;
     const { width, height } = stripe;
     const moved = applyOffsets({ ...base, radii: null }, { points: [null, offsets?.points?.[1], offsets?.points?.[2]], curves: offsets?.curves });
+    const thickness = offsets?.thickness || 1, tip = (offsets?.tip ?? 100) / 100;
     const from = samplePath(base.points, base.curves, null), to = samplePath(moved.points, moved.curves, null);
     const total = from[from.length - 1].s;
-    const changed = thin !== 1 || moved.points.some((p, i) => p[0] !== base.points[i][0] || p[1] !== base.points[i][1]) || moved.curves.some((c, i) => c !== base.curves[i]);
+    const middle = from[(from.length - 1) / 2].s; // The samples split evenly between the two segments.
+    const changed = thin !== 1 || thickness !== 1 || tip !== 1 || moved.points.some((p, i) => p[0] !== base.points[i][0] || p[1] !== base.points[i][1]) || moved.curves.some((c, i) => c !== base.curves[i]);
+    if (!changed) return { width, height, data: new Uint8ClampedArray(stripe.data) };
     const data = new Uint8ClampedArray(width * height * 4);
-    if (!changed) { data.set(stripe.data); return { width, height, data }; }
-    const falloff = clamp(total * 0.45, 4, 10);
-    let reach = 4;
+    const falloff = clamp(total * 0.35, 3, 8);
+    let reach = 4 + 8 * Math.max(0, thickness * Math.max(1, tip) - 1);
     for (let i = 0; i < to.length; i++) reach = Math.max(reach, Math.hypot(to[i].x - from[i].x, to[i].y - from[i].y) + 6);
-    for (let y = Math.max(0, Math.floor(bounds.y0 - reach)); y <= Math.min(height - 1, bounds.y1 + reach); y++) {
-      for (let x = Math.max(0, Math.floor(bounds.x0 - reach)); x <= Math.min(width - 1, bounds.x1 + reach); x++) {
+    const box = {
+      x0: Math.max(0, Math.floor(bounds.x0 - reach)), y0: Math.max(0, Math.floor(bounds.y0 - reach)),
+      x1: Math.min(width - 1, Math.ceil(bounds.x1 + reach)), y1: Math.min(height - 1, Math.ceil(bounds.y1 + reach)),
+    };
+    for (let y = box.y0; y <= box.y1; y++) {
+      for (let x = box.x0; x <= box.x1; x++) {
         const o = (y * width + x) * 4;
         if (!disk.data[o + 3]) continue;
         // Smooth displacement field: nearby spline samples dominate, with no
         // seams where the nearest sample would jump across a wide stripe.
-        let dx = 0, dy = 0, total = 0;
+        let dx = 0, dy = 0, sum = 0;
         for (let i = 0; i < to.length; i++) {
           const k = 1 / (((x - to[i].x) ** 2 + (y - to[i].y) ** 2) ** 1.5 + 8);
-          dx += (to[i].x - from[i].x) * k; dy += (to[i].y - from[i].y) * k; total += k;
+          dx += (to[i].x - from[i].x) * k; dy += (to[i].y - from[i].y) * k; sum += k;
         }
         let toFlush = falloff;
         for (let k = 0; k < flush.length; k += 2) toFlush = Math.min(toFlush, Math.hypot(flush[k] - x, flush[k + 1] - y));
         const w = smooth(toFlush / falloff);
-        let sx = x - dx / total * w, sy = y - dy / total * w;
-        if (thin !== 1) { // A blink narrows the whole stripe toward its default spine.
+        let sx = x - dx / sum * w, sy = y - dy / sum * w;
+        // Thickness fades out at the pinned edge; a blink narrows all of it.
+        if (thickness !== 1 || tip !== 1 || thin !== 1) {
           let near = from[0], best = Infinity;
           for (const p of from) { const d = (sx - p.x) ** 2 + (sy - p.y) ** 2; if (d < best) { best = d; near = p; } }
+          // The middle's thickness up to the middle point, then toward the tip's share of it.
+          const toTip = smooth((near.s - middle) / ((total - middle) || 1));
+          const scale = (1 + (thickness * (1 + (tip - 1) * toTip) - 1) * w) * thin;
           const across = -(sx - near.x) * near.ty + (sy - near.y) * near.tx;
-          const extra = across / thin - across;
+          const extra = across / scale - across;
           sx -= near.ty * extra; sy += near.tx * extra;
         }
-        bilinear(stripe, sx, sy, data, o);
-        data[o + 3] = data[o + 3] * disk.data[o + 3] / 255;
+        bilinear(fill, sx, sy, data, o);
       }
     }
-    return { width, height, data };
+    return inkOutline({ width, height, data }, disk, (base.outline || 3) * (thin < 1 ? 0.7 : 1), box);
   }
 
   // ── Looks and limits ─────────────────────────────────────
@@ -226,7 +270,7 @@
       const lid = v => v && { x: -(v.x || 0) * scale, y: (v.y || 0) * tall, rot: -(v.rot || 0), ...(v.curve === undefined ? {} : { curve: v.curve * tall }) };
       return { upper: lid(value.upper), lower: lid(value.lower) };
     }
-    return { points: (value.points || []).map(p => p && [-p[0] * scale, p[1] * scale]), curves: (value.curves || []).map(c => c * scale) };
+    return { points: (value.points || []).map(p => p && [-p[0] * scale, p[1] * scale]), curves: (value.curves || []).map(c => c * scale), thickness: value.thickness, tip: value.tip, ends: value.ends && [...value.ends] };
   }
 
   function offsetsForSide(kind, entry, look, side) {
@@ -245,11 +289,11 @@
       const lid = l => l && { x: flip(l.x), y: same(l.y), rot: flip(l.rot, 1), ...(l.curve ? { curve: same(l.curve) } : {}) };
       return { upper: lid(limits.upper), lower: lid(limits.lower) };
     }
-    return { points: limits.points.map(p => p && { x: flip(p.x), y: same(p.y) }), curves: limits.curves.map(same) };
+    return { points: limits.points.map(p => p && { x: flip(p.x), y: same(p.y) }), curves: limits.curves.map(same), thickness: limits.thickness, tip: limits.tip, ends: limits.ends };
   }
 
   global.HobunjiEyeShapes = Object.freeze({
-    SIDES, controlPoint, samplePath, applyOffsets, renderStroke, lidOutline, cutLids,
+    SIDES, controlPoint, samplePath, applyOffsets, drawnEnd, renderStroke, lidOutline, cutLids,
     prepareStripe, warpStripe, sideScale, mirrorOffsets, offsetsForSide, limitsForSide,
   });
 })(typeof window === 'object' ? window : globalThis);

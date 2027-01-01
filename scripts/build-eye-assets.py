@@ -254,6 +254,76 @@ def shaded_fill(art, holes, known, solid, depth):
     return out
 
 
+def largest_blob(mask):
+    seen = np.zeros_like(mask)
+    best = []
+    for start in zip(*np.nonzero(mask)):
+        if seen[start]:
+            continue
+        seen[start] = True
+        stack, blob = [start], []
+        while stack:
+            y, x = stack.pop()
+            blob.append((y, x))
+            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if mask[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    stack.append((ny, nx))
+        if len(blob) > len(best):
+            best = blob
+    out = np.zeros_like(mask)
+    for point in best:
+        out[point] = True
+    return out
+
+
+def outlined_stripe(art, fill, width):
+    """The grey fill with a pure black outline `width` px wide, clipped to the disk."""
+    fy, fx = np.nonzero(fill)
+    distance = np.full(fill.shape, 99.0)
+    for y, x in zip(*np.nonzero(dilate(fill, int(width) + 2))):
+        distance[y, x] = math.sqrt(((fy - y) ** 2 + (fx - x) ** 2).min())
+    out = np.zeros_like(art)
+    ink = np.minimum(np.clip(width + 0.5 - distance, 0, 1) * 255, art[..., 3])
+    out[..., 3] = ink
+    out[fill] = art[fill]
+    # Keep the art's own soft step from grey into ink.
+    soft = dilate(fill, 1) & ~fill
+    out[soft, :3] = np.minimum(art[soft, :3], art[fill, :3].mean(axis=0)) * 0.5
+    return out
+
+
+def flush_arc(fill, solid, luma, width):
+    """The disk-silhouette pixels the stripe runs along (nothing but ink between
+    them and its fill), ordered from one end of that curved edge to the other."""
+    fy, fx = np.nonzero(fill)
+    rim = solid & ~erode(solid, 1)
+    found = []
+    for y, x in zip(*np.nonzero(rim)):
+        gap = (fy - y) ** 2 + (fx - x) ** 2
+        nearest = int(gap.argmin())
+        length = math.sqrt(gap[nearest])
+        if length > width + 3:
+            continue
+        steps = [(y + (fy[nearest] - y) * t, x + (fx[nearest] - x) * t) for t in np.linspace(0, 1, 12)]
+        if all(luma[int(round(a)), int(round(b))] < 100 for a, b in steps if math.hypot(a - y, b - x) > 1.2):
+            found.append((x, y))
+    # Order along the disk by bearing from its centre, cutting at the largest gap.
+    ys, xs = np.nonzero(solid)
+    cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    found.sort(key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
+    gaps = [math.dist(found[i - 1], found[i]) for i in range(len(found))]
+    cut = int(np.argmax(gaps))
+    arc = found[cut:] + found[:cut]
+    # Drop stray pixels separated from the main run.
+    runs = [[arc[0]]]
+    for point in arc[1:]:
+        if math.dist(runs[-1][-1], point) > 4:
+            runs.append([])
+        runs[-1].append(point)
+    return max(runs, key=len)
+
+
 def build_tletingan(folder_name, stripes, nose_centre):
     folder = f"fightersprites/{folder_name}/untinted_regions"
     art = load(f"{folder}/ur-head.png")
@@ -272,18 +342,28 @@ def build_tletingan(folder_name, stripes, nose_centre):
         area = polygon_mask(shape, spec["polygon"]) & (alpha > 0) & ~nose
         core = area & (neutral | (luma < 60))
         fringe = area & ~core & (luma < 150) & dilate(core, 1)
-        stripe = np.zeros_like(art)
-        stripe[core] = art[core]
-        stripe[fringe, 3] = np.clip((150 - luma[fringe]) / 110, 0, 1) * alpha[fringe]
+        # The sprite is rebuilt from the stripe's grey fill, so its black outline
+        # is closed, smooth and the same width all round.
+        fill = largest_blob(area & neutral & (luma >= 35) & (luma < 110) & (depth > 2.5))
+        stripe = outlined_stripe(art, fill, spec["outline"])
         save(f"{folder}/eye-stripe_{side}.png", stripe)
         holes |= dilate(core | fringe, 1) & (alpha > 0) & ~nose
-        holes |= dilate(area, 4) & (depth > outline) & (luma < 120) & ~nose  # Stray ink just outside the outline.
-        result[side] = {"image": f"{folder}/eye-stripe_{side}.png", "points": spec["points"], "curves": [0, 0]}
+        holes |= dilate(area, 6) & (depth > outline) & (luma < 120) & ~nose  # Stray ink just outside the outline.
+        arc = flush_arc(fill, solid, luma, spec["outline"])
+        result[side] = {"image": f"{folder}/eye-stripe_{side}.png", "points": spec["points"], "curves": spec["curves"],
+                        "outline": spec["outline"],
+                        "edge": [[int(x), int(y)] for x, y in arc]}
 
     cream = solid & ~holes & ~nose & ((rgb[..., 0] - rgb[..., 2]) > 20) & (luma > 110)
     out = shaded_fill(art, holes, cream, solid, depth)
-    ink = np.clip(3.3 - depth, 0, 1)[holes, None]
-    out[holes, :3] *= 1 - ink  # Keep the disk's own ink rim.
+    # The rim: repeat the untouched disk edge's colour profile, depth by depth.
+    clear = solid & ~dilate(holes, 2) & ~nose & (depth < 7)
+    steps = np.unique(depth[clear])
+    profile = np.array([np.median(rgb[clear & (depth == d)], axis=0) for d in steps])
+    d = depth[holes]
+    edge = np.stack([np.interp(d, steps, profile[:, c]) for c in range(3)], axis=1)
+    share = np.clip((5.5 - d) / 2, 0, 1)[:, None]
+    out[holes, :3] = out[holes, :3] * (1 - share) + edge * share
     save(f"{folder}/ur-head_noeyes.png", out)
     return {"eyeless": f"{folder}/ur-head_noeyes.png", "eyes": result}
 
@@ -297,20 +377,21 @@ def main():
         "omgurku:male": build_omgurku(),
     }
     stripe = {
-        # points: [fixed root on the disk edge, middle, tip]
+        # polygon: roughly where each stripe is; outline: its ink width in px;
+        # points/curves: the stripe's spine, [root on the disk edge, middle, inner tip]
         "tletingan:male": build_tletingan("tletingan", {
             "left": {"polygon": [(99, 77), (103, 69), (111, 64), (119, 63), (127, 64), (132, 68), (134, 73),
-                                 (132, 78), (128, 81), (121, 85), (114, 89), (109, 90), (103, 86), (100, 82)],
-                     "points": [[105.5, 84.5], [117, 76], [128, 70]]},
-            "right": {"polygon": [(142, 66), (146, 65), (153, 70), (154, 81), (149, 84), (143, 80), (140, 73)],
-                      "points": [[150, 79], [147, 74], [145, 70]]},
+                                 (132, 78), (128, 81), (121, 85), (114, 89), (109, 90), (103, 86), (100, 82)], "outline": 3.4,
+                     "points": [[104.6, 79.8], [118.6, 72.5], [133.8, 68.8]], "curves": [0.3, 0.7]},
+            "right": {"polygon": [(142, 66), (146, 65), (153, 70), (154, 81), (149, 84), (143, 80), (140, 73)], "outline": 2.8,
+                     "points": [[150.0, 74.8], [146.7, 73.5], [143.2, 73.1]], "curves": [0.2, 0.1]},
         }, (138.2, 79.2)),
         "tletingan:female": build_tletingan("tletingan_f", {
             "left": {"polygon": [(103, 81), (106, 74), (113, 69), (121, 67), (129, 68), (134, 71), (136, 76),
-                                 (135, 82), (131, 86), (124, 90), (117, 93), (113, 93), (107, 90), (104, 86)],
-                     "points": [[109.5, 87.5], [120, 80], [130, 74]]},
-            "right": {"polygon": [(145, 71), (149, 70), (156, 74), (156, 86), (151, 88), (146, 85), (143, 77)],
-                      "points": [[153, 83], [150, 78], [148, 74]]},
+                                 (135, 82), (131, 86), (124, 90), (117, 93), (113, 93), (107, 90), (104, 86)], "outline": 3.4,
+                     "points": [[108.8, 82.8], [121.9, 77.8], [135.2, 75.4]], "curves": [0.0, 1.5]},
+            "right": {"polygon": [(145, 71), (149, 70), (156, 74), (156, 86), (151, 88), (146, 85), (143, 77)], "outline": 2.8,
+                     "points": [[152.7, 79.2], [149.4, 77.9], [145.8, 77.7]], "curves": [0.0, 0.1]},
         }, (141, 83)),
     }
 
