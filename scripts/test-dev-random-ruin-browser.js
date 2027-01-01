@@ -788,7 +788,11 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     assert.equal(active.motion.active, true, JSON.stringify(active.motion));
     assert.equal(active.simple.active, true, JSON.stringify(active.simple));
     const hasSafeGrid = active.simple.safeGrids.length === 1; // Selects the matching generated traversal assertions below.
-    const ropeChains = active.simple.ropeChains || []; // Whole-layer rope chains supersede the old safe-path pressure grid for some seeds.
+    const ropeChains = (active.simple.ropeChains || []).filter(chain => !chain.optional); // Whole-layer rope chains supersede the old safe-path pressure grid for some seeds.
+    assert.ok((active.simple.ropeChains || []).filter(chain => chain.optional).every(chain => chain.ropeCount === 1 &&
+      chain.checkpoints?.start && chain.checkpoints?.end &&
+      active.simple.ropes.filter(rope => rope.roomId === 'layer_' + chain.hallId).length === 1),
+      'a side-room swing has its one rope and both checkpoints: '+JSON.stringify(active.simple.ropeChains));
     const compactVestibule = active.entranceRoomCount === 1 &&
       active.shaftLayerPlan?.floorCount >= 2 &&
       active.shaftLayerPlan?.wings?.some(floor => floor.sides?.length > 0); // The V50 entry room has no hallway; its connected shaft wings provide mandatory traversal.
@@ -1066,6 +1070,11 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
         let ropeAttach=null;
         const rope=window.DevRandomRuinSimplePuzzles.snapshot().ropes?.[0]||null;
         if(rope){
+          // This page never creates a farmer, so the creator overlay is still up behind the ruin. Rope controls rightly
+          // ignore presses while a menu is open, a state a player cannot be in here.
+          document.querySelector('.ob-overlay, #ob-overlay')?.remove();
+          await sleep(2);
+          if(window.ControllerUI?.isActive?.())throw new Error('A menu is still open over the rope probe: '+window.ControllerUI.activePanel()?.id);
           const weaponSwitch=document.getElementById('btnWeaponSwitch'); // Put a real weapon/tool in hand so rope auto-holster/restoration is exercised, not merely statically asserted.
           weaponSwitch?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:811,pointerType:'touch',clientX:8,clientY:8}));
           await sleep(2);

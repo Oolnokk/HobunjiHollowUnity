@@ -670,24 +670,20 @@ for(const side of ['north','east','south','west']){
   const masonry=shaftShell.children.find(node=>node.name==='shaft-hub-masonry');
   assert(masonry,'stone lives in a dedicated masonry group, apart from climb markings');
   const stone=Object.fromEntries(masonry.children.map(mesh=>[mesh.name,mesh]));
-  for(const name of ['shaft-hub-walls','shaft-hub-ledges','shaft-hub-octagonal-floor'])
+  for(const name of ['shaft-hub-ledges','shaft-hub-octagonal-floor'])
     assert(stone[name]?.geometry?.attributes?.position?.array?.length>0,name+' has real merged geometry');
-  assert(stone['shaft-hub-walls'].geometry.attributes.uv.array.every(value=>value>=0&&value<=1),'every wall patch stretches its texture 0..1');
-  assert.equal(stone['shaft-hub-walls'].material.side,THREE.DoubleSide,'shaft masonry remains visible from both sides');
   assert.notEqual(stone['shaft-hub-ledges'].material.side,THREE.DoubleSide,'shaft ledges remain one-sided');
-  // Broad walls are separate meshes in their own group: the pattern decorator makes one atlas per mesh, so engraving
+  // Every wall is its own mesh in the engraved group: the pattern decorator makes one atlas per mesh, so engraving
   // hundreds of disjoint strips in one mesh would shrink the atlas to nothing.
   const featureGroup=masonry.children.find(node=>node.name==='shaft-hub-feature-walls');
-  assert(featureGroup&&featureGroup.children.length>=4&&featureGroup.children.length<=24,'the broad shaft walls are individual meshes in a feature group, capped to bound engraving atlas memory');
+  assert(featureGroup&&featureGroup.children.length>=4,'the shaft walls are individual meshes in the engraved group');
+  assert.equal(stone['shaft-hub-walls'],undefined,'no shaft wall is left out of the engraved group');
   for(const mesh of featureGroup.children){
     assert.equal(mesh.name,'shaft-hub-feature-wall','one shared name, so they form a single pattern type');
     assert.equal(mesh.userData.cameraObstacle,true,'engraved panels participate in camera collision');
-    const p=mesh.geometry.attributes.position.array,lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
-    for(let i=0;i<p.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k]);}
-    assert(Math.max(hi[0]-lo[0],hi[2]-lo[2])>=3-1e-6&&hi[1]-lo[1]>=2-1e-6,'a feature wall is at least 3 wide and 2 tall');
+    assert.equal(mesh.material.side,THREE.DoubleSide,'shaft masonry remains visible from both sides');
+    assert(mesh.geometry.attributes.uv.array.every(value=>value>=0&&value<=1),'every wall patch stretches its texture 0..1');
   }
-  assert(!featureGroup.children.includes(stone['shaft-hub-walls']),'the plain strips are not in the engraved group');
-  assert(stone['shaft-hub-walls'].geometry.attributes.position.array.length/12<4000,'faces are merged, not one quad per cell');
   const boxes=[];shaftShell.traverse(node=>{if(node instanceof InstancedMesh)boxes.push(node.name);});
   assert.deepEqual(boxes,[],'no instanced one-unit stone boxes remain in the shaft shell');
   assert.equal(connected.hub.grid.originX+Math.floor(connected.hub.cols/2),preplanned.shaft.anchor.x);
@@ -723,7 +719,8 @@ for(const side of ['north','east','south','west']){
   assert(ruin.shaftConnection.supportRects<100,'hallway support surfaces merged');
   assert.deepEqual(ruin.occupancy.getPosition(),{x:5,z:7},'occupancy must reuse injected player adapter');
   const network=connected.layerRuntime;
-  assert.equal(rec.occlusionMeshes.length,connected.plan.totalWings,'each open-topped wing registers one upper camera boundary');
+  assert.equal(rec.occlusionMeshes.filter(wall=>!wall.userData.ruinDoorLintel).length,connected.plan.totalWings,'each open-topped wing registers one upper camera boundary');
+  assert(rec.occlusionMeshes.some(wall=>wall.userData.ruinDoorLintel),'stone above each room door also stops the camera boom');
   for(const wall of rec.occlusionMeshes){
     assert.equal(wall.parent,null,'camera-only geometry stays out of rendering and projectile queries');
     assert(wall.userData.ruinCameraStoryRoot,'each boundary follows its story visibility');
@@ -750,7 +747,7 @@ for(const side of ['north','east','south','west']){
     assert.equal([...liveChains].filter(chain=>chain.id===target.id).length,1,'recovery never duplicates a chain');
     player=originalPlayer;network.tick(0);
   }
-  // Wings draw their stone as merged stretch-to-fit faces too, with a capped handful of engravable feature walls each.
+  // Wings draw their stone as merged stretch-to-fit faces too, and every wall is engraved.
   const wingBoxes=[],wingFloors=[],wingWalls=[],wingFeatureGroups=[];
   network.group.traverse(node=>{
     if(node instanceof InstancedMesh&&/-(floor|wall-ns|wall-ew)$/.test(node.name))wingBoxes.push(node.name);
@@ -760,10 +757,9 @@ for(const side of ['north','east','south','west']){
   });
   assert.deepEqual(wingBoxes,[],'no instanced one-unit boxes remain in any wing');
   assert(wingFloors.length>=2&&wingFloors.every(mesh=>mesh.geometry.attributes.position.array.length>0&&mesh.geometry.attributes.uv.array.every(v=>v>=0&&v<=1)),'each wing floor is merged stretch-to-fit faces');
-  assert(wingWalls.length>=1,'wing walls are merged faces');
+  assert.equal(wingWalls.length,0,'no wing wall is left out of the engraved groups');
   assert(network.getState().wallRender.doubleSided,'mobile diagnostics report the actual two-sided stone material');
-  assert(network.getState().wallRender.meshes>=wingWalls.length,'mobile diagnostics count the constructed wall meshes once');
-  assert(wingWalls.every(w=>w.material.side===THREE.DoubleSide),'wing walls render from both camera directions');
+  assert(network.getState().wallRender.meshes>=wingFeatureGroups.reduce((n,g)=>n+g.children.length,0),'mobile diagnostics count the constructed wall meshes once');
   assert(wingFloors.every(f=>f.material.side!==THREE.DoubleSide),'wing floors remain one-sided');
   const caps=[],partitions=[],corridorCaps=[];
   network.group.traverse(node=>{
@@ -771,7 +767,7 @@ for(const side of ['north','east','south','west']){
     if(node.name?.startsWith('ruin-room-entry-partition-'))partitions.push(node);
     if(node.name?.startsWith('ruin-wing-corridor-ceiling-'))corridorCaps.push(node);
   });
-  const plannedRooms=connected.plan.floors.flatMap(floor=>floor.wings.flatMap(wing=>wing.anteroom?[wing.anteroom,...wing.rooms]:wing.rooms)); // Every shaft anteroom now owns a real ceiling/partition too.
+  const plannedRooms=connected.plan.floors.flatMap(floor=>floor.wings.flatMap(wing=>[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...(wing.sideRooms||[])])); // Anterooms and treasure side rooms own ceilings/partitions too.
   assert.equal(caps.length,plannedRooms.length,'each wing room owns a real ceiling');
   assert.equal(partitions.length,plannedRooms.length,'each room has an entrance partition with a door aperture');
   assert(partitions.every(w=>w.material.side===THREE.DoubleSide),'entrance wall flanks render from both sides');
@@ -788,13 +784,11 @@ for(const side of ['north','east','south','west']){
     assert(new Set(Array.from({length:n.length/3},(_,i)=>n[i*3]+','+n[i*3+2])).size===1,'and every patch of it faces the same way');
   }
   assert(wingFeatureGroups.every(g=>g.children.every(w=>w.material.side===THREE.DoubleSide)),'engravable walls render from both sides without duplicate geometry');
-  assert(wingFeatureGroups.length>=1&&wingFeatureGroups.every(group=>group.children.length>=1&&group.children.length<=(ruin.theme==='kanthic'?12:4)&&group.children.every(mesh=>mesh.name==='wing-feature-wall')),
-    'each wing has a theme-bounded number of engravable planar feature walls');
+  assert(wingFeatureGroups.length>=1&&wingFeatureGroups.every(group=>group.children.length>=1&&group.children.every(mesh=>mesh.name==='wing-feature-wall')),
+    'each wing has its walls in an engraved group');
   const orientationGroups=[];network.group.traverse(node=>{if(node.name==='ruin-wing-partition-walls')orientationGroups.push(node);});
-  if(ruin.theme==='kanthic'){
-    assert(orientationGroups.length>0&&orientationGroups.every(g=>g.userData.ruinFeatureWalls&&g.children.every(w=>w.userData.ruinOrientationWall)), 'Kanthic doorway partitions enter the actual engraving pass');
-    assert(network.getState().wallRender.patternCoverage.every(w=>w.selected<=12&&w.partitionFaces>0),'mobile coverage records bounded wall features and partition faces');
-  }else assert.equal(orientationGroups.length,0,'other traditions retain original plain partitions');
+  assert(orientationGroups.length>0&&orientationGroups.every(g=>g.userData.ruinFeatureWalls&&g.children.every(w=>w.userData.ruinOrientationWall)),'doorway partitions enter the engraving pass');
+  assert(network.getState().wallRender.patternCoverage.every(w=>w.selected===w.eligible&&w.partitionFaces>0),'every wall run and partition face is engraved');
   const upperVisual=network.group.children.find(c=>c.name==='ruin-layer-floor-1');
   assert.equal(upperVisual?.visible,false,'upper floor meshes must not cover player viewed from below');
   assert.equal(network.group.children.find(c=>c.name==='ruin-layer-floor-0')?.visible,true);

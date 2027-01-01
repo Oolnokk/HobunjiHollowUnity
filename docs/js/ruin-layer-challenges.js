@@ -35,6 +35,13 @@
   const TARGET_COLORS=Object.freeze({idle:0xff9e42,hit:0x55e886,stone:0x777267});
   function ropePitForRoom(room,side){
     if(!room||!['N','E','S','W'].includes(side))return null;
+    if(room.pitBank){ // Treasure side rooms: everything past the doorway bank is open pit.
+      const f=room.entrySide,bank=room.pitBank;
+      const bounds={minX:room.x+(f==='E'?bank:0),maxX:room.x+room.w-(f==='W'?bank:0),
+        minZ:room.z+(f==='S'?bank:0),maxZ:room.z+room.d-(f==='N'?bank:0)};
+      return {...bounds,axis:f==='E'||f==='W'?'x':'z',side:f,
+        contains:(x,z)=>x>=bounds.minX&&x<bounds.maxX&&z>=bounds.minZ&&z<bounds.maxZ};
+    }
     const alongX=side==='E'||side==='W';
     const length=alongX?room.w:room.d;
     const math=ropeGeometry();

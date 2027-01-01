@@ -11,6 +11,8 @@
   'use strict';
   const key=(x,z)=>x+','+z;
   const SIDES={N:{dx:0,dz:-1},E:{dx:1,dz:0},S:{dx:0,dz:1},W:{dx:-1,dz:0}};
+  const MAX_HUNG_CHESTS=2; // Rare and easy to miss, not one per wing.
+  const HUNG_CHEST_ROOMS=new Set(['pressurePlate','glyphObelisk','ceilingRailTargets','timedMelody','dungeonFire']); // Flat rooms with a clear 3.6 ceiling.
   const MAX_MAP_CELLS=300000; // Guard against malformed seeds making a giant 2D occupancy allocation.
   const RoomSystem=root.RuinRoomSystem||(typeof require==='function'?require('./ruin-room-system.js'):null); // Reuse room ownership in the browser and headless fixtures.
   function rectangleTiles(r,add){
@@ -22,6 +24,8 @@
     if(wing.anteroom)rectangleTiles(wing.anteroom,add); // Shaft-side rooms have real floors, walls and identities.
     wing.rooms.forEach(room=>rectangleTiles(room,add));
     wing.corridors.forEach(hall=>hall.rects.forEach(rect=>rectangleTiles(rect,add)));
+    wing.sideRooms?.forEach(room=>rectangleTiles(room,add));
+    wing.sideCorridors?.forEach(hall=>hall.rects.forEach(rect=>rectangleTiles(rect,add)));
     return tiles;
   }
   function selectGrid(registered,x,z,referenceY=0){
@@ -39,43 +43,15 @@
   function projectedExtent(plan){
     let maxX=0,maxZ=0,minX=Infinity,minZ=Infinity;
     for(const floor of plan.floors)for(const wing of floor.wings){
-      for(const room of wing.rooms){minX=Math.min(minX,room.x);minZ=Math.min(minZ,room.z);
+      for(const room of [...wing.rooms,...(wing.sideRooms||[])]){minX=Math.min(minX,room.x);minZ=Math.min(minZ,room.z);
         maxX=Math.max(maxX,room.x+room.w);maxZ=Math.max(maxZ,room.z+room.d);}
-      for(const hall of wing.corridors)for(const rect of hall.rects){
+      for(const hall of [...wing.corridors,...(wing.sideCorridors||[])])for(const rect of hall.rects){
         minX=Math.min(minX,rect.x);minZ=Math.min(minZ,rect.z);
         maxX=Math.max(maxX,rect.x+rect.w);maxZ=Math.max(maxZ,rect.z+rect.d);}
     }
     return {minX,minZ,maxX,maxZ};
   }
-  const WING_FEATURE_RUN=4,WING_FEATURE_MAX=10,WING_FEATURES_PER_WING=4,KANTHIC_WING_FEATURE_LIMIT=12;
-  // Keep the original broad walls, then distribute extra landmarks over the actual wing rooms and passages.
-  function selectWingFeatures(pieces,wing,kanthic){
-    const length=p=>p.to-p.from;
-    const ordered=pieces.slice().sort((a,b)=>length(b)-length(a)); // Stable tie order follows the wall mesher.
-    const features=ordered.filter(p=>length(p)>=WING_FEATURE_RUN).slice(0,WING_FEATURES_PER_WING);
-    if(!kanthic)return features;
-    const selected=new Set(features),eligible=ordered.filter(p=>length(p)>=1);
-    const areas=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...wing.corridors.flatMap(h=>h.rects)];
-    const touches=(p,r)=>{
-      const across=p.line+(p.side||0)*.25; // Sample on the inward side, not an unrelated adjacent room.
-      const lo=p.along==='x'?r.x:r.z,hi=lo+(p.along==='x'?r.w:r.d);
-      const crossLo=p.along==='x'?r.z:r.x,crossHi=crossLo+(p.along==='x'?r.d:r.w);
-      return across>=crossLo&&across<crossHi&&Math.min(p.to,hi)-Math.max(p.from,lo)>=.5;
-    };
-    const add=p=>{if(p&&selected.size<KANTHIC_WING_FEATURE_LIMIT)selected.add(p);};
-    for(const area of areas){
-      if(selected.size>=KANTHIC_WING_FEATURE_LIMIT)break;
-      if(![...selected].some(p=>touches(p,area)))add(eligible.find(p=>touches(p,area)));
-    }
-    // Perpendicular marks communicate turns; do not spend all extra atlases on the longest walls.
-    for(const area of areas){
-      if(selected.size>=KANTHIC_WING_FEATURE_LIMIT)break;
-      const existing=[...selected].filter(p=>touches(p,area));
-      if(existing.length&&!existing.some(p=>p.along!==existing[0].along))
-        add(eligible.find(p=>p.along!==existing[0].along&&touches(p,area)));
-    }
-    return [...selected];
-  }
+  const WING_WALL_MAX=10; // Longest single engraved wall face; longer runs are cut so each keeps a sharp atlas.
   const lichRgbWashed=hex=>[1,3,5].map(n=>parseInt(String(hex).slice(n,n+2),16)).map(v=>Number.isFinite(v)?Math.round(v+(255-v)*.45):220);
   let liveOwner=null; // The mounted wing network, for the lighting compositor's per-room lights.
   function planWingPitClearances(plan,{nativeFloors=[],groundCeilingY=0}={}){
@@ -89,7 +65,7 @@
     for(const floor of plan.floors){
       // Conservative even when the X/Z footprints overlap: include every lower wing/native roof, not only rooms on the same side.
       const lowerRoof=Math.max(floor.y-plan.options.floorHeight+RoomSystem.WALL_HEIGHT,highestLowerRoof);
-      if(floor.wings.some(wing=>wing.rooms.some(room=>room.challenge==='ropeChain')))
+      if(floor.wings.some(wing=>wing.rooms.some(room=>room.challenge==='ropeChain')||wing.sideRooms?.some(room=>room.pitBank)))
         pitDepths.set(floor.floor,{depth:shaft.wingPitDepth(plan.options.floorHeight,lowerRoof-(floor.y-plan.options.floorHeight)),lowerRoof});
       const actualRoof=floor.y+Math.max(RoomSystem.WALL_HEIGHT,nativeRoofs.get(floor.floor)||0);
       highestLowerRoof=Math.max(highestLowerRoof,actualRoof,floor.floor===0?(Number(groundCeilingY)||0):-Infinity);
@@ -147,6 +123,8 @@
     const gateMat=tintedStone('#4f3b32',0x4f3b32);
     const brazierMat=tintedStone('#665346',0x665346);
     const cameraWalls=[]; // Detached geometry is only visible to the camera boom's raycasts.
+    const lintelColliders=[]; // Disposers for the solid stone above room doors.
+    const lintelWalls=new Map(); // Story root -> its engravable group of door lintels.
     const cameraWallMaterial=new THREE.MeshBasicMaterial();
     const materials=[material,wallMaterial,plateMat,gateMat,brazierMat,cameraWallMaterial]; // Disposed together with the geometry and owned interactive controls.
     const wingFlameVisuals=[]; // Owns the player's campfire particle emitters for every ignited wing brazier.
@@ -155,6 +133,7 @@
     const states=[],gridScopes=[],added=new Set(),surfaces=[]; // Runtime gate/puzzle records, registered voxel scopes, map floor keys and terrain rectangles.
     const ownedControls=new Set(); // Every wing brazier, fire-source and authored puzzle control is released on reroll or failed setup.
     const secrets=[]; // Optional per-room caches and Skeeri shelves; never count toward mandatory wing progression.
+    const treasures=[]; // Side-room and ceiling chests; also outside wing progression.
     const broodCandidates=[]; // Grounded wing rooms retained only during generation for the mandatory fallback.
     function addControl(control){ruin.controls.push(control);ownedControls.add(control);}
     function removeControl(control){
@@ -183,6 +162,8 @@
       roomSession?.dispose?.(); // Wake sleepers before an exit/reroll tears down the shared scene.
       if(owner.disposed)return;owner.disposed=true;
       for(const state of states)for(const challenge of state.challenges)challenge.dispose?.();
+      for(const treasure of treasures)treasure.dispose();
+      for(const dispose of lintelColliders.splice(0))dispose();
       for(const secret of secrets)secret.dispose?.(); // Unregister floor-gated fire, music and ranged contacts before removing stone.
       for(const flame of wingFlameVisuals)flame.dispose?.(); // No stale authored GPU particles after a dungeon reroll.
       for(const control of [...ownedControls])removeControl(control);
@@ -211,14 +192,12 @@
       return object;
     }
     // A wing's stone as real faces (js/ruin-wall-faces.js) instead of one-unit instanced boxes: the floor merges into
-    // big rectangles and each wall line into runs, all cut into stretch-to-fit patches of at most 6 units. The few
-    // longest runs of each wing are feature walls; Kanthic additionally distributes orientation landmarks.
-    // Each uses a flagged, connected planar mesh; the count and added atlas sizes are capped for mobile. Atlases
-    // are capped at 512 px, so a long corridor wall is cut into pieces of at most WING_FEATURE_MAX units first: one
+    // big rectangles and each wall line into runs, all cut into stretch-to-fit patches of at most 6 units. Every wall
+    // is engraved: each run is its own flagged planar mesh, cut to at most WING_WALL_MAX units first, because one
     // engraving over 86 units would get a few pixels per unit and read as mush.
     const WALL_HEIGHT=RoomSystem.WALL_HEIGHT,WALL_THICKNESS=.14,PATCH={h:6,v:6};
-    const kanthic=ruin.theme==='kanthic',wallPatternCoverage=[]; // Generation-only coverage for mobile diagnostics.
-    function masonry(wingName,y,floorCells,wallsX,wallsZ,wing){
+    const wallPatternCoverage=[]; // Generation-only coverage for mobile diagnostics.
+    function masonry(wingName,y,floorCells,wallsX,wallsZ){
       const Faces=root.RuinWallFaces;
       const add=(name,data,parent=activeRoot,surfaceMaterial=material)=>{
         if(!data.positions.length)return null;
@@ -246,22 +225,16 @@
         ...wallsZ.map(([x,cz,faces])=>({along:'z',line:x,from:cz-.5,to:cz+.5,side:faces})),
       ]);
       const pieces=runs.flatMap(run=>{
-        const count=Math.max(1,Math.ceil((run.to-run.from)/WING_FEATURE_MAX-1e-9)),out=[];
+        const count=Math.max(1,Math.ceil((run.to-run.from)/WING_WALL_MAX-1e-9)),out=[];
         for(let i=0;i<count;i++)out.push({along:run.along,line:run.line,side:run.side,from:run.from+(run.to-run.from)*i/count,to:run.from+(run.to-run.from)*(i+1)/count}); // side travels with each piece: a wall is only ever engraved on the face you can see
         return out;
       });
-      const features=selectWingFeatures(pieces,wing,kanthic);
-      wallPatternCoverage.push({wing:wingName,eligible:pieces.length,selected:features.length,short:features.filter(p=>p.to-p.from<WING_FEATURE_RUN).length,partitionFaces:0});
-      const featured=new Set(features);
+      wallPatternCoverage.push({wing:wingName,eligible:pieces.length,selected:pieces.length,partitionFaces:0});
       const wallOptions={y0:y,y1:y+WALL_HEIGHT,thickness:WALL_THICKNESS,patch:PATCH};
-      if(features.length){
+      if(pieces.length){
         const group=new THREE.Group();group.name='ruin-wing-feature-walls';group.userData.ruinFeatureWalls=true;activeRoot.add(group);
-        for(const [index,run] of features.entries()){
-          const wall=add('wing-feature-wall',Faces.buildEdgeWallQuads([run],wallOptions),group,wallMaterial);
-          if(kanthic&&wall&&(index>=WING_FEATURES_PER_WING||run.to-run.from<WING_FEATURE_RUN))wall.userData.ruinOrientationWall=true; // Extra landmarks use compact atlases, unlike the original feature walls.
-        }
+        for(const run of pieces)add('wing-feature-wall',Faces.buildEdgeWallQuads([run],wallOptions),group,wallMaterial);
       }
-      add(wingName+'-walls',Faces.buildEdgeWallQuads(pieces.filter(piece=>!featured.has(piece)),wallOptions),activeRoot,wallMaterial);
       if(Faces.buildEdgeCapQuads)add(wingName+'-wall-ends',Faces.buildEdgeCapQuads(runs,wallOptions),activeRoot,wallMaterial); // Closes the void slit at every doorway jamb.
       if(rec.occlusionMeshes&&runs.length){
         const boundary=Faces.buildEdgeWallQuads(runs,{...wallOptions,y0:y+WALL_HEIGHT,y1:y+plan.options.floorHeight});
@@ -304,6 +277,7 @@
         activeRoot=floorRoots.get(floor.floor);
         const tiles=collect(wing),walkCells=[...tiles].map(k=>k.split(',').map(Number)); // Room/wall footprint keeps the original shape around floorless interiors.
         const ropePits=wing.rooms.filter(room=>room.challenge==='ropeChain').map(room=>Challenges.ropePitForRoom(room,wing.side));
+        for(const room of wing.sideRooms||[])if(room.pitBank)ropePits.push(Challenges.ropePitForRoom(room,room.entrySide));
         if(ropePits.some(pit=>!pit))throw new Error('Invalid authored rope-pit footprint in '+wing.id);
         const supportedCells=walkCells.filter(([x,z])=>!ropePits.some(pit=>pit.contains(x+.5,z+.5))); // Draw floor and register support only on the actual safe banks.
         const voidCells=walkCells.length-supportedCells.length; // Exposed in mobile diagnostics to prove the bottomless gap is not merely painted black.
@@ -343,7 +317,7 @@
           if(!tiles.has(key(x,z+1))&&!(portalMouth.has(key(x,z))&&side.dz===-1))wallsX.push([x+.5,z+1,-1]);
         }
         const wingName='floor'+floor.floor+'-'+wing.side;
-        if(root.RuinWallFaces)masonry(wingName,floor.y,supportedCells,wallsX,wallsZ,wing);
+        if(root.RuinWallFaces)masonry(wingName,floor.y,supportedCells,wallsX,wallsZ);
         else{ // Loaded without the face mesher: the original one-unit boxes.
           const slab=instance(wingName+'-floor',new THREE.BoxGeometry(1,.12,1),supportedCells,material,([x,z])=>({x:x+.5,y:floor.y-.06,z:z+.5}));
           if(slab)slab.userData.hobunjiGroundTopFacesOnly=true;
@@ -351,8 +325,8 @@
           instance(wingName+'-wall-ew',new THREE.BoxGeometry(.14,2.3,1),wallsZ,material,([x,z])=>({x,y:floor.y+1.15,z}));
         }
         const supportedSet=new Set(supportedCells.map(([x,z])=>key(x,z))); // One floor-support authority for per-room audits, including intentional rope pits.
-        const roomSources=wing.anteroom?[wing.anteroom,...wing.rooms]:wing.rooms; // Shared enclosure and ceiling footprint.
-        const partitionRoot=kanthic&&root.RuinWallFaces?new THREE.Group():null; // Existing style owner engraves only these vertical faces.
+        const roomSources=[...(wing.anteroom?[wing.anteroom]:[]),...wing.rooms,...(wing.sideRooms||[])]; // Shared enclosure and ceiling footprint.
+        const partitionRoot=root.RuinWallFaces?new THREE.Group():null; // Existing style owner engraves only these vertical faces.
         if(partitionRoot){partitionRoot.name='ruin-wing-partition-walls';partitionRoot.userData.ruinFeatureWalls=true;activeRoot.add(partitionRoot);}
         for(const source of roomSources){
           const room=descriptors.get(source.id);
@@ -384,6 +358,29 @@
           const door={...doorPlan,tiles:doorTiles,object,grid,locked:doorPlan.initiallyLocked,
             raised:0,blocked:null,opening:false,baseY:object.position.y};
           roomDoors.set(room.id,door);
+          // The doorway is cut to the full 3.6 ceiling but the door stands 2.4: close the gap with stone.
+          const across=doorPlan.axis==='x',lx=Math.floor(doorPlan.x)+.5,lz=Math.floor(doorPlan.z)+.5;
+          const lintel=mesh('ruin-door-lintel-wall', // No floor/room id in the name: the engraving rules skip names containing "floor".
+            new THREE.BoxGeometry(across?1:3,WALL_HEIGHT-2.4,across?3:1),wallMaterial,lx,room.y+(2.4+WALL_HEIGHT)/2,lz);
+          let engraved=lintelWalls.get(activeRoot); // The style pass engraves every group flagged ruinFeatureWalls.
+          if(!engraved){
+            engraved=new THREE.Group();engraved.name='ruin-door-lintel-walls';engraved.userData.ruinFeatureWalls=true;
+            activeRoot.add(engraved);lintelWalls.set(activeRoot,engraved);
+          }
+          engraved.add(lintel);lintel.userData.ruinRoomId=room.id;
+          root.HobunjiSurfaceStretchUV?.mapMesh?.(lintel,{label:'ruin-door-lintel',maxPatchWorldSize:6});
+          lintel.userData.devRuinFootprintIgnore=true;
+          if(rec.occlusionMeshes){ // Detached world-space copy, like the wall boundaries: keeps the follow camera in front of it.
+            const boom=new THREE.BoxGeometry(across?1:3,WALL_HEIGHT-2.4,across?3:1);
+            boom.translate?.(lx,room.y+(2.4+WALL_HEIGHT)/2,lz);
+            const proxy=new THREE.Mesh(boom,cameraWallMaterial);
+            proxy.userData.ruinCameraStoryRoot=activeRoot;proxy.userData.ruinDoorLintel=true;
+            rec.occlusionMeshes.push(proxy);cameraWalls.push(proxy);
+          }
+          if(root.WorldCollision?.registerCollider)lintelColliders.push(root.WorldCollision.registerCollider({
+            area:'map_i_dev_random_ruin',id:'ruin-door-lintel:'+room.id,role:'solid',overhead:true,
+            bounds:{minX:lx-(across?.5:1.5),maxX:lx+(across?.5:1.5),minY:room.y+2.4,maxY:room.y+WALL_HEIGHT,
+              minZ:lz-(across?1.5:.5),maxZ:lz+(across?1.5:.5)}})); // Stops shots and thrown torches while the door is open.
           function stampDoor(blocked){
             if(door.blocked===blocked)return;
             door.blocked=blocked;
@@ -514,10 +511,27 @@
               theme:ruin.theme,skeeriPalette:options.skeeriPalette,ruinTier:ruin.tier??plan.options?.tier,THREE,parent:activeRoot,DynamicSurfaces:DS,
               mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
               slotReservations:challenge.slotLayout?.reservations,
+              chestCaches:false, // Optional chests now live in side rooms and on ceilings (ruin-side-treasures.js); nests stay.
               allowBrood:secrets.filter(entry=>entry.babies>0).length<2, // At most two independent hatchling shelves in the entire layered ruin.
               addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange});
             if(secret)secrets.push(secret); // No existing challenge or objective ownership is changed.
           }
+        }
+        const treasureOptions={THREE,parent:activeRoot,theme:ruin.theme,seed:ruin.seed??plan.options?.seed??0,DynamicSurfaces:DS,
+          mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
+          addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange};
+        for(const room of wing.sideRooms||[]){
+          const treasure=root.RuinSideTreasures?.createSideRoom?.({...treasureOptions,room:{...room,y:floor.y},
+            pit:room.pitBank?Challenges.ropePitForRoom(room,room.entrySide):null,pitDepth:pitDepths.get(floor.floor)?.depth});
+          if(treasure)treasures.push(treasure);
+          roomLights.push({x:room.x+room.w/2,y:floor.y+1.4,z:room.z+room.d/2,floorY:floor.y,floorTolerance:3,
+            radius:Math.max(room.w,room.d)*.7+2,strength:.8,color:[220,226,235],roomBound:true,active:true}); // The puzzle must be readable on arrival.
+        }
+        const first=wing.rooms[0];
+        if(treasures.filter(entry=>entry.free).length<MAX_HUNG_CHESTS&&first&&HUNG_CHEST_ROOMS.has(first.challenge)){
+          const hung=root.RuinSideTreasures?.createHungChest?.({...treasureOptions,room:{...first,y:floor.y},
+            entrySide:wing.side,ceilingY:floor.y+RoomSystem.WALL_HEIGHT});
+          if(hung)treasures.push(hung);
         }
         const goal=wing.rooms[wing.rooms.length-1],bx=goal.x+goal.w/2,bz=goal.z+goal.d/2;
         broodCandidates.push({room:goal,parent:activeRoot});
@@ -589,7 +603,7 @@
       // Generated ruins guarantee a supported brood corner. The fixed story vault
       // keeps its authored layout and must not fail entry if no wing can host one.
       if(!ruin.storyVault&&root.RuinHiddenSecrets?.ensureBrood&&!root.RuinHiddenSecrets.ensureBrood(secrets,broodCandidates,{
-        seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,skeeriPalette:options.skeeriPalette,
+        chestCaches:false,seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,skeeriPalette:options.skeeriPalette,
         ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
         mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
         addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange
@@ -637,6 +651,7 @@
       for(const flame of wingFlameVisuals)
         if(roomSession.isRoomActive(flame.roomId))flame.update?.(Math.max(0,Math.min(.05,dt))); // Particle work sleeps in every closed room.
       for(const secret of secrets)if(roomSession.isRoomActive(secret.roomId))secret.tick?.(dt);
+      for(const treasure of treasures)treasure.tick(dt);
       for(const record of states){
         const current=record.challenges[record.solved];
         if(current&&roomSession.isRoomActive(current.id))current.tick?.(dt); // Inactive rooms do not advance puzzles or their input clocks.
@@ -672,6 +687,7 @@
       challengeKinds:states.flatMap(r=>r.challenges.map(c=>c.kind)),
       skeeriBroods:secrets.filter(secret=>secret.babies>0).length, // Zero identifies a failed mandatory placement in mobile diagnostics.
       hiddenDiscoveries:secrets.map(secret=>secret.snapshot()), // Mobile debug includes each secret's activation and chest state.
+      sideTreasures:treasures.map(treasure=>treasure.snapshot()),
       projectileTargetsLinked:states.reduce((n,r)=>n+r.challenges.filter(c=>c.linked).length,0),
       floorlessCells:states.reduce((n,r)=>n+r.voidCells,0),
       ropeChainsLinked:states.reduce((n,r)=>n+r.challenges.filter(c=>c.ropeLinked).length,0),
@@ -705,6 +721,6 @@
 
     return owner;
   }
-  return Object.freeze({mount,planWingPitClearances,projectedExtent,collect,selectGrid,selectWingFeatures,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
+  return Object.freeze({mount,planWingPitClearances,projectedExtent,collect,selectGrid,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
 });
 
