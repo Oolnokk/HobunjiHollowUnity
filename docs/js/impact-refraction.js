@@ -104,6 +104,7 @@
   let dirtyMin = Infinity, dirtyMax = -1;
   let spawned = 0, shed = 0, overwritten = 0, expired = 0, errors = 0;
   let passes = 0, copies = 0;
+  let lastRenderResult = 'not-rendered'; // Mobile diagnostics distinguish pass execution from setting/target rejection.
   let batch = null;             // { scene, mesh, attrs, material, time, scratchTex, aspect, strengthScale, backend }
   let copyRig = null;           // { scene, camera, material }
   let scratchRT = null;
@@ -525,6 +526,9 @@
     ensureIntegrations();
     syncShared();
     const cap = effectiveCap();
+    const scene = opts.scene || root.WorldRenderPipeline?.getActiveScene?.(); // Attribute the birth to the current visible world, including the first impact after an area change.
+    if (scene && lastScene && scene !== lastScene) clearLive('shed');
+    if (scene) lastScene = scene;
     const pos = readVec(opts.position || opts.pos || opts, [NaN, NaN, NaN]);
     if (cap <= 0 || !(finite(opts.strength, 0.6) > 0) || !Number.isFinite(pos[0]) || !Number.isFinite(pos[1]) || !Number.isFinite(pos[2])) {
       shed++;
@@ -548,6 +552,7 @@
     }
     tx /= tLen; ty /= tLen; tz /= tLen;
 
+    if (!live) lastNowMs = root.performance?.now?.() ?? Date.now(); // Idle time must not immediately consume the new ripple's visible lifetime.
     const slot = cursor;
     cursor = (cursor + 1) % cap; // Ring overwrite, oldest first in practice.
     if (slotLive[slot]) killSlot(slot, 'overwritten');
@@ -607,6 +612,7 @@
     else { ensureIntegrations(); syncShared(); }
     if (!renderer?.render || !renderer?.setRenderTarget
         || !camera || !mainRT?.texture || !(mainRT.width > 0) || !(mainRT.height > 0)) {
+      lastRenderResult = 'missing render target or camera';
       return false;
     }
     if (!isActive()) {
@@ -662,6 +668,7 @@
       if (camera.layers) camera.layers.mask = 1; // Private scene, WORLD bit.
       renderer.render(b.scene, camera);
       passes++;
+      lastRenderResult = 'drawn';
       return true;
     } catch (_) {
       errors++;
@@ -732,7 +739,7 @@
     return {
       caps: { total: CAP, reduced: CAP_REDUCED, effective: effectiveCap() },
       active: { impacts: live, batch: !!batch, scratch: !!scratchRT, scratchScale },
-      spawned, shed, overwritten, expired, errors, passes, copies,
+      spawned, shed, overwritten, expired, errors, passes, copies, lastRenderResult,
       modeSetting: mode, qualityScale: quality, ownQualityScale: ownQuality,
       clockSec, backend: batch?.backend || null,
       schedulerRegistered, renderHookRegistered: hookRegistered,

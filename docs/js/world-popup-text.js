@@ -873,22 +873,32 @@
     return sequence;
   }
 
-  // One prominent callout per resolved hit, not one suffix per damage number.
-  // IMPACT!!! is the one callout that may land on a player: self-impacts
-  // (rebound trinket, panicked roll, missed descending attack, falls) are
-  // exactly the sources it now reports, and the local player's anchor is the
-  // shared playerRoot rather than an avatarRef. Headshots stay NPC-only.
-  function showCombatCallout(entity, text, allowPlayer = false) {
+  // One callout per resolved outcome; ordinary miss/evade feedback is
+  // deliberately smaller than emphatic impact/headshot feedback.
+  function showCombatCallout(entity, text, allowPlayer = false, emphasis = true) {
     const isPlayer = window.ActorRegistry?.isPlayer(entity) === true;
     if (isPlayer && !allowPlayer) return null;
     const root = entity?.avatarRef?.group || entity?.root // Same target anchor as the applied numbers.
       || (isPlayer && window.ActorRegistry?.isLocalPlayer?.(entity) ? state.deps?.playerRoot : null);
     const scene = state.deps?.getActiveScene?.();
     if (!root || !scene || iconAnchorScene(root) !== scene) return null;
-    return spawn({ kind: 'damage', text, root, scene, scatter: true, emphasis: true, color: '#ffe181' });
+    return spawn({ kind: 'damage', text, root, scene, scatter: true, emphasis, color: '#ffe181' });
   }
 
   function showImpactCallout(entity) { return showCombatCallout(entity, 'IMPACT!!!', true); }
+  let lastOutcomeCallout = null; // Mobile-readable latest resolved miss/evade presentation.
+  const outcomeCallouts = { miss: 0, evade: 0 }; // Session totals only; no combatant scan or history retention.
+  function showOutcomeCallout(entity, key, text) {
+    if (!entity || window.Combat?.shouldPresentCombatVfx?.(entity) === false) return null;
+    const sequence = showCombatCallout(entity, text, true, false);
+    if (sequence != null) {
+      outcomeCallouts[key]++;
+      lastOutcomeCallout = { text, actor: entity.id ?? entity.creatureKey ?? (window.ActorRegistry?.isLocalPlayer?.(entity) ? 'player' : null), sequence };
+    }
+    return sequence;
+  }
+  function showMissCallout(entity) { return showOutcomeCallout(entity, 'miss', 'MISS!'); }
+  function showEvadeCallout(entity) { return showOutcomeCallout(entity, 'evade', 'EVADE!'); }
   function showHeadshotCallout(entity, attacker) {
     return isLocalCombatSource(attacker) ? showCombatCallout(entity, 'HEADSHOT!!!') : null;
   }
@@ -1416,7 +1426,7 @@
 
   const api = {
     releaseScene,
-    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showHeadshotCallout, showFamilyUsefulness, queueReward, withBonusReward, queueSocialGain, queueLevelUp,
+    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showMissCallout, showEvadeCallout, showHeadshotCallout, showFamilyUsefulness, queueReward, withBonusReward, queueSocialGain, queueLevelUp,
     showIconEffect, countIconEffects, iconResourceSnapshot,
     setInteractionPrompts, syncInteractionPrompts, clearInteractionPrompts,
     setConditionCallout, clearConditionCallout,
@@ -1431,6 +1441,7 @@
       combatFloatTextScale: COMBAT_FLOAT_TEXT_SCALE,
       combatFloatRadiusScale: COMBAT_FLOAT_RADIUS_SCALE,
       lastCombatEffect: lastCombatEffect ? { ...lastCombatEffect } : null,
+      outcomeCallouts: { ...outcomeCallouts, last: lastOutcomeCallout },
       lastSocialGains: lastSocialGains.map(gain => ({ ...gain, recipients: [...gain.recipients] })),
       pendingSocialGainKinds: [...socialGains.keys()],
       interactionSignature: state.interactionSignature,

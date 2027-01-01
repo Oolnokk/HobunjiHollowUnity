@@ -8,12 +8,17 @@ const marker='function performDodge(backwardWhenIdle = false) {';
 const start=game.indexOf(marker),end=game.indexOf('\n      }\n',start);
 assert(start>0&&end>start,'real game dodge function can be isolated');
 const dodgeSource=game.slice(start,end+9);
+const coreSource=fs.readFileSync('docs/js/combat/combat-core.js','utf8'); // Real shared cost and stagger authority.
+const coreWindow={};
+vm.runInNewContext(coreSource.slice(0,coreSource.indexOf("\n})();")+6),{window:coreWindow,performance:{now:()=>100},THREE:{MathUtils:{degToRad:d=>d*Math.PI/180}},console});
+
 function runDodge(stamina,spend,other={},backwardWhenIdle=false){
   const player={stamina,inputStrength:1,inputX:1,inputY:0,angle:0,
     dodging:false,dodgeCooldownT:0,prone:false,exhaustion:{active:false},...other};
   const context={player,Math,performance:{now:()=>100},DODGE_STAMINA_COST:18,
     DODGE_DUR_S:.38,DODGE_COOLDOWN_S:.75,DODGE_IFRAME_MS:380,
-    window:{ResourceSystem:spend?{spendStamina:(actor,amount,reason)=>spend(actor,amount,reason)}:null}};
+    window:{Combat:coreWindow.Combat,ResourceSystem:spend?{spendStamina:(actor,amount,reason)=>spend(actor,amount,reason)}:null}};
+  coreWindow.Combat.init({player});
   vm.runInNewContext(dodgeSource+';performDodge('+backwardWhenIdle+')',context);
   return player;
 }
@@ -30,6 +35,27 @@ const enhanced=runDodge(0,(p,cost)=>({spent:0,excess:0,enhancedPaid:cost}));
 assert(enhanced._grappleEscapeDodgePaid,'enhanced Stamina covering the whole cost counts as genuinely paid');
 assert(!runDodge(0,null)._grappleEscapeDodgePaid,'resource-system fallback also respects zero Stamina');
 assert(runDodge(18,null)._grappleEscapeDodgePaid,'resource-system fallback permits fully funded rolls');
+const standingStagger={staggered:{active:true,endsAt:200},knockbackT:.05};
+const staggered=runDodge(36,(p,cost,reason)=>{
+  assert.equal(cost,36);assert.equal(reason,'dodge');
+  p.stamina-=cost;return {spent:cost,excess:0};
+},structuredClone(standingStagger));
+assert(staggered.dodging&&!staggered.staggered.active&&staggered.stamina===0&&staggered._grappleEscapeDodgePaid);
+const debtEscape=runDodge(18,(p,cost)=>{
+  assert.equal(cost,36);p.stamina=0;return {spent:18,excess:18};
+},structuredClone(standingStagger));
+assert(debtEscape.dodging&&!debtEscape.staggered.active&&!debtEscape._grappleEscapeDodgePaid,'player overdraw still escapes stagger but pays the increased debt');
+assert.equal(runDodge(50,null,structuredClone(standingStagger)).stamina,14,'fallback charges the same doubled base cost');
+assert.equal(runDodge(50,null,{staggered:{active:true,endsAt:99}}).stamina,32,'expired stagger does not surcharge a normal dodge');
+assert.equal(runDodge(50,null,{...structuredClone(standingStagger),dodgeCooldownT:1}).stamina,50,'rejected dodge does not charge');
+const cliffBody=game.slice(game.indexOf('beginCliffDodgeEffects: () => {'),game.indexOf('        _isZoneArea,',game.indexOf('beginCliffDodgeEffects: () => {'))).trim().replace(/,$/,'');
+const balconyPlayer={stamina:50,dodgeCooldownT:0,...structuredClone(standingStagger)};
+coreWindow.Combat.init({player:balconyPlayer});
+assert(vm.runInNewContext('({'+cliffBody+'}).beginCliffDodgeEffects()',{
+  window:{Combat:coreWindow.Combat},player:balconyPlayer,Math,performance:{now:()=>100},DODGE_STAMINA_COST:18,DODGE_COOLDOWN_S:.75,DODGE_IFRAME_MS:380
+}));
+assert.equal(balconyPlayer.stamina,14,'balcony sidestep likewise costs 36 when breaking stagger');
+assert(!balconyPlayer.staggered.active);
 const backward=runDodge(18,null,{inputStrength:0,angle:0},true);
 assert.equal(backward.dodgeDirX,-1,'stationary Flask Holster rolls backward');
 assert.ok(Math.abs(backward.dodgeDirY)<1e-8);

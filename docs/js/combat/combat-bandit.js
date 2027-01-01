@@ -1388,6 +1388,7 @@
     const originalStrike = options.onStrike, originalComplete = options.onComplete, originalCancel = options.onCancel; // The real hit-resolution callbacks stay the single source of truth for when the target can be attacked again.
     const guardedOptions = {
       ...options,
+      data: { ...options.data, intendedTarget: target }, // The committed opponent may evade even by leaving the hit cone.
       onStrike: (...args) => {
         try { originalStrike?.(...args); }
         finally {
@@ -1678,7 +1679,8 @@
   const BANDIT_LUNGE_HALT_MARGIN = 0.68;
   function isPlayerInBanditLungeCone(c, hitTest, targetPlayer) {
     if (!hitTest || targetPlayer.health <= 0) return false;
-    if (hitTest.comboPursuit && (Number(targetPlayer.invulnUntil) > performance.now() || window.Combat?.comboData?.knockbackWillLeaveRange?.(c,targetPlayer,hitTest.rangePx,c._banditLungeT))) return false;
+    if (Number(targetPlayer.invulnUntil) > performance.now()) return false;
+    if (hitTest.comboPursuit && window.Combat?.comboData?.knockbackWillLeaveRange?.(c,targetPlayer,hitTest.rangePx,c._banditLungeT)) return false;
     return window.Combat?.meleeHit?.(c, targetPlayer, {
       rangePx: hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN,
       halfConeRad: hitTest.halfConeRad,
@@ -1812,7 +1814,7 @@
     const splitEnchantment = count > 1 && !!(c._banditCaptainArmament || c.ruinWallCoffin); // Ordinary unenchanted class fighters do not allocate enchantment receipts.
     const comboEffectLedger=splitEnchantment?new WeakMap():null;
     const comboIgnitionReceipt=splitEnchantment?{}:null;
-    const outcome=count>1?window.ResourceSystem?.createAttackOutcome?.(c):null; // A maneuver owns one hit/miss receipt.
+    const outcome=count>1?window.ResourceSystem?.createAttackOutcome?.(c,targetPlayer):null; // A maneuver owns one hit/miss receipt.
     let comboStepHit=false,opponentHit=false,ended=false; // A circular strike on someone else cannot fund pursuit of the missed intended opponent.
     let nextImpactPursuitPx=comboStep===0?0:banditComboPursuitPx(c,targetPlayer,loadout);
     if (comboStep!==0 && !nextImpactPursuitPx) c._banditComboOpenerPx=0; // Expired or mismatched receipt cannot restore an old opener budget.

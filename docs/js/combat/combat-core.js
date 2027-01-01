@@ -1139,8 +1139,11 @@
         const actor = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Actual owner of the committed melee strike.
         const track = (action.data?.meleeThreat || (action.data?.isBandit && !action.data?.flasker && !action.data?.lichCast && !action.data?.deferredAttackOutcome)) && window.ResourceSystem?.resolveTrackedStrike; // A launch or summon is not an already-resolved melee strike.
         const outcome = action.data?.attackOutcome; // Multi-impact owners publish a single outcome when their whole commitment finishes.
-        if (outcome && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(outcome, () => action.onStrike(action));
-        else if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
+        if (outcome && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(outcome, () => {
+          window.ResourceSystem.noteStrikeTarget?.(action.data?.intendedTarget);
+          action.onStrike(action);
+        });
+        else if (track) track(actor, () => action.onStrike(action), () => action.cancelled, action.data?.intendedTarget); // A strike callback can itself reject an invalid/retired action.
         else action.onStrike(action);
       }
     } finally {
@@ -1243,6 +1246,28 @@
     return !!(entity?.staggered?.active && (window.SimClock?.now?.() ?? performance.now()) < entity.staggered.endsAt);
   }
 
+  // Only an accepted ground dodge may interrupt a standing hit reaction.
+  // Knockdown, airborne knockback and prone movement retain their owners.
+  function canEscapeStaggerWithDodge(entity) {
+    return !!(entity && !entity.prone && !entity._knockbackLedgeAir && !entity._knockbackLedgeFall && isStaggered(entity));
+  }
+
+  // One base-cost policy for player rolls, ledge sidesteps and NPC dodges.
+  function dodgeStaminaCost(entity, baseCost) {
+    return baseCost * (canEscapeStaggerWithDodge(entity) ? 2 : 1);
+  }
+
+  function escapeStaggerWithDodge(entity) {
+    if (!canEscapeStaggerWithDodge(entity)) return false;
+    entity.staggered.active = false;
+    entity.staggered.endsAt = 0;
+    entity.knockbackT = 0; entity.knockbackVX = 0; entity.knockbackVY = 0;
+    window.KnockbackCollisionImpact?.cancel?.(entity); // Abandoned ground shove must not report a later collision.
+    if (entity === deps?.player) window.ImpactRagdollPlayback?.stop?.();
+    else window.ImpactRagdollPlayback?.stopCreature?.(entity);
+    return true;
+  }
+
   function beginStagger(entity, direction, durationS) {
     if (!entity || !(durationS > 0)) return;
     entity.staggered = { active: true, direction, endsAt: (window.SimClock?.now?.() ?? performance.now()) + durationS * 1000 };
@@ -1298,7 +1323,7 @@
     windupCurve,
     writeMeleeTrailRibbon,
     spawnMeleeTrail, shouldPresentCombatVfx,
-    isStaggered,
+    isStaggered, dodgeStaminaCost, escapeStaggerWithDodge,
     beginStagger,
     update,
     setPlayerDamageInterceptor,

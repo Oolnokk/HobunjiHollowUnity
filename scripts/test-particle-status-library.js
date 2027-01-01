@@ -135,5 +135,23 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   cameraX=18;await advance();
   assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,2,'the same NPC resumes both effects in view');
   first.health=0;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,0);assert.equal(enabled,false);
-  console.log('Status runtime: no painting, exact live recipes, crowd budget, stream reattachment, visibility and cleanup verified');
+  // Unrigged actor with a live body box: semantic fallback is evaluated
+  // at particle birth, and real sockets still win when present.
+  class Vec {set(x,y,z){Object.assign(this,{x,y,z});return this;}}
+  live.THREE.Vector3=Vec;
+  live.WorldRenderPipeline.camera.getWorldPosition=out=>out.set(0,1,5);
+  live.RangedWeapons={actorHitbox:()=>({box:{min:{x:-1,y:0,z:-1},max:{x:1,y:2,z:1}}})};
+  live.ParticleAnatomy.create=()=>({resolve:(id,out)=>id==='chest'?out.set(.3,1.15,0):null,provider:()=>null});
+  const newActor={health:100,root:{parent:scene,getWorldPosition(){}}};
+  let fallback,real,handL,handR;
+  live.ParticleCompositor.playAtAnchor=(_id,_root,options)=>{
+    const at=id=>options.anatomy.provider(id).getWorldPosition(new Vec());
+    fallback=at('mouth');real=at('chest');handL=at('leftHand');handR=at('rightHand');return {};
+  };
+  live.StatusVfx.trigger(newActor,'infectedStamina');
+  assert.ok(Math.abs(fallback.y-1.56)<.02&&fallback.z>.08,'fallback birth uses the actor volume, offset toward camera');
+  assert.ok(real.x>.28&&Math.abs(real.y-1.15)<.01,'real anatomical socket wins over fallback');
+  assert.ok(handL.x<0&&handR.x>0,'fallback limb sockets remain separated');
+  assert.ok(live.StatusVfx.debugSnapshot().fallbackBirths===3&&live.StatusVfx.debugSnapshot().lastBurst.result==='started');
+  console.log('Status runtime: no painting, exact live recipes, crowd budget, stream reattachment, visibility, fallback anatomy and cleanup verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

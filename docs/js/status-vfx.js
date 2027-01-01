@@ -6,6 +6,7 @@ const PUFF=1,BLOOD=2,MAX_CYCLE_SPRITES=112,MAX_CYCLE_INSTANCES=16,MAX_NPC_INSTAN
 const INSTANT_STATUS_IDS=new Set(['woundedHealth','woundedStamina','infectedStamina','shatteredStamina','frostbittenStamina']);
 const burstCooldowns=new WeakMap(); // Per-life, per-effect throttle independent of persistent status ownership.
 let registered=false,enabled=false,elapsed=0,lastError='',cycleSprites=0,cycleInstances=0,droppedBursts=0;
+let burstAttempts=0,startedBursts=0,fallbackBirths=0,lastBurst=null; // In-page evidence of admission and missing rig sockets.
 let viewFrustum,viewProjection,viewBounds; // One conservative camera test per affected actor on the existing status tick.
 let culledActors=0; // Report how many otherwise eligible actors are outside the view.
 function ensure(){
@@ -36,8 +37,48 @@ function belongsTo(node,root){for(let p=node;p;p=p.parent)if(p===root)return tru
 function anatomyFor(entity,root,now){
  const cached=anatomies.get(root),avatar=cached?.anatomy?.avatar;
  if(cached&&(!avatar||belongsTo(avatar,root))&&cached.rig===avatar?.userData?.neckRig&&(cached.rig||now<cached.retryAt))return cached.anatomy;
- const ref=entity.avatarRef,anatomy=global.ParticleAnatomy.create(root,{legs:ref?.legs,handRoot:ref?.handRigAvatarRoot});
+ const ref=entity.avatarRef,base=global.ParticleAnatomy.create(root,{legs:ref?.legs,handRoot:ref?.handRigAvatarRoot});
+ const anatomy=visibleStatusAnatomy(entity,root,base);
  anatomies.set(root,{anatomy,rig:anatomy.avatar?.userData?.neckRig,retryAt:now+1000});return anatomy;
+}
+// The particle editor has all semantic sockets; live animals and streamed rigs
+// need a body-volume fallback. Use the shared, frame-cached combat box (no new
+// geometry search), and bias the birth point toward the camera just enough to
+// leave the portrait's own depth plane. Real terrain still occludes the effect.
+function visibleStatusAnatomy(entity,root,base){
+ const providers=new Map(); // Cached per anatomical binding, not allocated at particle birth.
+ const cameraPoint=global.THREE?.Vector3?new global.THREE.Vector3():null;
+ function resolve(id,out){
+   let point=base.resolve?.(id,out);
+   if(!point){
+     const box=global.RangedWeapons?.actorHitbox?.(entity)?.box;
+     if(!box?.min||!box?.max)return null;
+     const fraction=id==='ground'?0:/^(head|eyes|mouth)$/.test(id)?.78:id==='chest'?.62:id==='abdomen'?.45:/Foot$/.test(id)?.12:/Knee$/.test(id)?.3:.55;
+     const side=id.startsWith('left')?-.3:id.startsWith('right')?.3:0; // Distinct approximate limbs on unrigged portraits.
+     out.set((box.min.x+box.max.x)*.5+side*(box.max.x-box.min.x),box.min.y+(box.max.y-box.min.y)*fraction,(box.min.z+box.max.z)*.5);
+     point=out;fallbackBirths++;
+   }
+   const camera=global.WorldRenderPipeline?.camera;
+   if(cameraPoint&&camera?.getWorldPosition){
+     camera.getWorldPosition(cameraPoint);
+     const dx=cameraPoint.x-point.x,dy=cameraPoint.y-point.y,dz=cameraPoint.z-point.z,len=Math.hypot(dx,dy,dz);
+     if(len>1e-5){const offset=.09/len;point.x+=dx*offset;point.y+=dy*offset;point.z+=dz*offset;}
+   }
+   return point;
+ }
+ function provider(id){
+   if(global.ParticleAnatomy.IDS&&!global.ParticleAnatomy.IDS.includes(id))return null;
+   if(!providers.has(id)){
+     const original=base.provider?.(id);
+     providers.set(id,{
+       getWorldPosition:out=>resolve(id,out),
+       getWorldQuaternion:out=>original?.getWorldQuaternion?.(out)||root.getWorldQuaternion?.(out),
+       getWorldScale:out=>original?.getWorldScale?.(out)||root.getWorldScale?.(out),
+     });
+   }
+   return providers.get(id);
+ }
+ return {...base,resolve,provider,hasAnchor:id=>(!global.ParticleAnatomy.IDS||global.ParticleAnatomy.IDS.includes(id))&&(base.hasAnchor?.(id)!==false||!!global.RangedWeapons?.actorHitbox?.(entity)?.box)};
 }
 function rootFor(entity){if(entity===global.Combat?.deps?.player)return global.PlayerBodyTransformComposer?.getPlayerMesh?.()||global.Combat?.deps?.getPlayerMesh?.()||global.Combat?.deps?.playerMesh;return entity.avatarRef?.group||entity.root||entity.mesh||null;}
 function inScene(root,scene){for(let p=root;p;p=p.parent){if(p.visible===false)return false;if(p===scene)return true;}return false;}
@@ -64,16 +105,20 @@ function request(id){
  pending.add(id);global.ParticleCompositor.load(id).then(def=>recipes.set(id,def?global.ParticleCompositor.capacityFor(def):null)).catch(e=>{lastError=String(e.message||e);recipes.set(id,null);}).finally(()=>pending.delete(id));
 }
 function trigger(entity,id){
- if(!entity||entity.stableRole==='shoulderPet'||!INSTANT_STATUS_IDS.has(id)||global.Combat?.shouldPresentCombatVfx?.(entity)===false)return;
+ if(!entity||entity.stableRole==='shoulderPet'||!INSTANT_STATUS_IDS.has(id))return;
+ burstAttempts++;
+ const report=result=>{lastBurst={id,actor:entity.id??entity.creatureKey??(entity===global.Combat?.deps?.player?'player':null),result};}; // Retain no actor reference.
+ if(global.Combat?.shouldPresentCombatVfx?.(entity)===false){report('outside presentation range');return;}
  try{
- const scene=global.WorldRenderPipeline?.getActiveScene?.(),root=rootFor(entity);if(!scene||!root?.getWorldPosition||!inScene(root,scene))return;
+ const scene=global.WorldRenderPipeline?.getActiveScene?.(),root=rootFor(entity);if(!scene||!root?.getWorldPosition||!inScene(root,scene)){report('missing visible root');return;}
  const now=global.performance?.now?.()??Date.now(),key='status-'+id+'-burst';
  let clocks=burstCooldowns.get(entity);if(!clocks){clocks=new Map();burstCooldowns.set(entity,clocks);}
- if(now-(clocks.get(id)??-Infinity)<100)return;clocks.set(id,now);
+ if(now-(clocks.get(id)??-Infinity)<100){report('coalesced');return;}clocks.set(id,now);
  // Boot registers the seven small gameplay recipes; never replay a cold burst after its triggering action.
  const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:anatomyFor(entity,root,now),readyOnly:true,requireComplete:true});
- if(!i)droppedBursts++;
- }catch(e){lastError=String(e.message||e);}
+ if(!i){droppedBursts++;report('compositor rejected');}
+ else{startedBursts++;report('started');}
+ }catch(e){lastError=String(e.message||e);report('error');}
 }
 function start(entity,state,root,scene,key,id,anchor,now){
  if(state[key]?.disposed)stop(state,key);
@@ -122,5 +167,5 @@ function frame({deltaMs}){
  for(const state of actors){if(state===playerState)continue;safeUpdate(state.ref.deref(),state,scene,now,delta,cull);}
  ensure();
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError})});
+global.StatusVfx=Object.freeze({changed,initialize,trigger,debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,burstAttempts,startedBursts,fallbackBirths,lastBurst,lastError})});
 })(window);
