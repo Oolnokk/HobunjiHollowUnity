@@ -88,6 +88,7 @@
     const body = bodies.get(player);
     if (!body) return;
     bodies.delete(player);
+    window.CoopShoulderPets?.release(player);
     if (body.walker) { window.PlayerPoseStream?.release(body.walker); try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
   }
 
@@ -175,7 +176,7 @@
     if (!deps) return;
     const now = performance.now();
     if (now - lastSyncMs >= SYNC_INTERVAL_MS) { lastSyncMs = now; sync(); }
-    for (const [player, body] of bodies) if (body.walker) drive(player, body, dt);
+    for (const [player, body] of bodies) if (body.walker) { drive(player, body, dt); window.CoopShoulderPets?.drive(player, body.walker, dt); }
   }
 
   // A chat line over their head. False when their body is not on screen here.

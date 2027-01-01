@@ -6284,7 +6284,7 @@
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
         if (!c || !(c.health > 0) || c._denHidden) return false; // Noncombat or retired actors cannot admit direct hits.
         if ((window.RomanceFamily?.isProtectedFamilyChild?.(c.rec?.id || c.id) ?? window.RomanceFamily?.isBasketBaby?.(c.rec?.id || c.id))) return false;
-        const hooked=window.BattleTactics?.hookOwnsMovement?.(c); // A held or airborne enemy is not a second normal melee victim.
+        const hooked=!c._coopHeld&&window.BattleTactics?.hookOwnsMovement?.(c); // A held or airborne enemy is not a second normal melee victim.
         if(hooked && !dmgOpts?.hookCollateral && !dmgOpts?.environmentalImpact && !dmgOpts?.ranged && dmgOpts?.attacker===player)return false;
         const preMitigationDamage=amount; // Preserve the existing battle tactic hit notification's raw payload.
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
@@ -8082,8 +8082,8 @@
           }
         }
         const breathScaleY = kickPoseHeld || c._bossRadialCrouch ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Fury crouch hold stays still like the kick pose. // Keep the whole held kick silhouette truly still, without idle breathing.
-        const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
-          ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
+        const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.coopPerch || (c.master || player) === player)
+          ? (c.coopPerch || playerAttachmentAnchor('shoulderPerch'))?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
         const petShoulderScale = authoredPetPerchScale ? window.CreatureGenetics.creatureShoulderScale(c.creatureKey) : 1; // Per-species shoulder-only size (eye-line fit); ground size is untouched.
         const petScaleX = (Number(authoredPetPerchScale?.x) > 0 ? Number(authoredPetPerchScale.x) : 1) * petShoulderScale; // Multiplies the existing genotype/Small width once per frame.
         const petScaleY = (Number(authoredPetPerchScale?.y) > 0 ? Number(authoredPetPerchScale.y) : 1) * petShoulderScale; // Preserves authored squash and breathing after the perch multiplier.
@@ -9669,10 +9669,10 @@
         _playerAttachmentAnchorCache.set(anchorName, result);
         return result;
       }
-      function _computePlayerAttachmentAnchor(anchorName) {
+      function _computePlayerAttachmentAnchor(anchorName, appearance = _playerData?.appearance) { // `appearance`: another co-op player's (js/coop-shoulder-pets.js).
         const lib = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters;
         if (!lib) return null;
-        const speciesId = _playerData?.appearance?.speciesId, gender = _playerData?.appearance?.gender;
+        const speciesId = appearance?.speciesId, gender = appearance?.gender;
         const rec = lib[`${speciesId}::${gender}`] || lib[`<unknown species>::${gender}`];
         const anchor = rec?.anchors?.[anchorName];
         if (!anchor) return null;
@@ -15488,6 +15488,13 @@
           setCreatureFrame(c.avatarRef, url, c.genotype ? window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey : null, 'run1', renderGenotypeFor(c));
           c.currentFrameUrl = url;
         },
+      });
+      window.CoopShoulderPets?.init({ // The animal on another co-op player's shoulder (js/coop-shoulder-pets.js).
+        THREE, TILE, makeCreatureEntity, despawnCreature, updateCreatureMesh, updateCreatureAnimFrame, lookAround: _applyShoulderPetCuriosity,
+        getCurrentArea: () => currentArea,
+        ownPet: () => { const id = window.FarmPanel?.activeStableIdForRole?.('shoulderPet'), entry = id ? stable.find(s => s.id === id) : null; return entry && CREATURE_DB[entry.kind] ? entry : null; },
+        perchFor: appearance => (appearance ? _computePlayerAttachmentAnchor('shoulderPerch', appearance) : null),
+        gripFor: (kind, genotype) => creatureAttachmentAnchor(kind, 'shoulderGrip', genotype),
       });
       window.RemotePlayerAvatar.init({
         TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt, groundShadowOffset: characterGroundShadowSurfaceOffset,
@@ -23716,6 +23723,7 @@
         const tile = window.AudioSystem?.footstepTileAt(areaId, wx, wy, grid);
         const y = tileSurfaceYInArea(tile, areaId) + characterGroundShadowSurfaceOffset() + 0.02;
         window.CombatLungeTrails?.emit(sceneObj, wx / TILE, y, wy / TILE, color, lungeTrailConfig);
+        window.CoopCombat?.noteStamp(areaId, wx / TILE, y, wy / TILE, color);
       }
 
       // Per-entity stride accumulator (see _footstepAdvance) tracking how far
@@ -35199,6 +35207,7 @@
         // own dmgTag-derived afflictionBonuses since it has no upgrade tree
         // to read from the way player attacks do.
         tickCreatureLungeTrail,
+        stampLungeTrail: (x, y, z, color) => window.CombatLungeTrails?.emit(window.GridTileAccessors.getActiveScene(), x, y, z, color, lungeTrailConfig), // Another co-op window's lunge.
         // Gates every weapon tap/hold ability (see combat-input.js) — no
         // attacking while swimming in a river/stream, player or creature.
         isPlayerSwimming,
@@ -35919,10 +35928,10 @@
         }
         return best;
       }
-      function captureHookTarget(c){
+      function captureHookTarget(c,byOther=false){ // byOther: on the hook of a player in another co-op window (js/combat/coop-combat.js).
         updateWildlifeVisualLod(c,0);
         const group=c.avatarRef?.group;
-        if(!group?.parent||c._wildlifeVisualsReleased||!getHookHead(currentWeaponKey()))return false;
+        if(!group?.parent||c._wildlifeVisualsReleased||(!byOther&&!getHookHead(currentWeaponKey())))return false;
         if(window.ImpactRagdollPlayback?.holdCreatureHookPose?.(c)!==true)return false;
         const holders=[c._banditToolHolder,c._banditRangedToolHolder,c._banditFlaskToolHolder,c._banditTrailMesh].filter(Boolean).map(node=>({node,visible:node.visible})); // Separate scene-owned enemy weapon visuals cannot remain floating at their capture position.
         const handData=c.avatarRef?.handRigAvatarRoot?.userData;
@@ -35936,6 +35945,7 @@
         c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
         c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;
         window.KnockbackCollisionImpact?.cancel?.(c);
+        window.CoopCombat?.noteGrab(c);
         return true;
       }
       function presentHookTarget(c,anchor){
@@ -35945,9 +35955,11 @@
         if(anchor.quaternion)group.quaternion.copy(anchor.quaternion).multiply(hookPlaneNormalCorrection);
         if(window.GridTileAccessors.getActiveScene()?.autoUpdate===false)group.updateWorldMatrix(true,true); // Explicitly refresh descendants if the scene walk is disabled.
         else group.updateWorldMatrix(true,false); // The normal main pass updates held-pose descendants once.
+        window.CoopCombat?.noteHeld(c,anchor,anchor.quaternion);
         return true;
       }
       function releaseHookTarget(c,point,reason){
+        window.CoopCombat?.noteLetGo(c,point,c._hookFlight===false&&c.prone===true);
         const saved=c._hookPresentation;
         c._hookPresentation=null;
         c._hookCaptured=false;
@@ -36008,13 +36020,14 @@
         if(c._hookPresentation?.group)c._hookPresentation.group.quaternion.copy(c._hookPresentation.quaternion);
         const ok=window.ImpactRagdollPlayback?.triggerTumble?.(c,'right',s.duration)===true;
         if(!ok){c.prone=false;c._temporaryKnockdownProne=false;}
+        else window.CoopCombat?.noteHeld(c,s.point||c.avatarRef.group.position,null,s.duration);
         return ok;
       }
       function presentHookFlight(s,dt){
         const c=s.target,group=c.avatarRef?.group;
         if(!group?.parent||group!==c._hookPresentation?.group)return false;
         window.ImpactRagdollPlayback?.updateCreature?.(c,dt);
-        group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);return true;
+        group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);window.CoopCombat?.noteHeld(c,s.point,null,s.duration);return true;
       }
       let hookCollision=null; // Allocate the reusable sweep only when the first victim is actually thrown.
       function sweepHookFlight(s,from,to){

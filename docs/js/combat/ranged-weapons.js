@@ -2281,6 +2281,7 @@
   }
 
   function playProjectileImpactSfx(p, segmentT = 1, hitCover = false) {
+    if (p.showOnly) return; // Its own co-op window reports the sound.
     const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;

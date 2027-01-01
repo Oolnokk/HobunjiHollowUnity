@@ -2630,6 +2630,7 @@
       const dy=Number.isFinite(height)?Math.max(floor-height,height-(Number.isFinite(top)?Math.max(floor,top):floor+1),0):0;
       if(Math.hypot(col+.5-x,dy,row+.5-z)>radius)continue;
       const priorType=tile.type;
+      window.CoopWorld?.noteZoneEdit?.(kind,mapId,col,row);
       const oreKey=kind==='rock'?tile.oreKey||null:null; // Mine/zone ore nodes keep their ore in the rubble instead of vanishing.
       tile.type=types.GRASS||'grass';
       if(kind==='rock') {
@@ -2726,16 +2727,19 @@
     if(window.DamageAuthority?.hit&&window.ActorRegistry?.isPlayer?.(actor))return window.DamageAuthority.hit(actor,damage,x,y,knockback,opts);
     return d?.damagePlayer?.(damage,x,y,knockback,opts);
   }
+  // `ownPlayerOnly`: set off in another co-op window, which has dealt with everything except our own player.
   function applyBlast(mapId,x,z,options={}) {
     const radius=Math.max(.1,Number(options.radius)||RADIUS);
-    window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y:Number.isFinite(Number(options.y))?Number(options.y):undefined,radius,damage:Math.max(0,Number(options.damage??DAMAGE)||0),tag:options.tag||'blunt',sourceId:options.sourceId||null}); // Every explosion passes here, so subscribers (cracked props, mechanisms) see them all.
+    const shared=!options.ownPlayerOnly&&window.CoopCombat?.noteBlast(mapId,x,z,options)===true;
+    if(!options.ownPlayerOnly)window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y:Number.isFinite(Number(options.y))?Number(options.y):undefined,radius,damage:Math.max(0,Number(options.damage??DAMAGE)||0),tag:options.tag||'blunt',sourceId:options.sourceId||null}); // Every explosion passes here, so subscribers (cracked props, mechanisms) see them all.
     const blastDamage=Math.max(0,Number(options.damage??DAMAGE)||0);
     const minimumDamage=Math.max(0,Number(options.minimumDamage??8)||0);
     const knockback=Math.max(0,Number(options.knockbackPxS??220)||0);
     const d=deps(),t=tileSize(),targets=[];
-    for(const player of blastPlayers(d))targets.push(player);
-    for(const actor of d?.hostileObjects||[])targets.push(actor);
-    for(const actor of d?.npcWalkers||[])targets.push(actor);
+    if(options.ownPlayerOnly)targets.push(d?.player);
+    else for(const player of blastPlayers(d))if(!shared||!player.coopOwner)targets.push(player);
+    if(!options.ownPlayerOnly)for(const actor of d?.hostileObjects||[])targets.push(actor);
+    if(!options.ownPlayerOnly)for(const actor of d?.npcWalkers||[])targets.push(actor);
     for(const actor of options.extraTargets||[])targets.push(actor); // Ordinary flask query also supplies nearby companions.
     const seen=new Set();
     const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3; // Compute the same blast center only once.
@@ -2831,10 +2835,22 @@
     return count;
   }
 
-  function applyFruitBlast(mapId,x,z,y) {
-    window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y,radius:FRUIT_RADIUS,damage:FRUIT_DAMAGE,tag:'blunt',sourceId:'soursap-fruit'});
+  // The same, called when another co-op window reports a blast.
+  function blastOwnPlayer(mapId,x,z,options,fruit) {
+    if(deps()?.player?._away)return; // Looking at another browser tab: out of harm’s way.
+    if(fruit)applyFruitBlast(mapId,x,z,options.y,true);else applyBlast(mapId,x,z,{...options,ownPlayerOnly:true});
+  }
+  function showBlast(kind,mapId,x,z,y) {
+    if(String(mapId)!==area())return;
+    if(kind==='fruit'){fruitBurstVisual(scene(),x,z,y);window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),mapId,y);return;}
+    shatterVisual(scene(),x,z,y);
+    window.AudioSystem?.playObjectSfxKeyAt?.('shattercaskBlast',x,z,mapId,y,{earshotTiles:18});
+  }
+  function applyFruitBlast(mapId,x,z,y,ownPlayerOnly=false) {
+    const shared=!ownPlayerOnly&&window.CoopCombat?.noteBlast(mapId,x,z,{y},true)===true;
+    if(!ownPlayerOnly)window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y,radius:FRUIT_RADIUS,damage:FRUIT_DAMAGE,tag:'blunt',sourceId:'soursap-fruit'});
     const d=deps(),tile=tileSize();
-    const targets=[...blastPlayers(d),...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
+    const targets=ownPlayerOnly?[d?.player]:[...blastPlayers(d).filter(player=>!shared||!player.coopOwner),...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
     const seen=new Set();
     for(const actor of targets) {
       if(!actor||seen.has(actor)||actor.health<=0||(actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId)||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
@@ -2899,6 +2915,7 @@
     fruit.group.parent?.remove(fruit.group);
     rec?.vases.delete(fruit.id);
     const x=world.x,z=world.z,y=world.y;
+    window.CoopCombat?.noteLook('fruit',fruit.mapId,x,z,y);
     fruitBurstVisual(rec?.scene||scene(),x,z,y);
     window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId,y); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
     applyFruitBlast(fruit.mapId,x,z,y);
@@ -2958,6 +2975,7 @@
     disposeEmitters(cask);
     rec?.vases.delete(cask.id);
     saveConsumed(cask.mapId+':'+cask.id);
+    window.CoopCombat?.noteLook('cask',cask.mapId,x,z,y);
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
     const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.
@@ -3281,7 +3299,7 @@
     }
     if(combat?.spawnMeleeTrail&&!combat.spawnMeleeTrail.__shattercaskStrike) {
       const original=combat.spawnMeleeTrail.bind(combat);
-      const wrapped=function shattercaskStrike(opts){const result=original(opts);sweepMelee(committedBurdenStrikeDepth?{...opts,skipWitchBombs:true}:opts);return result;};
+      const wrapped=function shattercaskStrike(opts){const result=original(opts);if(!opts?.showOnly)sweepMelee(committedBurdenStrikeDepth?{...opts,skipWitchBombs:true}:opts);return result;};
       wrapped.__shattercaskStrike=true;combat.spawnMeleeTrail=wrapped;
     }
     const spawner=window.DevSpawner;
@@ -3395,7 +3413,7 @@
     registerHangingBurden,registerBurden:registerHangingBurden,createHangingBurden,createHangingShattercask,releaseBurdenDownward,releaseBurdenWithVelocity,detachHeldBurden,refreshBurdenBounds,discardBurden,registerBurdenFactory,registerBurdenImpactHandler,
     getBurden:(id,mapId=area())=>records.get(String(mapId))?.vases.get(String(id))||null,
     activeBurdenRecords:(mapId=area())=>[...(records.get(String(mapId))?.vases.values()||[])],
-    applyBlast,blastFromFlask,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
+    applyBlast,blastOwnPlayer,showBlast,blastFromFlask,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,

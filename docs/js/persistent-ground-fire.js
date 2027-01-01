@@ -138,7 +138,9 @@
     return null;
   }
   function tileCount(){let count=0;for(const zone of zones)count+=zone.cells.size;return count;}
-  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,projectDown=false,ignitionRadius=null,burn=5}={}) {
+  function ignite(options={}) {
+    const {area:where,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,square3x3=false,killCreditAttacker=null,projectDown=false,ignitionRadius=null,burn=5,tiles=null}=options;
+    let {area=where,source='unknown'}=options;
     const px=Number(x),pz=Number(z),floorY=Number(y);
     if(!String(area||'')||![px,pz,floorY].every(Number.isFinite)||String(area)!==String(deps?.getCurrentArea?.()||''))return false;
     area=String(area);source=String(source);
@@ -146,8 +148,9 @@
     const local=window.ActorRegistry?.getLocalPlayer?.()||deps?.getPlayer?.()||window.Combat?.deps?.player; // Existing local reward owner; resolve ownership once at ignition.
     const owner=killCreditAttacker?.isCompanion&&!killCreditAttacker.banditCompanion
       ?(window.ActorRegistry?.ownerOf?.(killCreditAttacker)||killCreditAttacker.master||killCreditAttacker.owner):null;
-    const creditOpts=local&&(killCreditAttacker===local||owner===local)
-      ?{killCreditAttacker:local,environmental:true}:null; // Snapshot local-team ownership, without changing damage or fire visuals.
+    const mine=!!local&&(killCreditAttacker===local||owner===local);
+    const creditOpts=mine||killCreditAttacker?.coopOwner&&window.ActorRegistry?.isPlayer?.(killCreditAttacker)
+      ?{killCreditAttacker:mine?local:killCreditAttacker,environmental:true}:null; // Snapshot local-team ownership, without changing damage or fire visuals.
     const creditUntil=creditOpts?fireElapsed+ttl:0; // A later NPC ignition cannot extend this ownership window.
     const centerX=Math.floor(px),centerZ=Math.floor(pz);
     const extent=square3x3?1:Math.ceil(range);
@@ -155,7 +158,7 @@
     const patch={area,x:px,z:pz,y:floorY,radius:square3x3?2.2:range,source,cells:new Map(),damageTimer:0};
     let touched=0;
     for(let tz=centerZ-extent;tz<=centerZ+extent;tz++)for(let tx=centerX-extent;tx<=centerX+extent;tx++){
-      if(!square3x3&&(tx!==centerX||tz!==centerZ)&&Math.hypot(tx+.5-px,tz+.5-pz)>range)continue;
+      if(tiles?!tiles.includes(tx+','+tz):!square3x3&&(tx!==centerX||tz!==centerZ)&&Math.hypot(tx+.5-px,tz+.5-pz)>range)continue; // `tiles`: what is left of an older fire (co-op).
       let sy;
       if(projectDown){
         // Flames rain down through the entire horizontal footprint, stopping on the highest real support.
@@ -188,8 +191,9 @@
     const contactRadius=Number.isFinite(ignitionRadius)&&ignitionRadius>0?ignitionRadius:
       Number.isFinite(Number(radius))&&Number(radius)>0?Number(radius):range; // Actual blast reach; the persistent ground visual has its own four-tile budget.
     const worldTargets = (source === 'fireFlask' || source === 'flameShattercask') &&
-      window.AdventuringTools?.igniteArea?.({area,x:px,y:floorY,z:pz,radius:contactRadius,allowCamps:!!creditOpts});
+      window.AdventuringTools?.igniteArea?.({area,x:px,y:floorY,z:pz,radius:contactRadius,allowCamps:mine});
     if(touched||worldTargets)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3,projectDown,worldTargets:!!worldTargets};
+    if(touched||worldTargets)window.CoopCombat?.noteFire(options);
     return touched>0 || !!worldTargets;
   }
   // Test live tile flames using their physical world-space extent, never asynchronous particle bounds.
@@ -212,6 +216,7 @@
   }
   function extinguishTile({area,x,z,y}={}){
     if(![x,z,y].every(Number.isFinite))return false;
+    window.CoopCombat?.noteDoused({area,x,z,y});
     const key=tileKey(x,z);let removed=false;
     for(let i=zones.length-1;i>=0;i--){
       const zone=zones[i],cell=zone.cells.get(key);
@@ -323,7 +328,7 @@
       // Query once per patch, not once per burning tile. The extra tile covers snapped footprint edges.
       const nearby=deps?.getSplashEntities?.(area,patch.x*tile,patch.z*tile,(patch.radius+1.5)*tile)||[];
       for(const actor of nearby){
-        if(!actor||actor.stableRole==='shoulderPet'||Number(actor.health)<=0||burned?.has(actor))continue;
+        if(!actor||actor._away||window.CoopCombat?.runsElsewhere(actor)||actor.stableRole==='shoulderPet'||Number(actor.health)<=0||burned?.has(actor))continue;
         const cell=patch.cells.get(tileKey(actor.x/tile,actor.y/tile));
         if(!cell)continue;
         if(cell.source==='ruin-skeleton-lunge'&&actor.ruinSkeletonTheme==='hronal')continue;
@@ -344,7 +349,17 @@
       dispose(zones[i]);zones.splice(i,1);
     }
   }
+  // What burns here, as ignite() options: for a co-op player who walks in on it.
+  function describe(area){
+    return zones.filter(zone=>zone.area===area&&zone.cells.size).map(zone=>{
+      const cells=[...zone.cells.values()],seconds=Math.max(...cells.map(cell=>cell.remaining));
+      let burn=0;
+      for(const cell of cells)for(const [amount,until] of cell.burns)if(until>=fireElapsed)burn=Math.max(burn,amount);
+      return {x:zone.x,z:zone.z,y:cells[0].y,radius:zone.radius,seconds,source:zone.source,burn:burn||5,tiles:cells.map(cell=>cell.x+','+cell.z)};
+    });
+  }
   window.PersistentGroundFire=Object.freeze({
+    describe,
     init(injected){deps=injected||null;},ignite,intersects,touchesIgnitionSource,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,attachCampfireBlaze,plasmFireSources,lightSources:()=>puzzleBrazierLights,
     debugSnapshot:()=>({count:zones.length,tileCount:tileCount(),campfireTemplateReady:!!campfireTemplate,lastIgnition,zones:zones.map(z=>({
       area:z.area,x:z.x,y:z.y,z:z.z,remaining:+Math.max(...[...z.cells.values()].map(c=>c.remaining)).toFixed(1),source:z.source,

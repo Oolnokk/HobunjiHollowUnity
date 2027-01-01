@@ -31,6 +31,7 @@
   const SNAP_TILES = 4;
   const MAX_HIT_TILES = 32;      // A hit from further away than any weapon reaches is not believed.
   const FLOOR_EPSILON = 0.12;    // Drawn height this close to the floor is the floor: each window finds its own.
+  const LET_GO_MS = 450;         // After our hook lets go, until the runner's reports have caught up.
   const HOLD_MS = 600;           // How long our own hit's estimated damage stands until the runner's number covers it.
   const GRACE_MS = 1500;         // Arrived together: rank decides. Otherwise whoever already ran the area goes on until taken over.
   const SETTLED_MS = 4000;
@@ -254,6 +255,8 @@
     const aboard = c._wagonAboard && window.CoopWagons?.spotOfCreature(c); if (aboard) state.k = aboard; // Its place in a wagon (js/vehicles/coop-wagons.js).
     const scaleY = num(c.scaleY, 1); if (Math.abs(scaleY - 1) > 0.01) state.q = r3(scaleY);
     const hop = num(c._banditLungeHopCurrent) + num(c._warningHopY); if (hop > 0.01) state.j = r3(hop);
+    const wing = wingsOf(c); // z: [flight pose, dive pitch, carrying], for birds.
+    if (wing && c[wing + 'FlightPose']) state.z = [String(c[wing + 'FlightPose']), r3(num(c[wing + 'DivePitchRad'])), c.tzatzulCarrying ? 1 : 0, c.tzatzulInNest ? 1 : 0];
     const group = c.avatarRef?.group;
     if (group && !c._wildlifeVisualsReleased && !c._wildlifeVisualLodHidden) { // Otherwise nothing is drawn here to copy.
       const support = group.position.y - num(c.groundLift, num(c.halfHeight)) * scaleY - hop, floor = deps.floorYAt(c.x, c.y);
@@ -270,7 +273,8 @@
     return state;
   }
 
-  const EXTRA = ['isTribeHunter', 'isPorakanekiHunter', 'tribeId', 'isTribeAvenger', 'enemyClass', 'ruinSkeletonTheme', 'veteran', 'wildlifeTier', 'swarmColor', 'visualSizeClass', 'streamVisuals', 'banditCampId'];
+  const wingsOf = c => (c.isRuinSkeeri || c.creatureKey === 'skeeri' ? 'skeeri' : ['tzatzul', 'pingdort'].includes(c.creatureKey) ? c.creatureKey : null); // Prefix of their flight fields (js/tzatzul-live-visuals.js).
+  const EXTRA = ['isTribeHunter', 'isPorakanekiHunter', 'tribeId', 'isTribeAvenger', 'enemyClass', 'ruinSkeletonTheme', 'veteran', 'wildlifeTier', 'swarmColor', 'visualSizeClass', 'streamVisuals', 'banditCampId', 'isRuinSkeeri', 'tzatzulIdentity'];
   function specOf(c, n) {
     const extra = {};
     for (const key of EXTRA) { const value = plain(c[key]); if (value !== undefined && value !== null) extra[key] = value; }
@@ -335,6 +339,7 @@
   const validState = s => !!s && Number.isSafeInteger(s.n) && finite(s.x) && finite(s.y) && finite(s.a) && finite(s.h) && finite(s.hm)
     && (!s.w || (Array.isArray(s.w) && s.w.length === 10 && s.w.every(Number.isFinite))) && (!s.db || (Array.isArray(s.db) && s.db.length <= 60 && s.db.every(e => Array.isArray(e) && typeof e[0] === 'string' && finite(e[1]) && finite(e[2]) && finite(e[3]))))
     && (!s.k || (Array.isArray(s.k) && s.k.length === 6 && typeof s.k[0] === 'string' && s.k.slice(1).every(Number.isFinite)))
+    && (!s.z || (Array.isArray(s.z) && ['perched', 'glide', 'flap', 'hatchling'].includes(s.z[0]) && finite(s.z[1])))
     && (!s.g || (Array.isArray(s.g) && s.g.length === 2 && s.g.every(Number.isFinite)));
 
   function onMove(author, message) {
@@ -397,6 +402,7 @@
       return;
     }
     if (spec.name) c.name = spec.name;
+    if (spec.extra?.tzatzulIdentity) c.tzatzulIdentity = spec.extra.tzatzulIdentity; // Its colours.
     show(copy, c, area);
   }
 
@@ -449,20 +455,28 @@
     const aboard = near.k || c.coopSeat ? window.CoopWagons?.placeCopy(c, near.k ? s.ka || near.k : null, s.kb, s.k) : null;
     if (aboard) { s.x = aboard.x * deps.TILE; s.y = aboard.z * deps.TILE; s.u = aboard.y; s.speed = 0; } // Carried by our copy of the wagon.
     const moving = s.speed > 5, heading = moving ? Math.atan2(s.y - c.y, s.x - c.x) : 0;
-    c.vx = moving ? Math.cos(heading) * s.speed : 0; c.vy = moving ? Math.sin(heading) * s.speed : 0;
-    c.x = s.x; c.y = s.y; c.facing = s.a; c.scaleY = s.q; c.state = near.st; c._banditLungeHopCurrent = s.j;
+    const hung = c._hookCaptured || c._hookFlight; // On our own hook: we place it, and its runner follows (js/combat/battle-tactics.js).
+    if (hung) copy.ownPlaceUntil = now() + LET_GO_MS;
+    if (!(now() < copy.ownPlaceUntil)) {
+      c.vx = moving ? Math.cos(heading) * s.speed : 0; c.vy = moving ? Math.sin(heading) * s.speed : 0;
+      c.x = s.x; c.y = s.y; c.facing = s.a;
+    } else s.u = NaN;
+    c.scaleY = s.q; c.state = near.st; c._banditLungeHopCurrent = s.j;
     const health = now() < copy.heldUntil ? Math.min(near.h, copy.held) : near.h;
     if (health < c.health - 0.05) c.hitFlashT = 0.25;
     c.health = Math.max(0.1, health); c.maxHealth = near.hm; c.stamina = num(near.s); c.maxStamina = num(near.sm, 1); // Death is the runner's word (`died`), never a number reaching zero.
     if (finite(near.o)) { c.footing = near.o; c.maxFooting = near.om; }
     c.telegraphState = TELEGRAPH[near.tg || 0] || null;
-    c.prone = !!(flags & FLAG.PRONE); c._downed = !!(flags & FLAG.DOWNED); c._animalSleeping = !!(flags & FLAG.SLEEPING); c._banditLunging = !!(flags & FLAG.LUNGING);
+    if (!hung) c.prone = !!(flags & FLAG.PRONE); c._downed = !!(flags & FLAG.DOWNED); c._animalSleeping = !!(flags & FLAG.SLEEPING); c._banditLunging = !!(flags & FLAG.LUNGING);
     if (copy.af !== near.af && c.afflictions) { copy.af = near.af; for (const id in c.afflictions) c.afflictions[id] = num(near.af?.[id]); }
     copy.guarding = !!(flags & FLAG.GUARDING);
     if (copy.db !== near.db) {
       copy.db = near.db;
       if (near.db) { const at = now() - num(link.offsetOf(copy.author)); window.ResourceSystem?.mirrorTimedDebuffs?.(c, near.db.map(([id, stacks, power, ends]) => [id, stacks, power, (ends - at) / 1000])); }
     }
+    if (hung) return;
+    const wing = near.z && wingsOf(c);
+    if (wing) { c[wing + 'FlightPose'] = near.z[0]; c[wing + 'DivePitchRad'] = near.z[1]; c.tzatzulCarrying = near.z[2] === 1; c.tzatzulInNest = near.z[3] === 1; }
     const support = finite(s.u) ? s.u : deps.floorYAt(c.x, c.y);
     if (aboard) copy.surf = support;
     else if (finite(support)) copy.surf = finite(copy.surf) && Math.abs(support - copy.surf) < 2 ? copy.surf + (support - copy.surf) * Math.min(1, dt * 12) : support;
@@ -585,19 +599,21 @@
     const me = deps.getPlayer(), amount = message.amount;
     if (author !== following || !finite(amount) || amount < 0 || amount > 1e5) { stats.rejected++; return; }
     stats.hurtsTaken++;
+    const before = me.health;
     window.DamageAuthority.hit(me, amount, num(message.x, me.x), num(message.y, me.y), Math.min(5000, Math.max(0, num(message.kb))), { ...plainHit(message.o), attacker: attackerFrom(author, message.by) });
+    if (me.health < before) hurtLanded = { by: message.by || 0, at: now() };
   }
 
   function onAfflict(author, message) {
     const target = message.n ? byNum.get(message.n) : author === following ? deps.getPlayer() : null;
-    if (!target || !(target.health > 0) || !finite(message.amount) || !(message.amount > 0) || message.amount > 1e4 || (message.n && !near(author, target))) { stats.rejected++; return; }
+    if (!target || target._away || !(target.health > 0) || !finite(message.amount) || !(message.amount > 0) || message.amount > 1e4 || (message.n && !near(author, target))) { stats.rejected++; return; }
     if (Object.hasOwn(window.ResourceSystem?.AFFLICTIONS || {}, message.id)) window.ResourceSystem.addAffliction(target, message.id, message.amount);
   }
 
   function onEffect(author, message) {
     const R = window.ResourceSystem, me = deps.getPlayer(), { op, a: amount } = message;
     const target = message.n ? byNum.get(message.n) : op === 'heal' || author === following ? me : null;
-    if (!R || !target || !(target.health > 0) || (target === me && window.PlayerDowned?.isDowned?.()) || !near(author, target)) { stats.rejected++; return; }
+    if (!R || !target || (target._away && op !== 'heal') || !(target.health > 0) || (target === me && window.PlayerDowned?.isDowned?.()) || !near(author, target)) { stats.rejected++; return; }
     if (op === 'status') {
       if (!Object.hasOwn(R.TIMED_DEBUFFS || {}, message.id) || ![message.s, message.c, message.p].every(finite) || message.s > 120 || message.c > 1000 || message.p > 100) { stats.rejected++; return; }
       R.applyTimedDebuff(target, message.id, message.s, { stacks: message.c, power: message.p, fromX: num(message.x, undefined), fromY: num(message.y, undefined), source: String(message.by || '').slice(0, 60) || undefined });
@@ -619,6 +635,12 @@
     stats.shots++;
     window.RangedWeapons?.showShot?.(message.item, message);
   }
+
+  // One of ours by the number other windows know it by, and the copy of one of theirs.
+  const refOf = c => (link && mine.get(c)?.num) || null;
+  const copyOf = (author, n) => copies.get(keyOf(author, n))?.c || null;
+  const ownOf = (author, n) => { const c = byNum.get(n); return c?.health > 0 && near(author, c) ? c : null; }; // One of ours that `author` may act on.
+  let hurtLanded = { by: 0, at: -Infinity }; // Whose last hit on our player took health.
 
   // ── Session side ──────────────────────────────────────────────────────
   function receive(author, message) {
@@ -668,7 +690,7 @@
 
   window.CoopCreatures = Object.freeze({
     init(injected) { deps = injected; },
-    begin, end, receive, frame, tickCopy, strike, strikePlayer, afflict, sendEffect, noteShot, simulatesFor,
+    begin, end, receive, frame, tickCopy, strike, strikePlayer, afflict, sendEffect, noteShot, simulatesFor, refOf, copyOf, ownOf, hurtLanded: () => hurtLanded,
     isFollowing: () => following !== null, following: () => following,
     debug: () => ({ following, parked: parked.size, published: mine.size, copies: Array.from(copies.values(), copy => ({ key: copy.key, kind: copy.spec?.kind || copy.spec?.rank || null, pet: copy.pet, built: !!copy.c, x: copy.c?.x, y: copy.c?.y, health: copy.c?.health, state: copy.c?.state })), ...stats }),
   });

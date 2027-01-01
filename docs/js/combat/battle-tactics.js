@@ -267,14 +267,14 @@
   function syncTrapOwner(){
     const owner=deps?.getGearInventory?.()||deps?.getPlayer?.()||null; // Stable character gear record, replaced on character load.
     if(owner===trapOwner)return;
-    while(traps.length)disposeTrap(traps.length-1);
+    for(let i=traps.length-1;i>=0;i--)if(!traps[i].by)disposeTrap(i);
     const previousOwner=trapOwner;
     trapOwner=owner;trapCharges=TRAP.maxCharges;trapRecharge=0;
     // The player object is reused during character load; gear identity is the real lifetime boundary.
     if(previousOwner){if(hook)releaseHook('character-changed');if(hookFlight)finishHookFlight('interrupted');if(quickThrow)clearQuickThrow('quick-throw-character-changed');vault=null;pendingFall=null;}
   }
   function trapChargeStatus(){
-    return {charges:trapCharges,maxCharges:TRAP.maxCharges,active:traps.length,
+    return {charges:trapCharges,maxCharges:TRAP.maxCharges,active:traps.reduce((n,trap)=>n+(trap.by?0:1),0),
       rechargeSeconds:trapCharges===TRAP.maxCharges?0:Math.max(0,TRAP.rechargeS-trapRecharge),
       rechargeProgress:trapCharges===TRAP.maxCharges?1:trapRecharge/TRAP.rechargeS};
   }
@@ -357,7 +357,7 @@
     return size === 'small' || size === 'medium';
   }
   let hookFlight=null; // At most one detached live actor in flight; capture cannot start again until it lands.
-  function hookOwnsMovement(c) { return !!c && (hook?.target===c||hookFlight?.target===c); }
+  function hookOwnsMovement(c) { return !!c && (hook?.target===c||hookFlight?.target===c||c._coopHeld===true); }
   function hookOwnsAttacks(){return !!hook?.target;}
   function finishHookFlight(reason,hit=null){
     const s=hookFlight;if(!s)return false;hookFlight=null; // Release movement before collision damage can reenter death cleanup.
@@ -387,6 +387,7 @@
   }
   function tickHook(dt,area,localDt=dt,deferFlight=false) {
     if(!deferFlight)tickHookFlight(dt,area);
+    if(held.size)tickHeld(area);
     const session = hook;
     if (!session) return;
     if (session.area !== area || session.actor.health <= 0 || session.actor.prone || session.actor.dodging
@@ -409,6 +410,37 @@
     deps.cancelHookAttackInputs?.(); // Disarm any press or alignment buffered before capture.
     session.lastSafe = {x:target.x,y:target.y}; // Release uses the most recent valid ground footprint.
     lastEvent = {kind:'hook-caught',target:target.id||target.name||null};
+  }
+  // ── One of our creatures on the hook of a player in another co-op window (js/combat/coop-combat.js) ──
+  // That window swings and throws it and tells us where it hangs; here it is only held still and placed there.
+  const held=new Map(); // creature -> {at,flight,lastSafe}
+  const HELD_SILENCE_MS=1200; // No word this long: whoever held it is gone.
+  function holdForOther(c){
+    if(held.has(c)||!weakHookTarget(c)||hookOwnsMovement(c)||deps.captureHookTarget?.(c,true)!==true)return false;
+    c._coopHeld=true;held.set(c,{at:performance.now(),flight:null,lastSafe:{x:c.x,y:c.y}});return true;
+  }
+  function placeForOther(c,point,quaternion,flightS){
+    const h=held.get(c);if(!h)return false;
+    const tile=deps.TILE||64;
+    h.at=performance.now();c.x=point.x*tile;c.y=point.z*tile;
+    if(deps.safeHookGround?.(c,c.x,c.y)){h.lastSafe.x=c.x;h.lastSafe.y=c.y;}
+    if(flightS&&!h.flight){
+      h.flight={target:c,stats:{},duration:flightS,point:{x:0,y:0,z:0},distance:0,traveled:0,lastSafe:h.lastSafe};
+      deps.beginHookFlight?.(h.flight);
+    }
+    if(h.flight){const last=h.flight.last??h.at;h.flight.last=h.at;Object.assign(h.flight.point,point);deps.presentHookFlight?.(h.flight,Math.min(.2,(h.at-last)/1000));}
+    else deps.presentHookTarget?.(c,{x:point.x,y:point.y,z:point.z,quaternion});
+    return true;
+  }
+  function releaseForOther(c,point=null){
+    const h=held.get(c);if(!h)return false;
+    held.delete(c);c._coopHeld=false;
+    if(point&&deps.safeHookGround?.(c,point.x,point.y)){h.lastSafe.x=point.x;h.lastSafe.y=point.y;}
+    if(h.flight)deps.finishHookFlight?.(h.flight,'co-op');else deps.releaseHookTarget?.(c,h.lastSafe,'co-op');
+    return true;
+  }
+  function tickHeld(area){
+    for(const [c,h] of held)if(performance.now()-h.at>HELD_SILENCE_MS||!(c.health>0)||c._deathTransitionStarted||c.areaId!==area)releaseForOther(c);
   }
   function startHookThrow(){
     const s=hook;
@@ -489,7 +521,7 @@
     return group;
   }
   function updateTrapVisual(trap,dt){
-    if(!trap.target||!trap.visual||trap.visualProgress>=1||dt<=0)return;
+    if(!trap.target&&!trap.shut||!trap.visual||trap.visualProgress>=1||dt<=0)return;
     const duration=trap.visual.userData.furniturePuzzle?.motion?.durationSeconds||.12;
     trap.visualProgress=Math.min(1,trap.visualProgress+Math.max(0,dt)/duration);
     window.FurniturePuzzleRuntime?.applyMechanism?.(trap.visual,trap.visualProgress);
@@ -526,15 +558,36 @@
     if(scene&&(!asset||!window.AuthoredFurniture?.buildGroup||!window.FurniturePuzzleRuntime?.applyMechanism))return false; // Rejected placement never evicts or spends.
     const area=deps.getCurrentArea(); // Retire stale area visuals before counting the new deployment.
     for(let i=traps.length-1;i>=0;i--)if(traps[i].area!==area)disposeTrap(i);
-    if(traps.length>=TRAP.maxActive)disposeTrap(0); // Recycle the oldest group before building: at most three groups in total.
+    const own=traps.filter(trap=>!trap.by); // Another co-op player's do not count towards ours.
+    if(own.length>=TRAP.maxActive){window.CoopCombat?.noteTrapGone(own[0]);disposeTrap(traps.indexOf(own[0]));} // Recycle the oldest group before building: at most three groups of our own.
     const visual=makeTrapVisual(x/tile,ground,y/tile,scene,asset);
     const trap={area,x,y,ground,remaining:TRAP.armedS,target:null,visual,visualProgress:0,armSfxPending:false}; // Placement owns exactly one impact and one arming cue.
     traps.push(trap);
     if(trapCharges===TRAP.maxCharges)trapRecharge=0;
     trapCharges--;
-    playTrapPlacementSfx(trap);
+    playTrapPlacementSfx(trap);window.CoopCombat?.noteTrap(trap);
     lastEvent={kind:'trap-deployed',x,y};refreshCombatArch();return true;
   }
+  // A trap laid in another co-op window (js/combat/coop-combat.js): it catches the creatures this window runs, and only those.
+  function mirrorTrap({id,by,area,x,y,remaining,shut}){
+    if(!deps||area!==deps.getCurrentArea()||traps.some(trap=>trap.id===id))return false;
+    const tile=deps.TILE||64,ground=deps.getGroundY?.(x,y),scene=deps.getActiveScene?.(),asset=window.AuthoredFurniture?.peek?.('beastTrap');
+    if(!Number.isFinite(ground))return false;
+    const visual=asset&&window.AuthoredFurniture.buildGroup?makeTrapVisual(x/tile,ground,y/tile,scene,asset):null;
+    const trap={id,by,area,x,y,ground,remaining,target:null,shut,visual,visualProgress:0,armSfxPending:false};
+    traps.push(trap);
+    if(!shut)playTrapPlacementSfx(trap);
+    return true;
+  }
+  // Something the other window runs stepped in it.
+  function shutMirroredTrap(id,c){
+    const trap=traps.find(entry=>entry.id===id);
+    if(!trap||trap.target||trap.shut)return false;
+    trap.shut=true;trap.remaining=TRAP.heldS;
+    finishTrapArmSfx(trap);playTrapLoadSfx(trap,5);
+    return true;
+  }
+  function removeMirroredTrap(id){const i=traps.findIndex(trap=>trap.id===id);if(i>=0)disposeTrap(i);}
   function startBarricade(actor){
     if(window.BattleBarricades?.place(actor)!==true)return false;
     refreshCombatArch();return true;
@@ -550,7 +603,7 @@
   }
   const TRAP_COLLISION=Object.freeze({kind:'metal',label:'Beast Trap',bladedHazard:true}); // Exactly the ordinary bladed surface profile.
   function trapEligible(c,forced=false){
-    return !!c&&grounded(c)&&!c._festivalDuel&&!c.combatTutorialTarget&&!c._deathTransitionStarted&&!c._inCutscene&&!c._attachment&&!c._knockbackLedgeAir&&!c.mountedBy&&!c.rider&&!c._climbLeap&&!c._climbFall&&(forced||(!c.prone&&!c.dodging&&!c._enemyDodge))&&!hookOwnsMovement(c);
+    return !!c&&!c.coopCopy&&grounded(c)&&!c._festivalDuel&&!c.combatTutorialTarget&&!c._deathTransitionStarted&&!c._inCutscene&&!c._attachment&&!c._knockbackLedgeAir&&!c.mountedBy&&!c.rider&&!c._climbLeap&&!c._climbFall&&(forced||(!c.prone&&!c.dodging&&!c._enemyDodge))&&!hookOwnsMovement(c);
   }
   function committedLunge(c){
     const special=c._animalAttack; // Committed attack movement is intercepted by its own swept path.
@@ -578,7 +631,7 @@
     if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(dx)||!Number.isFinite(dy))return null;
     let chosen=null,entry=Infinity; // At most three disks, earliest reachable contact wins.
     for(const trap of traps){
-      if(trap.target||trap.area!==area)continue;
+      if(trap.target||trap.shut||trap.area!==area)continue;
       const t=circleEntry(x,y,dx,dy,trap,radius);
       if(t>=entry||!canPullToTrap(c,trap,x+dx*t,y+dy*t))continue;
       chosen=trap;entry=t;
@@ -588,7 +641,7 @@
   function captureTrap(trap,c){
     trap.target=c;trap.remaining=TRAP.heldS;c._battleTrapHeld=true;
     finishTrapArmSfx(trap);
-    playTrapLoadSfx(trap,5);
+    playTrapLoadSfx(trap,5);window.CoopCombat?.noteTrapShut(trap,c);
     resolvingTrapImpact=true;
     try{deps.stopTrappedActor?.(c);}finally{resolvingTrapImpact=false;}
     // Resolve the existing shove at its actual contact point before the jaw pulls inward.
@@ -654,6 +707,6 @@
     if(ok){if(id==='flaskHolster'){lastEvent={kind:'flask-holster',x:actor.x,y:actor.y};refreshCombatArch();}deps.onActivated?.(id);}else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
-  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptWalk,interceptKnockback,interceptLunge,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>!!activeLungeReceipt(actor),activeLungeReceipt,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),barricades:window.BattleBarricades?.debugSnapshot()||null,trapRadiusTiles:TRAP.radiusTiles,trapHoldSeconds:TRAP.heldS,traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,dropStartY:vault.dropStartY??null,landingY:vault.landingY,hitDrop:vault.hitDrop??null}:null})};
+  window.BattleTactics={mirrorTrap,shutMirroredTrap,removeMirroredTrap,liveTraps:()=>traps,init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptWalk,interceptKnockback,interceptLunge,preventKnockback,
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,holdForOther,placeForOther,releaseForOther,hasHook:()=>!!hook||!!hookFlight||held.size>0,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>!!activeLungeReceipt(actor),activeLungeReceipt,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),barricades:window.BattleBarricades?.debugSnapshot()||null,trapRadiusTiles:TRAP.radiusTiles,trapHoldSeconds:TRAP.heldS,traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,dropStartY:vault.dropStartY??null,landingY:vault.landingY,hitDrop:vault.hitDrop??null}:null})};
 })();

@@ -347,14 +347,31 @@ In the second window load the **same world with a different farmer**. Either win
 - **The guest's farmer is saved by the host** into the real save: at joining, then at most every 30 seconds, and when the
   guest leaves. World-level fields always stay the host's. The farmer who owns the world can only host it.
 
-**Not done yet:** shoulder pets, swing trails and sounds of the other player's fights, smoke/fire/puddle hazards and Hook
-captures on copies, indoor creatures, and bespoke bodies (liches, headtakers) whose extra effects are not in the copied
-pose. Ruins, mines and caves
+**Not done yet:** creatures inside buildings, ruins, mines and caves: those places
 are separate per window. Guests see outdoor furniture, buildings, processors and animals change but cannot place
 or build them outdoors, cannot sell or buy animals or take one into their stable, pair one from their stable, use
 incubators or Honeyfuzzle Houses, and cannot change
 the walls of their cabin. Farm plot plans are not
 sent live.
+
+#### What a fight leaves lying around (`js/combat/coop-combat.js`, `window.CoopCombat`)
+
+Messages start with `c:`. The rule: **everything stands, burns and flies in every window of the area, but each window
+only acts on what it runs itself** (its player, its pets, its creatures), so nothing happens twice. Code that burns,
+splashes or catches actors asks `CoopCombat.runsElsewhere(actor)` (or `c.coopCopy`) and leaves those alone.
+
+- **Traps and barricades** (`battle-tactics.js`, `battle-barricades.js`): the window that runs a creature springs the trap;
+  every window counts all hits on a barricade. A barricade is named by its tile. Charges are paid by whoever placed it.
+- **Flasks** fly in all windows and shatter where the thrower's does. **Blasts** hit creatures from the window that set
+  them off; every other window decides for its own player (`blastOwnPlayer`).
+- **Hooks:** the hooking window places the creature; its runner holds it still and follows (`holdForOther`). If the runner
+  says no (`c:grab-no`) or hears nothing for 1.2 s, it lets go. The landing's damage is an ordinary hit.
+- **A Tzatzul carrying a guest:** the bird flies in its runner's window; the guest's window hangs its player on the copy of
+  the bird (`hangOnCopy`), and only after the dive really hurt them. The guest enters the nest in their own window.
+- **Swing trails, lunge stamps, sounds and voices** are only for show and may be lost. A sound that every window already
+  makes for itself must be wrapped in `CoopCombat.quietly(...)`, or it is heard twice.
+- **Shoulder pets** (`js/coop-shoulder-pets.js`): the profile says which animal it is; each window builds and seats it.
+- Whoever walks in is told what stands and burns (`greet`).
 
 #### Wagons (`js/vehicles/coop-wagons.js`, `window.CoopWagons`)
 

@@ -365,6 +365,7 @@
     } else window.Shattercasks?.triggerBurdenBlastAt?.(mapId,x,z,BLAST_RADIUS,bomb.id,null,y);
     breakNearby(mapId,x,z,BLAST_RADIUS,variant,y);
     buildEffect(scene,x,y,z,variant);
+    window.CoopCombat?.noteLook('bomb',mapId,x,z,y,variant.id);
     if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt(BLAST_SFX_KEY,x,z,mapId,y,{reverse:!!variant.reverseSfx,earshotTiles:18}); // Real 3D blast origin and the ruin's shared echo space; Kanthic retains reversed playback.
     else window.AudioSystem?.playObjectSfxKey?.(BLAST_SFX_KEY); // Headless/legacy fallback preserves the semantic cue.
     clearEnemyGrip(bomb); // An explosion must release the carrier's procedural two-hand target before its mesh is removed.
@@ -374,6 +375,11 @@
     } finally {
       if(--explodeDepth===0){legacyScanScene=null;legacyScanEntries=null;}
     }
+  }
+  function showBlast(mapId,x,z,y,variantId) { // Exploded in another co-op window.
+    const variant=Object.hasOwn(VARIANTS,variantId)?VARIANTS[variantId]:VARIANTS.hronal;
+    buildEffect(currentScene(),x,y,z,variant);
+    window.AudioSystem?.playObjectSfxKeyAt?.(BLAST_SFX_KEY,x,z,mapId,y,{reverse:!!variant.reverseSfx,earshotTiles:18});
   }
   function dropBurdenOnGround(record) {
     if(record.group?.position){record.group.position.y+=LANDING_CENTER_HEIGHT;window.Shattercasks.refreshBurdenBounds?.(record);}
@@ -626,6 +632,6 @@
   window.HronalWitchBombs=Object.freeze({
     installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,ENEMY_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
-    registerBreakable,dropEnemyBomb,detonateFromProjectile,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
+    registerBreakable,dropEnemyBomb,detonateFromProjectile,knockFromWeapon,playStoneLandingAt,tick,showBlast,debugSnapshot,
   });
 })();

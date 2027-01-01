@@ -64,7 +64,7 @@ donorSnapshot, 'Derived species installers may not modify the donor profiles');
 
 const gameSource = read('docs/game.js');
 const attachmentSource = read('docs/js/shoulder-pet-attachment-runtime.js'); // Actual final grip solver now owns rendered scale and fallback. // Verify the live game, not only editor rig profiles, actually consumes authored size.
-const anchorStart = gameSource.indexOf('function _computePlayerAttachmentAnchor(anchorName) {'); // Private gameplay resolver extracted without starting WebGL.
+const anchorStart = gameSource.indexOf('function _computePlayerAttachmentAnchor(anchorName'); // Private gameplay resolver extracted without starting WebGL.
 const anchorEnd = gameSource.indexOf('function creatureAttachmentAnchor(', anchorStart); // Delimits only this function and its return shape.
 assert(anchorStart > 0 && anchorEnd > anchorStart, 'Game must expose an authored player attachment resolver');
 const anchorResolver = new Function('window', '_playerData', 'playerAvatarModelHeight', 'playerToolBaseY',

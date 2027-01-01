@@ -68,7 +68,7 @@
   }
   function chargeStatus() {
     const full = charges === TUNING.maxCharges;
-    return { charges, maxCharges: TUNING.maxCharges, active: barricades.filter(b => !b.fixed).length,
+    return { charges, maxCharges: TUNING.maxCharges, active: barricades.filter(isOwn).length,
       rechargeSeconds: full ? 0 : Math.max(0, TUNING.rechargeS - recharge), rechargeProgress: full ? 1 : recharge / TUNING.rechargeS };
   }
   function chargeDisplayCode() { return charges * 101 + Math.min(99, Math.floor(100 * recharge / TUNING.rechargeS)); } // Same packing as AlchemyFlasks.
@@ -92,6 +92,7 @@
     const [minX, maxX] = span(b.col, b.dx), [minZ, maxZ] = span(b.row, b.dz);
     return { minX, maxX, minZ, maxZ };
   }
+  const isOwn = b => !b.fixed && !b.by; // Not a cave's wall, nor another co-op player's.
   const at = (col, row) => barricades.find(b => b.col === col && b.row === row);
 
   // The tile faced; once that is boarded up, the ones beside it, nearest the aim
@@ -119,9 +120,10 @@
       const ground = deps.getGroundY?.(x, y);
       if (!Number.isFinite(ground) || deps.canPlaceBarricade?.(col, row) !== true) return false; // The wall ends at the first obstacle.
       if (!stepClear(actor, col, row)) return false;
-      const own = barricades.filter(b => !b.fixed); // Walls somebody else built do not count.
+      const own = barricades.filter(isOwn); // Walls somebody else built do not count.
       if (own.length >= TUNING.maxActive) destroy(own[0], 'oldest');
-      build({ area, col, row, dx, dz, ground });
+      const raised = build({ area, col, row, dx, dz, ground });
+      window.CoopCombat?.noteWall(raised);
       if (charges === TUNING.maxCharges) recharge = 0;
       charges--;
       window.AudioSystem?.playObjectSfxKeyAt?.('witchBombGroundHit', col + 0.5, row + 0.5, area, ground, { pitch: 0.8, earshotTiles: 14 });
@@ -167,7 +169,7 @@
     if (scene && window.JuryRiggedWalls) buildVisual(b, scene);
     // Both colliders report the same wall; the confirmed shove owns exactly one hit.
     const impactDescriptor = { kind: 'wood', label: 'Barricade', onKnockback: actor => {
-      if (!barricades.includes(b) || actor === deps.getPlayer?.() || actor.isPlayer === true || window.ActorRegistry?.isPlayer?.(actor)) return;
+      if (!barricades.includes(b) || actor?.coopOwner || actor === deps.getPlayer?.() || actor.isPlayer === true || window.ActorRegistry?.isPlayer?.(actor)) return;
       if (actor.areaId != null && actor.areaId !== b.area) return;
       strike(b, { x: actor.x / tilePx(), y: b.y + b.height * .5, z: actor.y / tilePx() }, 'knockback');
     } };
@@ -187,6 +189,25 @@
     const b = build({ area, col, row, dx, dz, ground });
     b.fixed = true; b.onDestroyed = onDestroyed;
     return b;
+  }
+  // Raised in another co-op window (js/combat/coop-combat.js): a wall like any other here, but not one of ours to count.
+  function raiseShared({ area, col, row, dx, dz, hits, burnLeft, by }) {
+    if (!deps || deps.getCurrentArea() !== area || at(col, row)) return false;
+    const ground = deps.getGroundY?.((col + 0.5) * tilePx(), (row + 0.5) * tilePx());
+    if (!Number.isFinite(ground) || !deps.getActiveScene?.()) return false;
+    const player = deps.getPlayer?.();
+    if (player) stepClear(player, col, row);
+    const b = build({ area, col, row, dx, dz, ground });
+    b.by = by;
+    for (let i = 0; i < Math.min(hits, TUNING.hits - 1); i++) { b.hits++; bite(b, { x: b.x - dx * 0.5, y: b.y + b.height * 0.55, z: b.z - dz * 0.5 }); }
+    if (burnLeft !== null && ignite(b)) b.burnLeft = Math.min(TUNING.burnS, burnLeft);
+    return true;
+  }
+  // A hit, fire or collapse that another window saw. Walls are known by their tile: a cave's own stand in every window.
+  function applyShared(what, area, col, row, from, why) {
+    const b = at(col, row);
+    if (!b || b.area !== area) return;
+    if (what === 'hit') strike(b, from, why); else if (what === 'lit') ignite(b); else destroy(b, why);
   }
   // Still up, in the scene being played.
   const standing = b => barricades.includes(b) && b.group?.parent === deps?.getActiveScene?.();
@@ -277,12 +298,14 @@
     b.boards = boards;
   }
 
+  const hush = fn => (window.CoopCombat ? window.CoopCombat.quietly(fn) : fn()); // Other co-op windows hear it from their own wall.
   function splinter(b, point) { window.CratePiles?.woodBurst?.(b.group?.parent || deps.getActiveScene?.(), point.x, point.y, point.z); }
 
   function strike(b, from, source = 'melee') {
     b.hits++;
+    window.CoopCombat?.noteWallHit(b, from, source);
     const point = bite(b, from);
-    window.AudioSystem?.playThrownCoverChopSfx?.(point.x * tilePx(), point.z * tilePx(), b.area, point.y);
+    hush(() => window.AudioSystem?.playThrownCoverChopSfx?.(point.x * tilePx(), point.z * tilePx(), b.area, point.y));
     lastEvent = { kind: 'hit', id: b.id, hits: b.hits, source };
     if (b.hits >= TUNING.hits) destroy(b, source);
     else splinter(b, point);
@@ -339,6 +362,7 @@
       const flame = window.PersistentGroundFire?.attachCampfireFlame?.(anchor, { scale: 2, rateScale: 0.8 }); // The player's campfire flame.
       if (flame) b.flames.push(flame);
     }
+    window.CoopCombat?.noteWallLit(b);
     lastEvent = { kind: 'ignited', id: b.id };
     return true;
   }
@@ -383,9 +407,10 @@
   function destroy(b, reason) {
     const scene = b.group?.parent;
     if (!remove(b)) return;
+    window.CoopCombat?.noteWallGone(b, reason);
     b.onDestroyed?.(reason);
     if (scene) for (const h of [0.25, 0.75]) window.CratePiles?.woodBurst?.(scene, b.x, b.y + b.height * h, b.z);
-    window.AudioSystem?.playWeaponHitSfx?.('blunt', b.x * tilePx(), b.z * tilePx(), b.area, undefined, 'medium', false, b.y + b.height / 2);
+    hush(() => window.AudioSystem?.playWeaponHitSfx?.('blunt', b.x * tilePx(), b.z * tilePx(), b.area, undefined, 'medium', false, b.y + b.height / 2));
     lastEvent = { kind: 'destroyed', id: b.id, reason, hits: b.hits };
   }
   function clear() { while (barricades.length) remove(barricades[barricades.length - 1]); }
@@ -399,7 +424,7 @@
     const elapsed = breachScanS, tile = tilePx();
     breachScanS = 0;
     for (const c of deps.getHostiles?.() || []) {
-      const busy = c.areaId !== area || c.state !== 'chase' || !(c.health > 0) || c.prone || c.knockbackT > 0 || c.dodging || c._enemyDodge || c.def?.isFlyingSpecies
+      const busy = c.coopCopy || c.areaId !== area || c.state !== 'chase' || !(c.health > 0) || c.prone || c.knockbackT > 0 || c.dodging || c._enemyDodge || c.def?.isFlyingSpecies
         || c._denHidden || c._battleTrapHeld || c._cliffClimb || c.rampartPost || window.Combat?.isStaggered?.(c);
       const s = busy ? null : stuck.get(c);
       if (!s || Math.hypot(c.x - s.x, c.y - s.y) > BREACH.driftTiles * tile) {
@@ -528,6 +553,6 @@
     return meshes;
   }
 
-  window.BattleBarricades = { TUNING, init, place, raiseFixed, standing, postAt, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, perchAt, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
+  window.BattleBarricades = { TUNING, init, place, raiseFixed, raiseShared, applyShared, list: () => barricades, standing, postAt, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, perchAt, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
     debugSnapshot: () => ({ lastEvent, ...chargeStatus(), barricades: barricades.map(b => ({ id: b.id, area: b.area, col: b.col, row: b.row, dx: b.dx, dz: b.dz, y: b.y, height: b.height, hits: b.hits, burnLeft: b.burnLeft, planks: b.pieces.length })) }) };
 })();

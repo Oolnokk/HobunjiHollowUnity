@@ -517,7 +517,7 @@
   }
 
   function resolveCarryPlacement(prey, bird, group, scene) {
-    if (!prey?.tzatzulCapturedBy || bird?._tzFlight?.captive !== prey || !(prey.health > 0)
+    if (!prey?.tzatzulCapturedBy || (bird?._tzFlight?.captive !== prey && !bird?.coopCopy) || !(prey.health > 0)
       || !group?.parent || group.visible === false || !belongsToScene(group, scene)) return null;
     const state = tracked.get(bird); // Flight owns the capture record; this map only supplies the carrier's live art.
     const rig = state?.rig;

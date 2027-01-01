@@ -547,6 +547,7 @@
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
   <script src="js/remote-player-state.js?v=20270101h252572f"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
+  <script src="js/coop-shoulder-pets.js?v=1"></script> <!-- The animal on another co-op player's shoulder. Driven by remote-player-avatar.js, initialised by game.js. -->
   <script src="js/remote-player-avatar.js?v=20270101he66d827"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
@@ -658,9 +659,9 @@
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
-  <script src="js/persistent-ground-fire.js?v=20261227hc61ad97"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
+  <script src="js/persistent-ground-fire.js?v=20270101hc19b5a7"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
-  <script src="js/alchemy-flasks.js?v=20261227h960798d"></script>
+  <script src="js/alchemy-flasks.js?v=20270101h4ca59f2"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
        redye panel, General Store clothing stock, and treasure loot all
        draw from it. Self-contained aside from deps injected via init(), so
@@ -813,7 +814,7 @@
        calls window.ClimbSystem.init(...) during its own setup. -->
   <script src="js/perch-support.js?v=20261213branchLifecycle4"></script>
   <script src="js/flying-animal-flight.js?v=20261211quickConditionAudit2"></script> <!-- Shared Tzatzul-derived leg movement, heading and flight pose. -->
-  <script src="js/attack-readiness.js?v=20261204hitLockAudit2"></script> <!-- Shared player-activity attack staging; other predator AIs may opt in without changing minigames. -->
+  <script src="js/attack-readiness.js?v=20270101hc01a59f"></script> <!-- Shared player-activity attack staging; other predator AIs may opt in without changing minigames. -->
   <script src="js/flying-combat-orbit.js?v=20261118circleFallback1"></script> <!-- Shared foe-centred aerial evasion geometry; flight owners still perform their own collision checks. --> <!-- Point/line perches and shared branch-fall release on prone, death, or knockback. -->
   <script src="js/cliff-route-network.js?v=20261231hddb9b18"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/cliff-wall-travel.js?v=20261231h06341ed"></script> <!-- Continuous wall movement with handhold-node budget resets (window.CliffWallTravel). -->
@@ -863,9 +864,9 @@
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
   <script src="js/tzatzul-registration.js?v=20261231h0585d28"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
   <script src="js/skeeri-ruins.js?v=20261223haebf41b"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
-  <script src="js/tzatzul-live-visuals.js?v=20261231hc4f0b08"></script>
+  <script src="js/tzatzul-live-visuals.js?v=20270101h4a577e6"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
-  <script src="js/tzatzul-flight-runtime.js?v=20261231hb874225"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
+  <script src="js/tzatzul-flight-runtime.js?v=20270101hfc4a284"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
   <script src="js/tzatzul-nest-encounter.js?v=20261231hba2e871"></script> <!-- Authoritative indoor mother and hatchling combat in the existing wildlife tick. -->
   <!-- Funji & Son's General Store (window.GeneralStore) — self-contained
        aside from deps injected via init(), and reads window.DyeSystem/
@@ -989,6 +990,7 @@
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
   <script src="js/vehicles/wagon-upgrades.js?v=20261231h6be73b6"></script> <!-- Upgrade catalog, blast health, repair rules. -->
+  <script src="js/combat/coop-combat.js?v=1"></script> <!-- Co-op: traps, barricades, flasks, ground fire and blasts in every window of an area. Driven by coop-session.js. -->
   <script src="js/vehicles/coop-wagons.js?v=1"></script> <!-- Co-op: who runs each wagon, riders, cargo and enemy wagons between windows. Driven by coop-session.js. -->
   <script src="js/vehicles/wagon-prototype.js?v=20261231h987a41c"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/enemy-wagons.js?v=20270101h23fe500"></script> <!-- Bandit crews that hunt on wagons. -->
@@ -1187,13 +1189,13 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=20261231h5910018"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261231h4adbb39"></script>
+  <script src="js/shattercasks.js?v=20270101hba2b662"></script>
   <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
   <script src="js/persistent-burdens.js?v=0"></script>
   <script src="js/burden-deliveries.js?v=0"></script>
   <script src="js/trade-barrels.js?v=0"></script>
   <script src="js/barrel-raiders.js?v=0"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261230h8636737"></script>
+  <script src="js/hronal-witch-bombs.js?v=20270101h612e375"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->

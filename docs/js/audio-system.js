@@ -2014,6 +2014,7 @@
   // plain gar-wolf's neutral pitch. Future creatures/attacks can add
   // their own url+species entry without touching this function.
   function playCreatureBark(c) {
+    window.CoopCombat?.noteSound('playCreatureBark', c?.areaId, arguments);
     if (c?.creatureKey === 'honeyfuzzle') return; // Block legacy warning/growl fallback: the positional hive buzz is its only voice.
     const cfg = combatSfxConfig().creatureBark;
     const speciesCfg = cfg?.species?.[c.creatureKey];
@@ -2278,6 +2279,7 @@
   }
 
   function playCreatureClawHit(c) {
+    window.CoopCombat?.noteSound('playCreatureClawHit', c?.areaId, arguments);
     playCreatureSfxAt(c, combatSfxConfig().creatureClawHit, 1);
   }
 
@@ -2293,6 +2295,7 @@
   // Combo steps are zero-based and map exactly to swing files 1/2/3.
   // Every other melee attack deliberately chooses one of the three anew.
   function playWeaponSlashSfx(pitch, comboStep, attacker = null) {
+    window.CoopCombat?.noteSound('playWeaponSlashSfx', (attacker || deps?.player)?.areaId || deps?.getCurrentArea?.(), arguments);
     const step = Number.isInteger(comboStep) && comboStep >= 0 && comboStep < 3
       ? comboStep : Math.floor(Math.random() * 3);
     const key = `weaponSwing${step + 1}`;
@@ -2326,6 +2329,7 @@
   }
 
   function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium', transposeNative = false, origin = null) {
+    window.CoopCombat?.noteSound('playWeaponHitSfx', areaId, arguments);
     const listenerArea = deps?.getCurrentArea?.(); // Keep remote-area combat from leaking into the local listener.
     const normalizedSize = ['small', 'medium', 'large', 'huge'].includes(size) ? size : 'medium';
     const family = tag === 'blunt' ? 'Blunt' : 'Sharp';
@@ -2361,6 +2365,7 @@
   }
 
   function playQuickAttackBonusSfx(x, y, areaId, origin = null) {
+    window.CoopCombat?.noteSound('playQuickAttackBonusSfx', areaId, arguments);
     if (areaId !== deps?.getCurrentArea?.()) return;
     const cfgEntry = combatSfxConfig().quickAttackBonusSlash; // One semantic anime-slash cue for player and all NPC conditional quick hits.
     if (!cfgEntry) return;
@@ -2371,6 +2376,7 @@
   }
 
   function playComboFinisherBonusSfx(x, y, areaId, origin = null) {
+    window.CoopCombat?.noteSound('playComboFinisherBonusSfx', areaId, arguments);
     if (areaId !== deps?.getCurrentArea?.()) return;
     const audioCfg = gameAudioConfig(); // Matches Quick Attack's global and combat-SFX mute switches.
     if (audioCfg.enabled === false || combatSfxConfig().enabled === false) return;
@@ -2450,6 +2456,7 @@
   }
 
   function playCounterShieldBlockSfx(x, y, areaId, origin = null) {
+    window.CoopCombat?.noteSound('playCounterShieldBlockSfx', areaId, arguments);
     if (areaId !== deps.getCurrentArea()) return;
     const cfgEntry = combatSfxConfig().counterShieldBlock;
     if (!cfgEntry) return;
@@ -2461,6 +2468,7 @@
   }
 
   function playThrownCoverChopSfx(x, y, areaId, origin = null) {
+    window.CoopCombat?.noteSound('playThrownCoverChopSfx', areaId, arguments);
     if (areaId !== deps.getCurrentArea() || objectSfxConfig().enabled === false) return;
     const cfgEntry = objectSfxConfig().chop; // Reuses the recorded wood-chop cue for thrown blade impacts on cover.
     if (!cfgEntry) return;
@@ -2471,6 +2479,7 @@
   }
 
   function playRangedImpactSfx(x, y, areaId, pitch = 1, origin = null) {
+    window.CoopCombat?.noteSound('playRangedImpactSfx', areaId, arguments);
     if (areaId !== deps.getCurrentArea()) return;
     const cfgEntry = combatSfxConfig().rangedImpact;
     if (!cfgEntry) return;

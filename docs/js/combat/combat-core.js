@@ -969,6 +969,7 @@
     const solution = target && opts.yaw == null && opts.pitch == null && !opts.direction
       ? meleeAimSolution(actor, target, actor?.facing ?? actor?.angle ?? 0, 0)
       : meleeSolutionForOptions(actor, opts); // Explicit attack bearing/pitch must match the real damage cone, not auto-aim at a nearby target.
+    if (!opts.showOnly && !opts.debugOnly) window.CoopCombat?.noteTrail(actor, solution.yaw ?? Math.atan2(solution.direction.z, solution.direction.x), solution.pitch, opts); // Seen in the other co-op windows.
     const collider = meleeColliderVolume(actor, opts, solution); // Reused by Show Hitboxes so trail and damage volume share an origin.
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
     if (opts.debugOnly) return null; // A multi-colored enemy trail uses several visual lanes but one full-cone hitbox.

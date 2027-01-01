@@ -17,7 +17,7 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 5;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 6;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
   const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
@@ -64,9 +64,10 @@
 
   // ── What this window says about its own player ────────────────────────
   // What the creatures of another window may see of our player: rolling (and able to shake off a grip), riding, untouchable, prone.
-  const BODY = Object.freeze({ DODGING: 1, PAID_DODGE: 2, MOUNTED: 4, INVULNERABLE: 8, PRONE: 16 });
+  const BODY = Object.freeze({ DODGING: 1, PAID_DODGE: 2, MOUNTED: 4, INVULNERABLE: 8, PRONE: 16, BUSY: 32 });
   const bodyFlags = me => (me.dodging ? BODY.DODGING | (me._grappleEscapeDodgePaid === true ? BODY.PAID_DODGE : 0) : 0)
-    | (window.Mounts?.isMountedActor?.(me) ? BODY.MOUNTED : 0) | (performance.now() < (Number(me.invulnUntil) || 0) ? BODY.INVULNERABLE : 0) | (me.prone ? BODY.PRONE : 0);
+    | (window.Mounts?.isMountedActor?.(me) ? BODY.MOUNTED : 0) | (performance.now() < (Number(me.invulnUntil) || 0) ? BODY.INVULNERABLE : 0) | (me.prone ? BODY.PRONE : 0)
+    | (window.AttackReadiness?.activityFor?.(me) ? BODY.BUSY : 0);
   function localState(pose) {
     const me = localPlayer(), down = window.PlayerDowned?.bleedOut?.();
     return {
@@ -84,6 +85,7 @@
       name: String(own.nickname || 'Player').slice(0, 40), characterId: own.characterId ?? null,
       look: { appearance: dressed.appearance, equippedCosmetics: dressed.equippedCosmetics || [], appliedDyes: dressed.appliedDyes || {}, wornClothingItems: dressed.wornClothingItems },
       gear: window.PlayerPoseStream?.gearLooks?.() || {}, // Mastery fire and plating of the tools they can draw.
+      pet: window.CoopShoulderPets?.own() || null, // On their shoulder.
     };
   }
 
@@ -115,7 +117,7 @@
     const lookJson = JSON.stringify([profile.name, profile.look]), newLook = lookJson !== peer.lookJson;
     peer.profileJson = json; peer.lookJson = lookJson; peer.profile = profile; peer.name = String(profile.name || 'Player').slice(0, 40);
     if (peer.entity) {
-      peer.entity.name = peer.name; peer.entity.avatarProfile = profile.look; peer.entity.heldGear = profile.gear || null;
+      peer.entity.name = peer.name; peer.entity.avatarProfile = profile.look; peer.entity.heldGear = profile.gear || null; peer.entity.coopPet = profile.pet || null;
       if (newLook) window.RemotePlayerAvatar?.rebuild?.(peer.entity);
     }
     changed();
@@ -140,7 +142,7 @@
     const entity = {
       x: s.x, y: s.y, vx: 0, vy: 0, angle: finite(s.a) ? s.a : 0, climbing: false,
       health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
-      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, netPose: null, isNetworkPlayer: true, coopOwner: peer.id, coopFollowing: null, coopMapCycle: s.g ?? null,
+      areaId: s.area ?? null, physicalFeetY: null, name: peer.name, avatarProfile: peer.profile.look, heldGear: peer.profile.gear || null, coopPet: peer.profile.pet || null, netPose: null, isNetworkPlayer: true, coopOwner: peer.id, coopFollowing: null, coopMapCycle: s.g ?? null,
     };
     if (!registry().registerPlayer(entity, { playerId: peer.id, presenceOnly: p => window.CoopCreatures?.simulatesFor(p) !== true })) return;
     peer.entity = entity;
@@ -186,7 +188,7 @@
     entity.physicalFeetY = finite(from.feet) ? from.feet : null;
     const body = Number.isSafeInteger(from.v) ? from.v : 0;
     entity.dodging = !!(body & BODY.DODGING); entity._grappleEscapeDodgePaid = !!(body & BODY.PAID_DODGE);
-    entity.coopMounted = !!(body & BODY.MOUNTED); entity.prone = !!(body & BODY.PRONE);
+    entity.coopMounted = !!(body & BODY.MOUNTED); entity.prone = !!(body & BODY.PRONE); entity.coopBusy = !!(body & BODY.BUSY);
     entity.invulnUntil = body & BODY.INVULNERABLE ? performance.now() + 60 : 0; // Said again with every sample.
     if (finite(from.s)) entity.stamina = from.s;
     if (finite(from.sm)) entity.maxStamina = from.sm;
@@ -238,7 +240,7 @@
   };
   const receiveWorld = message => { // false: refused, so a host does not pass it on.
     if (!message.m || message.by === selfId || (message.for && message.for !== selfId)) return;
-    try { return (({ w: window.CoopWorld, g: window.CoopWagons })[/^([wg]):/.exec(message.m.k)?.[1]] || window.CoopCreatures)?.receive(message.by, message.m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
+    try { return (({ w: window.CoopWorld, g: window.CoopWagons, c: window.CoopCombat })[/^([wgc]):/.exec(message.m.k)?.[1]] || window.CoopCreatures)?.receive(message.by, message.m); } catch (error) { console.warn('[coop] world message failed', message.m.k, error); }
   };
 
   // ── Host ──────────────────────────────────────────────────────────────
@@ -291,7 +293,7 @@
         if (receiveWorld(message) === false || message.for === selfId) return;
         for (const other of peers.values()) { // Positions only concern whoever is in that area.
           if (other === known || (message.for && message.for !== other.id) || (message.m?.area && other.entity?.areaId !== message.m.area)) continue;
-          send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: !['move', 'shot', 'w:npc', 'g:farm', 'g:driven'].includes(message.m?.k) });
+          send('world', { to: other.id, by: known.id, for: message.for, m: message.m }, { reliable: !['move', 'shot', 'w:npc', 'g:farm', 'g:driven', 'c:look', 'c:shatter', 'c:trail', 'c:stamp', 'c:sound', 'c:voice', 'c:held'].includes(message.m?.k) });
         }
         return;
       }
@@ -414,6 +416,7 @@
     for (const peer of peers.values()) applySamples(peer, now);
     window.CoopCreatures?.frame();
     window.CoopWagons?.frame();
+    window.CoopCombat?.frame();
     window.CoopWorld?.frame();
     if (!peers.size) return;
     if (now - lastStateAt >= sendInterval()) {
@@ -462,6 +465,7 @@
     detachers.push(() => window.removeEventListener('hobunji-player-chat-send', onLocalChat));
     window.CoopCreatures?.begin(creatureLink);
     window.CoopWagons?.begin(creatureLink);
+    window.CoopCombat?.begin(creatureLink);
     window.CoopWorld?.begin(creatureLink);
     beatTimer = setInterval(beat, BEAT_MS);
     setPhase('loading');
@@ -480,6 +484,7 @@
     window.PlayerPoseStream?.cancel();
     window.CoopCreatures?.end();
     window.CoopWagons?.end();
+    window.CoopCombat?.end();
     window.CoopWorld?.end();
     for (const id of Array.from(peers.keys())) removePeer(id, 'disconnected');
     if (role === 'join') window.CalendarSystem?.setClockAuthority?.('host');
