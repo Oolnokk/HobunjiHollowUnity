@@ -21,6 +21,11 @@ const window = {
   MailDelivery: { letters: () => mailLetters },
   TradeBarrels: { openOffers: () => openOffers },
   BurdenDeliveries: { listed: () => [{ id: 'b1', title: 'Barrel of milk', desc: 'Fill it', ready: false }] },
+  QuestProgressStore: { snapshot: () => ({
+    q1: { status: 'available', progress: { kind: 'request', npcName: 'Banubu', items: [{ itemKey: 'milk', qty: 3 }], rewardGold: 50 } },
+    q2: { status: 'available', progress: { kind: 'story', title: 'Story' } },
+    q3: { status: 'offered', progress: { kind: 'favor', npcName: 'Pending' } },
+  }) },
 };
 const context = { window, document: { readyState: 'complete', getElementById: () => null, querySelectorAll: () => [], addEventListener() {} }, console };
 vm.createContext(context);
@@ -34,6 +39,8 @@ assert.equal(panel.readLetters().length, 2);
 openOffers = []; // Accepted: the letter became an active order.
 assert.equal(panel.letters().length, 1, 'accepted order letter leaves the letter lists');
 assert.equal(panel.activeOrders()[0].title, 'Barrel of milk', 'accepted order shows under Active');
+assert.equal(panel.activeOrders().map(order => order.id).join(','), 'b1,q1',
+  'Active includes accepted requests, excludes story quests and unaccepted offers');
 
 const keyItems = fs.readFileSync(path.join(root, 'docs/js/key-item-system.js'), 'utf8');
 assert.ok(keyItems.includes("!definition.id.startsWith('mail:')"), 'letters no longer render in Key Items');

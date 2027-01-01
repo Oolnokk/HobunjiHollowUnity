@@ -21,10 +21,24 @@
   const readLetters = () => letters().filter(letter => letter.read);
   // Accepted orders: trade containers and delivery quests, from the delivery system's own list.
   function activeOrders() {
-    return (window.BurdenDeliveries?.listed?.() || []).map(entry => ({
+    const containers = (window.BurdenDeliveries?.listed?.() || []).map(entry => ({
       id: entry.id, icon: entry.icon || '📦', title: entry.title || 'Delivery',
       detail: [entry.desc, entry.rewardText].filter(Boolean).join(' '), ready: !!entry.ready,
     }));
+    // Orders of all kinds: accepted delivery quests, NPC requests/favors/commissions and bounties
+    // live in the quest store, not in BurdenDeliveries.listed(). Story quests stay in Tasks.
+    const questOrders = Object.entries(window.QuestProgressStore?.snapshot?.() || {})
+      .filter(([, state]) => state?.status === 'available'
+        && ['delivery', 'request', 'favor', 'bounty'].includes(state.progress?.kind))
+      .map(([id, state]) => {
+        const progress = state.progress;
+        const items = (progress.items || []).map(item => `${item.qty}× ${item.itemKey}`).join(', ');
+        return { id, icon: progress.kind === 'bounty' ? '🎯' : '📦',
+          title: progress.title || progress.npcName || progress.captainName || 'Order',
+          detail: [progress.desc, items, progress.rewardGold ? progress.rewardGold + ' ganang' : ''].filter(Boolean).join(' '),
+          ready: !!progress.ready };
+      });
+    return [...containers, ...questOrders];
   }
   const offerForLetter = letterId => (window.TradeBarrels?.openOffers?.() || []).find(offer => offer.letterId === letterId) || null;
 
