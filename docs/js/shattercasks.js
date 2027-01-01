@@ -1177,6 +1177,7 @@
     const mapId=String(options.mapId||area()),targetScene=options.scene||scene();
     if(!mapId||!targetScene)return null;
     const id=String(options.id||('dungeon_hanging_'+kind+'_'+(++devArenaSpawnSerial)));
+    if(options.payloadId)loadPersistence(); // Saved payloads may spawn before the first ordinary poll; initialize before registering their visuals.
     const rec=recordFor(mapId,targetScene);
     const existing=rec.vases.get(id);
     if(existing&&!existing.exploded)return existing;
@@ -1499,6 +1500,7 @@
     try{cask.onPickup?.(cask);}catch(error){console.warn('[burden] pickup callback failed',error);}
     Object.assign(lastEquipment,switchEquipment());
     lastEvent='picked up '+cask.id;
+    if(cask.payloadId)window.PersistentBurdens?.captureCarryChange?.(cask);
     prompt(); // Claim Action 1/2 immediately after the Tool Select pickup.
     deps()?.refreshActionBar?.(); // Rebuild native tool/item slots on every input device.
     deps()?.showToast?.('Carrying ' + cask.displayName + ' — Action 1: hold and release to throw; Action 2: drop.',false);
@@ -1516,6 +1518,20 @@
     const world=burden.group?.getWorldPosition?.(carriedWorldPosition);
     return {x:p.x,z:p.z,y:world?.y??baseHeight(Math.floor(p.x),Math.floor(p.z))+.3};
   }
+  // Restore an already registered saved payload without displacing the other carry slot.
+  function restorePlayerCarry(burden,slot){
+    if(!burden?.payloadId||burden.exploded||burden.flying||burden.carried||burden.mapId!==area()||pickupLocked(burden))return false;
+    if(slot==='hands')return pickUp(burden);
+    if(slot!=='back'||backCarried)return false;
+    backCarried=burden;burden.carried=true;
+    alignHeldVase(burden);
+    setHeldRearXray(held||burden);
+    observedCarrier=deps()?.player||null;
+    observedAttackAt=Number.isFinite(Number(observedCarrier?.lastAttackReceivedAt))?Number(observedCarrier.lastAttackReceivedAt):null;
+    lastEvent='restored '+burden.id+' on back';
+    prompt();syncToolArchPickup();deps()?.refreshActionBar?.();
+    return true;
+  }
   function stowOnBack(){
     if(!held||backCarried||held.exploded||held.flying||held.mapId!==area())return false;
     const burden=held;
@@ -1527,6 +1543,7 @@
     observedCarrier=deps()?.player||null;
     observedAttackAt=Number.isFinite(Number(observedCarrier?.lastAttackReceivedAt))?Number(observedCarrier.lastAttackReceivedAt):null;
     lastEvent='stowed '+burden.id+' on back';
+    if(burden.payloadId)window.PersistentBurdens?.captureCarryChange?.(burden);
     prompt();syncToolArchPickup();deps()?.refreshActionBar?.();
     deps()?.showToast?.(burden.displayName+' stowed on back — select it from the tool arch to take it out.',false);
     return true;
@@ -1540,6 +1557,7 @@
     setHeldRearXray(burden);
     Object.assign(lastEquipment,switchEquipment());
     lastEvent='retrieved '+burden.id+' from back';
+    if(burden.payloadId)window.PersistentBurdens?.captureCarryChange?.(burden);
     prompt();syncToolArchPickup();deps()?.refreshActionBar?.();
     deps()?.showToast?.('Carrying '+burden.displayName+' — Action 1: throw; Action 2: drop.',false);
     return true;
@@ -1882,6 +1900,7 @@
     prompt(); // Immediately restore nearby normal world interactions.
     deps()?.refreshActionBar?.();
     lastEvent='dropped '+cask.id;
+    if(cask.payloadId)window.PersistentBurdens?.captureCarryChange?.(cask);
     return true;
   }
   function nearInteraction() {
@@ -3376,7 +3395,7 @@
     init,releaseZone,RADIUS,FRUIT_RADIUS,Burden,registerFruit,rebindFruitBranch,pickUpFruit,discardFruit,releaseFruitFromTree,
     backCarriedInfo,backCarrierPosition,
     hasBackBurden:()=>!!backCarried&&!backCarried.exploded, // Allocation-free per-frame form of backCarriedInfo.
-    stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
+    stowOnBack,takeFromBack,restorePlayerCarry,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
     claimFromPlayer,handToCarrier,setDownAt,isPlayerCarried,isCarriedGroup,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
