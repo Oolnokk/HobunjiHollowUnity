@@ -26,9 +26,9 @@ assert.match(source, /lightWeapon/, 'light starter tools must use the shared Lig
 
 assert.match(source, /ob-3d-view-toggle-fixed/, 'visible Change View control must live outside the 3D shell');
 assert.match(source, /shell\.insertAdjacentElement\('afterend', button\)/, 'Change View button must be inserted underneath the 3D viewport');
-assert.match(source, /neckJoint/, 'face view must resolve the current avatar neck/head height');
-assert.match(source, /faceOriginPercent/, 'face close-up must compute a species-aware on-screen anchor');
-assert.match(source, /PerspectiveCamera\(38/, 'face projection must mirror the creator camera rather than using a Mao\'ao-only fixed crop');
-assert.match(source, /transform-origin/, 'adaptive face zoom must anchor on the projected current face');
+const composition = fs.readFileSync('docs/js/onboarding-character-creation-camera-composition.js', 'utf8'); // Owns the preview camera, including the face view.
+assert.match(composition, /neckJoint/, 'face view must resolve the current avatar neck/head height');
+assert.match(composition, /viewMode === 'face' \? faceWorldAnchor/, 'face view must aim the camera at the current face');
+assert.doesNotMatch(source, /`scale\(/, 'the face view must move the camera, not CSS-scale the canvas');
 
 console.log('onboarding character-creation weapon/view fix source checks passed');

@@ -1,0 +1,1166 @@
+{
+  "canvas": [
+    234,
+    173
+  ],
+  "mask": {
+    "kenkari:male": {
+      "urHead": "fightersprites/kenkari-m/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    },
+    "kenkari:female": {
+      "urHead": "fightersprites/kenkari-f/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    },
+    "porakaneki:male": {
+      "urHead": "fightersprites/kenkari-m/untinted_regions/ur-head_porakaneki.png",
+      "eyes": {
+        "left": {
+          "cx": 116.5,
+          "cy": 78.5,
+          "rx": 8,
+          "ry": 7
+        },
+        "right": {
+          "cx": 166,
+          "cy": 79,
+          "rx": 6,
+          "ry": 6.5
+        }
+      }
+    },
+    "mashtzarr:male": {
+      "urHead": "fightersprites/mashtzarr-m/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119,
+          "cy": 91.5,
+          "rx": 7.5,
+          "ry": 7
+        }
+      }
+    },
+    "mashtzarr:female": {
+      "urHead": "fightersprites/mashtzarr-f/untinted_regions/ur-head.png",
+      "eyes": {
+        "left": {
+          "cx": 119,
+          "cy": 91.5,
+          "rx": 7.5,
+          "ry": 7
+        }
+      }
+    },
+    "rakakoan:male": {
+      "urHead": "fightersprites/kenkari-m/untinted_regions/ur-head.png",
+      "eyepatch": "cosmetics/appearance/kenkari/woven_eyepatch_rakakoan_m.png",
+      "coveredEyes": [
+        "right"
+      ],
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    },
+    "rakakoan:female": {
+      "urHead": "fightersprites/kenkari-f/untinted_regions/ur-head.png",
+      "eyepatch": "cosmetics/appearance/kenkari/woven_eyepatch_rakakoan_f.png",
+      "coveredEyes": [
+        "right"
+      ],
+      "eyes": {
+        "left": {
+          "cx": 119.5,
+          "cy": 78,
+          "rx": 8,
+          "ry": 6.5
+        },
+        "right": {
+          "cx": 155.8,
+          "cy": 79.5,
+          "rx": 4.5,
+          "ry": 6
+        }
+      }
+    }
+  },
+  "spline": {
+    "mao-ao:male": {
+      "eyeless": "fightersprites/mao-ao-m/untinted_regions/ur-head_noeyes.png",
+      "overlays": "cosmetics/appearance/mao-ao/eyes/",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              111.11,
+              68.34
+            ],
+            [
+              119.1,
+              68.65
+            ],
+            [
+              126.89,
+              70.5
+            ]
+          ],
+          "curves": [
+            0.05,
+            -0.2
+          ],
+          "radii": [
+            1.46,
+            1.31,
+            1.21
+          ],
+          "fitOverlap": 0.915
+        },
+        "right": {
+          "points": [
+            [
+              151.06,
+              69.09
+            ],
+            [
+              149.1,
+              68.82
+            ],
+            [
+              147.04,
+              69.35
+            ]
+          ],
+          "curves": [
+            0.0,
+            0.0
+          ],
+          "radii": [
+            1.29,
+            1.14,
+            1.29
+          ],
+          "fitOverlap": 0.944
+        }
+      }
+    },
+    "mao-ao:female": {
+      "eyeless": "fightersprites/mao-ao-f/untinted_regions/ur-head_noeyes.png",
+      "overlays": "cosmetics/appearance/mao-ao/eyes/",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              106.51,
+              71.07
+            ],
+            [
+              115.4,
+              70.29
+            ],
+            [
+              124.49,
+              72.25
+            ]
+          ],
+          "curves": [
+            0.5,
+            0.0
+          ],
+          "radii": [
+            2.16,
+            1.66,
+            1.41
+          ],
+          "fitOverlap": 0.838
+        },
+        "right": {
+          "points": [
+            [
+              150.19,
+              68.57
+            ],
+            [
+              147.55,
+              69.74
+            ],
+            [
+              144.96,
+              70.45
+            ]
+          ],
+          "curves": [
+            0.0,
+            0.15
+          ],
+          "radii": [
+            1.56,
+            1.21,
+            1.21
+          ],
+          "fitOverlap": 0.952
+        }
+      }
+    },
+    "engh-sho:male": {
+      "eyeless": "cosmetics/appearance/engh-sho-m/snowgoggles_noslits.png",
+      "slitSource": "cosmetics/appearance/engh-sho-m/snowgoggles_flat.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              115.82,
+              71.19
+            ],
+            [
+              120.4,
+              70.46
+            ],
+            [
+              125.18,
+              69.88
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            2.57,
+            2.07,
+            1.82
+          ],
+          "fitOverlap": 0.881
+        },
+        "right": {
+          "points": [
+            [
+              151.3,
+              68.49
+            ],
+            [
+              146.5,
+              68.85
+            ],
+            [
+              141.65,
+              68.18
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            1.95,
+            2.0,
+            1.75
+          ],
+          "fitOverlap": 0.941
+        }
+      }
+    },
+    "engh-sho:female": {
+      "eyeless": "cosmetics/appearance/engh-sho-f/snowgoggles_noslits.png",
+      "slitSource": "cosmetics/appearance/engh-sho-f/snowgoggles.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              115.82,
+              71.19
+            ],
+            [
+              120.4,
+              70.46
+            ],
+            [
+              125.18,
+              69.88
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            2.57,
+            2.07,
+            1.82
+          ],
+          "fitOverlap": 0.881
+        },
+        "right": {
+          "points": [
+            [
+              151.3,
+              68.49
+            ],
+            [
+              146.5,
+              68.85
+            ],
+            [
+              141.65,
+              68.18
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.0
+          ],
+          "radii": [
+            1.95,
+            2.0,
+            1.75
+          ],
+          "fitOverlap": 0.941
+        }
+      }
+    },
+    "omgurku:male": {
+      "eyeless": "fightersprites/engh-sho-m/untinted_regions/ur-head_noeyes_omgurku_m.png",
+      "eyes": {
+        "left": {
+          "points": [
+            [
+              114.6,
+              87.25
+            ],
+            [
+              116.65,
+              86.02
+            ],
+            [
+              120.95,
+              85.62
+            ]
+          ],
+          "curves": [
+            1.4,
+            0.25
+          ],
+          "radii": [
+            4.0,
+            3.6,
+            3.4
+          ],
+          "fitOverlap": 0.876
+        },
+        "right": {
+          "points": [
+            [
+              144.11,
+              87.89
+            ],
+            [
+              143.1,
+              84.46
+            ],
+            [
+              142.29,
+              85.59
+            ]
+          ],
+          "curves": [
+            -0.25,
+            -0.15
+          ],
+          "radii": [
+            3.39,
+            3.39,
+            3.39
+          ],
+          "fitOverlap": 0.8
+        }
+      }
+    }
+  },
+  "stripe": {
+    "tletingan:male": {
+      "eyeless": "fightersprites/tletingan/untinted_regions/ur-head_noeyes.png",
+      "eyes": {
+        "left": {
+          "image": "fightersprites/tletingan/untinted_regions/eye-stripe_left.png",
+          "points": [
+            [
+              104.6,
+              79.8
+            ],
+            [
+              118.6,
+              72.5
+            ],
+            [
+              133.8,
+              68.8
+            ]
+          ],
+          "curves": [
+            0.3,
+            0.7
+          ],
+          "outline": 3.4,
+          "edge": [
+            [
+              112,
+              90
+            ],
+            [
+              111,
+              90
+            ],
+            [
+              110,
+              90
+            ],
+            [
+              110,
+              89
+            ],
+            [
+              109,
+              89
+            ],
+            [
+              109,
+              88
+            ],
+            [
+              108,
+              88
+            ],
+            [
+              108,
+              87
+            ],
+            [
+              107,
+              87
+            ],
+            [
+              107,
+              86
+            ],
+            [
+              106,
+              86
+            ],
+            [
+              106,
+              85
+            ],
+            [
+              105,
+              85
+            ],
+            [
+              105,
+              84
+            ],
+            [
+              104,
+              84
+            ],
+            [
+              104,
+              83
+            ],
+            [
+              103,
+              83
+            ],
+            [
+              103,
+              82
+            ],
+            [
+              103,
+              81
+            ],
+            [
+              102,
+              81
+            ],
+            [
+              102,
+              80
+            ],
+            [
+              102,
+              79
+            ],
+            [
+              102,
+              78
+            ],
+            [
+              102,
+              77
+            ],
+            [
+              103,
+              77
+            ],
+            [
+              103,
+              76
+            ],
+            [
+              103,
+              75
+            ],
+            [
+              103,
+              74
+            ],
+            [
+              104,
+              74
+            ],
+            [
+              104,
+              73
+            ],
+            [
+              104,
+              72
+            ],
+            [
+              105,
+              72
+            ],
+            [
+              105,
+              71
+            ],
+            [
+              106,
+              71
+            ],
+            [
+              106,
+              70
+            ],
+            [
+              106,
+              69
+            ],
+            [
+              107,
+              69
+            ],
+            [
+              107,
+              68
+            ],
+            [
+              108,
+              68
+            ],
+            [
+              108,
+              67
+            ],
+            [
+              109,
+              67
+            ],
+            [
+              109,
+              66
+            ],
+            [
+              110,
+              66
+            ],
+            [
+              110,
+              65
+            ],
+            [
+              111,
+              65
+            ],
+            [
+              111,
+              64
+            ],
+            [
+              112,
+              64
+            ],
+            [
+              113,
+              64
+            ],
+            [
+              113,
+              63
+            ],
+            [
+              114,
+              63
+            ],
+            [
+              115,
+              63
+            ],
+            [
+              115,
+              62
+            ]
+          ]
+        },
+        "right": {
+          "image": "fightersprites/tletingan/untinted_regions/eye-stripe_right.png",
+          "points": [
+            [
+              150.0,
+              74.8
+            ],
+            [
+              146.7,
+              73.5
+            ],
+            [
+              143.2,
+              73.1
+            ]
+          ],
+          "curves": [
+            0.2,
+            0.1
+          ],
+          "outline": 2.8,
+          "edge": [
+            [
+              143,
+              64
+            ],
+            [
+              144,
+              64
+            ],
+            [
+              144,
+              65
+            ],
+            [
+              145,
+              65
+            ],
+            [
+              145,
+              66
+            ],
+            [
+              146,
+              66
+            ],
+            [
+              146,
+              67
+            ],
+            [
+              147,
+              67
+            ],
+            [
+              147,
+              68
+            ],
+            [
+              147,
+              69
+            ],
+            [
+              148,
+              69
+            ],
+            [
+              148,
+              70
+            ],
+            [
+              149,
+              70
+            ],
+            [
+              149,
+              71
+            ],
+            [
+              149,
+              72
+            ],
+            [
+              150,
+              72
+            ],
+            [
+              150,
+              73
+            ],
+            [
+              150,
+              74
+            ],
+            [
+              150,
+              75
+            ],
+            [
+              150,
+              76
+            ],
+            [
+              150,
+              77
+            ],
+            [
+              150,
+              78
+            ],
+            [
+              150,
+              79
+            ],
+            [
+              150,
+              80
+            ],
+            [
+              150,
+              81
+            ],
+            [
+              149,
+              81
+            ],
+            [
+              149,
+              82
+            ],
+            [
+              149,
+              83
+            ]
+          ]
+        }
+      }
+    },
+    "tletingan:female": {
+      "eyeless": "fightersprites/tletingan_f/untinted_regions/ur-head_noeyes.png",
+      "eyes": {
+        "left": {
+          "image": "fightersprites/tletingan_f/untinted_regions/eye-stripe_left.png",
+          "points": [
+            [
+              108.8,
+              82.8
+            ],
+            [
+              121.9,
+              77.8
+            ],
+            [
+              135.2,
+              75.4
+            ]
+          ],
+          "curves": [
+            0.0,
+            1.5
+          ],
+          "outline": 3.4,
+          "edge": [
+            [
+              118,
+              92
+            ],
+            [
+              117,
+              92
+            ],
+            [
+              116,
+              92
+            ],
+            [
+              115,
+              92
+            ],
+            [
+              115,
+              91
+            ],
+            [
+              114,
+              91
+            ],
+            [
+              114,
+              90
+            ],
+            [
+              113,
+              90
+            ],
+            [
+              112,
+              90
+            ],
+            [
+              112,
+              89
+            ],
+            [
+              111,
+              89
+            ],
+            [
+              110,
+              89
+            ],
+            [
+              110,
+              88
+            ],
+            [
+              109,
+              88
+            ],
+            [
+              109,
+              87
+            ],
+            [
+              108,
+              87
+            ],
+            [
+              108,
+              86
+            ],
+            [
+              107,
+              86
+            ],
+            [
+              107,
+              85
+            ],
+            [
+              106,
+              85
+            ],
+            [
+              106,
+              84
+            ],
+            [
+              106,
+              83
+            ],
+            [
+              106,
+              82
+            ],
+            [
+              106,
+              81
+            ],
+            [
+              106,
+              80
+            ],
+            [
+              106,
+              79
+            ],
+            [
+              107,
+              79
+            ],
+            [
+              107,
+              78
+            ],
+            [
+              107,
+              77
+            ],
+            [
+              108,
+              77
+            ],
+            [
+              108,
+              76
+            ],
+            [
+              108,
+              75
+            ],
+            [
+              109,
+              75
+            ],
+            [
+              109,
+              74
+            ],
+            [
+              110,
+              74
+            ],
+            [
+              110,
+              73
+            ],
+            [
+              110,
+              72
+            ],
+            [
+              111,
+              72
+            ],
+            [
+              111,
+              71
+            ],
+            [
+              112,
+              71
+            ],
+            [
+              112,
+              70
+            ],
+            [
+              113,
+              70
+            ],
+            [
+              114,
+              70
+            ],
+            [
+              114,
+              69
+            ],
+            [
+              115,
+              69
+            ],
+            [
+              115,
+              68
+            ],
+            [
+              116,
+              68
+            ],
+            [
+              117,
+              68
+            ],
+            [
+              118,
+              68
+            ],
+            [
+              118,
+              67
+            ],
+            [
+              119,
+              67
+            ],
+            [
+              120,
+              67
+            ],
+            [
+              121,
+              67
+            ],
+            [
+              122,
+              67
+            ],
+            [
+              123,
+              67
+            ]
+          ]
+        },
+        "right": {
+          "image": "fightersprites/tletingan_f/untinted_regions/eye-stripe_right.png",
+          "points": [
+            [
+              152.7,
+              79.2
+            ],
+            [
+              149.4,
+              77.9
+            ],
+            [
+              145.8,
+              77.7
+            ]
+          ],
+          "curves": [
+            0.0,
+            0.1
+          ],
+          "outline": 2.8,
+          "edge": [
+            [
+              145,
+              69
+            ],
+            [
+              145,
+              70
+            ],
+            [
+              146,
+              70
+            ],
+            [
+              146,
+              71
+            ],
+            [
+              147,
+              71
+            ],
+            [
+              147,
+              72
+            ],
+            [
+              148,
+              72
+            ],
+            [
+              149,
+              72
+            ],
+            [
+              149,
+              73
+            ],
+            [
+              149,
+              74
+            ],
+            [
+              150,
+              74
+            ],
+            [
+              150,
+              75
+            ],
+            [
+              151,
+              75
+            ],
+            [
+              151,
+              76
+            ],
+            [
+              151,
+              77
+            ],
+            [
+              152,
+              77
+            ],
+            [
+              152,
+              78
+            ],
+            [
+              152,
+              79
+            ],
+            [
+              152,
+              80
+            ],
+            [
+              152,
+              81
+            ],
+            [
+              152,
+              82
+            ],
+            [
+              152,
+              83
+            ],
+            [
+              152,
+              84
+            ],
+            [
+              151,
+              84
+            ],
+            [
+              151,
+              85
+            ],
+            [
+              151,
+              86
+            ]
+          ]
+        }
+      }
+    }
+  }
+}

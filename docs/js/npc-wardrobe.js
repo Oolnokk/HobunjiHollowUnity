@@ -622,6 +622,7 @@
         <div>${storedItems.length ? storedItems.map(rowHtml).join('') : '<p style="color:#9fb2cc;font-size:12px">Nothing stored yet — gift them clothing they\'ll wear.</p>'}</div>
         ${spousePackSection}
       `;
+      mountChildEyeEditor(panel, id);
       panel.querySelector('#npcWardrobeClose').addEventListener('click', closeWardrobePanel);
       panel.querySelectorAll('.npc-wardrobe-store').forEach(btn => btn.addEventListener('click', async () => {
         if (await storeWornItem(npcId, btn.dataset.cosmeticId)) {
@@ -666,6 +667,39 @@
     render();
     document.body.appendChild(overlay);
     if (activeWardrobeContext) activeWardrobeContext.mounted = true; // From here the live overlay element is the source of truth for whether the panel is still open.
+  }
+
+  // Dev Mode only: change a child's custom eyes from their wardrobe (js/custom-eyes-controls.js).
+  function mountChildEyeEditor(panel, id) {
+    const child = deps?.isDevMode?.() ? window.RomanceFamily?.childEyes?.(id) : null;
+    if (!child || !window.HobunjiCustomEyesControls) return;
+    const section = document.createElement('div');
+    section.id = 'npcWardrobeEyes';
+    section.innerHTML = '<style>#npcWardrobeEyes .ob-active{outline:2px solid #6aa7ff}#npcWardrobeEyes .ob-row{display:flex;gap:8px;font-size:11px}#npcWardrobeEyes input[type=range]{flex:1}</style><p style="font-size:11px;color:#9fb2cc;margin:14px 0 0">Dev Mode: eyes</p><canvas width="280" height="200" style="display:block;position:static;width:280px;height:200px;margin:6px auto;background:#1c2a3c;border-radius:9px"></canvas><div></div>';
+    panel.appendChild(section);
+    const closeUp = section.querySelector('canvas');
+    async function drawFace() { // Head-only close-up, cropped from an ordinary portrait render.
+      const preview = window.NpcAvatarPreview, record = findRecord(id);
+      const profile = record && preview?.buildProfileFromNpcExport?.(record);
+      if (!profile) return;
+      const full = document.createElement('canvas');
+      full.width = full.height = 400;
+      await preview.renderProfileToCanvas(full, profile, { forceEyesOpen: true });
+      const context = closeUp.getContext('2d');
+      context.clearRect(0, 0, closeUp.width, closeUp.height);
+      context.drawImage(full, 150, 100, 140, 100, 0, 0, closeUp.width, closeUp.height);
+    }
+    void drawFace();
+    let look = child.eyeLook, timer = null;
+    window.HobunjiCustomEyesControls.mount(section.lastElementChild, {
+      speciesId: child.speciesId, gender: child.gender,
+      getLook: () => look,
+      setLook: next => {
+        look = next;
+        clearTimeout(timer); // A dragged slider rebuilds the child's avatar once it settles.
+        timer = setTimeout(() => { window.RomanceFamily.setChildEyeLook(id, look); void drawFace(); }, 250);
+      },
+    });
   }
 
   function getActiveSpouseWardrobeTarget() {

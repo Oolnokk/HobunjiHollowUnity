@@ -326,15 +326,19 @@
     } : null;
   }
 
+  // A saved or rendered cosmetic may be a short portrait ID; the slot's dropdown holds the full one.
+  function creatorOptionId(options, value) {
+    return options.find(option => option.id && (option.id === value ||
+      (typeof value === 'string' && !value.includes('::') && option.id.split('::').pop() === value)))?.id;
+  }
+
   // Authored defaults identify required creator slots. Match short portrait IDs only within this gender's allowed options.
   function ensureRequiredCreatorCosmetics(appearance) {
     const data = creatorGenderData(appearance.speciesId, appearance.gender);
     for (const [slot, fallback] of Object.entries(data?.defaultCosmetics || {})) {
       const options = data.slots?.find(entry => entry.slot === slot)?.options || []; // Authoritative gender-specific choices.
       const saved = appearance.cosmetics[slot]; // Existing selection may be a short resolved portrait ID.
-      const match = options.find(option => option.id && (option.id === saved ||
-        (typeof saved === 'string' && !saved.includes('::') && option.id.split('::').pop() === saved)));
-      appearance.cosmetics[slot] = match?.id || fallback;
+      appearance.cosmetics[slot] = creatorOptionId(options, saved) || fallback;
     }
   }
 
@@ -958,6 +962,7 @@
       profile[key] = selected;
     }
     if (bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...bodyColors };
+    if (ap.eyeLook) profile.eyeLook = ap.eyeLook; // Custom neutral eyes (js/custom-eyes.js).
 
     // Apply equipped clothing (collections tab)
     const catalog    = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
@@ -1820,6 +1825,8 @@
         <div class="ob-section-label" style="margin-top:10px;">Cosmetics</div>
         <div class="ob-cosmetics">${slotsHtml || '<div class="ob-muted">None available.</div>'}</div>
 
+        <div id="ob-eyes" style="margin-top:10px;"></div>
+
         <div class="ob-section-label" style="margin-top:10px;">Primary Color</div>
         <div class="ob-swatches">${swatchRow(colorOpts, _colorAIdx, 'data-ob-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Color</div>
@@ -1944,6 +1951,7 @@
       const gData = spec[newG];
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
+      delete _state.appearance.eyeLook; // Eye shapes and their ranges belong to one species and gender.
       _state.appearance.speciesId = sid;
       _state.appearance.gender    = newG;
       _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
@@ -1963,6 +1971,7 @@
       const gData = SPECIES_DATA[_state.appearance.speciesId]?.[g];
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
+      delete _state.appearance.eyeLook;
       _state.appearance.gender    = g;
       _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
@@ -1981,6 +1990,12 @@
       else     { _state.appearance.cosmetics[slot] = null; } // Explicit None must clear the slot instead of re-enabling randomized defaults.
       schedulePreviewRender();
     }));
+
+    window.HobunjiCustomEyesControls?.mount(_el.querySelector('#ob-eyes'), {
+      speciesId: _state.appearance.speciesId, gender: _state.appearance.gender,
+      getLook: () => _state.appearance.eyeLook,
+      setLook: look => { if (look) _state.appearance.eyeLook = look; else delete _state.appearance.eyeLook; schedulePreviewRender(); },
+    });
 
     _el.querySelectorAll('[data-ob-a]').forEach(btn => btn.addEventListener('click', () => {
       const i    = parseInt(btn.dataset.obA);
@@ -2450,9 +2465,12 @@
     if (options.appliedDyes) _state.appliedDyes = JSON.parse(JSON.stringify(options.appliedDyes));
     if (_creatorSession.cosmeticsOnly && options.gearInventory) _state.previewGearInventory = options.gearInventory; // Grooming previews literal worn pants including their weave, without modifying the item.
     if (_creatorSession.cosmeticsOnly && options.resolvedProfile) {
-      for (const { slot } of currentGenderData()?.slots || []) {
-        const cosmetic = options.resolvedProfile[slot]; // Freeze current visible defaults so editing one cosmetic cannot reroll untouched slots.
-        _state.appearance.cosmetics[slot] = cosmetic?.id && cosmetic.id !== 'none' ? cosmetic.id : null;
+      for (const { slot, options: choices = [] } of currentGenderData()?.slots || []) {
+        // The saved choice wins (a hat hides hair in the rendered profile). Only slots never saved are frozen
+        // from what is on screen, so editing one cosmetic cannot reroll untouched ones.
+        let value = _state.appearance.cosmetics[slot];
+        if (value === undefined) value = options.resolvedProfile[slot]?.id;
+        _state.appearance.cosmetics[slot] = !value || value === 'none' ? null : creatorOptionId(choices, value) || value;
       }
     }
     ensureRequiredCreatorCosmetics(_state.appearance); // Restore or canonicalize required eyepatches after loading a saved or resolved appearance.

@@ -5594,7 +5594,7 @@
                 closeMenu();
                 const bodyColors = { ...profile.appearance.bodyColors }; // Preserve equipment tints and change only the creator's body palette channels.
                 for (const key of ['A', 'B', 'C']) if (result.appearance.bodyColors[key]) bodyColors[key] = { ...result.appearance.bodyColors[key] };
-                const appearance = { ...profile.appearance, cosmetics: { ...result.appearance.cosmetics }, bodyColors }; // Species and gender remain the saved values.
+                const appearance = { ...profile.appearance, cosmetics: { ...result.appearance.cosmetics }, bodyColors, eyeLook: result.appearance.eyeLook }; // Species and gender remain the saved values; no eyeLook means the authored eyes.
                 if (!window.CharacterMetaSave?.update(character => { character.appearance = appearance; })) {
                   showToast('Could not save your appearance. Please try again.', false);
                   return;
@@ -37074,6 +37074,7 @@
       });
 
       window.NpcWardrobe?.init({
+        isDevMode: () => s_devMode, // Gates the child wardrobe's eye editor.
         getNpcRecordById: npcId => scheduledNpcRecords.get(npcId) || npcWalkers.find(walker => walker.rec?.id === npcId)?.rec || window.RomanceFamily?.wardrobeRecordFor?.(npcId) || null, // Child wardrobe remains accessible while their live walker is away.
         getGearInventory: () => gearInventory,
         saveGearInventory,

@@ -6,8 +6,6 @@
   if (window[FIX_ID]) return;
 
   const BASE_PATCH_ID = 'hobunjiOnboardingCharacterCreationLifePreview'; // Life-preview module whose model/profile references we reuse.
-  const FACE_ZOOM = 2.25; // Same close-up strength as the first face-view pass, now anchored to the actual current head.
-  const FACE_NECK_OFFSET = 0.13; // Model-height fraction from neck joint toward the visual center of the face.
   const STARTER_WEAPONS = Object.freeze([
     Object.freeze({ itemKey: 'hoe_nativeCopper', shape: 'hoe', label: 'Copper Hoe', sprite: './assets/toolsprites/hoe_bronzehoe.png', idleClass: 'heavy', animStyle: 'chop' }),
     Object.freeze({ itemKey: 'hatchet_nativeCopper', shape: 'hatchet', label: 'Copper Hatchet', sprite: './assets/toolsprites/axe_hatchet.png', idleClass: 'heavy', animStyle: 'sweep' }),
@@ -131,41 +129,6 @@
     return button;
   }
 
-  function faceWorldAnchor(THREE, model) {
-    if (!model?.parent) return null;
-    model.updateWorldMatrix?.(true, true);
-    const neck = model.userData?.neckRig?.neckJoint || null;
-    const modelHeight = Math.max(0.1, Number(model.userData?.portraitModelHeight) || 0.9);
-    const group = model.parent;
-    const worldScale = group.getWorldScale?.(new THREE.Vector3()) || new THREE.Vector3(1, 1, 1);
-
-    if (neck?.getWorldPosition) {
-      const anchor = neck.getWorldPosition(new THREE.Vector3());
-      anchor.y += modelHeight * Math.abs(Number(worldScale.y) || 1) * FACE_NECK_OFFSET;
-      return anchor;
-    }
-    return group.localToWorld(new THREE.Vector3(0, modelHeight * 0.80, 0));
-  }
-
-  function faceOriginPercent(shell, model) {
-    const THREE = window.THREE;
-    if (!THREE?.PerspectiveCamera || !model?.parent) return { x: 50, y: 30 };
-    const width = Math.max(1, shell.clientWidth || 220);
-    const height = Math.max(1, shell.clientHeight || 300);
-    const camera = new THREE.PerspectiveCamera(38, width / height, 0.01, 100); // Mirrors onboarding-character-creation-redesign's fixed preview camera.
-    camera.position.set(1.55, 1.08, 2.75);
-    camera.lookAt(0, 0.53, 0);
-    camera.updateMatrixWorld(true);
-    camera.updateProjectionMatrix();
-
-    const anchor = faceWorldAnchor(THREE, model);
-    if (!anchor) return { x: 50, y: 30 };
-    const projected = anchor.clone().project(camera);
-    const x = Math.max(18, Math.min(82, (projected.x * 0.5 + 0.5) * 100));
-    const y = Math.max(10, Math.min(72, (1 - (projected.y * 0.5 + 0.5)) * 100));
-    return { x, y };
-  }
-
   function applyAdaptiveView() {
     const overlay = creatorOverlay();
     const shell = overlay?.querySelector('.ob-3d-shell');
@@ -181,17 +144,8 @@
     // document-wide MutationObserver watches for, so skip the write once the
     // shell already reflects the current mode.
     if (shell.classList.contains('ob-face-view') !== face) shell.classList.toggle('ob-face-view', face);
-    if (!face) {
-      // Static values in the non-face branch never change frame to frame, unlike
-      // the face-view anchor below, which really does need to track the model
-      // as it keeps rotating in the live preview.
-      if (canvas.style.transform !== 'none') canvas.style.setProperty('transform', 'none', 'important');
-      if (canvas.style.transformOrigin !== '50% 30%') canvas.style.setProperty('transform-origin', '50% 30%', 'important');
-      return;
-    }
-    const origin = faceOriginPercent(shell, life.model);
-    canvas.style.setProperty('transform-origin', `${origin.x.toFixed(2)}% ${origin.y.toFixed(2)}%`, 'important');
-    canvas.style.setProperty('transform', `scale(${FACE_ZOOM})`, 'important');
+    // The camera itself moves to the face (camera-composition module); the canvas is never CSS-scaled.
+    if (canvas.style.transform !== 'none') canvas.style.setProperty('transform', 'none', 'important');
   }
 
   function hierarchyWorldQuaternion(THREE, node) {

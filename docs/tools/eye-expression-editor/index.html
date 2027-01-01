@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script src="../../js/tap-reliability.js?v=20261010a"></script>
+<title>Hobunji Eye Limits Editor</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;--bg:#07101a;--panel:#101b28;--line:#2a3d56;--text:#edf5ff;--muted:#9eb2cb;--accent:#6ba9ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-size:13px}
+button,select,input,textarea{font:inherit;color:var(--text)}
+button{min-height:38px;border:1px solid rgba(107,169,255,.35);border-radius:9px;background:rgba(107,169,255,.12);padding:6px 10px;font-weight:700;cursor:pointer}
+select,textarea,input[type=number]{background:#0a111b;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:6px}
+select,textarea{width:100%}textarea{min-height:130px;font:11px/1.35 ui-monospace,monospace}
+.app{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,440px);gap:10px;padding:10px;align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+.stage{position:sticky;top:10px;display:flex;flex-direction:column;gap:8px}
+#view{display:block;width:100%;aspect-ratio:4/3;border-radius:10px;background:#5a6b7d;touch-action:none}
+#small{display:block;width:234px;max-width:100%;background:#5a6b7d;border-radius:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{margin:0 0 4px;font-size:17px;color:var(--accent)}h2{margin:12px 0 6px;font-size:13px;color:#cfe0ff}
+.hint{color:var(--muted);font-size:12px;line-height:1.4}
+.ctl{display:grid;grid-template-columns:96px 58px minmax(60px,1fr) 58px 44px;gap:5px;align-items:center;margin-bottom:5px}
+.ctl input[type=number]{width:100%;padding:4px}.ctl input[type=range]{width:100%;min-width:0}.ctl output{text-align:right;font-variant-numeric:tabular-nums}
+.ctl.head{color:var(--muted);font-size:11px}
+label.check{display:flex;gap:6px;align-items:center;min-height:32px}
+#status{color:var(--muted);font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap}
+/* Narrow screens: the big preview stays on screen while the sliders scroll. */
+@media(max-width:800px){.app{display:flex;flex-direction:column}.stage{display:contents}#view{position:sticky;top:0;z-index:2;max-height:44vh;object-fit:contain}}
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="panel stage">
+    <canvas id="view" width="960" height="720"></canvas>
+    <div class="row">
+      <canvas id="small" width="234" height="173" title="Actual size"></canvas>
+      <div>
+        <label class="check"><input type="checkbox" id="original"> Show original baked art</label>
+        <label class="check"><input type="checkbox" id="blink"> Blink</label>
+        <label class="check"><input type="checkbox" id="guides" checked> Handles and masks</label>
+        <label>Expression <select id="expression"><option>neutral</option><option>smile</option><option>frown</option><option>laugh</option><option>yap</option></select></label>
+      </div>
+    </div>
+    <div id="status">Loading…</div>
+  </section>
+  <section class="panel">
+    <h1>Eye Limits Editor</h1>
+    <div class="hint">Set how far each species may move its neutral eyes. <b>min</b> and <b>max</b> are the limits; the slider previews a value inside them. Limits are written for the screen-left eye; the right eye gets the mirror image, scaled to its size. Units are head-sprite pixels (degrees for rotation).</div>
+    <h2>Species</h2>
+    <select id="species"></select>
+    <div class="row" style="margin-top:8px">
+      <label class="check"><input type="checkbox" id="mirrored" checked> Mirrored eyes</label>
+      <label>Editing eye <select id="side" style="width:auto"><option value="left">screen-left</option><option value="right">screen-right</option></select></label>
+    </div>
+    <div class="hint" id="note"></div>
+    <div class="row" style="margin-top:8px">
+      <button data-pose="zero">Default</button><button data-pose="min">All min</button><button data-pose="max">All max</button><button data-pose="random">Random</button><button data-pose="animate" id="animate">Animate</button>
+    </div>
+    <div id="controls"></div>
+    <h2>Limits file (config/eye-limits.json)</h2>
+    <div class="row"><button id="copy">Copy</button><button id="download">Download</button><button id="apply">Apply pasted</button><button id="reset">Discard my edits</button></div>
+    <textarea id="json" spellcheck="false"></textarea>
+    <div class="hint">Edits are kept in this browser. Send me the copied JSON (or commit the download) to make them the game's limits.</div>
+  </section>
+</div>
+<script src="../../js/eye-shapes.js?v=20270101eye1"></script>
+<script src="editor.js?v=20270101eye1"></script>
+</body>
+</html>

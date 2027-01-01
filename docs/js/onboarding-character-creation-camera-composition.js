@@ -10,10 +10,10 @@
   const MAO_AO_BASE_MODEL_HEIGHT = 0.9; // Runtime PNG-plane fallback width/height used by the creator when config is unavailable.
   const MAO_AO_MALE_RUNTIME_Y = 1.125; // Canonical Full Character Scale Y for Mao'ao male; used only as a fallback.
   const FACE_NECK_OFFSET = 0.13; // Matches the existing species-aware face-view center above the neck joint.
+  const FACE_DISTANCE = 0.62; // Camera distance that fills the face view with the head.
 
   const yawOffsets = new WeakMap(); // Stores only the delta needed to turn each preview root from its existing default to exactly +10°.
   let active = true; // Flips false on handoff so the creator-only RAF stops.
-  let sharedFaceCamera = null; // One reused PerspectiveCamera for syncFaceViewOrigin's per-frame projection instead of allocating a new one every frame.
 
   function deg(value) {
     return Number(value) * Math.PI / 180;
@@ -42,8 +42,20 @@
     return yawOffsets.get(root) || 0;
   }
 
-  function applyCamera(camera) {
+  // `zoom` is the preview's +/- factor. Face view moves the camera itself to the
+  // face, so the close-up is drawn at full resolution instead of scaling the canvas.
+  function applyCamera(camera, zoom = 1) {
     if (!camera?.position || typeof camera.lookAt !== 'function') return;
+    const view = life();
+    const anchor = view?.viewMode === 'face' ? faceWorldAnchor(window.THREE, view.model) : null;
+    if (anchor) {
+      const distance = FACE_DISTANCE / Math.max(0.25, Number(zoom) || 1);
+      const length = Math.hypot(1.55, 2.75);
+      camera.position.set(anchor.x + 1.55 / length * distance, anchor.y, anchor.z + 2.75 / length * distance);
+      camera.lookAt(anchor.x, anchor.y, anchor.z);
+      camera.updateMatrixWorld?.(true);
+      return;
+    }
     const midY = maoAoMidBodyY();
     camera.position.set(1.55, midY, 2.75);
     camera.lookAt(0, midY, 0); // Eye and target share Y: no residual top-down angle.
@@ -51,7 +63,7 @@
   }
 
   // Called directly by the creator's two-pass draw owner; no global renderer patch.
-  function beginPreviewPose(root, camera) {
+  function beginPreviewPose(root, camera, zoom) {
     if (!active || !root?.rotation || !camera?.isCamera) return null;
     const savedRootYaw = Number(root.rotation.y || 0); // Preserve the creator's drag yaw.
     const savedPosition = camera.position.clone(); // Restore native camera state after both passes.
@@ -66,7 +78,7 @@
     try {
       root.rotation.y = savedRootYaw + yawOffsetFor(root);
       root.updateMatrixWorld?.(true);
-      applyCamera(camera);
+      applyCamera(camera, zoom);
       return restore;
     } catch (error) {
       restore();
@@ -88,46 +100,8 @@
     return avatarGroup.localToWorld(new THREE.Vector3(0, modelHeight * 0.80, 0));
   }
 
-  function syncFaceViewOrigin() {
-    const currentLife = life();
-    if (currentLife?.viewMode !== 'face' || !currentLife.model?.parent) return;
-    const shell = document.querySelector('#ob-overlay .ob-3d-shell');
-    const canvas = shell?.querySelector('.ob-3d-canvas');
-    const THREE = window.THREE;
-    if (!shell || !canvas || !THREE?.PerspectiveCamera) return;
-
-    const model = currentLife.model;
-    const root = model.parent?.parent;
-    const savedYaw = root?.rotation ? Number(root.rotation.y || 0) : 0;
-    if (root?.rotation) {
-      root.rotation.y = savedYaw + yawOffsetFor(root);
-      root.updateMatrixWorld?.(true);
-    }
-    model.updateWorldMatrix?.(true, true);
-    const anchor = faceWorldAnchor(THREE, model);
-    if (root?.rotation) {
-      root.rotation.y = savedYaw;
-      root.updateMatrixWorld?.(true);
-    }
-    if (!anchor) return;
-
-    const width = Math.max(1, shell.clientWidth || 220);
-    const height = Math.max(1, shell.clientHeight || 300);
-    // Reused across frames instead of allocated fresh each tick — only its aspect
-    // ratio and pose change frame to frame while the face view is open.
-    const camera = sharedFaceCamera || (sharedFaceCamera = new THREE.PerspectiveCamera(38, width / height, 0.01, 100));
-    camera.aspect = width / height;
-    applyCamera(camera);
-    camera.updateProjectionMatrix();
-    const projected = anchor.project(camera);
-    const x = Math.max(18, Math.min(82, (projected.x * 0.5 + 0.5) * 100));
-    const y = Math.max(10, Math.min(72, (1 - (projected.y * 0.5 + 0.5)) * 100));
-    canvas.style.setProperty('transform-origin', `${x.toFixed(2)}% ${y.toFixed(2)}%`, 'important');
-  }
-
   function frame() {
     if (!active) return; // Stops rescheduling once character creation has handed off — no more work, no more RAF slot.
-    syncFaceViewOrigin(); // Runs after the older face-view pass and keeps its crop aligned to the new lower camera.
     const status = window.HOBUNJI_ONBOARDING_REDESIGN_STATUS;
     if (status && typeof status === 'object') {
       status.previewRestYawDeg = TARGET_PREVIEW_YAW_DEG;

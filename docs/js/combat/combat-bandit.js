@@ -298,13 +298,15 @@
       const headWearable = HEAD_SLOTS.filter(s => Object.keys(candidatesBySlot[s] || {}).length);
       if (headWearable.length) fillSlot(headWearable[Math.floor(deps.rnd() * headWearable.length)]);
     }
+    await window.HobunjiCustomEyes?.ready();
+    const eyeLook = window.HobunjiCustomEyes?.randomLook(speciesId, gender, deps.rnd); // A random face; species without custom eyes get null.
     return {
       // nameOverride pins a captain to a specific bounty's persisted
       // identity (see _activeBountyForZone/spawnBanditCamp) instead of
       // a fresh random roll -- unused for grunts/lieutenants, which are
       // never a bounty target.
       name: nameOverride || _banditName(rank),
-      appearance: { speciesId, gender, cosmetics: {} },
+      appearance: { speciesId, gender, cosmetics: {}, ...(eyeLook ? { eyeLook } : {}) },
       equippedCosmetics, appliedDyes, cosmeticSlots,
       ...(classWardrobe ? { classWoolMaterial:classWardrobe.wool } : {}),
     };

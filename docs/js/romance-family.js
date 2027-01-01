@@ -357,8 +357,18 @@
     return { speciesId, gender, bodyColors };
   }
 
+  // Both parents' custom eyes as they were when the pregnancy started; false for a mixed-species couple.
+  function recordParentEyes(plan, you, them) {
+    const own = plan.biologicalPlayerAppearance || you;
+    const same = !!own?.speciesId && biologicalSpeciesId(own.speciesId) === biologicalSpeciesId(them?.speciesId);
+    plan.parentEyeLooks = same ? [own.eyeLook || null, them.eyeLook || null].map(look => look && JSON.parse(JSON.stringify(look))) : false;
+  }
+
   function birthPending(plan, you, them, day) {
     const baby = babyFromParents(plan.kind, plan.biologicalPlayerAppearance || you, them); // Freeze inherited identity before naming, even for an absent player.
+    if (plan.parentEyeLooks === undefined) recordParentEyes(plan, you, them); // Saves from before the announcement captured them.
+    const eyeLook = plan.parentEyeLooks ? window.HobunjiCustomEyes?.blend(baby.speciesId, baby.gender, ...plan.parentEyeLooks) : null;
+    if (eyeLook) baby.eyeLook = eyeLook;
     plan.announced = true;
     plan.born = true;
     plan.awaitingChild = true;
@@ -387,6 +397,7 @@
       if (!walker || !player || walker.area !== area) return;
       if (Math.hypot(walker.root.position.x - player.x, walker.root.position.z - player.z) > 4) return;
       p.announced = true;
+      recordParentEyes(p, H.playerAppearance(), H.npcAppearance(p.spouseId));
       H.persist();
       const steps = p.kind === 'spouse_live'
         ? [
@@ -401,6 +412,7 @@
       return;
     }
     p.announced = true;
+    recordParentEyes(p, H.playerAppearance(), H.npcAppearance(p.spouseId));
     H.persist();
     clearAnnounceTimers();
     if (p.kind === 'player_live') {
@@ -613,7 +625,7 @@
       isChild: true,
       species: child.speciesId,
       gender: child.gender,
-      appearance: { speciesId: child.speciesId, gender: child.gender, bodyColors: child.bodyColors, cosmetics: { ...(child.cosmetics || {}) } },
+      appearance: { speciesId: child.speciesId, gender: child.gender, bodyColors: child.bodyColors, cosmetics: { ...(child.cosmetics || {}) }, ...(child.eyeLook ? { eyeLook: child.eyeLook } : {}) },
       equippedCosmetics: [...(child.equippedCosmetics || [])],
       appliedDyes: { ...(child.appliedDyes || {}) },
       role: 'child',
@@ -630,10 +642,10 @@
       scheduleHooks: { rules: [] },
     };
   }
-  function childSaveRecord({ name, speciesId, gender, bodyColors, cosmetics, equippedCosmetics, appliedDyes, origin, otherParentId, bornRawDay, originalParentCharacterId, adoptedByCharacterIds }, day) {
+  function childSaveRecord({ name, speciesId, gender, bodyColors, cosmetics, equippedCosmetics, appliedDyes, origin, otherParentId, bornRawDay, originalParentCharacterId, adoptedByCharacterIds, eyeLook }, day) {
     return {
       id: `child_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-      name: String(name || 'Little One').slice(0, 32), speciesId, gender, bodyColors,
+      name: String(name || 'Little One').slice(0, 32), speciesId, gender, bodyColors, ...(eyeLook ? { eyeLook } : {}),
       cosmetics: { ...(cosmetics || {}) }, equippedCosmetics: [...(equippedCosmetics || [])], appliedDyes: { ...(appliedDyes || {}) },
       origin, otherParentId, ...(originalParentCharacterId ? {originalParentCharacterId} : {}), ...(adoptedByCharacterIds?.length ? {adoptedByCharacterIds:[...adoptedByCharacterIds]} : {}), bornRawDay: Math.min(day, Math.max(0, num(bornRawDay, day))), basketId: null, vatId: null,
       usefulnessLevel: Math.max(1, num(usefulnessCfg().youngStartLevel, 1)), usefulnessXp: 0,
@@ -660,6 +672,20 @@
     window.HobunjiActivityEvents?.emit('child_born', { childId:child.id, origin:child.origin });
     H.persist();
     return child;
+  }
+
+  // Dev Mode's wardrobe eye editor: a child of this household keeps the new look.
+  function setChildEyeLook(id, eyeLook) {
+    const child = fam.children.find(entry => entry.id === id);
+    if (!child) return false;
+    if (eyeLook) child.eyeLook = eyeLook; else delete child.eyeLook;
+    H.persist();
+    const walker = walkerFor(child);
+    if (walker?.rec?.appearance) {
+      walker.rec.appearance = { ...walker.rec.appearance, eyeLook };
+      void window.NpcWardrobe?.refreshWalkerAppearance?.(walker);
+    }
+    return true;
   }
 
   function syncChildResidence(walker, child, household = null) {
@@ -1547,7 +1573,7 @@
       if (!canvas.isConnected || !canvas.closest('#romanceFamilyOverlay')) return; // Asset loading may outlive this naming dialog.
       const profile = preview.buildProfileFromNpcExport({
         name: 'dream_child',
-        appearance: { speciesId: choice.speciesId, gender: choice.gender, bodyColors: choice.bodyColors, cosmetics: { ...(choice.cosmetics || {}) } },
+        appearance: { speciesId: choice.speciesId, gender: choice.gender, bodyColors: choice.bodyColors, cosmetics: { ...(choice.cosmetics || {}) }, eyeLook: choice.eyeLook },
         equippedCosmetics: [...(choice.equippedCosmetics || [])],
         appliedDyes: { ...(choice.appliedDyes || {}) },
       });
@@ -1596,6 +1622,7 @@
           gender: appearance.gender === 'female' ? 'female' : 'male',
           bodyColors: appearance.bodyColors || null,
           cosmetics: { ...(appearance.cosmetics || {}) },
+          ...(appearance.eyeLook ? { eyeLook: appearance.eyeLook } : {}),
           equippedCosmetics: [...(result?.equippedCosmetics || [])],
           appliedDyes: { ...(result?.appliedDyes || {}) },
         });
@@ -1768,7 +1795,7 @@
               // Never consent to an adoption, dream or doorstep visit on the player's behalf.
             } else {
               if (!plan.announced && Number.isFinite(plan.announceRawDay) && day >= plan.announceRawDay) {
-                plan.announced = true; events.push('announced');
+                plan.announced = true; recordParentEyes(plan, you, them); events.push('announced');
               }
               // The absent resident's own furnished home supplies the simulated night.
               // No other character's Sleep/Wait passage is attributed to them.
@@ -2005,6 +2032,7 @@
     usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, resetCarryRapportFor, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
     isAssignedToVat: id => fam.children.some(child => child.id === id && phaseOf(child) !== 'basket' && !!child.vatId), // Only non-infant children can reserve vats and interrupt family plot claims.
     openDreamPicker, openNamingPrompt, createChild,
+    setChildEyeLook, childEyes: id => { const child = fam.children.find(entry => entry.id === id); return child ? { speciesId: child.speciesId, gender: child.gender, eyeLook: child.eyeLook } : null; },
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
