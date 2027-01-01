@@ -6238,7 +6238,10 @@
         if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Wall/furniture collision damage keeps death cleanup but is not a second attack.
-        if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
+        if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) {
+          window.ResourceSystem?.noteStrikeTarget?.(c);
+          return false;
+        } // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
         if (c?._downed) return false; // A downed companion is untargetable until it is revived (js/companion-downed.js).
         if (!environmentalImpact && window.Combat?.attach?.blocksDamage(c, dmgOpts, fromX, fromY)) return false; // A creature sitting on a host (honeyfuzzle Swarm) is immune to that host's attacks (js/combat/combat-attach.js).
         if (dmgOpts?.ranged && !environmentalImpact) window.RuinedFortPets?.noteRangedHit(c, dmgOpts.attacker);
@@ -6417,7 +6420,10 @@
           if (!environmentalImpact) window.Rootledoots?.noteDownedHit?.(dmgOpts?.attacker, amount);
           return environmentalImpact ? { applied: 0, lethal: false } : false;
         }
-        if (!environmentalImpact && performance.now() < player.invulnUntil) return false;
+        if (!environmentalImpact && performance.now() < player.invulnUntil) {
+          window.ResourceSystem?.noteStrikeTarget?.(player);
+          return false;
+        }
         if (!environmentalImpact) {
           const attacker = dmgOpts?.attacker || null; // Enemy modules pass their owning actor when available so Enfeebled follows the source rather than the victim.
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(attacker, amount, dmgOpts); // Same owner as NPC-versus-NPC hits; no player perk leakage.
@@ -9267,6 +9273,7 @@
                   if (hadNamedAttack) window.__farmLog?.(`[wildlife] ${c.creatureKey} (${c.id}): named attack failed to start against opponent (fallback: plain bite telegraph).`, 'wildlife');
                   const committedBiteDirection = window.Combat?.meleeAimSolution?.(c, targetPlayer, c.facing || 0, 0)?.direction; // Freeze the 3D bite bearing at windup.
                   window.Combat.telegraph.start(c, {
+                    target: targetPlayer,
                     windupS: BITE_TELEGRAPH_WINDUP_S,
                     strikeS: BITE_TELEGRAPH_STRIKE_S,
                     onStrike: () => {
@@ -10327,6 +10334,7 @@
       function startCompanionBite(c, target, def) {
         c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
         window.Combat.telegraph.start(c, {
+          target,
           windupS: BITE_TELEGRAPH_WINDUP_S,
           strikeS: BITE_TELEGRAPH_STRIKE_S,
           onStrike: () => {
@@ -12085,7 +12093,7 @@
         // the exact eligible frame never starts an ordinary moving dodge.
         if (player.prone) return backwardWhenIdle === true ? false : beginSomersaultRecovery();
         if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
-        if (window.Combat?.isStaggered?.(player) || player.knockbackT > 0) return false; // No roll, Stamina payment, or i-frames before standing recovery.
+        if (player.knockbackT > 0 && !window.Combat?.isStaggered?.(player)) return false; // A standing stagger can be escaped; other physical knockback retains ownership.
         if (player.dodging || player.dodgeCooldownT > 0) return false;
         let dirX, dirY;
         if (player.inputStrength > 0.001) {
@@ -12099,14 +12107,16 @@
           dirX = intent?.x ?? Math.cos(aimAngle);
           dirY = intent?.y ?? Math.sin(aimAngle);
         }
+        const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Base payment before the resource system applies dodge modifiers.
         const normalDodgeStaminaBefore = Number(player.stamina) || 0; // Used only to determine whether this roll is a paid escape from neck/root grapples.
         const dodgeSpendResult = window.ResourceSystem
-          ? window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge')
+          ? window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge')
           : null; // The authoritative spend result includes enhancements, discounts and black-Stamina overdraw.
-        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+        if (!window.ResourceSystem) player.stamina = Math.max(0, player.stamina - dodgeCost);
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
-          : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+          : normalDodgeStaminaBefore >= dodgeCost); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+        window.Combat?.escapeStaggerWithDodge?.(player); // Only after the ordinary dodge actually passes its gates and pays.
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
@@ -12151,7 +12161,12 @@
         }
         if (window.Fishing?.state?.active) { window.Fishing.close(); return; } // Dodge dismisses every fishing phase through the shared camera/pose cleanup.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
-        if (!player.prone && window.Combat?.isStaggered?.(player)) return; // No cliff or ground dodge can bypass a standing stagger.
+        if (!player.prone && window.Combat?.isStaggered?.(player) && !player.climbing && !player.onClimbSurface && !player.onCliffBalcony) {
+          if (window.AttackCommit?.canCancel()) window.AttackCommit.cancelByDodge(); // A stagger escape cannot leave an earlier windup or lunge running.
+          refreshDodgeMoveIntent(); // Standing stagger can prevent the normal input-to-movement update.
+          performDodge();
+          return;
+        }
         // Dodge cancels an attack's windup or lunge. It only also rolls when movement is held.
         if (window.AttackCommit?.canCancel()) {
           const moving = refreshDodgeMoveIntent();
@@ -37898,8 +37913,10 @@
       window.ClimbSystem?.init({
         beginCliffDodgeEffects: () => { // Same stamina/i-frames/cooldown as a normal dodge, without the roll movement.
           if (player.dodgeCooldownT > 0) return false;
-          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, DODGE_STAMINA_COST, 'dodge');
-          else player.stamina = Math.max(0, player.stamina - DODGE_STAMINA_COST);
+          const dodgeCost = window.Combat?.dodgeStaminaCost?.(player, DODGE_STAMINA_COST) ?? DODGE_STAMINA_COST; // Balcony sidesteps use the same stagger-escape surcharge.
+          if (window.ResourceSystem) window.ResourceSystem.spendStamina(player, dodgeCost, 'dodge');
+          else player.stamina = Math.max(0, player.stamina - dodgeCost);
+          window.Combat?.escapeStaggerWithDodge?.(player); // A paid balcony sidestep also escapes standing stagger without overriding ledge movement.
           player.dodgeCooldownT = DODGE_COOLDOWN_S;
           player.invulnUntil = performance.now() + DODGE_IFRAME_MS;
           window.CombatVocalizations?.playDodge?.(player);
