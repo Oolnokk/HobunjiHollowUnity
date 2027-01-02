@@ -4713,3 +4713,19 @@ metadata under quota pressure; the durable folder publication can consume
 the receipt. Canonical saved histories take priority over stale legacy ones;
 full checkpoint restores remain authoritative. This is save-boundary work
 and adds no per-frame checks.
+
+### 2 Jan 2027 — Weapon-swap save and resource-arc shader rebuilds
+
+Device report (GTX 10-series, WebGPU, Southern Cloud Forest fight, 11.9 FPS): Y presses took 73–82 ms and resource arcs
+caused 64 of 81 node builds (81 ms over 20 s, up to 24 builds in one frame).
+
+- Swapping melee/ranged rewrote the whole save blob inside the press. `setActiveTool` now queues it
+  (`saveEquipmentSlots(true)` → `CharacterMetaSave.schedule`); equipping gear still saves immediately. The write moves
+  to the shared quiet-time flush, which is still one synchronous ~80 ms write on a large save. Not yet fixed.
+- Each WebGPU arc batch had its own `instancedBufferAttribute` node graph. three.js keys built shaders by node id, so
+  every new arc rebuilt the same shader. All styles now share one graph that reads attributes by name. Isolated page,
+  6 HUDs × 40 changing frames, software GPU: 827 → 7 node builds, render submission about 1950 → 700 ms,
+  pixel-identical on both WebGPURenderer backends. Arc meshes are still created at the same rate (730).
+- `lunge-trail-renderer.js` and `movement-streak-renderer.js` still use `instancedBufferAttribute`; check for the same
+  pattern if they show up in node builds.
+- Steady frame rate is unaffected: the report's main cost is ~35 ms/frame of render submission.

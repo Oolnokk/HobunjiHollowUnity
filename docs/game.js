@@ -2256,11 +2256,14 @@
       // Mirrors saveGearInventory()'s pattern. Without this, logging back in
       // always fell back to the starter-gear defaults instead of whatever
       // was actually equipped/held last session.
-      function saveEquipmentSlots() {
-        window.CharacterMetaSave.update(ch => {
-          ch.equipmentSlots = { ...(window.CombatTutorial?.originalEquipment?.()?.equipmentSlots || window.FestivalDuels?.originalEquipment?.()?.equipmentSlots || equipmentSlots) };
-          ch.activeTool = window.CombatTutorial?.originalEquipment?.()?.activeTool || window.FestivalDuels?.originalEquipment?.()?.activeTool || activeTool;
-        });
+      // deferSave: merely switching the held tool queues with combat XP instead of
+      // rewriting the whole save blob inside the button press (~75 ms on a large save).
+      function saveEquipmentSlots(deferSave = false) {
+        const original = window.CombatTutorial?.originalEquipment?.() || window.FestivalDuels?.originalEquipment?.(); // Loaner gear is never saved as the character's own.
+        const patch = { equipmentSlots: { ...(original?.equipmentSlots || equipmentSlots) }, activeTool: original?.activeTool || activeTool };
+        if (deferSave === true) { window.CharacterMetaSave.schedule(patch); return; }
+        // A failed immediate write must still supersede any older queued selection.
+        if (!window.CharacterMetaSave.update(ch => { Object.assign(ch, patch); })) window.CharacterMetaSave.schedule(patch);
       }
 
       // World object system handles sell+supply (see below)
@@ -31200,7 +31203,7 @@
           lastActionMessage = msg;
           showToast(msg, true);
         }
-        saveEquipmentSlots();
+        saveEquipmentSlots(true);
       }
 
       // Weapon quick-switch icon always shows whatever's actually equipped in
