@@ -500,6 +500,16 @@
     return editorDirection(id, flipped) < 0 ? [-max, -min] : [min, max];
   }
 
+  // Native range inputs anchor their step lattice at min; mirrored far-eye
+  // ranges can have fractional spans. Divide the span into whole intervals
+  // so both authored endpoints remain reachable by mouse and controller.
+  function editorStep(min, max, preferred) {
+    const span = max - min;
+    if (!(span > 0) || !(preferred > 0)) return preferred;
+    const intervals = Math.max(1, Math.ceil(span / preferred - 1e-9));
+    return span / intervals;
+  }
+
   function editorSide(side, flipped = false) {
     return flipped ? (side === 'left' ? 'right' : 'left') : side;
   }
@@ -513,7 +523,13 @@
     if (!base) return;
     const shape = spec.kind === 'mask' ? null : applyOffsets(base, offsets);
     const center = shape ? base.points[1] : [base.cx, base.cy];
-    const extent = shape ? Math.max(12, ...base.points.map(p => Math.hypot(p[0] - center[0], p[1] - center[1])), ...shape.points.map(p => Math.hypot(p[0] - center[0], p[1] - center[1]))) : Math.max(base.rx * 2, base.ry * 2, 8);
+    // Fit against authored ranges, not the currently dragged point. Otherwise
+    // the diagram zooms as a point moves, disguising the displacement.
+    const range = spec.limits && limitsForSide(spec.kind, spec.entry, spec.limits, side);
+    const far = bounds => bounds ? Math.max(Math.abs(bounds[0]), Math.abs(bounds[1])) : 0;
+    const extent = shape
+      ? Math.max(12, ...base.points.map((p, i) => Math.hypot(Math.abs(p[0] - center[0]) + far(range?.points[i]?.x), Math.abs(p[1] - center[1]) + far(range?.points[i]?.y)) + (base.radii?.[i] || 0)))
+      : Math.max(base.rx * 2 + Math.max(far(range?.upper.x), far(range?.lower.x)), base.ry + 1 + Math.max(far(range?.upper.y), far(range?.lower.y)) + far(range?.lower.curve), 8);
     const scale = Math.min(width / 2.8, height / 2.5) / extent;
     const map = ([x, y]) => [width / 2 + (x - center[0]) * scale * (flipped ? -1 : 1), height / 2 + (y - center[1]) * scale];
     const line = (points, color, size = 2) => {
@@ -542,10 +558,19 @@
       const path = samplePath(shape.points, shape.curves, shape.radii, shape.bend);
       if (shape.radii) {
         for (let i = 1; i < path.length; i++) line([[path[i - 1].x, path[i - 1].y], [path[i].x, path[i].y]], muted, Math.max(1.5, (path[i - 1].r + path[i].r) * scale));
+      } else if (spec.kind === 'stripe') {
+        // Stripe paint is mesh-warped, not a stroke. Show a schematic width
+        // changing with the same middle/tip multipliers, not a pixel-perfect preview.
+        const middle = (path.length - 1) / 2;
+        const thickness = offsets?.thickness || 1, tip = (offsets?.tip ?? 100) / 100;
+        for (let i = 1; i < path.length; i++) {
+          const factor = thickness * (1 + (tip - 1) * smooth((i - middle) / middle));
+          line([[path[i - 1].x, path[i - 1].y], [path[i].x, path[i].y]], muted, Math.max(1, 5 * factor));
+        }
       } else line(path.map(p => [p.x, p.y]), muted, 3);
       if (id === 'bend' || id === 'thickness' || id === 'tip' || parts[0] === 'ends') {
         const region = id === 'bend' ? path : path.filter((p, i) => Math.abs(i - index * (path.length - 1) / 2) <= 7);
-        line(region.map(p => [p.x, p.y]), activeColor, 4);
+        line(region.map(p => [p.x, p.y]), activeColor, 1.5);
       }
       shape.points.forEach((p, i) => dot(p, i === index));
       anchor = shape.points[index];
@@ -572,6 +597,6 @@
   global.HobunjiEyeShapes = Object.freeze({
     SIDES, controlPoint, samplePath, applyOffsets, drawnEnd, renderStroke, lidOutline, cutLids,
     prepareStripe, warpStripe, warpOverlay, sideScale, mirrorOffsets, offsetsForSide, limitsForSide,
-    editorDirection, editorRange, editorSide, drawEditorGuide,
+    editorDirection, editorRange, editorStep, editorSide, drawEditorGuide,
   });
 })(typeof window === 'object' ? window : globalThis);

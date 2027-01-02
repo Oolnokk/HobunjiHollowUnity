@@ -67,6 +67,7 @@
   window.HOBUNJI_ONBOARDING_REDESIGN_STATUS = status;
 
   let familyOpen = false; // Tracks whether the Slagothim/Tletingan second step is visible.
+  const REST_PREVIEW_YAW = -0.18; // Native resting view, before the camera-composition offset.
   let previewScene = null; // Current creator-only Three.js scene.
   let previewBuildGeneration = 0; // Invalidates stale async avatar builds.
   let lastRenderPromise = Promise.resolve(); // Serializes rear/head portrait rendering.
@@ -658,7 +659,7 @@
       THREE, renderer, scene, camera, root, canvas,
       shellOutlineMaterial: makeRuntimeShellOutlineMaterial(THREE),
       avatarGroup: null, model: null, feet: null,
-      running: true, yaw: -0.18, pointer: null,
+      running: true, yaw: REST_PREVIEW_YAW, pointer: null,
       cameraTarget: new THREE.Vector3(0, 0.53, 0), frameDistance: 3.15, zoom: 1, // Used by auto-framing and zoom buttons.
       lastWidth: 0, lastHeight: 0,
     };
@@ -1020,6 +1021,14 @@
     }, 50);
   }
 
-  window[REDESIGN_ID] = Object.freeze({ install, lore: LORE, status });
+  // Eye sliders describe the front image, so a selection from a dragged/rear
+  // preview should return to the same resting face view the editor describes.
+  function focusEyePreview() {
+    const life = window.hobunjiOnboardingCharacterCreationLifePreview?.life;
+    if (life) life.viewMode = 'face';
+    if (previewScene?.canvas?.isConnected) previewScene.yaw = REST_PREVIEW_YAW;
+  }
+
+  window[REDESIGN_ID] = Object.freeze({ install, lore: LORE, status, focusEyePreview });
   install();
 })();

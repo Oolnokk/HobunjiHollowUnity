@@ -163,7 +163,7 @@
       const sync = () => {
         const [a, b] = bounds();
         min.value = +a.toFixed(2); max.value = +b.toFixed(2);
-        range.min = a; range.max = b;
+        range.min = a; range.max = b; range.step = Eyes.editorStep(a, b, field.step);
         field.set(sign * Math.max(a, Math.min(b, sign * field.get())));
         range.value = sign * field.get(); output.textContent = (sign * field.get()).toFixed(digits);
       };
@@ -175,6 +175,7 @@
       };
       for (const input of [min, range, max]) {
         input.addEventListener('focus', activate);
+        input.addEventListener('hobunji-controller-focus', activate);
         input.addEventListener('pointerdown', activate);
         input.setAttribute('aria-label', field.group + ': ' + field.name);
       }
@@ -197,7 +198,7 @@
     guide.hidden = !field;
     if (!field) return;
     byId('activeGuideLabel').textContent = field.group + ': ' + field.name;
-    Eyes.drawEditorGuide(byId('guideCanvas').getContext('2d'), { kind: current.kind, entry: entry() }, look(), editSide(), field.id);
+    Eyes.drawEditorGuide(byId('guideCanvas').getContext('2d'), { kind: current.kind, entry: entry(), limits: speciesLimits() }, look(), editSide(), field.id);
   }
 
   function saveDraft() {
