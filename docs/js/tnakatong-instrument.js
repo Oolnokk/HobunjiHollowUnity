@@ -26,18 +26,40 @@
     }
     g.setIndex(indices);
   }
+  const live = new Set(); // Held props that a new dye or carving rebuilds in place.
+  const savedStyle = () => ({ dyes: root.ToolDyes?.options(KEY), carving: root.WoodEngraving?.toolCarving(KEY) });
   function buildAssembly(THREE = root.THREE) {
     const group = new THREE.Group();
     group.name = 'tnakatong_assembly';
     group.userData.tnakatongAssembly = true;
     group.userData.mouths = [];
-    Promise.resolve().then(()=>root.AuthoredFurniture.load(KEY)).then(data => {
-      if (group.userData.disposed) return;
-      if (!data?.parts?.length) throw new Error('T\'nakatong furniture export missing');
-      const model = root.AuthoredFurniture.buildGroup(data); // Native hollow-hoop geometry + authored surface colors.
-      model.position.set(-PIVOT[0],-PIVOT[1],-PIVOT[2]);
+    live.add(group);
+    populate(group, THREE);
+    return group;
+  }
+  function release(object) {
+    object.traverse(m => {
+      if (!m.isMesh) return;
+      m.geometry?.dispose?.();
+      for (const material of Array.isArray(m.material)?m.material:[m.material]) material?.dispose?.();
+    }); // Textures belong to the shared furniture cache.
+  }
+  // The authored pipes in the player's dyes and carving, centred on the carry pivot.
+  // The station and dye previews pass a style that is not saved yet.
+  async function buildModel(style = savedStyle(), THREE = root.THREE) {
+    const data = await root.AuthoredFurniture.load(KEY);
+    if (!data?.parts?.length) throw new Error('T\'nakatong furniture export missing');
+    const model = await root.TnakatongStyle.build(data, { ...style, THREE }); // Native hollow-hoop geometry.
+    model.position.set(-PIVOT[0],-PIVOT[1],-PIVOT[2]);
+    model.traverse(mesh=>{if(mesh.isMesh)coalesceDrawGroups(mesh);});
+    return { model, data };
+  }
+  function populate(group, THREE) {
+    const request = group.userData.request = (group.userData.request || 0) + 1;
+    buildModel(savedStyle(), THREE).then(({ model, data }) => {
+      if (group.userData.disposed || group.userData.request !== request) return release(model);
+      for (const old of [...group.children]) { group.remove(old); release(old); }
       group.add(model);
-      model.traverse(mesh=>{if(mesh.isMesh)coalesceDrawGroups(mesh);});
       const tubes = data.parts.filter(p=>/^Pitch tube /.test(p.name)).sort((a,b)=>b.transform.sy-a.transform.sy);
       group.userData.mouths = tubes.map(p => {
         const t=p.transform, mesh=model.userData.meshById.get(p.id);
@@ -52,16 +74,13 @@
       group.userData.loadError=String(error.message||error);
       state.error=group.userData.loadError; root.__farmLog?.('[T\'nakatong] '+state.error,'warn');
     });
-    return group;
   }
+  function restyle() { for (const group of live) populate(group, root.THREE); }
   function dispose(group) {
     if (!group) return;
     group.userData.disposed = true; // Late load must not mount an abandoned prop.
-    group.traverse(m => {
-      if (!m.isMesh) return;
-      m.geometry?.dispose?.();
-      for (const material of Array.isArray(m.material)?m.material:[m.material]) material?.dispose?.();
-    }); // Textures belong to the shared furniture cache.
+    live.delete(group);
+    release(group);
     if(state.assembly===group){state.assembly=null;state.holder=null;}
   }
   function begin(){state.active=true;state.pose=null;state.count=0;state.error=null;state.side='left';pulses.left=pulses.right=null;}
@@ -155,7 +174,7 @@
     }
     return true;
   }
-  root.TnakatongInstrument={buildAssembly,dispose,begin,end,note,applyHolder,applyPose,target,placeHands,
+  root.TnakatongInstrument={buildAssembly,buildModel,restyle,dispose,begin,end,note,applyHolder,applyPose,target,placeHands,
     isActive:()=>state.active,
     bodyPose:()=>state.active?state.pose:null,
     handProgress:side=>{const p=pulses[side],a=action(side);return p?Math.min(1,Math.max(0,(performance.now()-p.started)/((a?.durationS||.24)*1000))):0;},

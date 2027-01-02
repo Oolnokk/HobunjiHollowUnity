@@ -1981,16 +1981,17 @@
       // the rest of the icon pipeline (trim/rotate/effect overlay) doesn't
       // need to know the sprite wasn't a plain file load.
       const _metalToolIconRequested = new Set();
-      // Every pixel change to the player's copy of a tool: its metal finish plus
-      // any Engraving Station carving (js/wood-engraving.js).
+      // Every pixel change to the player's copy of a tool: its metal finish, any
+      // wood/grip dyes (js/tool-dyes.js) and any carving (js/wood-engraving.js).
       function metalToolRecolorOptions(itemKey) {
         const metal = metalFinishOptions(itemKey);
         const carving = gearInventory?.toolCarvings?.[itemKey] || null;
-        if (!carving || !TOOL_ITEM_DEFS[itemKey]?.sprite) return metal;
-        return { ...(metal || { skipMetal: true }), carving };
+        const custom = { ...window.ToolDyes?.options(itemKey), ...(carving && window.ToolMaterials?.spriteOf(TOOL_ITEM_DEFS[itemKey]) ? { carving } : {}) };
+        if (!Object.keys(custom).length) return metal;
+        return { ...(metal || { skipMetal: true }), ...custom };
       }
       // Older non-smithed definitions carry no itemKey of their own.
-      const toolKeyOfDef = def => def?.itemKey || (gearInventory?.toolCarvings ? Object.keys(TOOL_ITEM_DEFS).find(key => TOOL_ITEM_DEFS[key] === def) : null);
+      const toolKeyOfDef = def => def?.itemKey || (gearInventory?.toolCarvings || gearInventory?.toolDyes ? Object.keys(TOOL_ITEM_DEFS).find(key => TOOL_ITEM_DEFS[key] === def) : null);
       function metalFinishOptions(itemKey) {
         const def = TOOL_ITEM_DEFS[itemKey];
         if (!def?.metalKey) return null;
@@ -2037,7 +2038,8 @@
         return Math.round(clamped / OXIDATION_CACHE_STEP) * OXIDATION_CACHE_STEP;
       }
       function metalToolCacheKey(itemKey, opts) {
-        const carved = opts.carving ? ':carve:' + window.WoodEngraving.cacheKey(opts.carving) : '';
+        const carved = (opts.carving ? ':carve:' + window.WoodEngraving.cacheKey(opts.carving) : '')
+          + (opts.woodHex || opts.gripHex || opts.fiberHex ? ':dye:' + [opts.woodHex, opts.gripHex, opts.fiberHex].join(':') : '');
         const plating = toolPlating(itemKey);
         if (plating?.mode === 'pattern') {
           // The authored pattern (motif + placement) is the whole identity
@@ -38091,6 +38093,17 @@
         MELEE_WEAPON_SHAPE_DEFS,
       });
 
+      // Wood varnish and grip dye picker lives in js/tool-dyes.js
+      window.ToolDyes?.init({
+        getGearInventory: () => gearInventory,
+        saveGearInventory,
+        saveMemberWorldData,
+        TOOL_ITEM_DEFS,
+        toolRecolorOptions: itemKey => metalToolRecolorOptions(itemKey),
+        onToolDyed: itemKey => { refreshMetalToolWorldTexture(itemKey); window.TnakatongInstrument?.restyle(); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        showToast,
+      });
+
       // Engraving Station menu now lives in js/wood-engraving.js
       window.WoodEngraving?.init({
         getGearInventory: () => gearInventory,
@@ -38099,7 +38112,7 @@
         getPackClothing: () => packClothing,
         TOOL_ITEM_DEFS,
         toolRecolorOptions: itemKey => metalToolRecolorOptions(itemKey),
-        onToolCarved: itemKey => { refreshMetalToolWorldTexture(itemKey); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        onToolCarved: itemKey => { refreshMetalToolWorldTexture(itemKey); window.TnakatongInstrument?.restyle(); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
         onClothingCarved: () => { refreshPlayerAvatar(); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
         showToast,
       });

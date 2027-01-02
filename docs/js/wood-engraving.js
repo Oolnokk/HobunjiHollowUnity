@@ -3,8 +3,8 @@
 //
 // Which pixels are wood is read from the untouched source PNG, never from the
 // recoloured result, so dyes and metal finishes can't move the carving:
-//   * tools    — per-sprite sampled wood hexes (TOOL_WOOD_HEXES). Teal metal,
-//     cord grips, bindings and black ink are deliberately not listed.
+//   * tools    — shades of the wood and bamboo keys in js/tool-material-keys.js. Metal,
+//     grips, bindings and black ink are painted otherwise.
 //   * clothing — eligible wooden layers (whole wood garments, explicit wood layers,
 //     or varnish-channel layers of mixed garments); ink and purple cords stay protected.
 // Carved masses step darker toward their middles and get the same thick black pattern
@@ -19,7 +19,6 @@
 
   if (window.WoodEngraving) return;
 
-  const HEX_TOLERANCE = 14; // RGB distance; wide enough for anti-aliasing inside a wood fill, short of the dark teal metal.
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
   const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
@@ -50,55 +49,12 @@
   const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
   const LIP_PIXELS = 1.5; // Width of the light lip between an outline and the mid band.
   const SOFT_INK_MAX = 64; // Brightest channel of the soft edge around authored ink.
-  const SPECK = 24; // Wood patches under this many pixels are stray colour matches.
+  const SPECK = 24; // Wood patches under this many pixels are too small to carve.
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
-  const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
-  const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
-  const WEATHERED = ['#403b36', '#5e564f', '#2d2b26', '#3f3a35'];
-  const PLAIN = ['#2c2926', '#3c372d'];
-  const BOW_STOCK = ['#443b2f', '#857e6d', '#605342', '#5c574b'];
-  const OLIVE = ['#504a2a', '#6c6438', '#655d34'];
-  // Sampled from docs/assets/toolsprites/<name>.png. A sprite missing here has no wood.
-  const TOOL_WOOD_HEXES = Object.freeze({
-    'axe_hatchet': ['#2a241e', '#4a4036', '#3f3a36', '#5c544e'],
-    "b'gungku": HAFT,
-    "b'shuakauitl": OLIVE,
-    'flute': OLIVE,
-    'grapple-flail_handle': PLAIN,
-    'hachutu_torch-flail_handle': DARK_HAFT,
-    'hachutu_torch-staff': DARK_HAFT,
-    'hachutu_torch-staff_compact': DARK_HAFT,
-    'harpoon_fishingmace': ['#2f2b22', '#474133'],
-    'harpoon_fishingspear': WEATHERED,
-    'heavy_mallet': HAFT,
-    'hoe_bronzehoe': WEATHERED,
-    'kurraya_front': ['#75511c', '#a77328', '#734f1c'],
-    'kylie': ['#4a4945', '#5e5c57', '#342e27', '#423a31'],
-    'plains-sword': ['#444039', '#302d28'],
-    'porakaneki_greatclub': ['#403b36', '#5e564f', '#2d2b26', '#3c3833'],
-    'ranged_crossbow': BOW_STOCK,
-    'ranged_crossbow_loaded': BOW_STOCK,
-    'ranged_scatterbow': BOW_STOCK,
-    'ranged_scatterbow_loaded': BOW_STOCK,
-    'roundshield': ['#302e29', '#45423b'],
-    'shovel_pickshovel': ['#47423b', '#2f2c27'],
-    'torch': PLAIN,
-    'war-cleaver': ['#474439', '#2d2820', '#3f382d', '#636050'],
-    'warhammer': HAFT,
-    'work_hammer': HAFT,
-  });
-  const ALL_TOOL_WOOD = Object.freeze([...new Set(Object.values(TOOL_WOOD_HEXES).flat())]); // Modular weapons compose any haft with any head.
-
-  const rgbOf = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
-
-  function woodHexesFor(spritePath) {
-    const path = String(spritePath || '');
-    if (window.ModularWeapons?.decode?.(path)) return ALL_TOOL_WOOD;
-    const name = decodeURIComponent(path.split(/[?#]/)[0].split('/').pop() || '').replace(/\.png$/i, '');
-    return TOOL_WOOD_HEXES[name] || null;
-  }
-
-  function toolHasWood(def) { return !!(def?.sprite && (def.modular || woodHexesFor(def.sprite))); }
+  const CARVED_MATERIALS = ['wood', 'fiber']; // Timber, and bamboo (the fiber key). Grips and bindings are never carved.
+  const hasMaterial = (sprite, material) => !!(sprite && window.ToolMaterials?.has(sprite, material));
+  const BAMBOO_PATTERN_SCALE = .5; // Patterns on bamboo are drawn at half the size, automatically.
+  function toolHasWood(def) { const id = window.ToolMaterials?.spriteOf(def); return CARVED_MATERIALS.some(material => hasMaterial(id, material)); } // Foundry weapons only when a part is wood.
 
   // Material membership is authored, not guessed from current dye RGB or a layer's name.
   function clothingLayerHasWood(cosmeticId, config, layer) {
@@ -112,30 +68,12 @@
     return def?.isInstrument || def?.slots?.includes('instrument') ? 'Instruments' : 'Weapons / Tools'; // Canonical equipment-slot classification, not sprite naming.
   }
 
-  // Listed colours find the wood; then every painted pixel of a mostly-wood cell
-  // (black-ink or empty-space bounded) counts, so the soft pixels between two
-  // shades don't leave dotted holes. Stray matches elsewhere are dropped.
-  function toolWoodMask(data, hexes, width = data.length >> 2) {
-    const colors = hexes.map(rgbOf);
+  function toolWoodMask(data, width = data.length >> 2) {
     const mask = new Uint8Array(data.length >> 2);
-    const limit = HEX_TOLERANCE * HEX_TOLERANCE;
-    for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
-      if (data[i + 3] < 128) continue;
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      if (Math.max(r, g, b) <= OUTLINE_MAX || g - r > 12) continue; // Ink, then teal/green metal markers.
-      for (const c of colors) {
-        if ((r - c[0]) ** 2 + (g - c[1]) ** 2 + (b - c[2]) ** 2 <= limit) { mask[p] = 1; break; }
-      }
-    }
-    const painted = new Uint8Array(mask.length);
-    for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
-      painted[p] = data[i + 3] >= 128 && Math.max(data[i], data[i + 1], data[i + 2]) > OUTLINE_MAX && data[i + 1] - data[i] <= 12 ? 1 : 0;
-    }
-    for (const cell of regions(painted, width)) {
-      let matched = 0;
-      for (const p of cell) matched += mask[p];
-      if (matched * 2 > cell.length) { for (const p of cell) mask[p] = 1; }
-    }
+    for (const material of CARVED_MATERIALS) window.ToolMaterials?.forEachShade(data, material, p => {
+      const i = p * 4;
+      if (data[i + 3] >= 128 && Math.max(data[i], data[i + 1], data[i + 2]) > OUTLINE_MAX) mask[p] = 1;
+    });
     const solid = p => mask[p - 1] && mask[p + 1] && mask[p - width] && mask[p + width]; // Not a hairline on the ink's soft edge.
     for (const patch of regions(mask, width)) if (patch.length < SPECK || !patch.some(solid)) { for (const p of patch) mask[p] = 0; }
     return mask;
@@ -387,7 +325,7 @@
   }
 
   // Keep authored settings and the per-piece override separate from the invisible engraving adjustments.
-  function carvingPattern(carving, kind, pattern = resolvePattern(carving)) {
+  function carvingPattern(carving, kind, pattern = resolvePattern(carving), materialScale = 1) {
     if (!pattern) return null;
     const thin = Number(pattern.motifThinPx); // Existing source-space signed thinning setting.
     const multiplier = Number(pattern.usageScaleMultiplier); // Preserve caller-specific motif density, including the tool-resolution compensation.
@@ -395,7 +333,7 @@
       ...effectivePattern(carving, pattern),
       motifThinPx: (Number.isFinite(thin) ? thin : 0) + PRE_THIN_PX,
       meshScale: scaleOf(carving, pattern),
-      usageScaleMultiplier: (Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1) * PRE_PATTERN_SCALE * (kind === 'tool' ? TOOL_MOTIF_SCALE : 1),
+      usageScaleMultiplier: (Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1) * PRE_PATTERN_SCALE * (kind === 'tool' ? TOOL_MOTIF_SCALE : 1) * materialScale,
     };
   }
 
@@ -434,15 +372,14 @@
   async function carveLayers(base, source, carving, { kind = 'tool', spritePath = '', includeShading = false } = {}) {
     const unchanged = { canvas: base, shadingSource: source, engraving: null }; // Every no-op keeps the unmodified source available to weaving.
     const pattern = resolvePattern(carving);
-    const hexes = kind === 'tool' ? woodHexesFor(spritePath) : null;
-    if (!base || !source || !pattern || (kind === 'tool' && !hexes)) return unchanged;
+    if (!base || !source || !pattern || (kind === 'tool' && !CARVED_MATERIALS.some(material => hasMaterial(spritePath, material)))) return unchanged;
     const weaving = window.ClothingWeavingSystem;
     const compositor = weaving?.applyPatternStackToTintedImage;
     if (!compositor) return unchanged;
     const [width, height] = sizeOf(base);
     const sourceCanvas = canvasOf(source, width, height), sourceCtx = sourceCanvas.getContext('2d'); // Private original raster, reused as a shade canvas only for combined patterns.
     const sourceImage = sourceCtx.getImageData(0, 0, width, height), sourcePixels = sourceImage.data;
-    const wood = kind === 'tool' ? toolWoodMask(sourcePixels, hexes, width) : clothingWoodMask(sourcePixels);
+    const wood = kind === 'tool' ? toolWoodMask(sourcePixels, width) : clothingWoodMask(sourcePixels);
     if (!wood.includes(1)) return unchanged;
     const stencil = Object.assign(document.createElement('canvas'), { width, height });
     const stencilCtx = stencil.getContext('2d');
@@ -450,7 +387,8 @@
     flat.data.set(cellStencil(sourcePixels));
     stencilCtx.putImageData(flat, 0, 0);
     // Tool art is several times the resolution of garment art, so the same authored scale needs a larger motif to read as carving.
-    const placed = carvingPattern(carving, kind, pattern);
+    const materialScale = kind === 'tool' && hasMaterial(spritePath, 'fiber') ? BAMBOO_PATTERN_SCALE : 1;
+    const placed = carvingPattern(carving, kind, pattern, materialScale);
     const ink = await compositor(stencil, [placed], '#000000', 'wood-carving', stencil, 'wood-carving', { inkOnly: true, cellShiftX: Math.max(1, Math.round(width / 30)), cache: false });
     if (!ink || ink === stencil) return unchanged; // Unresolvable motif: leave the wood alone rather than cut all of it.
     const inkPixels = ink.getContext('2d').getImageData(0, 0, width, height).data;
@@ -464,9 +402,9 @@
     const lineWidth = kind === 'tool'
       ? TOOL_OUTLINE_WIDTH * Math.min(1, Math.min(width, height) / 450)
       : weaving.scaledOutlineWidth(1, placed, 'woven-motif', width, height);
-    const radius = Math.max(1, Math.round(lineWidth * 5)), rim = Math.floor(radius / 2);
+    const radius = Math.max(1, Math.round(lineWidth * 5 * materialScale)), rim = Math.floor(radius / 2);
     const masses = tidyCarving(widenCarving(carved, wood, width, height, rim), wood, width, radius * radius);
-    const outline = bridgeInk(closeNotches(weaving.buildPatternOutlineMask(masses, wood, width, height, lineWidth), wood, width), sourcePixels, wood, width, rim);
+    const outline = bridgeInk(closeNotches(weaving.buildPatternOutlineMask(masses, wood, width, height, lineWidth * materialScale), wood, width), sourcePixels, wood, width, rim);
     let cellMask = null, shadeReferences = null; // Original cells and dye normalization survive the cut.
     if (includeShading) {
       cellMask = new Uint8Array(wood.length);
@@ -556,6 +494,12 @@
     return true;
   }
 
+  async function modelSheet(itemKey, carving) {
+    const data = await window.AuthoredFurniture.load(deps.TOOL_ITEM_DEFS[itemKey].authoredModel);
+    const dyes = window.ToolDyes?.options(itemKey);
+    return (await window.TnakatongStyle.carvedSheet(window.TnakatongStyle.styledData(data, dyes), dyes, carving)).canvas;
+  }
+
   // The station reuses the loom's panel classes (and so its theme), and registers
   // as the same kind of dialog so ControllerUI drives it the same way.
   async function stationPieces() {
@@ -566,7 +510,9 @@
         group: toolGroup(def),
         label: def.label,
         carving: () => toolCarving(itemKey),
-        render: draft => window.ToolMetalRecolor.getRecoloredCanvas(def.sprite, { ...deps.toolRecolorOptions(itemKey), carving: draft }),
+        render: def.sprite ? draft => window.ToolMetalRecolor.getRecoloredCanvas(def.sprite, { ...deps.toolRecolorOptions(itemKey), carving: draft })
+          : draft => modelSheet(itemKey, draft), // Carved 3D pieces: the pattern editor previews the unrolled surface.
+        model: def.sprite ? null : draft => window.TnakatongInstrument.buildModel({ dyes: window.ToolDyes?.options(itemKey), carving: draft }),
         apply: next => setToolCarving(itemKey, next),
       };
     });
@@ -584,28 +530,14 @@
     return [...tools.filter(piece => piece.group === 'Weapons / Tools'), ...tools.filter(piece => piece.group === 'Instruments'), ...clothing];
   }
 
-  // Tool sprites are mostly empty canvas; trim to the art so the carving reads.
-  function trimmed(canvas) {
-    const { width, height } = canvas;
-    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
-    let left = width, top = height, right = -1, bottom = -1;
-    for (let y = 0, i = 3; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
-      if (data[i] < 16) continue;
-      left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
-    }
-    if (right < 0) return canvas;
-    const out = Object.assign(document.createElement('canvas'), { width: right - left + 1, height: bottom - top + 1 });
-    out.getContext('2d').drawImage(canvas, left, top, out.width, out.height, 0, 0, out.width, out.height);
-    return out;
-  }
-
   async function editable(pattern) {
     if (!pattern || pattern.motifDataUrl || !pattern.customMotifId) return pattern;
     const motifDataUrl = await window.MotifStore?.loadMotif?.(pattern.customMotifId);
     return motifDataUrl ? { ...pattern, motifDataUrl } : pattern;
   }
 
-  function close() { overlay?.remove(); overlay = null; }
+  let closeViewport = null;
+  function close() { closeViewport?.(); closeViewport = null; overlay?.remove(); overlay = null; }
 
   function frameControlsHTML() {
     const options = FRAME_SHAPES.map(shape => `<option value="${shape}">${shape[0].toUpperCase() + shape.slice(1)}</option>`).join(''); // Same shape names as the full editor.
@@ -627,13 +559,12 @@
     root.className = 'loomcraft-overlay';
     root.setAttribute('data-ctrl-panel', '');
     root.innerHTML = `
-      <style>@media(min-width:681px){#woodEngravingStation .loomcraft-preview img{max-width:260px;max-height:340px}}</style>
       <div class="loomcraft-panel" role="dialog" aria-modal="true" aria-label="Engraving Station">
         <div class="loomcraft-head"><h2>🪚 Engraving Station</h2><button class="loomcraft-close" type="button" aria-label="Close">✕</button></div>
         <div class="loomcraft-body">
           <div>
             <div class="loomcraft-card loomcraft-operation"><h3>Piece to carve</h3><div class="loomcraft-field"><label>Item to engrave</label><select data-field="piece"></select></div><div class="loomcraft-note" data-piece-note>Looking over your gear…</div></div>
-            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><label for="engravingPatternScale">Pattern scale <span data-scale-value></span></label><input id="engravingPatternScale" type="range" data-field="scale" aria-label="Pattern scale" min="${PATTERN_SCALE.min}" max="${PATTERN_SCALE.max}" step="${PATTERN_SCALE.step}" value="${PATTERN_SCALE.standard}"></div>${frameControlsHTML()}<div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
+            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><label for="engravingPatternScale">Pattern scale <span data-scale-value></span></label><input id="engravingPatternScale" type="range" data-field="scale" aria-label="Pattern scale" min="${PATTERN_SCALE.min}" max="${PATTERN_SCALE.max}" step="${PATTERN_SCALE.step}" value="${PATTERN_SCALE.standard}"></div>${frameControlsHTML()}<div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only wood and bamboo are cut; metal, grips, cord and ink are left alone.</div></div>
           </div>
           <div class="loomcraft-preview-column"><div class="loomcraft-card"><h3>Preview</h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div></div><button class="loomcraft-craft" type="button" data-act="carve" disabled>Carve</button><div class="loomcraft-pattern-actions" style="margin-top:8px"><button class="loomcraft-craft" type="button" data-act="plane" disabled>Plane smooth</button></div></div>
         </div>
@@ -642,6 +573,8 @@
     const find = selector => root.querySelector(selector);
     const pieceSelect = find('[data-field="piece"]'), patternSelect = find('[data-field="pattern"]');
     const preview = find('[data-preview]'), note = find('[data-piece-note]');
+    const viewport = window.Tool3DPreview.create({ height: 320 });
+    closeViewport = viewport.dispose;
     const depthInput = find('[data-field="depth"]');
     const showDepth = depth => { depthInput.value = String(Math.round(depth / DEPTH.step) * DEPTH.step); };
     const scaleInput = find('[data-field="scale"]'), scaleValue = find('[data-scale-value]'); // Outer scale control and its normalized readout.
@@ -684,14 +617,19 @@
       note.textContent = carving ? 'Carved. Carve again to replace the pattern, or plane it smooth.' : 'Uncarved.';
       showMessage('Rendering…');
       try {
+        const label = `${piece.label} carving preview`;
+        if (piece.model) {
+          const { model } = await piece.model(chosen(draft));
+          if (overlay !== root || request !== revision) return;
+          preview.replaceChildren(viewport.element);
+          viewport.showModel(model, label);
+          return;
+        }
         const canvas = await piece.render(chosen(draft));
         if (overlay !== root || request !== revision) return;
         if (!canvas) return showMessage('No sprite preview is mapped for this piece.');
-        const img = document.createElement('img');
-        img.src = trimmed(canvas).toDataURL('image/png');
-        img.alt = `${piece.label} carving preview`;
-        img.style.imageRendering = 'auto';
-        preview.replaceChildren(img);
+        preview.replaceChildren(viewport.element);
+        viewport.showCanvas(canvas, label);
       } catch (error) {
         if (overlay !== root || request !== revision) return;
         window.__farmLog?.('[engraving] ' + error.message, 'error');
@@ -742,7 +680,7 @@
       const library = window.PatternLibrary;
       window.PatternAuthoring?.openEditor({
         title: `Carve pattern — ${target.label}`,
-        motifHint: 'Draw the shapes to carve. Only the wood is cut; metal, cord and ink are left alone.',
+        motifHint: 'Draw the shapes to carve. Only wood and bamboo are cut; metal, grips, cord and ink are left alone.',
         initialPattern: effectivePattern(initialDraft, initial),
         initialPatternLibraryId: draft?.patternLibraryId || null,
         library: library ? {
@@ -790,7 +728,7 @@
     showFrame(null);
     carveButton.onclick = () => {
       if (!draft || !piece.apply(chosen(draft))) return;
-      deps.showToast('Carved into the wood.', true);
+      deps.showToast('Carved.', true);
       relabel();
       refreshPreview();
     };
@@ -810,7 +748,7 @@
       if (overlay !== root) return;
       pieces = list;
       if (!pieces.length) {
-        note.textContent = 'You own nothing with wood to carve.';
+        note.textContent = 'You own nothing with wood or bamboo to carve.';
         return showMessage('Nothing to preview.');
       }
       for (const label of ['Weapons / Tools', 'Instruments', 'Clothing']) {
@@ -829,7 +767,7 @@
   }
 
   const api = {
-    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolGroup, clothingLayerHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
+    toolHasWood, toolGroup, clothingLayerHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
     resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, carveLayers, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;

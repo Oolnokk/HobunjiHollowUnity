@@ -805,10 +805,10 @@
       ...bore, x: anchor.x + bore.offsetX, y: anchor.y + bore.offsetY,
     })); // Store offsets, not absolute world/source-art positions; all connected heads share the true attachment.
   }
-  function boreShaft(shaft, source, head = null) {
+  function boreShaft(shaft, source, head = null, keyed = false) {
     const bores = resolvedBores(shaft, head);
     if (!bores.length || !global.ModularWeaponBridgeFill?.borePixels || !source) return source;
-    const cacheKey = revision + ':' + shaft.sprite + ':' + JSON.stringify(bores); // A pair's exact anchor and edited offsets identify its own regenerated source art.
+    const cacheKey = revision + ':' + keyed + ':' + shaft.sprite + ':' + JSON.stringify(bores); // A pair's exact anchor and edited offsets identify its own regenerated source art.
     if (boredCanvases.has(cacheKey)) return boredCanvases.get(cacheKey);
     const canvas = document.createElement('canvas');
     canvas.width = 450; canvas.height = 1204; // Bores live in the ORIGINAL untransformed shaft image's coordinate frame.
@@ -1174,8 +1174,9 @@
     geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     return true;
   }
-  async function compose(shaftKey, headKey, base = '') {
-    const cacheKey = `${revision}:${base}:${shaftKey}:${headKey}`; // Metal is recolored later through the existing pipeline.
+  async function compose(shaftKey, headKey, base = '', { keyed = false } = {}) {
+    const cacheKey = `${revision}:${base}:${shaftKey}:${headKey}:${keyed}`; // Metal is recolored later through the existing pipeline.
+    const art = path => keyed && global.ToolMaterials ? global.ToolMaterials.keyedPath(path) : path; // Keyed only for the recolour pipeline.
     if (canvases.has(cacheKey)) return canvases.get(cacheKey);
     const shaft = config.shafts[shaftKey], head = config.heads[headKey]; // Validated manifest entries.
     if (!shaft || !head) throw new Error('Unknown weapon parts.');
@@ -1184,7 +1185,7 @@
     const pieces = flail ? [] : [...new Set(expandOps(values.bridges?.strokes || []).filter(op => op.junction).map(op => op.junction))];
     const junctionsReady = Promise.all(pieces.map(name => loadImage(junctionPath(name), base).then(image => [name, image],
       () => { global.console?.warn?.('Modular weapon junction piece missing:', name); return [name, null]; })));
-    const task = Promise.all([loadImage(shaft.sprite, base), flail ? Promise.resolve(null) : loadImage(head.sprite, base), junctionsReady]).then(([shaftImage, headImage, junctionList]) => {
+    const task = Promise.all([loadImage(art(shaft.sprite), base), flail ? Promise.resolve(null) : loadImage(art(head.sprite), base), junctionsReady]).then(([shaftImage, headImage, junctionList]) => {
       const rig=flail?null:attachmentRig(shaft,head,values); // Compute once for bounds, painting and preview provenance.
       const frame = flail ? { left: 0, top: 0, width: 450, height: 1204 }
         : compositionFrame(shaft, head, visibleBounds(headImage), values,
@@ -1218,7 +1219,7 @@
         const artImage = fire?.material === 'marker'
           ? global.HobunjiLayeredWeaponEffects?.recolorMarker?.(shaftImage, fire.sourceHex, fire.targetHex) || shaftImage
           : shaftImage; // The shaft's fixed artwork is recolored, but never scaled or translated with its mounting rig.
-        const image = boreShaft(shaft, artImage, head); // Apply transparent, shaded bores to the shaft before any head overlays or manual pair brush operations.
+        const image = boreShaft(shaft, artImage, head, keyed); // Apply transparent, shaded bores to the shaft before any head overlays or manual pair brush operations.
         const art=shaftArtTransform(shaft); // Optional shaft-only scale/translation; head primitives remain under their separate rig.
         for (const context of [ctx, protectedCtx].filter(Boolean)) {
           context.save();

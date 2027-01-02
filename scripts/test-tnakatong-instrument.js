@@ -9,7 +9,7 @@ for(const file of ['docs/vendor/three/three.global.min.js','docs/js/held-action-
 const T=ctx.THREE;
 T.TextureLoader.prototype.load=function(){return new T.Texture();}; // Decode not needed to validate authored geometry.
 ctx.Image=class {set src(value){this.path=value;}}; // Surface renderer assigns real materials and UVs; no browser canvas in Node.
-for(const file of ['docs/js/procedural-furniture.js','docs/js/furniture-surface-png-runtime.js','docs/js/authored-furniture-runtime.js','docs/js/tnakatong-instrument.js'])vm.runInContext(read(file),ctx);
+for(const file of ['docs/js/procedural-furniture.js','docs/js/furniture-surface-png-runtime.js','docs/js/authored-furniture-runtime.js','docs/js/tool-material-keys.js','docs/js/tnakatong-style.js','docs/js/tnakatong-instrument.js'])vm.runInContext(read(file),ctx);
 const api=ctx.TnakatongInstrument;
 (async()=>{
   const holder=new T.Group(), avatar=new T.Group(), root=new T.Group();root.add(holder,avatar);
@@ -31,6 +31,15 @@ const api=ctx.TnakatongInstrument;
       assert.equal(geometry.index.count,p.segments*24,'batching preserves every vertex');
     }
   }
+  const style=ctx.TnakatongStyle, colour=dyes=>style.colours(data,dyes);
+  assert.deepEqual(data.parts.map(style.materialOf),['grip','fiber','fiber','fiber','fiber','fiber','fiber','fiber','fiber','grip'],'tubes are fiber, the two hoops leather');
+  const red=colour({fiberHex:'#800000'}), plain=colour(null);
+  for(const p of data.parts){
+    const id=p.id;
+    if(style.materialOf(p)==='grip')assert.equal(red.get(id),plain.get(id),'a fiber dye leaves the binding alone');
+    else assert(/^#[0-9a-f]{2}0000$/.test(red.get(id)),'tubes take the fiber shade');
+  }
+  assert.equal(group.userData.meshById.size,data.parts.length);
   const oldHoop=ctx.ProceduralFurniture.buildPartMesh({...tubes[0],hoopProfile:undefined,materialTexture:null});
   assert.equal(oldHoop.geometry.type,'TorusGeometry','legacy recipes are unchanged');
   const placed={}; // The real hand owner receives these world-space contact poses.

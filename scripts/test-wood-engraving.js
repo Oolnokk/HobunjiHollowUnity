@@ -7,6 +7,7 @@ const path = require('path');
 const vm = require('vm');
 
 const window = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/tool-material-keys.js'), 'utf8'), { window });
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/wood-engraving.js'), 'utf8'), { window, Uint8Array, Float32Array });
 
 const width = 30, height = 30;
@@ -47,11 +48,22 @@ for (let y = 0; y < height; y++) inked[y * width + 15] = 0;
 const even = new Uint8ClampedArray(width * height * 4).fill(200);
 window.WoodEngraving.cutPixels(even, inked, inked, width, height, {});
 assert.strictEqual(new Set(Array.from(inked.keys()).filter(p => inked[p]).map(p => even[p * 4])).size, 1);
-// Anti-aliased pixels between two wood shades are wood; tiny slivers aren't cut.
-const blend = new Uint8ClampedArray(10 * 10 * 4);
-for (let i = 0; i < blend.length; i += 4) blend.set([0x40, 0x3b, 0x36, 255], i);
-blend.set([120, 110, 100, 255], 55 * 4);
-assert.strictEqual(window.WoodEngraving.toolWoodMask(blend, ['#403b36'], 10)[55], 1);
+// Tool wood is any shade of the wood key; grip leather and metal are not. Recolouring keeps the shading.
+const keyed = new Uint8ClampedArray(10 * 10 * 4);
+for (let i = 0; i < keyed.length; i += 4) keyed.set([0x5c, 0x43, 0x30, 255], i);
+keyed.set([46, 34, 24, 255], 55 * 4); // Half-bright wood.
+keyed.set([0x58, 0x30, 0x32, 255], 56 * 4);
+keyed.set([0x5a, 0x84, 0x80, 255], 57 * 4);
+assert.deepStrictEqual([55, 56, 57].map(p => window.WoodEngraving.toolWoodMask(keyed, 10)[p]), [1, 0, 0]);
+window.ToolMaterials.recolor(keyed, '', { woodHex: '#c86432', gripHex: '#204080' });
+assert.deepStrictEqual(Array.from(keyed.slice(55 * 4, 55 * 4 + 3)), [100, 50, 25]);
+assert.deepStrictEqual(Array.from(keyed.slice(56 * 4, 56 * 4 + 3)), [32, 64, 128]);
+assert.deepStrictEqual(Array.from(keyed.slice(57 * 4, 57 * 4 + 3)), [0x5a, 0x84, 0x80]);
+assert(window.WoodEngraving.toolHasWood({ sprite: 'assets/toolsprites/hoe_bronzehoe.png' }));
+assert(!window.WoodEngraving.toolHasWood({ sprite: 'assets/toolsprites/dagger.png' }), 'a wrapped metal dagger has no wood');
+window.MODULAR_WEAPON_CONFIG = { shafts: { d: { sprite: 'modular_pieces/weaponshaft_dagger.png' } }, heads: { d: { sprite: 'modular_pieces/weaponhead_dagger.png' } } };
+window.ModularWeapons = { decode: key => key === 'modular:d:d:tin' ? { shaft: 'd', head: 'd' } : null };
+assert(!window.WoodEngraving.toolHasWood({ sprite: 'modular:d:d:tin', modular: true }), 'a Foundry weapon needs a wooden part');
 const sliver = new Uint8Array(100); sliver[11] = 1;
 assert.strictEqual(window.WoodEngraving.tidyCarving(sliver, new Uint8Array(100).fill(1), 10, 9)[11], 0);
 // The step between band and core is feathered, not a hard edge.

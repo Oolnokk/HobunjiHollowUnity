@@ -179,14 +179,15 @@
   function refreshMetalToolWorldTexture(itemKey, refreshOptions) {
     const def = deps.TOOL_ITEM_DEFS[itemKey];
     const tex = toolTextures[itemKey];
-    // A tool whose carving was just planed off still has to be repainted clean.
-    const opts = deps.playerMetalOptions(itemKey) || (tex?.userData?.carved ? { skipMetal: true } : null);
+    // A tool whose carving or dye was just removed still has to be repainted clean.
+    const opts = deps.playerMetalOptions(itemKey) || (tex?.userData?.customised ? { skipMetal: true } : null);
     if (!def?.sprite || !opts || !tex) return;
-    (tex.userData ||= {}).carved = !!opts.carving;
+    const customised = !!(opts.carving || opts.woodHex || opts.gripHex || opts.fiberHex);
+    (tex.userData ||= {}).customised = customised;
     recolorInto(tex, def, itemKey, opts, refreshOptions);
-    const loaded = loadedToolTextures[itemKey]; // Drawn-crossbow art carries the same carving.
-    if (loaded && (opts.carving || loaded.userData?.carved)) {
-      (loaded.userData ||= {}).carved = !!opts.carving;
+    const loaded = loadedToolTextures[itemKey]; // Drawn-crossbow art carries the same carving and dyes.
+    if (loaded && (customised || loaded.userData?.customised)) {
+      (loaded.userData ||= {}).customised = customised;
       recolorInto(loaded, { ...def, sprite: def.loadedSprite }, itemKey, opts, refreshOptions);
     }
   }

@@ -756,12 +756,35 @@
     const frame = window.SharedAttackPose.createHeadFrame(THREE); // Shared blowgun head-attachment scratch, reused every frame.
     fluteState.root = root;
     fluteState.frame = frame;
+    paintFlute();
+    return true;
+  }
+  // The player's varnish and carving on the flute, or null for the baked default art.
+  function fluteStyle() {
+    const dyes = window.ToolDyes?.options('flute') || {};
+    const carving = window.WoodEngraving?.toolCarving('flute') || null;
+    if (!carving && !Object.keys(dyes).length) return null;
+    return { key: JSON.stringify([dyes, window.WoodEngraving?.cacheKey(carving) || '']), options: { ...dyes, carving, skipMetal: true } };
+  }
+  // Dresses the mouth mount, and again at the next performance after the style changed.
+  function paintFlute() {
+    const THREE = deps.THREE, root = fluteState.root, style = fluteStyle(), key = style?.key || '';
+    if (fluteState.paintKey === key) return;
+    fluteState.paintKey = key;
+    const path = 'assets/toolsprites/flute.png';
+    const failed = error => {
+      fluteState.paintKey = undefined; // Try again at the next performance.
+      fluteState.failures++;
+      fluteState.lastError = String(error?.message || error || 'flute sprite load failed');
+      window.__farmLog?.('[flute] sprite mount failed: ' + fluteState.lastError, 'warn');
+    };
     const loader = deps.toolTexLoader || new THREE.TextureLoader();
     loader.setCrossOrigin?.('anonymous'); // Canvas alpha reads and WebGL uploads must stay origin-clean even under CDN/GitHack redirects.
-    loader.load('assets/toolsprites/flute.png', texture => {
+    const mount = (image, source) => {
+      if (fluteState.paintKey !== key) return source?.dispose?.(); // A newer style is on its way.
       // The authored PNG has substantial transparent padding; trim it once so the physical tube stays visible at the intended scale.
       try {
-        const trimmed=prepareFluteCanvas(texture.image);
+        const trimmed=prepareFluteCanvas(image);
         const width=trimmed.width,height=trimmed.height; // Texture plane proportions match the opaque flute art, not its matte border.
         const spriteSurface=window.HobunjiSpritePngSurface; // The same PNG-plane texture/material authority used by portraits and held tools.
         const map=spriteSurface?.makeCanvasTexture
@@ -775,21 +798,20 @@
         mesh.rotation.x=Math.PI/2; // The image's top/open mouthpiece points along the +Z aperture axis used by blowgunReady.
         mesh.position.z=-worldHeight/2; // Place that aperture at the holder origin; the body extends outward along -Z.
         mesh.renderOrder=deps.heldObjectRenderOrder;
+        for (const old of [...root.children]) {
+          root.remove(old);
+          old.geometry?.dispose?.(); old.material?.map?.dispose?.(); old.material?.dispose?.();
+        }
         root.add(mesh);
         fluteState.texture=map;
         fluteState.loads++;
-        texture.dispose?.();
+        source?.dispose?.();
       }catch(error){
-        fluteState.failures++;
-        fluteState.lastError=String(error.message||error);
-        window.__farmLog?.('[flute] sprite mount failed: '+fluteState.lastError,'warn');
+        failed(error);
       }
-    },undefined,error=>{
-      fluteState.failures++;
-      fluteState.lastError=String(error?.message||'flute sprite load failed');
-      window.__farmLog?.('[flute] '+fluteState.lastError,'warn');
-    });
-    return true;
+    };
+    if (style) window.ToolMetalRecolor.getRecoloredCanvas(path, style.options).then(canvas => mount(canvas), failed);
+    else loader.load(path, texture => mount(texture.image, texture), undefined, failed);
   }
   function beginFlute() {
     installFluteUpdater();
@@ -797,7 +819,7 @@
     clearFluteNote();
     fluteState.anchorStatus='waiting-for-sprite';
     window.WeaponStanceDropRuntime?.endInstrumentNote?.(); // A new performance cannot inherit an old note's body sink.
-    ensureFluteMount();
+    if (ensureFluteMount()) paintFlute();
     updateFlute();
   }
   function playFluteNote() {
