@@ -16,13 +16,14 @@
     "js/portrait-backface-skip.js?v=20261213backface1", // Render scope: back-facing portrait/body cards are not submitted (world-render-pipeline.js).
     "js/character-held-tools.js?v=20270101h4a89bf0", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261229he596081", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261231h93bad80", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/world-render-pipeline.js?v=20270102h8ccc052", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261226h7369df1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261212hbc04fa7", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261208hitchDeep2",
     "js/crop-billboard-batches.js?v=20261211h23958a1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
     "js/zone-prop-render-batches.js?v=20270102h3a7c600",
+    "js/engraving-render-batches.js?v=20270102engrave1", // Render scope: one pillar's engravings drawn as one mesh (world-render-pipeline.js).
     "js/wilderness-distance-cull.js?v=20261226h4b6a794", // Loaded before game.js; scope begins after static prop batching.
     "js/slush-distance-limit.js?v=20261209movementReconcile1", // Render scope: far Cloud Forest slush chunks are hidden for the world render (world-render-pipeline.js).
     "js/zone-tree-fade.js?v=20270102h5718c50",

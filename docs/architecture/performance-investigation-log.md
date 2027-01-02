@@ -4760,7 +4760,7 @@ Measurement traps: stubbing `queue.submit` to settle batches faster loses real u
 loop outruns a software GPU and blocks the page, so make `requestAnimationFrame` wait for `onSubmittedWorkDone`.
 
 Still open: partly faded trees were the largest group left (17-74 draws by view; see the next entry). Broken-pillar landmarks
-draw each part and its engraving separately (~54 draws beside them).
+draw each part and its engraving separately (~54 draws beside them; see the entry after next).
 
 ### 2 Jan 2027 — Partly faded wilderness trees
 
@@ -4778,3 +4778,20 @@ Rejected: also batching the colour of partly *inked* trees and leaving only the 
 draws at a camp fell from 571 to 503, but the near trunk showed dashed streaks up to 60/255, which went away when those
 trees drew themselves whole again. Likely cause: the two vertex paths round differently and their depths fight. The faded
 trees in the dense view carried no outline, so little is lost.
+
+### 2 Jan 2027 — Broken pillars and their engravings
+
+Plain broken-pillar parts already merged; the ~54 draws seen beside them were engraved parts, which the prop batcher
+refused because each carries its engraving as a child, plus the engravings, one atlas texture each. Now:
+
+- `zone-prop-render-batches.js` batches an engraved part and clears its layers instead of its `visible`, so the engraving
+  child keeps drawing. Parts of one placement use the placement's own cell, so a cell border no longer splits them.
+- `engraving-render-batches.js` (scope order 620) draws one pillar's engravings as one mesh with a packed atlas.
+
+A fully batched pillar with n engraved stones goes from 2n main-pass draws (n = 4-5) to 2, and its stones also leave the other
+passes that draw them one by one. Frozen frames, software GPU, 360x203, camera aimed at two pillars, *all* prop batches off
+-> on: 428 -> 309 and 183 -> 152 main-pass draws; 758 and 419 of 73,080 pixels differ, 19 and 14 of them by more than
+8/255 (max 86, 34). Merging the engravings added no difference to those counts. Engravings hidden: 2,158 and 2,921 pixels. No device timing.
+
+Caught on the way: unbatched stones are transparent and depth-sorted, so one engraving mesh drew before some of them and was
+painted over (6,451 pixels). The merged mesh is used only while the prop batcher draws every stone of that pillar.

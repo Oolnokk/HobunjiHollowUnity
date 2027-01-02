@@ -26,6 +26,9 @@
 //     (an array that repeats ONE material over groups that cover the whole
 //     geometry, like the natural rocks' ridge-isolated top/side slots, draws
 //     the same as that material alone);
+//   - meshes with children, except a part whose children are all engravings
+//     (js/furniture-pattern-surfaces.js): only the part itself is hidden, by
+//     clearing its layers, and the engravings keep drawing;
 //   - ShaderMaterials and onBeforeCompile shaders, unless the material is
 //     marked userData.hobunjiWorldBakeSafe (its vertex stage reads nothing
 //     per-object from modelMatrix beyond the vertex position, so baking the
@@ -122,6 +125,26 @@
       if (!o.parent) return o === scene;
     }
     return false;
+  }
+
+  // Children that a hidden source would take with it. Engravings do not count: hideSource() keeps them drawn.
+  function hasOtherChildren(mesh) {
+    const children = mesh.children;
+    if (!children?.length) return false;
+    for (let i = 0; i < children.length; i++) if (children[i].userData?.furniturePattern?.mode !== 'engraving') return true;
+    return false;
+  }
+  const clearedLayers = new Map(); // Engraved source -> its own layer mask, only while the world renders.
+  function hideSource(mesh) {
+    if (!mesh.children?.length) { mesh.visible = false; return; }
+    if (!clearedLayers.has(mesh)) clearedLayers.set(mesh, mesh.layers.mask);
+    mesh.layers.mask = 0;
+  }
+  function showSource(mesh) {
+    const mask = clearedLayers.size ? clearedLayers.get(mesh) : undefined;
+    if (mask === undefined) { mesh.visible = true; return; }
+    mesh.layers.mask = mask;
+    clearedLayers.delete(mesh);
   }
 
   // The one material a mesh draws with: itself, or the single material an array repeats over groups that tile the whole
@@ -225,7 +248,7 @@
   // A mesh whose look is fully described by FURNITURE_STATE_FIELDS, its colours and its map.
   function plainSurface(mesh, material) {
     const T = window.THREE;
-    return !(mesh.children?.length
+    return !(hasOtherChildren(mesh)
       || mesh.customDepthMaterial || mesh.customDistanceMaterial
       || mesh.onAfterRender !== defaultAfterRender
       || (T.Material?.prototype?.customProgramCacheKey && material?.customProgramCacheKey !== T.Material.prototype.customProgramCacheKey)
@@ -329,7 +352,7 @@
   function eligible(mesh) {
     if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh) return false;
     if (mesh.userData?.hobunjiZonePropBatch) return false;
-    if (mesh.children?.length) return reject('children'); // Hiding a source must not hide its independently drawn descendants.
+    if (hasOtherChildren(mesh)) return reject('children'); // Hiding a source must not hide its independently drawn descendants.
     const material = drawnMaterial(mesh);
     if (mesh.onBeforeRender !== defaultBeforeRender && !(currentKind === 'oreRock' && rimEligible(mesh, material))) return reject('hook');
     if (!(currentKind === 'furniture' && furnitureMaterialKey(mesh, material)) && !materialEligible(material)) return false;
@@ -392,8 +415,10 @@
     if (!geometry.boundingSphere) geometry.computeBoundingSphere(); // Three computes it for frustum culling anyway.
     const c = geometry.boundingSphere.center;
     const wx = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12], wz = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14];
-    const cx = Math.floor(wx / CELL_TILES), cz = Math.floor(wz / CELL_TILES);
     const furnitureKey = ownedMaterialKey(mesh, owner.kind);
+    // Parts of one placement only merge with each other: its own cell, so a cell border through it cannot split them.
+    const place = furnitureKey && owner.kind === 'furniture' ? owner.root.matrixWorld.elements : null;
+    const cx = Math.floor((place ? place[12] : wx) / CELL_TILES), cz = Math.floor((place ? place[14] : wz) / CELL_TILES);
     // Limit equivalent furniture materials to direct siblings of the same placement; rock rims merge across rocks.
     // All flags copied by the replay classifier must also agree.
     const materialKey = furnitureKey ? (owner.kind === 'furniture' ? owner.root.id : '') + '|' + furnitureKey + '|' +
@@ -691,7 +716,7 @@
   function settledMemberMatches(member, batch, scene, t) {
     const drawn = batch.mesh; // Fast comparison against the existing proxy's state.
     return visibleInScene(member, scene)
-      && member.isMesh && !member.isInstancedMesh && !member.isSkinnedMesh && !member.children?.length
+      && member.isMesh && !member.isInstancedMesh && !member.isSkinnedMesh && !hasOtherChildren(member)
       && (batch.seamColor ? seamColorOf(member)?.equals(batch.seamColor) === true : member.onBeforeRender === defaultBeforeRender)
       && (batch.furnitureState ? furnitureStateMatches(member, batch.furnitureState)
         : (Array.isArray(member.material) ? drawnMaterial(member) : member.material) === drawn.material)
@@ -762,12 +787,12 @@
     if (repaired) stats.partialRepairFrames++;
     else stats.fastReuseFrames++;
     if (!hidden.length) return null;
-    for (const member of hidden) member.visible = false;
+    for (const member of hidden) hideSource(member);
     record.holder.visible = true;
     stats.sources = hidden.length; stats.batches = record.batches.size;
     stats.drawsSaved = hidden.length - record.batches.size;
     return function restoreStableBatches() {
-      for (const member of hidden) member.visible = true;
+      for (const member of hidden) showSource(member);
       record.holder.visible = false;
     };
   }
@@ -1147,13 +1172,13 @@
     record.batches.forEach(batch => { const members = batch.members; for (let i = 0; i < members.length; i++) hidden[count++] = members[i]; });
     for (let i = count; i < (record.hiddenCount || 0); i++) hidden[i] = null; // Drop references from a larger previous frame.
     record.hiddenCount = count;
-    for (let i = 0; i < count; i++) hidden[i].visible = false;
+    for (let i = 0; i < count; i++) hideSource(hidden[i]);
     record.holder.visible = true;
     stats.sources = count; stats.batches = record.batches.size;
     stats.drawsSaved = count - record.batches.size;
     if (!record.restoreStaged) record.restoreStaged = function restoreStagedBatches() {
       const list = record.hiddenScratch;
-      for (let i = 0; i < record.hiddenCount; i++) list[i].visible = true;
+      for (let i = 0; i < record.hiddenCount; i++) showSource(list[i]);
       record.holder.visible = false;
     };
     return record.restoreStaged;
@@ -1213,13 +1238,13 @@
       for (const member of members) hidden.push(member);
     }
     if (!hidden.length) return null;
-    for (const member of hidden) member.visible = false; // Commit visibility only after every proxy build succeeds.
+    for (const member of hidden) hideSource(member); // Commit visibility only after every proxy build succeeds.
     record.holder.visible = true;
     stats.sources = hidden.length;
     stats.batches = record.batches.size;
     stats.drawsSaved = hidden.length - record.batches.size;
     return function restoreZonePropBatches() {
-      for (const mesh of hidden) mesh.visible = true;
+      for (const mesh of hidden) showSource(mesh);
       record.holder.visible = false;
     };
   }
@@ -1259,6 +1284,7 @@
     setReuseProxyEnabled,
     releaseScene,
     hasPreparedBounds,
+    drawsEngraved: mesh => clearedLayers.has(mesh), // During a world render: a batch draws this engraved part.
     snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, gpuUploadEnabled, reuseProxyEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
