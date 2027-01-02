@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 const context = vm.createContext({ window: {}, console, Image: class {} });
-for (const file of ['config/scratchbones-config.js', 'js/portrait-utils.js']) {
+for (const file of ['config/scratchbones-config.js', 'js/metal-armor-system.js', 'js/portrait-utils.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'docs', file), 'utf8'), context);
 }
 const draws = [];
@@ -66,5 +66,44 @@ const cases = [
       }
     }
   }
+  await maskSlot();
   console.log("Bzabag helm rear art and worn-clothing overrides passed.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// The helm worn in the mask slot: a faceplate whose cap gives way to whatever is on the head or a hood.
+async function maskSlot() {
+  const armor = context.window.MetalArmorSystem;
+  const item = (uid, slot = 'hat') => ({ uid, cosmeticId: 'replica_bzabag_helm', baseCosmeticId: 'replica_bzabag_helm', slot, materialKind: 'metal', metalKey: 'nativeCopper', colorA: { hex: '#a33b2b' } });
+  const clothing = { hat: item('home'), mask: item('face'), hood: null };
+  const worn = armor.wornArticles(clothing);
+  assert.deepEqual(Array.from(worn, piece => piece.slot), ['hat', 'mask'], 'each article reports the slot it is worn in');
+  assert.equal(clothing.mask.slot, 'hat', 'the saved article keeps its home slot');
+  assert.deepEqual(Array.from(armor.wearSlotsFor(item('x'))), ['hat', 'mask']);
+  assert.deepEqual(Array.from(armor.wearSlotsFor({ cosmeticId: 'tangedcirclet', slot: 'hat' })), ['hat']);
+  const colors = pieces => armor.decorateBodyColorsWithMetalArmor({}, pieces);
+  const onMask = colors(armor.wornArticles({ mask: item('face') }));
+  const both = colors(worn);
+  const hats = {
+    none: null,
+    kasa: option('riverlandskasa_wide', 'riverlandskasa_wide.json'),
+    headband: option('basic_headband', 'basic_headband.json'),
+    circlet: option('tangedcirclet', 'clothes/hat/tangedcirclet.json'),
+    crown: option('five_blossom_crown', 'five_blossom_crown.json'),
+    helm,
+  };
+  for (const [name, hat] of Object.entries(hats)) for (const hoodName of ['none', 'hood']) for (const view of ['front', 'behind']) {
+    const label = `mask slot, ${name} hat, ${hoodName}, ${view}`;
+    const hood = hoodName === 'hood' ? option('simple_hood', 'simple_hood.json') : null;
+    draws.length = 0;
+    await context.renderProfile(canvas, { fighter: { speciesId: 'tletingan', gender: 'male' }, hairFront: null, hat, hood, bodyColors: name === 'helm' ? both : onMask }, { portraitView: view, forceEyesOpen: true });
+    const all = fragment => draws.map((url, i) => url.includes(fragment) ? i : -1).filter(i => i >= 0);
+    const plate = all(view === 'front' ? 'helm-faceguard' : 'helm-band'), cap = all('helm-cap');
+    assert.equal(plate.length, 1, `${label}: one faceplate, the mask slot's`);
+    // Cloth: the hat-slot helm's if there is one; otherwise the faceplate's own cap only on a bare head.
+    assert.equal(cap.length, !hood && (name === 'none' || name === 'helm') ? 1 : 0, `${label}: cap`);
+    const under = { headband: 'headband', circlet: 'tangedcirclet', crown: 'flowercrown' }[name];
+    if (under && view === 'front') assert(all(under).length && Math.max(...all(under)) < plate[0], `${label}: worn beneath the faceplate`);
+    if (name === 'kasa' && view === 'front') assert(all('kasa').some(i => i > plate[0]), `${label}: kasa over the faceplate`);
+    if (hood && view === 'front') assert(all('hood').some(i => i > plate[0]), `${label}: hood over the faceplate`);
+  }
+}
