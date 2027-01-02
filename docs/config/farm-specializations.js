@@ -2,6 +2,7 @@
   'use strict';
   const palettes = { // Natural, unpainted building finishes used by creation and the owner menu.
     stone: [['Slate', '#4d4d4d'], ['Granite', '#88847d'], ['Sandstone', '#b49b76'], ['Pale limestone', '#c8c1ac'], ['Dark basalt', '#343a38']],
+    log: [['Natural bark', '#635544'], ['Honey wood', '#a7804c'], ['Dark heartwood', '#604632'], ['Pale wood', '#bcaa82'], ['Russet wood', '#895940']], // Independent barn and nursery bark finishes.
     wood: [['Weathered wood', '#7d7355'], ['Honey wood', '#a7804c'], ['Dark heartwood', '#604632'], ['Pale wood', '#bcaa82'], ['Russet wood', '#895940']],
   };
   const families = { // Each family supplies the same recipe authority as its furniture counterpart.
