@@ -116,7 +116,10 @@ const converged=elevated._computePlayerPerspectiveTarget();
 assert(Math.abs(converged.rayDistance-3/Math.sqrt(1.01))<1e-9,'elevated convergence uses projected live target depth, not 160 tiles');
 assert(Math.abs(converged.point.x-(converged.point.y-1)*0.1)<1e-9,'point remains on the actual reticle ray, not magnetized to the target');
 elevated.mobileArchCombatAim={angle:0};
-assert(elevated._computePlayerPerspectiveTarget().rayDistance>150,'manual attack returns to horizon depth');
+assert.equal(elevated._computePlayerPerspectiveTarget().rayDistance,converged.rayDistance,'aiming an attack under an elevated lock keeps the target depth');
+vm.runInContext('mobileAutoElevatedTarget=null',elevated);
+assert(elevated._computePlayerPerspectiveTarget().rayDistance>150,'manual attack on a ground target returns to horizon depth');
+vm.runInContext('mobileAutoElevatedTarget=manualAutoTarget',elevated);
 elevated.mobileArchCombatAim=null;
 // Lock-on just swapped to another enemy and the camera is still turning: the aim point must never land
 // behind or beside the player, or the next lunge is launched backwards.
