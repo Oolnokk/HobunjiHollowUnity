@@ -58,7 +58,7 @@ function markup() {
         clampInventoryStack() {}, setToolReinforcement() {}, showToast() {},
       };
     });
-    for (const file of ['docs/js/metal-reinforcement.js', 'docs/js/smithy-menu-ui.js', 'docs/js/smithy-item-preview.js', 'docs/js/pattern-authoring.js', 'docs/js/metal-craft-shop.js'])
+    for (const file of ['docs/js/menu-panel-renderers.js', 'docs/js/metal-reinforcement.js', 'docs/js/smithy-menu-ui.js', 'docs/js/smithy-item-preview.js', 'docs/js/pattern-authoring.js', 'docs/js/metal-craft-shop.js'])
       await page.addScriptTag({ path: path.join(root, file) });
     await page.evaluate(() => { window.MetalCraftShop.init(window.__deps); window.MetalCraftShop.render(); });
 
@@ -96,6 +96,23 @@ function markup() {
     assert.deepEqual(after, { reforge: 1, plating: 'pattern' }, 'placement edits keep the paid pattern and the Reforge action');
     await page.selectOption('.smithy-detail .mc-plate-select', 'clear');
     assert.equal(await page.textContent('.smithy-detail .mc-plate-btn'), 'Strip back to live verdigris', 'the button names the chosen action');
+    // An owned weapon acquired after the axe is now equipped. It must lead the
+    // My Gear page on page changes and reopening, but manual choices survive redraws.
+    await page.evaluate(() => {
+      window.__gear.tools.flail_copper = true;
+      window.__gear.toolReinforcement.flail_copper = { version:3, rank:0 };
+      window.EquipmentPanel = { equippedGearSnapshot: () => ({ toolKeys:new Set(['flail_copper']), clothingKeys:new Set() }) };
+      window.MenuPanelRenderers.register('metalCraftShop', () => window.MetalCraftShop.render());
+    });
+    await page.click('button[data-smithy-tab="forge"]');
+    await page.click('button[data-smithy-tab="gear"]');
+    assert.match(await page.locator('.smithy-pick').first().getAttribute('title'), /Copper Flail.*Equipped/);
+    assert.match(await page.locator('.smithy-pick.selected').getAttribute('title'), /Copper Flail/);
+    await page.locator('.smithy-pick').filter({hasText:'Copper Axe'}).click();
+    await page.evaluate(() => window.MetalCraftShop.render());
+    assert.match(await page.locator('.smithy-pick.selected').getAttribute('title'), /Copper Axe/);
+    await page.evaluate(() => window.MenuPanelRenderers.render('metalCraftShop'));
+    assert.match(await page.locator('.smithy-pick.selected').getAttribute('title'), /Copper Flail/);
     assert.deepEqual(errors, []);
     console.log('Smithy tabbed menu: picture pickers, Reforge-first gear detail, current-finish dropdown and placement edits passed.');
   } finally { await browser.close(); }

@@ -354,7 +354,7 @@
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
   <script src="js/pixel-work-yield.js?v=20270102heabf869"></script>
   <script src="js/tool-metal-recolor.js?v=20261227h5ef416d"></script>
-  <script src="js/metal-armor-system.js?v=20270102h61ceff1"></script>
+  <script src="js/metal-armor-system.js?v=20270102he21f7c0"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
   <link rel="stylesheet" href="style.css?v=20270101ordersDetails">
@@ -750,11 +750,11 @@
   <script src="js/jubmir-shop.js?v=20261213houndEggs3"></script>
   <!-- Bound Harlyao relic weapons + Garanki Gabu's unbinding/enchanting panel. -->
   <script src="js/artifact-collection.js?v=20261207knotChoice2"></script>
-  <script src="js/menu-panel-renderers.js?v=20261116decouple1"></script> <!-- One tab renderer per panel; no duplicate menu dispatch in game.js. -->
+  <script src="js/menu-panel-renderers.js?v=20270102ha0423f1"></script> <!-- One tab renderer per panel; no duplicate menu dispatch in game.js. -->
   <script src="js/npc-dialogue-entry-router.js?v=20261213requestRecovery2"></script> <!-- Contextual turn-ins, story priority, favors and merchant entry. -->
   <script src="js/quest-progress-store.js?v=20261116decouple1"></script> <!-- Per-member active quest state; canonical game save still serializes. -->
   <script src="js/gear-member-transaction.js?v=20261116decouple1"></script> <!-- Atomic Garanki gear/inventory write via CharacterMetaSave. -->
-  <script src="js/harlyao-relics.js?v=20261225h980b770"></script>
+  <script src="js/harlyao-relics.js?v=20270102h7a55ed8"></script>
   <script src="js/fey-armament-quest.js?v=20261225hc2473b5"></script> <!-- Garanki/Jubmir Fey-knot investigation; member-scoped story quest. -->
   <!-- Smithy / General Store / Carpenter shop-counter buttons (window.NpcShopButtons),
        initialized by game.js. -->
@@ -900,7 +900,7 @@
        definition; used today by metal-craft-shop.js's authored
        verdigris-removal pattern service, meant to be reused later by a
        weaving/dye system. No deps injection, so load order doesn't matter. -->
-  <script src="js/wood-engraving.js?v=20261227engraving5"></script>
+  <script src="js/wood-engraving.js?v=20270102h0eb4b06"></script>
   <script src="js/pattern-authoring.js?v=20261213h9617047"></script>
   <!-- Character-saved pattern library (window.PatternLibrary) — the
        player's own saved motifs plus a small unlockable premade catalog,
@@ -937,7 +937,7 @@
   <script src="js/tool-reinforcement.js?v=20261223hf6e7ab4"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
   <script src="js/smithy-item-preview.js?v=20261213heea0997"></script>
-  <script src="js/metal-craft-shop.js?v=20261230h6c229b5"></script>
+  <script src="js/metal-craft-shop.js?v=20270102h86645cc"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -1103,7 +1103,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20270102h350bcbc"></script>
+  <script src="js/equipment-panel.js?v=20270102ha987c77"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near

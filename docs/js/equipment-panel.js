@@ -222,7 +222,7 @@
     inventoryUiLoadStarted = true;
     // Versioned source is loaded here so Pack presentation can be decoupled without editing game.js or index.html.
     const script = document.createElement('script');
-    script.src = 'js/inventory-ui.js?v=20270101hc37067c';
+    script.src = 'js/inventory-ui.js?v=20270102h14d571f';
     script.async = false;
     script.onload = () => window.InventoryUI?.init?.(inventoryUiDeps());
     script.onerror = () => {
@@ -1681,6 +1681,10 @@
       cell.setAttribute('data-key', slot); // Restores the same tool slot after its card rebuilds.
       if (def) {
         renderToolIcon(cell, def);
+        const name = document.createElement('span'); // Same compact name row as worn clothing, separate from slot type.
+        name.className = 'ies-cloth-name';
+        name.textContent = def.label;
+        cell.appendChild(name);
         const unBtn = document.createElement('button');
         unBtn.className = 'ies-unequip'; unBtn.textContent = '✕'; unBtn.title = 'Unassign ' + def.label;
         unBtn.addEventListener('click', (e) => { e.stopPropagation(); unequipItem(slot); });
@@ -1987,7 +1991,18 @@
     if (typeof document !== 'undefined') buildEquipmentSlots();
   }
 
+  // Shop pickers use the same live assignments and individual garment identity as Gear.
+  function equippedGearSnapshot() {
+    const gear = deps?.getGearInventory?.() || {}; // The live character gear owns archive flags and individual worn articles.
+    const slots = { ...deps?.equipmentSlots }; // Snapshot once per menu rebuild, not once per candidate.
+    for (const slot of Object.keys(slots)) if (isToolArchived(slots[slot], gear)) slots[slot] = null;
+    const worn = Object.values(gear.clothing || {}).filter(item => item && !isClothingArchived(item));
+    return { slots, toolKeys: new Set(Object.values(slots).filter(Boolean)),
+      clothingKeys: new Set(worn.map(item => item.uid || item)) };
+  }
+
   window.EquipmentPanel = {
+    equippedGearSnapshot,
     init,
     ensureStarterFlute,
     dispelCurse,

@@ -980,12 +980,13 @@
   // detail panel with Temper status and the finish chooser.
   function smithyGearItems() {
     if (!deps) return [];
+    const equipped = window.EquipmentPanel?.equippedGearSnapshot?.(); // Distinguish worn articles from identical owned copies.
     return ownedMetalArmor().map(item => {
       normalizeItem(item);
       const blueprint = blueprintForItem(item);
       const label = metalDef(item.metalKey).label + ' ' + (blueprint?.label || item.baseLabel || 'Metal Armor');
       const previewKey = 'armor:' + (item.uid || item.cosmeticId); // Duplicate armor recipes still have distinct saved articles.
-      return { key: previewKey, label, icon: blueprint?.icon || '🛡', visual: choice => armorPreview(item, choice, label),
+      return { key: previewKey, label, equipped: equipped?.clothingKeys.has(item.uid || item), icon: blueprint?.icon || '🛡', visual: choice => armorPreview(item, choice, label),
         renderDetail: host => renderSmithyGearDetail(host, item, previewKey, label) };
     });
   }

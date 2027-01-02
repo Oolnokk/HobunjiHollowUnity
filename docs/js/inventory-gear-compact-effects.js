@@ -31,15 +31,18 @@
     style.textContent = `
       /* Gear gets three horizontal regions: scrollable summary, roomy owned inventory, compact non-scrolling item detail. */
       #mpInventory.inv-mode-gear .inv-equip-section {
+        /* One edge for equipped slots and all owned item tiles; enough room for compact labels and archive actions. */
+        --gear-cell:min(clamp(64px,calc(3 * var(--inv-row)),76px),max(28px,calc(13 * var(--inv-col) - 15px)));
+        --gear-tile-gap:max(2px,calc(.5 * var(--inv-gap)));
         left:calc(1 * var(--inv-col)) !important;
         top:calc(4 * var(--inv-row)) !important;
-        width:calc(40 * var(--inv-col)) !important;
+        width:calc(36 * var(--inv-col)) !important;
         height:auto !important; /* The designed 23 rows are a cap: a pane shorter than the 28-row model must clip INSIDE the section, not below #mpInventory's overflow edge. */
         bottom:0 !important;
         max-height:calc(23 * var(--inv-row)) !important;
         display:grid !important;
-        grid-template-columns:minmax(0,.82fr) minmax(0,1.68fr) !important;
-        gap:calc(.8 * var(--inv-gap)) !important;
+        grid-template-columns:minmax(0,13fr) minmax(0,23fr) !important;
+        gap:calc(.5 * var(--inv-gap)) !important;
         padding:0 !important;
         background:transparent !important;
         overflow:hidden !important;
@@ -54,9 +57,9 @@
         min-height:0 !important;
         height:100% !important;
         max-height:none !important;
-        gap:calc(.8 * var(--inv-gap)) !important;
+        gap:calc(.5 * var(--inv-gap)) !important;
         margin:0 !important;
-        padding:calc(.55 * var(--inv-gap)) !important;
+        padding:calc(.35 * var(--inv-gap)) !important;
         border:1px solid #ffffff17 !important;
         border-radius:var(--inv-radius) !important;
         background:#00000018 !important;
@@ -68,8 +71,8 @@
         flex:0 0 auto;
         min-width:0;
         display:grid;
-        grid-template-columns:repeat(2,minmax(0,1fr));
-        gap:calc(.7 * var(--inv-gap));
+        grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--gear-cell)),1fr));
+        gap:var(--gear-tile-gap);
         align-items:start;
       }
       #mpInventory.inv-mode-gear .gear-slot-pair > .gear-loadout-column {
@@ -82,16 +85,36 @@
         line-height:1;
       }
       #mpInventory.inv-mode-gear .gear-slot-pair .inv-equip-row {
-        gap:2px !important;
+        display:grid !important;
+        grid-template-columns:repeat(auto-fill,min(100%,var(--gear-cell)));
+        gap:var(--gear-tile-gap) !important;
         overflow:visible !important;
       }
       #mpInventory.inv-mode-gear .gear-slot-pair .inv-equip-slot {
-        flex:0 0 calc(1.45 * var(--inv-row)) !important;
-        min-height:calc(1.45 * var(--inv-row)) !important;
-        padding:1px 2px !important;
+        flex:none !important;
+        flex-direction:column;
+        justify-content:center;
+      }
+      #mpInventory.inv-mode-gear .gear-slot-pair :is(.ies-sprite,.ies-cloth-sprite) {
+        width:55%; height:55%; min-height:0; flex:0 1 auto;
+      }
+      #mpInventory.inv-mode-gear .gear-slot-pair .ies-cloth-name {
+        flex:0 0 auto;
+        max-width:100%;
+        font-size:var(--inv-font-xs);
+        line-height:1;
+        display:-webkit-box;
+        -webkit-box-orient:vertical;
+        -webkit-line-clamp:2;
+        overflow-wrap:anywhere;
+        white-space:normal;
+        overflow:hidden;
       }
       #mpInventory.inv-mode-gear .gear-slot-pair .ies-label {
+        flex:0 0 auto;
         min-width:0;
+        max-width:100%;
+        text-align:center;
         white-space:nowrap;
         overflow:hidden;
         text-overflow:ellipsis;
@@ -195,7 +218,7 @@
         overflow:visible !important;
       }
 
-      /* Owned tools/clothing become the middle inventory and get most of the usable Gear width. */
+      /* Owned tools/clothing use one square size across ordinary, nested and archived groups. */
       #mpInventory.inv-mode-gear .gear-owned-section.gear-middle-inventory {
         position:relative !important;
         z-index:0;
@@ -205,7 +228,7 @@
         height:100% !important;
         max-height:none !important;
         margin:0 !important;
-        padding:calc(.55 * var(--inv-gap)) !important;
+        padding:calc(.35 * var(--inv-gap)) !important;
         border:1px solid #ffffff17;
         border-radius:var(--inv-radius);
         background:#00000018;
@@ -214,23 +237,53 @@
         scrollbar-width:thin;
       }
       #mpInventory.inv-mode-gear .gear-middle-inventory .gear-owned-group + .gear-owned-group {
-        margin-top:calc(1.2 * var(--inv-gap)) !important;
+        margin-top:calc(.6 * var(--inv-gap)) !important;
       }
       #mpInventory.inv-mode-gear .gear-middle-inventory .inv-equip-label {
-        margin:0 0 calc(.55 * var(--inv-gap)) !important;
+        margin:0 0 calc(.35 * var(--inv-gap)) !important;
         padding:1px 2px;
       }
-      #mpInventory.inv-mode-gear .gear-middle-inventory .inv-equip-row {
-        display:grid !important;
-        grid-template-columns:repeat(auto-fill,minmax(calc(7.4 * var(--inv-col)),1fr)) !important;
-        gap:calc(.75 * var(--inv-gap)) !important;
+      #mpInventory.inv-mode-gear .gear-middle-inventory :is(.inv-equip-row,.clothing-nest-body) {
+        display:grid;
+        grid-template-columns:repeat(auto-fill,min(100%,var(--gear-cell))) !important;
+        gap:var(--gear-tile-gap) !important;
         min-height:0 !important;
+        align-content:start;
       }
-      #mpInventory.inv-mode-gear .gear-middle-inventory .inv-equip-slot {
-        min-height:calc(3.35 * var(--inv-row)) !important;
+      #mpInventory.inv-mode-gear .gear-middle-inventory .clothing-nest-body { padding:var(--gear-tile-gap); }
+      #mpInventory.inv-mode-gear .gear-middle-inventory .clothing-nest-body[hidden] { display:none !important; }
+      #mpInventory.inv-mode-gear :is(.gear-middle-inventory,.gear-slot-pair) .inv-equip-slot:not(.trinket-inventory-row) {
+        box-sizing:border-box;
+        width:var(--gear-cell) !important;
+        max-width:100%;
+        height:var(--gear-cell) !important;
+        min-height:0 !important;
+        padding:1px;
+        gap:0;
+        border-radius:calc(.65 * var(--inv-radius));
+      }
+      #mpInventory.inv-mode-gear .gear-middle-inventory .gear-archiveable-cell :is(.ies-sprite,.ies-cloth-sprite) {
+        width:50% !important;
+        height:auto !important;
+        min-height:0;
+        flex:1 1 0;
+        object-fit:contain;
+      }
+      #mpInventory.inv-mode-gear .gear-middle-inventory .gear-archiveable-cell :is(.ies-label,.ies-mastery,.gear-owned-clothing-name) {
+        flex:0 0 auto;
+        max-width:100%;
+        line-height:1;
+        white-space:nowrap;
+        overflow:hidden;
+        text-overflow:ellipsis;
+      }
+      #mpInventory.inv-mode-gear .gear-middle-inventory .gear-archive-action {
+        min-height:0 !important;
+        padding:1px 2px;
+        max-width:100%;
       }
 
-      /* The Gear-only item-detail panel is ~70% of its original 17-column width: 12 columns. */
+      /* The space reclaimed from the inventory widens the existing item-detail panel. */
       #mpInventory.inv-mode-gear .inv-info {
         --gear-info-font:9px;
         --gear-info-gap:2px;
@@ -238,8 +291,8 @@
         --gear-info-icon-height:calc(3.2 * var(--inv-row));
         --gear-info-icon-font:28px;
         --gear-info-button-height:22px;
-        left:calc(42 * var(--inv-col)) !important;
-        width:calc(12 * var(--inv-col)) !important;
+        left:calc(38 * var(--inv-col)) !important;
+        width:calc(16 * var(--inv-col)) !important;
         padding:var(--gear-info-pad) !important;
         gap:var(--gear-info-gap) !important;
         overflow:hidden !important;
@@ -606,6 +659,12 @@
       snapshot.ownedScrollTop = owned?.scrollTop || 0;
       snapshot.scrollRestorePending = !!pendingGearScroll;
       snapshot.detailWidth = Number((info?.getBoundingClientRect?.().width || 0).toFixed?.(2) || 0);
+      const tileBounds = selector => { // Only the explicitly requested mobile diagnostic samples tile geometry.
+        const rect = observedSection?.querySelector?.(selector)?.getBoundingClientRect?.();
+        return rect ? { width:Math.round(rect.width), height:Math.round(rect.height) } : null;
+      };
+      snapshot.equippedTile = tileBounds('.gear-slot-pair .inv-equip-slot');
+      snapshot.ownedTile = tileBounds('.gear-middle-inventory .inv-equip-slot:not(.trinket-inventory-row)');
     }
     return snapshot;
   }

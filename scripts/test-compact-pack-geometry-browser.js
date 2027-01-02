@@ -18,6 +18,8 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const base = read('docs/style.css');
 const theme = read('docs/gameplay-ui-theme.css');
 const source = read('docs/js/inventory-ui.js');
+const gearSource = read('docs/js/inventory-gear-compact-effects.js'); // Real Gear layout stylesheet, measured alongside Pack.
+const gearCss = gearSource.split('style.textContent = \`')[1].split('\`;')[0];
 const html = read('docs/index.html');
 const game = read('docs/game.js'); // The browser fixture runs the real category-selection owner.
 const bindStart = game.indexOf('      function bindPackCategoryTabs(');
@@ -41,7 +43,7 @@ const ordinary = '<button class="inv-item-box"><span class="iib-icon">x</span><s
 const garment = '<button class="inv-item-box pack-clothing-tile">Coat</button>';
 const empty = '<div class="inv-item-box empty"></div>';
 const nest = (id, children) => '<div id="' + id + '" class="clothing-nest clothing-nest-pack" data-ctrl-group><button class="inv-item-box pack-clothing-tile clothing-nest-toggle" data-ctrl-group-open>Coats</button><div class="clothing-nest-body" hidden>' + children + '</div></div>';
-const items = ordinary + garment + nest('outer', nest('inner', garment.repeat(12)) + garment.repeat(4)) + ordinary.repeat(60) + empty.repeat(4); // Two actual levels, enough rows to scroll.
+const items = ordinary + garment + nest('outer', nest('inner', garment.repeat(12)) + garment.repeat(4)) + ordinary.repeat(320) + empty.repeat(4); // Two actual levels, enough rows to scroll.
 const fixtures = [
   { width:1668, height:828, col:46, row:46 },
   { width:2560, height:1080, col:60, row:60 },
@@ -56,7 +58,7 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
       const page = await browser.newPage({viewport:{width:size.width,height:size.height}});
       // Early startup moved base CSS into body, after injected head styles in document order.
       const sheet = css => '<style>' + css + '</style>';
-      await page.setContent('<!doctype html><html><head>' + (lateBase ? sheet(injected) : sheet(base)+sheet(theme)+sheet(injected)) + '</head><body>' +
+      await page.setContent('<!doctype html><html><head>' + (lateBase ? sheet(injected)+sheet(gearCss) : sheet(base)+sheet(theme)+sheet(injected)+sheet(gearCss)) + '</head><body>' +
         (lateBase ? sheet(base)+sheet(theme) : '') + '<div id="menuBackdrop" class="open"></div>' + panel + '</body></html>');
       await page.evaluate(({width,height,col,row,items}) => {
         const root = document.documentElement; // The same virtual 32x18 grid used in gameplay.
@@ -111,13 +113,17 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         assert(v.clientHeight > 0 && v.scrollHeight > v.clientHeight, 'Populated Pack can scroll');
         assert(v.gridWidth <= v.gridClient + 1, 'Grid has no horizontal overflow');
         close(v.ordinary.width,v.ordinary.height,'Ordinary slot is square');
-        assert(v.ordinary.width >= 35, 'Compact slots remain usable on mobile');
+        assert(v.ordinary.width >= 27, 'Compact tiles retain the small-screen floor');
         for (const other of [v.clothing,v.empty,v.outer]) {
           close(v.ordinary.width,other.width,'Tile widths match');
           close(v.ordinary.height,other.height,'Tile heights match');
         }
       };
       const wide = await measure();
+      const gap = Math.max(2, Math.min(5, .10 * size.row)); // Original Pack grid gap.
+      const pad = Math.max(3, Math.min(8, .12 * size.row));
+      const oldEdge = Math.min(Math.max(1, 33 * wide.pane.width / 54 - 2 * pad - 16), Math.max(36, (33 * size.col / 2 - 8 * gap - 2 * pad) / 7));
+      close(wide.ordinary.width, Math.max(28, .5 * oldEdge), 'Pack edge is halved with a mobile floor');
       close(wide.menu.width, Math.min(36*size.col,size.width-24), 'Fluid width wins in either stylesheet order');
       close(wide.backdrop.width,size.width,'Backdrop covers entire window width');
       close(wide.backdrop.height,size.height,'Backdrop covers entire window height');
@@ -179,6 +185,30 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
       });
       assert.equal(await page.locator('#invGridArea').evaluate(el=>getComputedStyle(el).display),'none','Gear still hides the Pack grid');
       for (const id of ['invPackBroadTabs','invPackFilterTabs']) assert.equal(await page.locator('#'+id).evaluate(el=>getComputedStyle(el).display),'none','Gear hides both Pack category bars');
+      // Existing Gear nodes retain their types: equipped and owned squares, nested stacks,
+      // archive actions and non-square trinket rows. Test both stylesheet orders.
+      const gearTile = '<div class="inv-equip-slot gear-archiveable-cell"><span class="ies-label">Copper Axe</span><span class="ies-mastery">Mastery 2/5</span><button class="settings-small-btn gear-archive-action">Stow</button></div>';
+      const gearNest = '<div class="clothing-nest clothing-nest-gear clothing-nest-open"><button class="inv-equip-slot clothing-nest-toggle">Coats</button><div class="clothing-nest-body">' + gearTile + '</div></div>';
+      await page.evaluate(({tile,nest}) => {
+        const section=document.getElementById('invEquipSection');
+        section.innerHTML='<div class="gear-loadout-grid gear-summary-panel"><div class="gear-slot-pair"><div class="gear-loadout-column gear-slot-column"><div class="inv-equip-row"><div class="inv-equip-slot occupied"><span class="ies-label">Axe</span></div></div></div><div class="gear-loadout-column gear-slot-column"><div class="inv-equip-row"><div class="inv-equip-slot">Hat</div></div></div></div></div><div class="gear-owned-section gear-middle-inventory"><div class="gear-owned-group"><div class="inv-equip-row">'+tile+nest+'</div><div class="gear-archive-section"><div class="inv-equip-row">'+tile+'</div></div></div><div class="gear-owned-trinkets"><div class="trinket-inventory-row inv-equip-slot" style="width:100%;height:auto;min-height:0!important">Trinket row</div></div></div>';
+      }, {tile:gearTile,nest:gearNest});
+      const gear = await page.evaluate(() => {
+        const rect = el => { const r=el.getBoundingClientRect(); return {width:r.width,height:r.height,right:r.right,left:r.left}; };
+        const owned=document.querySelector('.gear-middle-inventory');
+        return {slots:[...document.querySelectorAll('#invEquipSection .inv-equip-slot:not(.trinket-inventory-row)')].map(rect),
+          owned:rect(owned), detail:rect(document.querySelector('#invInfo')), workspace:rect(document.querySelector('#invEquipSection')),
+          trinket:rect(owned.querySelector('.trinket-inventory-row')), horizontalOverflow:owned.scrollWidth-owned.clientWidth};
+      });
+      assert(gear.slots.length >= 5 && gear.slots[0].width > 0,'Equipped and owned Gear tiles are visible');
+      for (const slot of gear.slots) {
+        close(slot.width,slot.height,'Every Gear item block is square');
+        close(slot.width,gear.slots[0].width,'Equipped, nested and archived tiles share one edge');
+      }
+      assert(gear.slots[0].width > narrow.ordinary.width,'Gear tiles are larger than Pack tiles');
+      assert(gear.workspace.right <= gear.detail.left+1,'Narrow Gear workspace does not overlap expanded item details');
+      assert(gear.horizontalOverflow <= 1,'Gear collection fits without sideways scrolling');
+      assert(gear.trinket.width > gear.trinket.height, 'Trinket actions remain text rows rather than square tiles');
       await page.close();
     }
     console.log('compact Pack geometry and startup cascade passed');

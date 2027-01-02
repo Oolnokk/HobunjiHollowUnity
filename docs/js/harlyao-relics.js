@@ -632,6 +632,7 @@
 
   // ── Garanki's panel (mpGarankiEnchanter) ────────────────────────
   let selectedWeaponKey = null;
+  let lastPanelEpoch = 0; // Main-menu entries reset the selector; apply/remove and other redraws retain it.
 
   function button(label, onClick, disabled = false) {
     const b = document.createElement('button');
@@ -705,12 +706,25 @@
     return ability?.label ? `${slotId.toUpperCase()} · ${ability.label}` : slotId.toUpperCase();
   }
 
-  function render() {
+  function enchantmentServiceChoices() {
+    const es = ES();
+    const weapons = enchantableWeaponKeys().filter(key => feyServiceUnlocked() || (gear()?.harlyaoRelics?.[itemKeyForService(key)]?.origin !== 'Fey' && gear()?.captainModularWeapons?.[itemKeyForService(key)]?.origin !== 'Fey')); // Hidden Fey gear cannot enter the service panel before the dialogue unlock.
+    const slots = window.EquipmentPanel?.equippedGearSnapshot?.().slots; // Mode-specific assignment: a dual-use weapon may be equipped in only one slot.
+    const equipped = new Set([slots ? slots.weapon : window.Combat?.deps?.currentWeaponKey?.(),
+      slots?.ranged && es?.rangedKey?.(slots.ranged)].filter(Boolean));
+    weapons.sort((a, b) => Number(equipped.has(b)) - Number(equipped.has(a)));
+    return { weapons, equipped };
+  }
+
+  function render({ resetSelection = false } = {}) {
     if (typeof document === 'undefined') return;
     const goldEl = document.getElementById('gkGoldDisplay');
     if (goldEl) goldEl.innerHTML = `${deps?.inventory?.gold || 0}<span class="wallet-unit">g</span>`;
     const list = document.getElementById('garankiEnchanterList');
     if (!list || !deps) return;
+    const epoch = window.MenuPanelRenderers?.renderEpoch?.('garankiEnchanter') || 0; // Only actual panel entries reset the selected item.
+    resetSelection ||= epoch !== lastPanelEpoch;
+    lastPanelEpoch = epoch;
     list.innerHTML = '';
     const es = ES();
     const defs = es?.DEFINITIONS || {};
@@ -766,11 +780,10 @@
     // Enchant a weapon
     list.appendChild(heading('Enchant a weapon'));
     if (window.DelversGuild && !window.DelversGuild.canEnchant()) list.appendChild(note('New enchanting is illegal. Bring Garanki four distinct artifacts and speak with him privately at his tent to earn his trust.'));
-    const weapons = enchantableWeaponKeys().filter(key => feyServiceUnlocked() || (gear()?.harlyaoRelics?.[itemKeyForService(key)]?.origin !== 'Fey' && gear()?.captainModularWeapons?.[itemKeyForService(key)]?.origin !== 'Fey')); // Hidden Fey gear cannot enter the service panel before the dialogue unlock.
+    const { weapons, equipped } = enchantmentServiceChoices();
     if (!weapons.length) { list.appendChild(note('You own no weapons.')); return; }
-    const equipped = window.Combat?.deps?.currentWeaponKey?.();
-    if (!weapons.includes(selectedWeaponKey)) selectedWeaponKey = weapons.includes(equipped) ? equipped : weapons[0];
-    const weaponSelect = select(weapons.map(key => ({ value: key, label: (deps.TOOL_ITEM_DEFS[itemKeyForService(key)]?.label || itemKeyForService(key)) + (es?.isRangedKey?.(key) ? ' (Ranged)' : '') })), selectedWeaponKey);
+    if (resetSelection || !weapons.includes(selectedWeaponKey)) selectedWeaponKey = weapons[0];
+    const weaponSelect = select(weapons.map(key => ({ value: key, label: (deps.TOOL_ITEM_DEFS[itemKeyForService(key)]?.label || itemKeyForService(key)) + (es?.isRangedKey?.(key) ? ' (Ranged)' : '') + (equipped.has(key) ? ' · Equipped' : '') })), selectedWeaponKey);
     weaponSelect.addEventListener('change', () => { selectedWeaponKey = weaponSelect.value; render(); });
     list.appendChild(weaponSelect);
     if (es) {
@@ -888,6 +901,7 @@
     applyFlourish,
     clearSlot,
     ownedWeaponKeys,
+    __test: { enchantmentServiceChoices },
     delverCredit,stoneRank,stoneRadius,upgradeStone,creditCandidates,surrenderForCredit,isDelverRedeemed,
     debugSnapshot,
   });

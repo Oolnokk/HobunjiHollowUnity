@@ -563,6 +563,7 @@
       const def = deps.TOOL_ITEM_DEFS[itemKey];
       return {
         id: 'tool:' + itemKey,
+        itemKey, // Physical assignment key for the equipped-first picker.
         group: toolGroup(def),
         label: def.label,
         carving: () => toolCarving(itemKey),
@@ -574,6 +575,7 @@
       const system = window.ClothingWeavingSystem;
       return {
         id: 'clothing:' + (item.uid || index),
+        clothingKey: item.uid || item, // Distinguishes individually worn garments.
         group: 'Clothing',
         label: item.label || item.name || system.baseCosmeticId(item),
         carving: () => item.carving || null,
@@ -581,7 +583,10 @@
         apply: next => setClothingCarving(copies, next),
       };
     });
-    return [...tools.filter(piece => piece.group === 'Weapons / Tools'), ...tools.filter(piece => piece.group === 'Instruments'), ...clothing];
+    const equipped = window.EquipmentPanel?.equippedGearSnapshot?.(); // Read after async clothing resolution so the latest assignments win.
+    return [...tools.filter(piece => piece.group === 'Weapons / Tools'), ...tools.filter(piece => piece.group === 'Instruments'), ...clothing]
+      .map(piece => ({ ...piece, equipped: !!(equipped?.toolKeys.has(piece.itemKey) || equipped?.clothingKeys.has(piece.clothingKey)) }))
+      .sort((a, b) => Number(b.equipped) - Number(a.equipped));
   }
 
   // Tool sprites are mostly empty canvas; trim to the art so the carving reads.
@@ -813,8 +818,8 @@
         note.textContent = 'You own nothing with wood to carve.';
         return showMessage('Nothing to preview.');
       }
-      for (const label of ['Weapons / Tools', 'Instruments', 'Clothing']) {
-        const entries = pieces.filter(entry => entry.group === label); // Native select options remain controller-accessible; omit empty sections.
+      for (const label of ['Equipped / Worn', 'Weapons / Tools', 'Instruments', 'Clothing']) {
+        const entries = pieces.filter(entry => label === 'Equipped / Worn' ? entry.equipped : !entry.equipped && entry.group === label); // Native select options remain controller-accessible; omit empty sections.
         if (!entries.length) continue;
         const group = Object.assign(document.createElement('optgroup'), { label });
         for (const entry of entries) {
@@ -830,7 +835,7 @@
 
   const api = {
     TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolGroup, clothingLayerHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
-    resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, carveLayers, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
+    resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, carveLayers, init, openStation, close, toolCarving, setToolCarving, setClothingCarving, __test: { stationPieces },
   };
   window.WoodEngraving = api;
 })();

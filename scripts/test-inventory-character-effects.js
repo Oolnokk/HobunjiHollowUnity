@@ -25,7 +25,7 @@ assert.match(loaderSource, /hud-x-control-polish\.js\?v=[A-Za-z0-9_.-]+/, 'comba
 assert.match(gearLayoutSource, /const VERSION = 2;/, 'Gear layout module exposes the three-panel layout revision');
 
 // Gear workspace regression: the old four-across loadout is reflowed into a left summary rail,
-// the owned gear collection is the wide middle panel, and the existing right info panel narrows to 12/17 of its old width.
+// the owned gear collection is the wide middle panel, and the existing right info panel uses the space reclaimed by smaller gear tiles.
 assert.match(
   gearLayoutSource,
   /slotPair\.append\(toolSlots, clothingSlots\);[\s\S]*?summary\.querySelector\('\.gear-flask-loadout'\);[\s\S]*?summary\.replaceChildren\(slotPair,\s*\.\.\.\(flaskLoadout\s*\?\s*\[flaskLoadout\]\s*:\s*\[\]\),\s*toolStats,\s*outfitStats\);/,
@@ -33,7 +33,7 @@ assert.match(
 );
 assert.match(
   gearLayoutSource,
-  /#mpInventory\.inv-mode-gear \.inv-equip-section \{[\s\S]*?top:calc\(4 \* var\(--inv-row\)\) !important;[\s\S]*?width:calc\(40 \* var\(--inv-col\)\) !important;[\s\S]*?display:grid !important;/,
+  /#mpInventory\.inv-mode-gear \.inv-equip-section \{[\s\S]*?top:calc\(4 \* var\(--inv-row\)\) !important;[\s\S]*?width:calc\(36 \* var\(--inv-col\)\) !important;[\s\S]*?display:grid !important;/,
   'Gear workspace uses the freed Pack-only rows and becomes a two-column summary-plus-inventory workspace',
 );
 assert.match(
@@ -43,8 +43,8 @@ assert.match(
 );
 assert.match(
   gearLayoutSource,
-  /#mpInventory\.inv-mode-gear \.gear-slot-pair \{[\s\S]*?grid-template-columns:repeat\(2,minmax\(0,1fr\)\);/,
-  'tool slots and clothing slots sit side by side at the top of the left rail',
+  /#mpInventory\.inv-mode-gear \.gear-slot-pair \{[\s\S]*?grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,var\(--gear-cell\)\),1fr\)\);/,
+  'tool slots and clothing slots reflow at narrow widths at the top of the left rail',
 );
 assert.match(
   gearLayoutSource,
@@ -63,8 +63,8 @@ assert.match(
 );
 assert.match(
   gearLayoutSource,
-  /#mpInventory\.inv-mode-gear \.inv-info \{[\s\S]*?left:calc\(42 \* var\(--inv-col\)\) !important;[\s\S]*?width:calc\(12 \* var\(--inv-col\)\) !important;/,
-  'Gear item detail is narrowed from 17 columns to 12 columns, approximately 70 percent of its old width',
+  /#mpInventory\.inv-mode-gear \.inv-info \{[\s\S]*?left:calc\(38 \* var\(--inv-col\)\) !important;[\s\S]*?width:calc\(16 \* var\(--inv-col\)\) !important;/,
+  'Gear item detail expands from 12 to 16 columns',
 );
 assert.match(
   gearLayoutSource,

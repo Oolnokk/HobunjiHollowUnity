@@ -405,6 +405,7 @@
   let activeTab = 'forge';
   let forgeMetal = null; // Selected metal on the Forge page.
   let gearSelection = null; // Preview key of the owned item open on My Gear.
+  let lastPanelEpoch = 0; // Changes only when the main menu dispatches this panel, not when an action redraws it.
 
   function finishStatusText(itemKey) {
     const plating = deps.toolPlating(itemKey);
@@ -577,24 +578,32 @@
     panel.appendChild(card);
   }
 
-  function renderGearTab(panel) {
-    const ui = window.SmithyMenuUI;
+  function gearEntries() {
     const gearInventory = deps.getGearInventory();
     const tools = Object.keys(gearInventory?.tools || {}).filter(key => gearInventory.tools[key] && deps.TOOL_ITEM_DEFS[key]?.metalKey);
-    const entries = [
-      ...tools.map(itemKey => ({ key: 'tool:' + itemKey, label: deps.TOOL_ITEM_DEFS[itemKey].label, icon: deps.TOOL_ITEM_DEFS[itemKey].icon,
+    const equipped = window.EquipmentPanel?.equippedGearSnapshot?.(); // Current gear assignments, independent of acquisition order.
+    return [
+      ...tools.map(itemKey => ({ key: 'tool:' + itemKey, label: deps.TOOL_ITEM_DEFS[itemKey].label, icon: deps.TOOL_ITEM_DEFS[itemKey].icon, equipped: equipped?.toolKeys.has(itemKey),
         visual: () => toolPreview(itemKey), renderDetail: host => renderToolDetail(host, itemKey, 'tool:' + itemKey) })),
       ...(window.MetalArmorSystem?.smithyGearItems?.() || []),
-    ];
+    ].sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped));
+  }
+
+  function renderGearTab(panel, resetSelection = false) {
+    const ui = window.SmithyMenuUI;
+    const entries = gearEntries(); // Re-evaluate eligibility and equipped order after every rebuild.
     if (!entries.length) { panel.appendChild(ui.el('p', 'smithy-hint', 'Nothing smithed yet. Weapons and metal clothing you own appear here for finishes and reforging.')); return; }
-    if (!entries.some(entry => entry.key === gearSelection)) gearSelection = entries[0].key;
+    if (resetSelection || !entries.some(entry => entry.key === gearSelection)) gearSelection = entries[0].key;
     panel.appendChild(ui.pictureGrid({ label: `Your metal gear · Motes of Prowess: ${Math.max(0, Number(gearInventory?.motesOfProwess) || 0)}`,
-      items: entries.map(entry => ({ key: entry.key, label: entry.label, icon: entry.icon, visual: entry.visual })),
+      items: entries.map(entry => ({ key: entry.key, label: entry.label, icon: entry.icon, note: entry.equipped ? "Equipped" : "", visual: entry.visual })),
       value: gearSelection, onPick: key => { gearSelection = key; renderMetalCraftShopPage(); window.SmithyItemPreview?.saved(key); } }));
     entries.find(entry => entry.key === gearSelection).renderDetail(panel);
   }
 
-  function renderMetalCraftShopPage() {
+  function renderMetalCraftShopPage({ resetSelection = false } = {}) {
+    const epoch = window.MenuPanelRenderers?.renderEpoch?.('metalCraftShop') || 0; // A newly opened shop starts at equipped gear.
+    resetSelection ||= epoch !== lastPanelEpoch;
+    lastPanelEpoch = epoch;
     window.WeaponTrustVisits?.syncSmithingShapeUnlocks?.();
     if (!deps.UNLOCKED_TOOL_SHAPES.includes(metalCraftActiveShape)) metalCraftActiveShape = deps.UNLOCKED_TOOL_SHAPES[0];
     const goldEl = document.getElementById('mcGoldDisplay');
@@ -624,7 +633,7 @@
     if (activeTab === 'forge') renderForgeTab(panel);
     else if (activeTab === 'foundry') window.FoundryShop.render(panel);
     else if (activeTab === 'armor') window.MetalArmorSystem?.renderSmithyCraftSection?.(panel); // Registered armor blueprints can occupy any clothing slot; finishes for owned pieces live under My Gear.
-    else renderGearTab(panel);
+    else renderGearTab(panel, resetSelection || !sameTab);
     window.SmithyItemPreview?.finish();
     if (scrollHost) scrollHost.scrollTop = scrollTop;
   }
@@ -633,6 +642,6 @@
     init,
     render: renderMetalCraftShopPage,
     refreshAllMetalToolWorldTextures,
-    __test: Object.freeze({ craftMetalTool, resolvedForEditing, updateToolPatternPlacement, cosmeticFinishUnlocks, unlockCosmeticFinish, applyMetalToolPlating, COSMETIC_FINISH_MOTE_COST }),
+    __test: Object.freeze({ gearEntries, craftMetalTool, resolvedForEditing, updateToolPatternPlacement, cosmeticFinishUnlocks, unlockCosmeticFinish, applyMetalToolPlating, COSMETIC_FINISH_MOTE_COST }),
   };
 })();
