@@ -16,7 +16,7 @@ assert.doesNotMatch(stableSource, /ride\.def\s*=\s*\{\s*\.\.\.oldDef/, 'Fleet St
 assert.match(pixelProbeSource, /Mount speed sources: playerRun=/, 'Pixel Probe exposes live inherited run speed on phones');
 assert.match(pixelProbeSource, /Enemy pursuit: last=/, 'Pixel Probe exposes resolved enemy pursuit speed on phones');
 
-const mountStart = mountSource.indexOf('function currentPlayerRunningSpeedPxS()');
+const mountStart = mountSource.indexOf('const cargoSpeedMultiplier =');
 const mountEnd = mountSource.indexOf('function mountedMeleeStaminaMultiplier()', mountStart);
 assert(mountStart > 0 && mountEnd > mountStart, 'real mounted speed helpers are extractable');
 let liveRun = 238; // Changes the player's hypothetical live running target between reads.
@@ -42,6 +42,11 @@ liveRun = 0;
 assert.equal(mountHelpers.mountedTopSpeedPxS(), 0, 'zero-speed player effects cannot accidentally reenable riding movement');
 mountContext.window.CompanionMovementSpeed = null;
 assert(Math.abs(mountHelpers.mountedTopSpeedPxS() - 238 * 1.1 * 1.2) < 1e-9, 'standalone tools retain a safe base-speed fallback');
+for (const cargoMultiplier of [0.5, 0.25]) {
+  mountContext.window.Shattercasks = { tradeCargoSpeedMultiplier: () => cargoMultiplier }; // Actual helper reads the live personal-load multiplier.
+  assert(Math.abs(mountHelpers.mountedTopSpeedPxS() - 238 * 1.1 * 1.2 * cargoMultiplier) < 1e-9, 'fallback inherits cargo penalty exactly once');
+}
+delete mountContext.window.Shattercasks;
 
 const moveStart = gameSource.indexOf('function moveCreatureToward(c, tx, ty, speed, dt, movementOptions = null)');
 const moveEnd = gameSource.indexOf('\n      // Grid-walkability predicate', moveStart);

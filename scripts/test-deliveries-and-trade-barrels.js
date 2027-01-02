@@ -21,7 +21,7 @@ function world({ store = {}, save = {} } = {}) {
     registerBurdenFactory: (kind, make) => factories.set(kind, make),
     async createHangingBurden(options) {
       const built = await factories.get(options.kind)(options);
-      if (!built) return null;
+      if (!built || options.isCurrent?.() === false) return null;
       const position = new Vector3(options.x, options.y, options.z);
       const burden = { id: options.id, kind: options.kind, payloadId: built.payloadId, mapId: options.mapId, primaryInteraction: built.primaryInteraction,
         carried: false, group: { parent: {}, position, getWorldPosition: () => position, removeFromParent() { this.parent = null; } } };
@@ -31,7 +31,7 @@ function world({ store = {}, save = {} } = {}) {
     discardBurden(burden) { burden.exploded = true; if (held === burden) held = null; if (back === burden) back = null; },
     isPlayerCarried: burden => burden === held || burden === back,
     isRegisteredBurden: burden => !burden.exploded && !!burden.group?.parent,
-    heldBurdenInfo: () => held && { payloadId: held.payloadId }, backCarriedInfo: () => back && { payloadId: back.payloadId },
+    heldBurdenInfo: () => held && { payloadId: held.payloadId, kind: held.kind }, backCarriedInfo: () => back && { payloadId: back.payloadId, kind: back.kind },
     pickUp(burden) { if (held) return false; held = burden; burden.carried = true; return true; },
     stowOnBack() { if (!held || back) return false; back = held; held = null; return true; },
     takeFromBack() { if (!back || held) return false; held = back; back = null; return true; },
@@ -118,14 +118,18 @@ function world({ store = {}, save = {} } = {}) {
   const commit = next => { if (state.failSaves) return false; state.store = clone(next); return true; };
   const shared = {
     TILE, player: state.player, inventory: state.inventory, calendar: (state.calendar ||= { day: 3 }), camera: {}, showToast: message => toasts.push(message),
-    openSpot: (x, z, from = 0) => ({ x: Math.floor(x) + from + 0.5, z: Math.floor(z) + 0.5 }), walkable: () => true,
+    openSpot: (x, z, from = 0, excluded = []) => {
+      let col = Math.floor(x) + from + 0.5; // Deterministic alternative for dual travel drops.
+      while (excluded.some(spot => spot.x === col && spot.z === Math.floor(z) + 0.5)) col++;
+      return { x: col, z: Math.floor(z) + 0.5 };
+    }, walkable: () => true,
     getArea: () => state.area, getScene: () => ({ add() {} }), groundY: () => 0, playerTile: () => ({ x: state.player.x / TILE, z: state.player.y / TILE }),
     worldId: () => 'world', loadStore: () => clone(state.store), saveStore: commit, commitStore: commit, ready: () => true, paused: () => false,
     refreshInventory() {}, isZoneArea: id => id.startsWith('zone'), isPlayerInCombat: () => false, areaLabel: id => id, random: () => state.random,
   };
   const hostiles = new Set();
   const travel = (c, x, y, speed, dt) => { const d = Math.hypot(x - c.x, y - c.y), step = Math.min(d, speed * dt); if (!(d > 0)) return false; c.x += (x - c.x) / d * step; c.y += (y - c.y) / d * step; c.avatarRef.group.position.set(c.x / TILE, 0.5, c.y / TILE); return true; };
-  window.PersistentBurdens.init({ ...shared, loadWagons: () => state.wagons || [], zoneIds: () => ['zoneA', 'zoneB'], farthestSpot: () => ({ x: 9.5, z: 9.5 }) });
+  window.PersistentBurdens.init({ ...shared, loadWagons: () => state.wagons || [], isExteriorArea: id => id === 'farm' || id === 'town' || id.startsWith('zone'), travelDropOrigin: () => state.travelOrigin || (state.area === 'farm' || state.area === 'town' || state.area.startsWith('zone') ? { area: state.area, x: state.player.x / TILE, z: state.player.y / TILE } : null), zoneIds: () => ['zoneA', 'zoneB'], farthestSpot: () => ({ x: 9.5, z: 9.5 }) });
   window.BurdenDeliveries.init({ ...shared, layout: id => ({ anchors: { chiefCamp: { col: 20, row: 20 }, ikmcDepotA: { col: 40, row: 5 }, slagothimPost: { col: 60, row: 60 } } }) });
   window.TradeBarrels.init({ ...shared, itemDefs, itemIcon: () => '', applySpriteIcon() {}, clampStack(key) { if (!state.inventory[key]) delete state.inventory[key]; }, canUseStorage: () => state.canUseStorage !== false, coopTile: () => ({ x: 5.5, z: 5.5 }) });
   window.BarrelRaiders.init({ ...shared, hostileObjects: hostiles, makeCreatureEntity: (kind, x, y) => ({ kind, x, y, health: 10 }), despawnCreature() {}, travel, travelAim: () => 0 });
@@ -332,7 +336,7 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     const record = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(4), area: 'zoneB', x: 30.5, z: 30.5 }); await w.run(1);
     w.hold(w.burdens.live(record));
     const raid = await w.raiders.start({ mounted: false });
-    assert.equal(raid.members.length, 3);
+    assert.equal(raid.members.length, 2, 'personal cargo attracts half the regular crew, rounded up');
     assert.equal(raid.members.filter(c => c.banditRank === 'flasker').length, 1);
     assert.ok(raid.members.every(c => c.def.banditFlaskLoadout.includes('blastingFlask') && !c.mountSpecies), 'everyone has a blasting flask');
     await w.run(1); assert.ok(raid.members.every(c => c.state === 'chase'));
@@ -440,6 +444,88 @@ const camp = (id, x, z, extra = {}) => ({ instance: { id, site: { x: x - 2, y: z
     const over = w.barrels.devOrder({ sender: 'ikmc', category: 'rawCloth', amount: 5, containers: 4, townValue: 0 });
     w.state.received = w.state.sent.slice();
     assert.equal(w.barrels.accept(over.id).ok, false, 'active-container cap at snapshot Town Value');
+  }
+  { // Fast travel: both personal slots are persisted at the original outdoor spot before teleporting.
+    const w = world(); w.state.area = 'zoneA'; w.move(12, 14);
+    const first = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(9), area: 'zoneA', x: 6, z: 6 });
+    const second = w.burdens.create({ kind: 'tradeBarrel', data: { ...barrelData(3), container: 'crate' }, area: 'zoneA', x: 7, z: 6 });
+    const wagon = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(5), area: 'zoneA', x: 8, z: 6 });
+    await w.run(1);
+    assert(w.hold(w.burdens.live(first))); assert(w.window.Shattercasks.stowOnBack()); assert(w.hold(w.burdens.live(second)));
+    Object.assign(w.burdens.live(wagon), { plinthAttached: true, plinthSurfaceId: 'wagon-bed' });
+    w.state.wagons = [{ cargo: [{ payloadId: wagon.id }] }];
+    w.pagehide();
+    w.state.failSaves = true;
+    assert.equal(w.burdens.dropTradeCargoForTravel(), false, 'do not travel after an unsuccessful commit');
+    assert.equal(w.window.Shattercasks.backCarriedInfo().payloadId, first.id);
+    assert.equal(w.window.Shattercasks.heldBurdenInfo().payloadId, second.id);
+    w.state.failSaves = false;
+    assert(w.burdens.dropTradeCargoForTravel());
+    assert.equal(w.window.Shattercasks.backCarriedInfo(), null); assert.equal(w.window.Shattercasks.heldBurdenInfo(), null);
+    const dropped = [w.burdens.get(first.id), w.burdens.get(second.id)];
+    same(dropped.map(r => [r.where, r.dropped, r.at.area, r.at.z]), [['ground', true, 'zoneA', 14.5], ['ground', true, 'zoneA', 14.5]]);
+    assert.notEqual(dropped[0].at.x, dropped[1].at.x);
+    assert.equal(w.burdens.get(wagon.id).where, 'wagon');
+    assert.equal(w.deliveries.mapMarkers('zoneA').filter(marker => marker.id.startsWith('lost:')).length, 2);
+    assert.ok(w.deliveries.mapMarkers('zoneA').some(marker => marker.label === 'Your crate (left behind)'));
+    const again = world({ store: w.state.store, save: { wagons: w.state.wagons } });
+    await again.run(1);
+    assert.equal(again.window.Shattercasks.backCarriedInfo(), null);
+    assert.equal(again.burdens.live(again.burdens.get(first.id)), null);
+    again.state.area = 'zoneA'; await again.run(1);
+    assert(again.hold(again.burdens.live(again.burdens.get(first.id)))); again.pagehide();
+    assert.equal(again.deliveries.mapMarkers('zoneA').filter(marker => marker.id.startsWith('lost:')).length, 1);
+    assert.equal(again.burdens.get(first.id).data.contents[0].count, 9);
+  }
+  { // Nested interiors use the exterior doorway even when the record was carried deeper inside.
+    const w = world(); w.state.area = 'zoneA';
+    const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(3), area: 'zoneA', x: 6, z: 6 });
+    await w.run(1); assert(w.hold(w.burdens.live(rec))); w.pagehide();
+    w.state.area = 'map_i_nested_cave'; w.move(70, 70);
+    w.state.travelOrigin = { area: 'zoneA', x: 22.2, z: 31.1 };
+    w.burdens.live(rec).mapId = w.state.area;
+    w.pagehide();
+    assert(w.burdens.dropTradeCargoForTravel());
+    same(w.burdens.get(rec.id).at, { area: 'zoneA', x: 22.5, z: 31.5 });
+    assert.equal(w.deliveries.mapMarkers('zoneA').find(m => m.id === 'lost:' + rec.id).col, 22.5);
+  }
+  { // A carried model still awaiting restoration cannot resurrect in the carry slot after a travel drop.
+    const w = world(); const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(3), area: 'farm', x: 7, z: 7 });
+    const record = w.state.store.__persistentBurdens.records[0];
+    Object.assign(record, { where: 'carried', carrySlot: 'back', carrierId: 'char-1' });
+    const again = world({ store: w.state.store });
+    again.burdens.tick({ deltaMs: 400 }); // Spawn starts and is awaiting its art.
+    assert(again.burdens.dropTradeCargoForTravel());
+    await again.run(2);
+    assert.equal(again.window.Shattercasks.backCarriedInfo(), null);
+    assert.equal(again.burdens.get(rec.id).where, 'ground');
+    assert(again.burdens.live(again.burdens.get(rec.id)));
+  }
+  { // Stowed cargo provokes the same mounted ambush, with a reduced crew at high danger.
+    const w = world(); w.state.area = 'zoneB'; w.move(30, 30);
+    const record = w.burdens.create({ kind: 'tradeBarrel', data: { ...barrelData(4), container: 'crate' }, area: 'zoneB', x: 30.5, z: 30.5 });
+    await w.run(1); assert(w.hold(w.burdens.live(record))); assert(w.window.Shattercasks.stowOnBack());
+    w.window.Mounts = { rideState: 'mounted' };
+    const raid = await w.raiders.start({ tier: 7 });
+    assert.equal(raid.members.length, 3);
+    assert.ok(raid.members.every(c => c.mountSpecies));
+  }
+  { // A real trade model without a matching persistent record cannot be lost on travel.
+    const w = world(); await w.run(1);
+    assert(w.hold({ kind: 'tradeBarrel', payloadId: 'missing-ledger' }));
+    assert.equal(w.burdens.dropTradeCargoForTravel(), false);
+    assert.equal(w.window.Shattercasks.heldBurdenInfo().payloadId, 'missing-ledger');
+  }
+  { // Saved last exterior stays valid even if the immediate portal return point is lost.
+    const w = world(); w.state.area = 'zoneA';
+    const rec = w.burdens.create({ kind: 'tradeBarrel', data: barrelData(4), area: 'zoneA', x: 6, z: 6 });
+    await w.run(1); assert(w.hold(w.burdens.live(rec))); w.pagehide();
+    w.burdens.live(rec).mapId = w.state.area = 'map_i_nested_cave';
+    w.state.travelOrigin = { area: 'zoneA', x: 21.4, z: 33.6 };
+    w.pagehide();
+    delete w.state.travelOrigin;
+    assert(w.burdens.dropTradeCargoForTravel());
+    same(w.burdens.get(rec.id).at, { area: 'zoneA', x: 21.5, z: 33.5 });
   }
   console.log('delivery, trade barrel and raider tests passed');
 })().catch(error => { console.error(error); process.exit(1); });

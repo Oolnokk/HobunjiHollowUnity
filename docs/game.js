@@ -14251,6 +14251,8 @@
         } else if (t.target === 'zone') {
           return enterZone(t.targetMapId, t.targetCol, t.targetRow).then(finishTravel);
         } else if (t.target === 'home') {
+          if (window.PersistentBurdens?.dropTradeCargoForTravel?.() === false) return;
+          window.CompanionDowned?.reviveAll?.({ reason: 'return-farm', teleport: 'deferred' });
           travelHomeToBed();
         } else { // 'farm'
           _returnToFarmMeshes();
@@ -22746,7 +22748,7 @@
         // ── Tile-speed lookup ─────────────────────────────────
         const rawSpeed = tileSpeedAt(player.x, player.y, null, 'player', true); // Terrain speed does not require another collision query.
         // If the player ever gets nudged onto an invalid edge/solid sample, keep input alive so they can step back out.
-        const speedMul = rawSpeed === null ? 1 : rawSpeed;
+        const speedMul = (rawSpeed === null ? 1 : rawSpeed) * (window.Shattercasks?.tradeCargoSpeedMultiplier?.() ?? 1); // One multiplier for normal and crawling foot movement.
 
         // ── Acceleration / deceleration ──────────────────────
         const analogEase = usingKeyboard ? 1 : (0.28 + 0.72 * inputStrength);
@@ -37763,12 +37765,12 @@
           const tile = window.GridTileAccessors.getActiveGrid()?.[row]?.[col];
           return !!tile && !isSolid(tile.type) && !WATERWAY_TYPES.has(tile.type) && canOccupyAt((col + 0.5) * TILE, (row + 0.5) * TILE, TILE * 0.3);
         };
-        const openSpot = (x, z, from = 0) => { // Nearest open tile at least `from` tiles away.
+        const openSpot = (x, z, from = 0, excluded = null) => { // Nearest open tile at least `from` tiles away, not another travel drop.
           const col = Math.floor(x), row = Math.floor(z);
           let best = null, range = Infinity;
           for (let dr = -7; dr <= 7; dr++) for (let dc = -7; dc <= 7; dc++) {
             const d = dc * dc + dr * dr;
-            if (d >= range || d < from * from || !walkable(col + dc, row + dr)) continue;
+            if (d >= range || d < from * from || !walkable(col + dc, row + dr) || excluded?.some(spot => Math.floor(spot.x) === col + dc && Math.floor(spot.z) === row + dr)) continue;
             best = { x: col + dc + 0.5, z: row + dr + 0.5 }; range = d;
           }
           return best;
@@ -37788,6 +37790,13 @@
         window.PersistentBurdens?.init({
           ...shared,
           loadWagons: () => window.WagonGarage?.list?.() || [],
+          isExteriorArea: id => id === 'farm' || id === 'town' || (_isZoneArea(id) && !_isBuildingArea(id)),
+          travelDropOrigin: () => {
+            const exterior = id => id === 'farm' || id === 'town' || (_isZoneArea(id) && !_isBuildingArea(id));
+            if (exterior(currentArea)) return { area: currentArea, x: player.x / TILE, z: player.y / TILE };
+            const last = farmPlayerSave; // enterBuilding preserves the original exterior return point on nested entry.
+            return last && exterior(last.area) ? { area: last.area, x: last.x / TILE, z: last.y / TILE } : null;
+          },
           zoneIds: () => Object.keys(WMAP_ZONE_LABELS),
           farthestSpot: () => { // The back of a cave hideout: the open tile farthest from where the player came in.
             const rows = window.GridTileAccessors.getActiveGrid() || [], px = player.x / TILE, pz = player.y / TILE;
@@ -38070,6 +38079,11 @@
         TILE,
         npcWalkers,
         WMAP_ZONE_LABELS,
+        localCargoMapLayout: id => { // Farm/town map tabs are only needed when there is cargo to recover.
+          const cells = id === 'farm' ? grid : id === 'town' ? townGrid : null;
+          if (!cells?.length || !cells[0]?.length) return null;
+          return { cols: cells[0].length, rows: cells.length, tiles: cells.flatMap((row, r) => row.map((tile, c) => ({ c, r, type: tile.type, elevTier: tile.elevTier }))) };
+        },
       });
 
       window.WildernessChunks?.init({

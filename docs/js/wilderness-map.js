@@ -584,7 +584,8 @@
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#05070a';
     ctx.fillRect(0, 0, w, h);
-    const layout = zoneId ? deps._zoneLayouts.get(zoneId) : null;
+    const localLayout = deps.localCargoMapLayout?.(zoneId); // Settled maps use known terrain, not wilderness fog.
+    const layout = localLayout || (zoneId ? deps._zoneLayouts.get(zoneId) : null);
     if (!layout) {
       ctx.fillStyle = 'rgba(255,255,255,0.4)';
       ctx.font = '13px ' + getComputedStyle(document.body).fontFamily; // Canvas text uses the same typeface as the live gameplay UI.
@@ -594,10 +595,10 @@
     }
     const cols = layout.cols, rows = layout.rows;
     const scaleX = w / cols, scaleY = h / rows;
-    const entry = _loadZoneFog(zoneId);
+    const entry = localLayout ? null : _loadZoneFog(zoneId);
     const revealedTiles = new Map(); // Used for anti-aliased region boundaries after all terrain fills are painted.
     for (const tile of layout.tiles) {
-      if (!_fogIsRevealed(entry, tile.c, tile.r)) continue;
+      if (!localLayout && !_fogIsRevealed(entry, tile.c, tile.r)) continue;
       ctx.fillStyle = WMAP_TERRAIN_COLORS[tile.type] || WMAP_TERRAIN_COLORS.grass;
       ctx.fillRect(tile.c * scaleX, tile.r * scaleY, scaleX + 0.35, scaleY + 0.35);
       const elevation = Number(tile.elevTier ?? tile.elevation ?? 0) || 0;
@@ -791,17 +792,20 @@
     const canvas = document.getElementById('wildernessMapCanvas');
     if (!tabsEl || !canvas) return;
     const currentArea = deps.getCurrentArea();
-    const zoneIds = (typeof WildernessMapGenerator !== 'undefined') ? WildernessMapGenerator.zoneMapIds() : [];
+    const zoneIds = (typeof WildernessMapGenerator !== 'undefined') ? [...WildernessMapGenerator.zoneMapIds()] : [];
+    for (const id of ['farm', 'town']) { // Show settled areas only while they have a dropped-cargo marker.
+      if (window.BurdenDeliveries?.mapMarkers?.(id)?.some(marker => marker.id.startsWith('lost:'))) zoneIds.unshift(id);
+    }
     if (!zoneIds.length) { tabsEl.innerHTML = ''; _drawWildernessMapOnCanvas(canvas, null); return; }
     if (!_wmapActiveZone || !zoneIds.includes(_wmapActiveZone)) {
-      _wmapActiveZone = deps._isZoneArea(currentArea) ? currentArea : zoneIds[0];
+      _wmapActiveZone = zoneIds.includes(currentArea) ? currentArea : zoneIds[0];
     }
     tabsEl.innerHTML = '';
     for (const zoneId of zoneIds) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'wmap-zone-tab' + (zoneId === _wmapActiveZone ? ' active' : '');
-      btn.textContent = deps.WMAP_ZONE_LABELS[zoneId] || zoneId;
+      btn.textContent = deps.WMAP_ZONE_LABELS[zoneId] || ({ farm: 'Farm', town: 'Hobunji Hollow' })[zoneId] || zoneId;
       btn.addEventListener('click', () => { _wmapActiveZone = zoneId; renderWildernessMapPanel(); });
       tabsEl.appendChild(btn);
     }

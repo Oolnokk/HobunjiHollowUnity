@@ -1032,6 +1032,7 @@
     if (!at) return refuse('The farm has no wagon out.');
     if (playerAboard()) return refuse('You are already on a wagon.');
     if (window.JailSystem?.active?.()) return refuse('You cannot travel from jail.');
+    if (window.PersistentBurdens?.dropTradeCargoForTravel?.() === false) return false;
     arrivingUntil = performance.now() + 60000; arriveWaitUntil = 0;
     if (at.areaId !== deps.getCurrentArea()) {
       // Aim beside the axle; arrive() settles the exact spot once that map's ground can be read.
