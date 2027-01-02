@@ -444,10 +444,8 @@
     _loadBarnPiece(entry.tier).then(piece => {
       if (!piece || entry.stage !== 'built' || !deps.getFarmBuildings().includes(entry)) return;
       _disposeMesh(entry._mesh);
-      const colors = window.FarmWorldSettings?.current(); // Independent bark and roof finishes for this barn or nursery.
       entry._mesh = HousePieceGen.buildGroupFromPiece(THREE, _prepareBarnPiece(piece, entry), entry.col, entry.row, {
-        topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, farmNaturalColors: colors && { ...colors, preserveLogBark: true },
-        wallStyle: 'logs', logWall: { barkColor: colors?.log },
+        topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, ...window.FarmWorldSettings?.barnExteriorOptions?.(),
         ..._barnFaceMats(),
         rotationDeg: ((4 - rotationOf(entry)) % 4) * 90, // HousePieceGen's signed planar transform is opposite farm-grid clockwise turns.
       });
