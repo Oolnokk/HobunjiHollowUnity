@@ -664,7 +664,7 @@
     const finishWalls = group => { // Uses the same semantic farm material role as the selected wall construction.
       markInteriorWallSurfaceGroup(group);
       if (farmColors) {
-        const farmRole = generatedLogStyle ? 'log' : 'stone'; // Log cabins inherit the farm's natural wood finish; brick walls retain natural stone.
+        const farmRole = generatedLogStyle ? 'log' : 'stone'; // Log walls use the farm's independent bark finish; brick walls retain natural stone.
         group.traverse(mesh => { if (mesh.isMesh) mesh.userData.farmMaterialRole = farmRole; });
         root.FarmWorldSettings?.tintInterior?.(group, farmColors);
       }
