@@ -1223,7 +1223,7 @@
       ${_localSaveFolderSectionHtml()}
       ${_dbSourceSectionHtml()}
       <div class="sl-footer">
-        <span></span>
+        ${window.CoopJoinButton?.label() ? `<button class="ob-tab ob-back-tab" id="slJoinFriend" type="button">${esc(window.CoopJoinButton.label())}</button>` : '<span></span>'}
         <button class="ob-start-btn" id="slSourceContinue" type="button">Choose Your Farmer →</button>
       </div>
     </div>`;
@@ -1405,6 +1405,8 @@
 
     _el.querySelector('#slQuickResume')?.addEventListener('click', _playSaveSelect);
 
+    _el.querySelector('#slJoinFriend')?.addEventListener('click', event => window.CoopJoinButton.open(event.currentTarget));
+
     _el.querySelector('#slSourceContinue')?.addEventListener('click', () => {
       _saveFlowStep = 'character';
       rerenderSaveSelect();
@@ -1472,6 +1474,7 @@
       }
       if (!confirm('Delete this character and all worlds they own? This cannot be undone.')) return;
       _saveMeta.characters = (_saveMeta.characters || []).filter(c => c.id !== _selCharId);
+      window.CoopKeptFarmers?.forget(_selCharId);
       // Worlds this character owns are deleted outright; worlds where they were
       // only a farmhand keep going for the owner, minus this character's membership.
       _saveMeta.worlds     = (_saveMeta.worlds || []).filter(w => w.ownerCharacterId !== _selCharId);

@@ -483,6 +483,22 @@
       || Object.values(window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}).some(mountedHere);
   }
 
+  // Once the farm and its production buildings are up: cabins from before they were 3×2 (HousePieces.widenOldCabins).
+  // A linked window, or an ornament on an outside wall, is tied to the old wall; one on the east wall indoors would hang in mid-air.
+  function widenOldCabins() {
+    if (!deps || window.HobunjiCoopGuest) return []; // A guest's farm is as the host has it.
+    const layout = loadFarmLayout();
+    const placements = [...(layout?.decor || []), ...readLinkedWindowBackup()].map(record => record.wallPlacement || record)
+      .concat(Object.values(window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}));
+    return window.HousePieces.widenOldCabins((entry, east) => {
+      const room = window.FarmhouseRoomPlanner.roomRect(entry), within = (at, from, to) => at > from && at < to;
+      return placements.some(placement => placement?.houseWindowLink?.binding?.pieceId === entry.id || placement?.cabinWallMount?.pieceId === entry.id
+          || (Array.isArray(placement?.wallPoint) && within(placement.wallPoint[0], room.col + room.w - 0.75, room.col + room.w + 0.75)
+            && within(placement.wallPoint[2], room.row - 0.5, room.row + room.h + 0.5)))
+        || deps.interiorFurnitureObjects.some(item => item.area === 'farm' && within(item.col, east.col - 1, east.col + east.w) && within(item.row, east.row - 1, east.row + east.h));
+    });
+  }
+
   function validateCabinRemoval(plan, previousLayout) {
     if (!plan?.homeId || !window.FarmAccess?.canDemolishVacantCabin?.(plan.homeId)) throw new Error('Only the owner may demolish an unassigned cabin.');
     const savedRooms = previousLayout?.housePieces?.filter(piece => piece.homeId === plan.homeId) || [];
@@ -846,7 +862,7 @@
         for (const saved of cabinRecords.filter(piece => piece.pieceKey === 'starter')) {
           if (!Number.isInteger(saved.cabinSlot) || saved.cabinSlot < 0
               || saved.cabinSlot >= window.FarmMembership.MAX_FARMHANDS
-              || saved.w !== window.HousePieces.CABIN_SIZE || saved.h !== window.HousePieces.CABIN_SIZE
+              || ![window.HousePieces.CABIN_SIZE.w, window.HousePieces.OLD_CABIN_W].includes(saved.w) || saved.h !== window.HousePieces.CABIN_SIZE.h
               || saved.stage !== 'built' || saved.id !== 'cabin:' + saved.homeId
               || saved.authoredW != null || saved.authoredH != null
               || cabinSlots.has(saved.cabinSlot) || cabinHomes.has(saved.homeId)) throw new Error('Invalid cabin layout: ' + saved.id);
@@ -1297,7 +1313,7 @@
     farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid, prepareVacantCabinRemoval,
     commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, planInactiveDewRemoval, applyFamilyPlotChanges, flushInactivePlotJob, validateInactiveLayoutPatch,
     inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
-    cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,
+    cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects, widenOldCabins,
     placedRecords, demolishedCabins, whileRestoring, storePlaced, restoreHousePieces, restoreDecorRecord, rebuildInterior: () => deps.rebuildInteriorGeometry(), // Live co-op changes (js/coop-farm-objects.js).
     isRestoringLayout: () => _restoringLayoutObjects, // Prevent intermediate house-piece rebuilds from moving furniture during load.
   };

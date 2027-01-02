@@ -25,6 +25,7 @@
 
   let deps = null;                // See init().
   let pending = null;
+  let scheduled = false;          // The composer holds our callback until the next draw, even if the request was cancelled.
   let busy = false, lastHand = null;
   const shown = new Map();        // walker -> { tool, off, item, tilted, legYaw, hands }
 
@@ -63,6 +64,7 @@
   //   l / r   left and right hand
   //   k, kf, m, n   tool key, tool flags, its plane, and the second one when dual wielding
   //   i, im   held bag item and its plane
+  //   p [inward, yaw, head yaw, head pitch] the animal on their shoulder (js/coop-shoulder-pets.js)
   function capture() {
     const player = deps.getPlayer(), mesh = deps.getPlayerMesh();
     if (!player || !mesh?.parent || mesh.visible === false) return null;
@@ -102,6 +104,8 @@
         if (node) pose[side === 'left' ? 'l' : 'r'] = relative(node, false);
       }
     }
+    const pet = window.CoopShoulderPets?.drawnPose?.(yaw);
+    if (pet) pose.p = pet;
     noteMotion(pose);
     return pose;
   }
@@ -117,19 +121,23 @@
   // on screen. Returns false (and never calls done) when a capture is already waiting or cannot be made.
   function request(done) {
     if (!deps || pending) return false;
-    const ticket = { done };
-    const scheduled = window.PlayerBodyTransformComposer?.captureNextRenderTransforms?.(() => {
-      if (pending !== ticket) return;
-      pending = null;
-      let pose = null;
-      try { pose = capture(); } catch (error) { console.warn('[pose-stream] capture failed', error); }
-      done(pose);
-    });
-    if (!scheduled) return false;
-    pending = ticket;
+    // After a cancel the composer still holds our callback, so the new request is answered by that one.
+    if (!scheduled && !window.PlayerBodyTransformComposer?.captureNextRenderTransforms?.(onDrawn)) return false;
+    scheduled = true;
+    pending = done;
     return true;
   }
-  const cancel = () => { pending = null; };
+  function onDrawn() {
+    scheduled = false;
+    const done = pending;
+    if (!done) return;
+    pending = null;
+    let pose = null;
+    try { pose = capture(); } catch (error) { console.warn('[pose-stream] capture failed', error); }
+    done(pose);
+  }
+  // True when a request was still waiting: nothing was drawn since.
+  function cancel() { const waiting = !!pending; pending = null; return waiting; }
 
   // How the tools in this player's slots look (mastery fire, plating), for the other windows' copies.
   function gearLooks() {
@@ -146,7 +154,7 @@
   function valid(pose) {
     if (!pose || typeof pose !== 'object' || !isPlacement(pose.o, 3) || !Number.isFinite(pose.w)) return false;
     if (pose.t && !isPlacement(pose.t, 4)) return false;
-    if ((pose.c && !isPlacement(pose.c, 3)) || (pose.e && !isPlacement(pose.e, 4))) return false;
+    if ((pose.c && !isPlacement(pose.c, 3)) || (pose.e && !isPlacement(pose.e, 4)) || (pose.p && !isPlacement(pose.p, 4))) return false;
     for (const key in PLACEMENTS) if (pose[key] && !isPlacement(pose[key], PLACEMENTS[key])) return false;
     return (pose.k == null || typeof pose.k === 'string') && (pose.i == null || typeof pose.i === 'string');
   }
@@ -175,6 +183,11 @@
     out.t = a.t || b.t ? mix(a.t || UPRIGHT, b.t || UPRIGHT, k, keep.t ||= [], 0) : null;
     out.f = near.f || 0;
     out.c = near.c || null; out.e = near.e || null;
+    out.p = near.p || null;
+    if (a.p && b.p && a.p[0] === b.p[0]) { // On the same perch: turn smoothly. Changing perch is a snap, as in their own window.
+      out.p = mix(a.p, b.p, k, keep.p ||= [], -1);
+      out.p[1] = a.p[1] + Math.atan2(Math.sin(b.p[1] - a.p[1]), Math.cos(b.p[1] - a.p[1])) * k;
+    }
     out.l = between('l', true, 3); out.r = between('r', true, 3);
     out.k = near.k || null; out.kf = near.kf || 0;
     // A mirrored plane has a negative scale; never squash it through zero.

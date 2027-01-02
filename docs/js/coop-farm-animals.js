@@ -8,9 +8,10 @@
 // Two ways in, for a guest only:
 //   - install() replaces the functions that only change the farm (housing, troughs, vats, growing up) with a request.
 //   - js/farm-animals.js and js/farm-panel-core.js call feed(), collect(), ... after their own checks where a bag is involved.
-// Petting is open to every guest; the rest needs the livestock grant, which the host checks again.
-// Anything new that changes an animal must come through here or refuse guests. Refused for now: selling, buying, taking
-// into a stable, incubators and Honeyfuzzle Houses.
+// Petting is open to every guest. Taking an animal the owner marked for it is open to every farmhand. The rest needs the
+// livestock grant. The host checks all of it again.
+// Anything new that changes an animal must come through here or refuse guests. Refused for now: selling, buying,
+// incubators and Honeyfuzzle Houses.
 (() => {
   'use strict';
 
@@ -21,6 +22,7 @@
 
   const isGuest = () => window.CoopWorld?.isGuest() === true;
   const mayTend = () => window.FarmAccess?.hasFarmPermission?.('livestock') === true;
+  const NO_GRANT = Object.freeze(['pet', 'take']); // Needs no livestock grant.
   const REFUSED = Object.freeze({ ok: false, message: 'Only the farm’s owner (or a granted farmhand) can manage livestock.' });
   const ON_ITS_WAY = Object.freeze({ ok: false, message: 'Already on its way.' });
   const text = value => (typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : null);
@@ -34,7 +36,7 @@
   }
   // once: key that blocks a second request until the answer. done(answer): bag changes; returns the message to show, if not the host's.
   function ask(act, args, { once = null, done = null, message = 'On it…' } = {}) {
-    if (act !== 'pet' && !mayTend()) return { ...REFUSED };
+    if (!NO_GRANT.includes(act) && !mayTend()) return { ...REFUSED };
     if (once && asked.has(once)) return { ...ON_ITS_WAY };
     if (once) asked.add(once);
     window.CoopFarmObjects.askHost('animals', { act, args }, answer => {
@@ -93,6 +95,12 @@
       },
     });
   }
+  function take(id, receive) { // receive(record): puts it in this player's stable, in this window.
+    return ask('take', { id }, {
+      once: 'take:' + id, message: 'Asking the host…',
+      done: ({ ok, data }) => { if (ok && data?.entry) receive(data.entry); },
+    });
+  }
   const rename = (id, name) => ask('rename', { id, name }, { message: 'Renaming…' });
   function pair(a, b) {
     if (a?.source !== 'world' || b?.source !== 'world') return { ok: false, message: 'While you visit, only animals that live on this farm can be paired.' };
@@ -118,7 +126,8 @@
 
   function refreshViews() { // What the player has open, after the farm followed the host's answer.
     window.FarmTroughs?.refreshPanel?.();
-    if (document.getElementById('farmLivestockList')?.offsetParent) window.FarmPanel?.render?.();
+    const open = document.getElementById('menuPanel')?.classList.contains('open') && document.getElementById('farmLivestockList')?.closest('.mp-pane.active'); // Not offsetParent: an animal's Manage window hides the list behind it, and must close when the animal leaves.
+    if (open) window.FarmPanel?.render?.();
   }
 
   // ── Host ──────────────────────────────────────────────────────────────
@@ -145,6 +154,10 @@
     grow: ({ id }) => window.LivestockNursery.growBaby(id, { given: true }),
     rename: ({ id, name }) => animals().renameLivestock(id, name),
     pair: ({ a, b }) => window.FarmPanel.setBreedingPair({ source: 'world', id: a }, { source: 'world', id: b }),
+    take({ id }) { // Theirs from here on: their window saves it with their farmer.
+      const result = window.FarmPanel.releaseStableableLivestock(id);
+      return { ...result, data: { entry: result.entry || null } };
+    },
     add({ itemKey, genotype }) {
       const result = animals().addFromItem(itemKey, { given: true, carriedGenotype: genotype && typeof genotype === 'object' ? genotype : null });
       return { ...result, data: { entry: result.entry || null } };
@@ -158,7 +171,8 @@
   function run(permissions, message) { // Host. permissions: null unless they are a farmhand.
     const act = message.act, args = message.args && typeof message.args === 'object' ? message.args : {};
     if (!Object.hasOwn(HOST, act)) return { ok: false, message: 'The host’s game does not know that.' };
-    if (act !== 'pet' && !permissions?.livestock) return { ...REFUSED };
+    if (act === 'take' && !permissions) return { ok: false, message: 'Only the farm’s farmhands can take animals. Ask the owner to accept you in the Farm menu.' };
+    if (!NO_GRANT.includes(act) && !permissions?.livestock) return { ...REFUSED };
     for (const name of NEEDS_TEXT) if (args[name] != null && !text(args[name])) return { ok: false, message: 'That did not arrive in one piece.' };
     if (!FREE_OF_SALE.includes(act) && window.PendingAnimalSales?.pendingFor) {
       const ids = [args.id, args.a, args.b];
@@ -173,7 +187,7 @@
 
   window.CoopFarmAnimals = Object.freeze({
     init(injected) { deps = injected; },
-    install, isGuest, run, refreshViews, pet, collect, feed, emptyTrough, potion, add, rename, pair,
+    install, isGuest, run, refreshViews, pet, collect, feed, emptyTrough, potion, add, take, rename, pair,
     get serving() { return serving; },
   });
 })();

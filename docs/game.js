@@ -590,7 +590,7 @@
       // HousePieces.computeInteriorLayout()) — sized to the whole farm
       // rather than tightly to the current house, since the merged interior
       // grows as more pieces get built.
-      const INTERIOR_COLS        = COLS * 3; // One added indoor grid cell per joined section fits within 3× the exterior bounds.
+      const INTERIOR_COLS        = COLS * 3 + 6; // One added indoor grid cell per joined section fits within 3× the exterior bounds; the last of the cabin slots needs the rest.
       const FARMHOUSE_INTERIOR_ROWS = ROWS * 3; // Existing farmhouse coordinates are unchanged.
       const CABIN_INTERIOR_ROW = FARMHOUSE_INTERIOR_ROWS + 24; // Disconnected cabin slots, with a camera-sized void buffer.
       const INTERIOR_ROWS = CABIN_INTERIOR_ROW + 34; // Bounded independent cabin slots support full-size expanded rooms and exit markers.
@@ -10050,7 +10050,7 @@
           targetYawDeg: 0,
         });
         state.timer -= dt;
-        const holdOutward = _isShoulderPetHeldOutward();
+        const holdOutward = !c.coopPerch && _isShoulderPetHeldOutward(); // Our own load or instrument says nothing about another player's pet.
         if (holdOutward && state.facingInward) state.timer = 0; // Turn outward as soon as the load or instrument appears, not when the hold expires.
         if (state.timer <= 0) {
           const facingInward = !holdOutward && rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
@@ -15581,6 +15581,7 @@
         THREE, TILE, makeCreatureEntity, despawnCreature, updateCreatureMesh, updateCreatureAnimFrame, lookAround: _applyShoulderPetCuriosity,
         getCurrentArea: () => currentArea,
         ownPet: () => { const id = window.FarmPanel?.activeStableIdForRole?.('shoulderPet'), entry = id ? stable.find(s => s.id === id) : null; return entry && CREATURE_DB[entry.kind] ? entry : null; },
+        ownPetCreature: () => { for (const c of shoulderPetObjects) if (c.health > 0 && c.areaId === currentArea && c.stableRole === 'shoulderPet' && (c.master || player) === player) return c; return null; },
         perchFor: appearance => (appearance ? _computePlayerAttachmentAnchor('shoulderPerch', appearance) : null),
         gripFor: (kind, genotype) => creatureAttachmentAnchor(kind, 'shoulderGrip', genotype),
       });
@@ -39046,6 +39047,7 @@
         window.FarmEditor.applyFarmLayoutObjects(_worldLayout);
         window.FarmProduction.load(_worldLayout?.productionBuildings || []);
         window.MessengerCoop?.restore?.(_worldLayout?.objects?.birdCoop); // Last, so the coop steps around everything already placed (js/messenger-coop.js).
+        window.FarmEditor.widenOldCabins(); // After everything that could be standing beside one.
         // repositions again if THIS world saved custom crate positions
         // Seed a starter bed in the farmhouse for a brand-new world — the Sleep passage
         // (see getInteriorInteractableAt) needs somewhere to sleep, and a fresh

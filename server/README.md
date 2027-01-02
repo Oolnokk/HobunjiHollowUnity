@@ -20,7 +20,7 @@ be in the background) and this program running while you play.
 1. Start `start-windows.bat`, or `start-mac-linux.command`. It shows **your server code** and then says *Ready*.
 2. In the game: load your world, Settings → **Play online with a friend** → *Invite* → **My own server**. Paste the code
    the first time; the game remembers it. If the browser asks whether the page may reach your device or local network, allow it.
-3. Send the link that appears to your friends.
+3. Send the link that appears to your friends. They open it in a browser, or paste it under **Join a friend** in the desktop app.
 
 Use Chrome, Edge or Firefox for hosting: Safari does not let a web page talk to a program on the same computer.
 
