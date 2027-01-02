@@ -1383,9 +1383,10 @@ function hasPortraitTag(option, tag) {
   return Array.isArray(option.tags) && option.tags.includes(tag);
 }
 
-function hatLayersUnderHood(hat) {
+function hatLayersUnderHood(hat, hood) {
   const { hatUnderHoodTag } = getPortraitLayeringConfig();
-  return hat?.hoodLayering === 'under' || hasPortraitTag(hat, hatUnderHoodTag);
+  return hat?.hoodLayering === 'under' || hasPortraitTag(hat, hatUnderHoodTag)
+    || _triggeredWornOverrides(hat, { hood }).some(rule => rule.hoodLayering === 'under'); // Only tucked in while that hood is worn.
 }
 
 // Face-covering hoods (e.g. a facewrap) hide facial hair entirely rather than
@@ -1408,8 +1409,8 @@ function hatHidesFrontHair(hat, fighter) {
   return !preservesFrontHair && resolveOptionLayers(hat, fighter).length > 0;
 }
 
-function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat) {
-  if (!hatLayersUnderHood(hat)) return false;
+function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat, hood) {
+  if (!hatLayersUnderHood(hat, hood)) return false;
   const { eyeAccessoryAboveUnderHoodHatTag } = getPortraitLayeringConfig();
   return hasPortraitTag(eyes, eyeAccessoryAboveUnderHoodHatTag);
 }
@@ -1457,8 +1458,8 @@ function getProfileSpriteXforms(profile) {
     ...extra,
   });
   const records = [];
-  const hatIsUnderHood = hatLayersUnderHood(hat);
-  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat);
+  const hatIsUnderHood = hatLayersUnderHood(hat, hood);
+  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat, hood);
   const pushGroupRecords = (group, layerFilter = null) => {
     if (!group) return;
     const groupLayers = resolveOptionLayers(group, resolvedFighter);
@@ -1668,21 +1669,21 @@ function _behindFlippedLayer(layer) {
   return { ...layer, xformPreset: null, ..._behindPortraitXform(preset) };
 }
 
-// Layer materialKinds of `article` that the other worn pieces cover. Each wornOverrides rule names the slot and/or
-// id fragments that trigger it (minus excludeIdIncludes) and the materialKind it hides, e.g. Bzabag's helm under a hood.
+// The `article`'s wornOverrides rules set off by the other worn pieces. Each rule names the slot and/or id fragments
+// that trigger it (minus excludeIdIncludes) and what changes: hideMaterialKind drops the article's layers of that
+// material, hoodLayering:'under' tucks the rest beneath the hood, e.g. Bzabag's helm under a hood.
+function _triggeredWornOverrides(article, wornBySlot) {
+  return (article?.wornOverrides || []).filter(rule => Object.entries(wornBySlot).some(([slot, piece]) => {
+    const ids = [piece?.id, piece?.originalId].filter(Boolean).join(' ');
+    if (!piece || piece === article || !ids || piece.id === 'none') return false;
+    if (rule.slot && rule.slot !== slot) return false;
+    if (rule.idIncludes && !_textMatchesAny(ids, rule.idIncludes)) return false;
+    return !_textMatchesAny(ids, rule.excludeIdIncludes);
+  }));
+}
+
 function _hiddenMaterialKinds(article, wornBySlot) {
-  const hidden = new Set();
-  for (const rule of article?.wornOverrides || []) {
-    const triggered = Object.entries(wornBySlot).some(([slot, piece]) => {
-      const ids = [piece?.id, piece?.originalId].filter(Boolean).join(' ');
-      if (!piece || piece === article || !ids || piece.id === 'none') return false;
-      if (rule.slot && rule.slot !== slot) return false;
-      if (rule.idIncludes && !_textMatchesAny(ids, rule.idIncludes)) return false;
-      return !_textMatchesAny(ids, rule.excludeIdIncludes);
-    });
-    if (triggered) hidden.add(rule.hideMaterialKind);
-  }
-  return hidden;
+  return new Set(_triggeredWornOverrides(article, wornBySlot).map(rule => rule.hideMaterialKind).filter(Boolean));
 }
 
 function _isFurLinedHood(hood) {
@@ -1843,8 +1844,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
 
   // Support both three-slot (hairBack/hairSide/hairFront) and legacy single-slot (hair).
-  const hatIsUnderHood = hatLayersUnderHood(hat);
-  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat);
+  const hatIsUnderHood = hatLayersUnderHood(hat, hood);
+  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat, hood);
   const hoodHideFrontAndSideHair = Boolean(resolveOptionLayers(hood, resolvedFighter).length);
   const { hoodShowsFrontHairTag } = getPortraitLayeringConfig();
   const hoodShowsFrontHair = hasPortraitTag(hood, hoodShowsFrontHairTag);

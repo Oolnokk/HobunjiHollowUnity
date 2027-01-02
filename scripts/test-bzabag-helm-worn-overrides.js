@@ -43,6 +43,11 @@ const cases = [
         const index = part => draws.findIndex(url => url.includes(part));
         assert(index('festivalmask') > index('helm-cap'), `${name}: the mask layers over the helm`);
       }
+      if (view === 'front' && worn.hood?.layers.length) {
+        const hoodAt = draws.findIndex(url => /hood|facewrap/.test(url)), guardAt = draws.findIndex(url => url.includes('faceguard'));
+        assert(hoodAt >= 0, `${name}: the hood draws`);
+        assert.equal(guardAt < hoodAt, name !== 'facewrap', `${name}: only a real hood covers the faceguard`);
+      }
       if (view === 'behind' && cloth) assert(draws.some(url => url.includes('helm-cap_m_behind')), 'rear view uses the bent cap');
     }
   }

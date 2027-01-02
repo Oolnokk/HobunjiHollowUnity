@@ -4280,6 +4280,12 @@ window.SCRATCHBONES_CONFIG = {
             },
             {
               "urlIncludes": [
+                "cosmetics/clothes/hat/tl_tangedcirclet_f.png"
+              ],
+              "url": "cosmetics/clothes/hat/tl_headband_behind_metal.png"
+            },
+            {
+              "urlIncludes": [
                 "cosmetics/clothes/hat/kenk_tangedcirclet_m.png"
               ],
               "url": "cosmetics/clothes/hat/kenk_headband_m_behind_metal.png"
