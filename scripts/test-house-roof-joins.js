@@ -143,8 +143,8 @@ assert.match(core, /bodyOnly: true/);
 assert.match(core, /roofOnly: true/);
 assert.match(core, /const plan = roofPlan\(rooms\)/);
 assert.match(core, /HousePieceGen\.buildGroup\(THREE, room\.col/);
-assert.match(core, /idx: .*col - room\.col/);
-assert.match(core, /len: .*room\.w : room\.h/);
+assert.match(core, /idx: horizontal \? f\.lx : f\.ly/); // In farm cells: a cabin's door is as wide as the farmhouse's.
+assert.match(core, /len: horizontal \? entry\.w : entry\.h/);
 assert.match(core, /function _sharedWallCutsFor\(entry, all\)/);
 assert.match(core, /wallCuts: _sharedWallCutsFor\(room, rooms\)/);
 assert.match(core, /roofOnly: true,[\s\S]{0,200}axisOverride: axis/);

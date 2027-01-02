@@ -131,7 +131,7 @@
 
   function previewPlacement(world, mode) {
     if (mode?.type !== 'placeFarmPlan') return null;
-    const size = mode.kind === 'cabin' ? { w: window.HousePieces.CABIN_SIZE, h: window.HousePieces.CABIN_SIZE } : mode.kind === 'barn' ? window.FarmBuildings.pieceDefForTier(mode.key) : productionDefs()[mode.key];
+    const size = mode.kind === 'cabin' ? window.HousePieces.CABIN_SIZE : mode.kind === 'barn' ? window.FarmBuildings.pieceDefForTier(mode.key) : productionDefs()[mode.key];
     if (!size) return null;
     const col = Math.round(world.x - size.w / 2), row = Math.round(world.z - size.h / 2);
     const valid = mode.kind === 'cabin' ? window.HousePieces.canPlaceCabinAt(col, row) : window.FarmBuildings.canPlaceAt(col, row, size.w, size.h);

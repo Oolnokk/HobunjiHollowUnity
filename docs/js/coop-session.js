@@ -17,7 +17,7 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 7;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 8;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
   const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
