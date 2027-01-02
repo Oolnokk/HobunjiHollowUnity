@@ -4733,3 +4733,32 @@ caused 64 of 81 node builds (81 ms over 20 s, up to 24 builds in one frame).
 - `lunge-trail-renderer.js` and `movement-streak-renderer.js` still use `instancedBufferAttribute`; check for the same
   pattern if they show up in node builds.
 - Steady frame rate is unaffected: the report's main cost is ~35 ms/frame of render submission.
+
+### 2 Jan 2027 — Roadside hedges, ore-rock rims and fort banners
+
+Same device report: ~547 draws and ~35 ms/frame of CPU render submission. A Southern Cloud Forest draw census grouped by
+owner found three static groups no batcher covered.
+
+- Koma roadside hedges are not in the zone cullables, so the tree instancer never saw them (2 meshes each, one drawn
+  again in the outline mask). `ZonePropRenderBatches` now owns them (`hedge`).
+- Ore-rock grass rims: 83 draws in one view, 83 material clones with identical state and one shared texture. They now
+  merge by material state, and the batch stamps the rims' seam-ID colour.
+- Fort banner cloth had `frustumCulled = false`, so all 24 cloths of the nearby forts drew wherever the camera looked.
+  They now carry a bounding sphere about the rod that holds the cloth at every swing angle. Rods and brackets are batched.
+
+Headless WebGPU, one frozen frame per spot, all passes; "before" is the same scene with only these three turned off:
+
+| spot | before | after | differing pixels | control (props hidden) |
+|---|---|---|---|---|
+| camp (104, 80) | 496 | 475 | 0 | 3,463 |
+| outside a fort (125, 67) | 542 | 498 | 0 | 7,813 |
+
+With batching fully off against on, a hedge road (101, 30) differed by 10 pixels of 73,080 (at most 3/255) and a fort
+with 63 rims on camera by 0. The saving depends on the view. **No frame time on a device yet.**
+
+Measurement traps: stubbing `queue.submit` to settle batches faster loses real uploads and blanks the canvas; the game
+loop outruns a software GPU and blocks the page, so make `requestAnimationFrame` wait for `onSubmittedWorkDone`.
+
+Still open: partly faded trees are the largest group left (17-74 draws by view, one material clone each). One batch per
+material would need per-tree opacity and would change the blend order where faded trees overlap. Broken-pillar landmarks
+draw each part and its engraving separately (~54 draws beside them).

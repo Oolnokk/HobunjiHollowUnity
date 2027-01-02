@@ -20,7 +20,8 @@
 //     last STILL_MS is drawn normally until it settles (flames, billboards that
 //     turn to the camera, doors mid-swing, a harvest animation);
 //   - transparent materials (a merged copy would lose per-object depth sort),
-//     custom onBeforeRender hooks, morph/skinned/instanced meshes, partial
+//     custom onBeforeRender hooks (except the plain terrain edge-ID hook of an
+//     ore rock's grass rim, which a batch reproduces), morph/skinned/instanced meshes, partial
 //     draw ranges, and material arrays with more than one distinct material
 //     (an array that repeats ONE material over groups that cover the whole
 //     geometry, like the natural rocks' ridge-isolated top/side slots, draws
@@ -52,9 +53,13 @@
     ['rootTotemWorldVisual', 'rootTotem'], // zone-den-totem-features.js world totems.
     ['authoredFurnitureKey', 'furniture'], // Authored camp/locale furniture placed in a zone.
     ['tzatzulNest', 'tzatzulNest'],
-    ['facetedOreRock', 'oreRock'], // faceted-rocks.js ore rock groups (wilderness loose ore).
+    ['facetedOreRock', 'oreRock'], // faceted-rocks.js ore rock groups (wilderness loose ore): stones and grass rims.
+    ['komaRoadsideHedge', 'hedge'], // foliage-generator.js decorative Koma hedgerows: never felled, faded or animated, and not in the tree instancer's cullables.
   ];
-  const OWNER_NAME_PREFIXES = [['puzzle-cave-cliff-door-puzzle', 'cliffDoorPuzzle']];
+  const OWNER_NAME_PREFIXES = [
+    ['puzzle-cave-cliff-door-puzzle', 'cliffDoorPuzzle'],
+    ['RuinedFortBanners', 'fortBanner'], // ruined-fort-banners.js rods and brackets; the swinging cloth keeps its own hook and draw.
+  ];
   const RESCAN_MS = 1000; // Owner roots are found by a full scene walk at most this often; each frame walks only their subtrees.
   const STABLE_COLLECT_MS = 300; // Full owner/group discovery is spaced out only while existing batch members remain valid.
   // Discovery is a fixed cost, so a purely time-based cadence lands on most frames exactly when the game is slowest
@@ -217,12 +222,10 @@
   const FURNITURE_STATE_FIELDS = ['type', 'emissiveIntensity', 'side', 'shadowSide',
     'depthFunc', 'alphaTest', 'fog', 'toneMapped', 'dithering', 'flatShading',
     'transparent', 'reflectivity', 'refractionRatio', 'combine']; // Used by full key and allocation-free fast matching.
-  function furnitureMaterialEligible(mesh, material = drawnMaterial(mesh)) {
-    const part = mesh.userData?.authoredPart;
+  // A mesh whose look is fully described by FURNITURE_STATE_FIELDS, its colours and its map.
+  function plainSurface(mesh, material) {
     const T = window.THREE;
-    if (!part || !mesh.parent?.userData?.authoredFurnitureKey
-      || part.kind === 'liquidSurface' || part.kind === 'banner'
-      || part.kind === 'transparentBillboardSurface' || mesh.children?.length
+    return !(mesh.children?.length
       || mesh.customDepthMaterial || mesh.customDistanceMaterial
       || mesh.onAfterRender !== defaultAfterRender
       || (T.Material?.prototype?.customProgramCacheKey && material?.customProgramCacheKey !== T.Material.prototype.customProgramCacheKey)
@@ -233,24 +236,53 @@
       || material.premultipliedAlpha || material.stencilWrite || material.clippingPlanes?.length
       || material.alphaToCoverage || material.polygonOffset || material.alphaMap
       || material.lightMap || material.aoMap || material.envMap || material.emissiveMap
-      || material.specularMap || material.map && material.map.userData?.furnitureShared !== true
-      || material.transparent && !furnitureTextureOpaque(material.map)) return null;
-    return !!material.color;
+      || material.specularMap) && !!material.color;
+  }
+  function furnitureMaterialEligible(mesh, material = drawnMaterial(mesh)) {
+    const part = mesh.userData?.authoredPart;
+    return !!part && !!mesh.parent?.userData?.authoredFurnitureKey
+      && part.kind !== 'liquidSurface' && part.kind !== 'banner' && part.kind !== 'transparentBillboardSurface'
+      && plainSurface(mesh, material) && (!material.map || material.map.userData?.furnitureShared === true)
+      && (!material.transparent || furnitureTextureOpaque(material.map));
+  }
+
+  // The terrain edge-ID colour a mesh stamps in the seam pass, when that is all its draw hook does
+  // (WorldRenderPipeline.stampSeamIdColor with nothing chained); otherwise null.
+  function seamColorOf(mesh) {
+    const hook = mesh.onBeforeRender;
+    return hook?.__hobunjiSeamIdHook === true && !hook.__hobunjiSeamChained && mesh.userData?.hobunjiTerrainEdgeIdColor || null;
+  }
+  // An ore rock's grass rim: its jigsaw bake gives every rim its own material clone, all of them
+  // identical and sharing one leased chunk texture (terrain-render-chunks.js). Compare state, not identity.
+  function rimEligible(mesh, material = drawnMaterial(mesh)) {
+    return material?.userData?.terrainJigsawMaterial === true && !material.transparent
+      && !!seamColorOf(mesh) && !!window.WorldRenderPipeline?.stampSeamIdColor && plainSurface(mesh, material);
+  }
+  function rimMaterialKey(mesh, material = drawnMaterial(mesh)) {
+    if (!rimEligible(mesh, material)) return null;
+    const seam = seamColorOf(mesh);
+    return ['rim', seam.r, seam.g, seam.b, surfaceStateKey(material)].join('|');
+  }
+  // Key of the render-only material clone a batch of this mesh would own; null when it must share the source's material.
+  function ownedMaterialKey(mesh, kind) {
+    return kind === 'furniture' ? furnitureMaterialKey(mesh) : kind === 'oreRock' ? rimMaterialKey(mesh) : null;
   }
   function furnitureMaterialKey(mesh, material = drawnMaterial(mesh)) {
-    if (!furnitureMaterialEligible(mesh, material)) return null;
+    return furnitureMaterialEligible(mesh, material) ? 'furniture|' + surfaceStateKey(material) : null;
+  }
+  function surfaceStateKey(material) {
     const color = material.color, emissive = material.emissive;
-    return ['furniture', material.map?.id ?? '-', material.map?.version ?? '-',
+    return [material.map?.id ?? '-', material.map?.version ?? '-',
       color.r, color.g, color.b, emissive?.r, emissive?.g, emissive?.b,
       ...FURNITURE_STATE_FIELDS.map(field => material[field])].join('|');
   }
   function carriedLeafFlag(key, value) {
     return CARRIED_FLAG_PATTERN.test(key) && (value === true || typeof value === 'string' || typeof value === 'number');
   }
-  function captureFurnitureState(mesh, material) {
+  function captureFurnitureState(mesh, material, kind) {
     const flags = Object.create(null); // Leaf flags affecting replay classifications.
     for (const key in mesh.userData) if (carriedLeafFlag(key, mesh.userData[key])) flags[key] = mesh.userData[key];
-    return { parent: mesh.parent, map: material.map, mapVersion: material.map?.version,
+    return { rim: kind === 'oreRock', parent: mesh.parent, map: material.map, mapVersion: material.map?.version,
       color: [material.color.r, material.color.g, material.color.b],
       emissive: [material.emissive?.r, material.emissive?.g, material.emissive?.b],
       values: FURNITURE_STATE_FIELDS.map(field => material[field]), flags,
@@ -258,7 +290,7 @@
   }
   function furnitureStateMatches(mesh, state) {
     const material = drawnMaterial(mesh);
-    if (mesh.parent !== state.parent || !furnitureMaterialEligible(mesh, material)
+    if (!(state.rim ? rimEligible(mesh, material) : mesh.parent === state.parent && furnitureMaterialEligible(mesh, material))
       || material.map !== state.map || material.map?.version !== state.mapVersion
       || material.color.r !== state.color[0] || material.color.g !== state.color[1] || material.color.b !== state.color[2]
       || material.emissive?.r !== state.emissive[0] || material.emissive?.g !== state.emissive[1] || material.emissive?.b !== state.emissive[2]) return false;
@@ -298,8 +330,8 @@
     if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh) return false;
     if (mesh.userData?.hobunjiZonePropBatch) return false;
     if (mesh.children?.length) return reject('children'); // Hiding a source must not hide its independently drawn descendants.
-    if (mesh.onBeforeRender !== defaultBeforeRender) return reject('hook');
     const material = drawnMaterial(mesh);
+    if (mesh.onBeforeRender !== defaultBeforeRender && !(currentKind === 'oreRock' && rimEligible(mesh, material))) return reject('hook');
     if (!(currentKind === 'furniture' && furnitureMaterialKey(mesh, material)) && !materialEligible(material)) return false;
     return geometryEligible(mesh.geometry, !isCustomShader(material));
   }
@@ -361,10 +393,10 @@
     const c = geometry.boundingSphere.center;
     const wx = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12], wz = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14];
     const cx = Math.floor(wx / CELL_TILES), cz = Math.floor(wz / CELL_TILES);
-    const furnitureKey = owner.kind === 'furniture' ? furnitureMaterialKey(mesh) : null;
-    // Limit equivalent materials to direct siblings of the same placement.
+    const furnitureKey = ownedMaterialKey(mesh, owner.kind);
+    // Limit equivalent furniture materials to direct siblings of the same placement; rock rims merge across rocks.
     // All flags copied by the replay classifier must also agree.
-    const materialKey = furnitureKey ? owner.root.id + '|' + furnitureKey + '|' +
+    const materialKey = furnitureKey ? (owner.kind === 'furniture' ? owner.root.id : '') + '|' + furnitureKey + '|' +
       Object.keys(mesh.userData || {}).filter(k => carriedLeafFlag(k, mesh.userData[k])).sort()
         .map(k => k + ':' + String(mesh.userData[k])).join(',') : drawnMaterial(mesh).id;
     return cx + ',' + cz + '|' + owner.kind + '|' + materialKey + '|' + (mesh.layers.mask >>> 0) + '|' + (mesh.castShadow ? 1 : 0) + (mesh.receiveShadow ? 1 : 0)
@@ -510,7 +542,8 @@
 
   function buildBatch(THREE, record, batch, members, owner, t, preparedGeometry = null) {
     const first = members[0];
-    const furnitureKey = owner.kind === 'furniture' ? furnitureMaterialKey(first) : null;
+    const furnitureKey = ownedMaterialKey(first, owner.kind);
+    const seamColor = seamColorOf(first);
     const geometry = preparedGeometry || mergeWorldGeometry(THREE, members);
     if (!batch.mesh) {
       let material; // Own the clone only until construction succeeds.
@@ -518,10 +551,12 @@
         material = furnitureKey ? drawnMaterial(first).clone() : drawnMaterial(first);
         if (furnitureKey) material.transparent = false; // Original source never changes.
         batch.furnitureKey = furnitureKey;
-        batch.furnitureState = furnitureKey ? captureFurnitureState(first, drawnMaterial(first)) : null;
+        batch.furnitureState = furnitureKey ? captureFurnitureState(first, drawnMaterial(first), owner.kind) : null;
         batch.mesh = new THREE.Mesh(geometry, material);
         batch.mesh.name = 'zone_prop_render_batch';
         batch.mesh.matrixAutoUpdate = false; // World-space geometry under an identity holder.
+        batch.seamColor = seamColor;
+        if (seamColor) window.WorldRenderPipeline.stampSeamIdColor(batch.mesh, seamColor); // Same hook as the sources; layers are copied below.
         batch.mesh.raycast = noRaycast; // The props themselves keep answering raycasts.
       } catch (error) {
         if (!preparedGeometry) geometry.dispose(); // Prepared geometry stays owned by the publication caller until attachment.
@@ -657,7 +692,7 @@
     const drawn = batch.mesh; // Fast comparison against the existing proxy's state.
     return visibleInScene(member, scene)
       && member.isMesh && !member.isInstancedMesh && !member.isSkinnedMesh && !member.children?.length
-      && member.onBeforeRender === defaultBeforeRender
+      && (batch.seamColor ? seamColorOf(member)?.equals(batch.seamColor) === true : member.onBeforeRender === defaultBeforeRender)
       && (batch.furnitureState ? furnitureStateMatches(member, batch.furnitureState)
         : (Array.isArray(member.material) ? drawnMaterial(member) : member.material) === drawn.material)
       && member.layers.mask === drawn.layers.mask

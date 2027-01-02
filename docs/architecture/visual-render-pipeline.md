@@ -247,7 +247,7 @@ pass and returns a restore function; restores run in reverse order in `finally`.
 |---|---|---|---|
 | 100 | `farm-tile-batches` | farm-tile-render-batches.js | farm ground tiles → 8×8 merged batches; outside wilderness zones also children tagged `hobunjiStaticBatchable` of scene-level groups tagged `hobunjiStaticBatchGroup` (town NPC farm plots, authored house faces) → merged per 8×8 cell + render state, as render proxies with no terrain tags |
 | 120 | `rain-sheet-merge` | rain-planes.js | visible rain/sleet sheets (up to 17, one texture, consecutive in draw order) → one mesh, back to front, sheet opacity as vertex alpha; blizzard sheets are not merged |
-| 200 | `zone-prop-batches` | zone-prop-render-batches.js | still wilderness props (tents, camp furniture, berries, herbs, totems, nests, ore-rock stones) → merged per 8×8 cell + material |
+| 200 | `zone-prop-batches` | zone-prop-render-batches.js | still wilderness props (tents, camp furniture, berries, herbs, totems, nests, ore-rock stones and grass rims, Koma roadside hedges, fort banner rods) → merged per 8×8 cell + material |
 | 250 | `wilderness-tree-instancing` | wilderness-tree-instancer.js | drawn, non-fading procedural trees/bushes on the main camera → one `BatchedMesh` per material and draw state, whatever their shape or place; fading or partly inked trees draw themselves |
 | 270 | `dense-forest-wall-batches` | dense-forest-wall-batches.js | Cloud Forest dense wall: opaque, on-camera chunk parts → one InstancedMesh per part across chunks (background scenery, never in a replay); trees ≥ 12 tiles from the camera draw their roots, branches and vines with `FoliageGenerator.liteTreeGeometry` twins (same spines, fewer rings/sides; a fading part is never merged: swapped in place when all its trees are far) |
 | 300 | `npc-view-cull` | npc-view-frustum-cull.js | off-camera NPC walkers hidden |
@@ -278,8 +278,9 @@ are built in world space under an identity transform. Batch meshes carry
 `userData.hobunjiRenderProxy`, set before they are added: add-time surface
 passes (natural-surface stretch runtime and runtime fixes) skip them, because
 re-unwrapping a merged copy would replace its geometry. Ore-rock grass rims
-are not merged: each has its own jigsaw material clone (a chunk texture lease)
-and the furniture-ID `onBeforeRender` hook.
+each have their own jigsaw material clone (a chunk texture lease), so they merge by
+equal material state instead of `material.id`; the batch owns one clone and stamps the
+rims' edge-ID colour. Any other `onBeforeRender` hook still blocks merging.
 
 ## 6. Character visuals (player, NPCs, enemies, pets — one system)
 
