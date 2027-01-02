@@ -600,16 +600,18 @@
     const ids = new Set(Array.isArray(out.equippedCosmetics) ? out.equippedCosmetics : []);
     const colors = { ...(out?.appearance?.bodyColors || {}) };
     const wovenDescriptors = [];
+    const homeWorn = new Set((items || []).filter(item => item && !item.wornAlternate).map(item => baseCosmeticId(item)));
     for (const item of (items || []).filter(Boolean)) {
       const baseId = baseCosmeticId(item);
       if (item?.cosmeticId && baseId && item.cosmeticId !== baseId) {
         ids.delete(item.cosmeticId);
-        ids.add(baseId);
+        if (!item.wornAlternate) ids.add(baseId); // A helm worn as a mask must not also become the hat.
       }
       const colorC = portraitClothingColor(item?.colorC);
       const cKey = thirdTintKey(item?.slot);
       if (cKey && colorC) colors[cKey] = colorC;
-      if (baseId && (weavingHasAnyDecoration(item?.weaving) || item?.furHood || item?.furTrimColorName || item?.exorcised === true || item?.carving)) {
+      // With the same article also worn at home (two helms), that one's cloth is the visible cloth.
+      if (baseId && !(item.wornAlternate && homeWorn.has(baseId)) && (weavingHasAnyDecoration(item?.weaving) || item?.furHood || item?.furTrimColorName || item?.exorcised === true || item?.carving)) {
         wovenDescriptors.push({
           uid: item.uid,
           slot: item.slot,
@@ -666,7 +668,7 @@
         installPortraitHooks();
         const out = originalApply(playerData);
         const gear = gearInventory();
-        const equipped = Object.values(gear?.clothing || {}).filter(Boolean); // Every worn slot, not just loom-capable CLOTHING_SLOTS: the metal-armor marker is rebuilt from this list, so omitting pauldrons stripped their alloy/Temper and the world avatar fell back to clean default copper.
+        const equipped = window.MetalArmorSystem?.wornArticles?.(gear?.clothing) || Object.values(gear?.clothing || {}).filter(Boolean); // Every worn slot, not just loom-capable CLOTHING_SLOTS: the metal-armor marker is rebuilt from this list, so omitting pauldrons stripped their alloy/Temper and the world avatar fell back to clean default copper.
         const decorated = decorateAvatarDataWithWovenItems(out, equipped); // Shared with NPC wardrobe rendering so default/gifted NPC clothes use the exact same portrait marker and third-dye path as player gear.
         // Stand-in bodies (cutscene player, remote players) are rebuilt as NPC records, which would otherwise re-derive
         // bare articles from cosmetic ids and lose patterns/metal treatments; they carry these exact items instead.
@@ -820,7 +822,7 @@
     let pendingC = item.colorC?.dyeId || ((item?.furHood || (window.ClothingDyeGroups?.groupFor(item) || 'cloth') !== 'cloth') ? ownedGlobalDyes().find(dye => (dye.group || 'cloth') === 'cloth')?.id : pendingA); // Material A is never reused as a default ordinary accent.
     const getPending = () => active === 'A' ? pendingA : active === 'B' ? pendingB : pendingC;
     const setPending = id => { if (active === 'A') pendingA = id; else if (active === 'B') pendingB = id; else pendingC = id; };
-    const worn = () => gear?.clothing?.[item.slot]?.uid === item.uid;
+    const worn = () => Object.values(gear?.clothing || {}).some(piece => piece?.uid === item.uid);
 
     function applyPreview() {
       const dyeA = pendingA ? window.DyeSystem?.getById?.(pendingA) : null;

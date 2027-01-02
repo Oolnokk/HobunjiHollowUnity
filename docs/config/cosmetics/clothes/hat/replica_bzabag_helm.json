@@ -14,6 +14,14 @@
     { "slot": "mask", "hideMaterialKind": "metal" },
     { "idIncludes": ["headband", "circlet", "crown"], "hideMaterialKind": "metal" }
   ],
+  "alternateSlots": {
+    "mask": {
+      "wornOverrides": [
+        { "slot": "hat", "hideMaterialKind": "cloth" },
+        { "slot": "hood", "excludeIdIncludes": ["facewrap"], "hideMaterialKind": "cloth" }
+      ]
+    }
+  },
   "onlyExactSpeciesVariant": true,
   "meta": {
     "name": "Replica Helm of Bzabag"

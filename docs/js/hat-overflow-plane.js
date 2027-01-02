@@ -48,7 +48,7 @@
   }
 
   function hasHat(profile) {
-    const hat = profile?.hat;
+    const hat = window.portraitFaceplateFor?.(profile) || profile?.hat; // A helm worn as a mask can overflow like a hat.
     return !!(hat && hat.id && hat.id !== 'none' && (hat.layers?.length || hat.url || hat.variants));
   }
 

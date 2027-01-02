@@ -232,7 +232,8 @@ window.GridTileAccessors.getActiveRows = () => rows;
 let timestamp = 12000;
 function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
   area = testArea; season = testSeason; scene = new Node();
-  minCol = startCol; cols = startCol+49; rows = 3;
+  const span = testArea === 'map_western_slope' ? 96 : 48; // Three whole sheets plus a remote one, at either sheet size.
+  minCol = startCol; cols = startCol+span+1; rows = 3;
   grid.length = rows;
   for (let r=0;r<rows;r++) {
     grid[r] = [];
@@ -243,7 +244,7 @@ function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
   tick({timestamp:timestamp+=100});
   assert.equal(api.cameraSurfaceYAt(preexisting+.5,1.5),null,'saved trench starts uncovered');
   assert.equal(api.projectionLiftAt(preexisting+.5,1.5),0);
-  const unrelated = scene.children[0].children.find(mesh => mesh.name.endsWith('_'+(startCol+48)+'_0'));
+  const unrelated = scene.children[0].children.find(mesh => mesh.name.endsWith('_'+(startCol+span)+'_0'));
   const before = api.debugSnapshot();
   const depth = before.thickness;
   assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-depth)<1e-6);
@@ -322,7 +323,7 @@ function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
     assert.equal(api.debugSnapshot().slushUvMapRuns,before.slushUvMapRuns);
   }
 }
-verifyDugCover('map_western_slope','Longpour',0,15,'snow');
+verifyDugCover('map_western_slope','Longpour',0,31,'snow'); // Wilderness snow sheets are 32 tiles wide.
 verifyDugCover('map_northern_cliffs','Coldmuck',0,15,'slush');
 verifyDugCover('farm','Coldmuck',-16,-1,'slush');
 console.log('Live seasonal digging: local chunks, saved trenches, signed farm coordinates, fill and snow depth passed.');

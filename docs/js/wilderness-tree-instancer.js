@@ -16,11 +16,21 @@
 // climbing, raycasts, hive prompts.
 //
 // Only what the main camera sees takes part, tested per part here, so a batch
-// never adds triangles to the main pass. Everything else, and every fading tree
-// (own transparent material clones, js/zone-tree-fade.js) or tree with partial
-// ink, keeps drawing itself. The SHELL_OUTLINE layer is part of the batch key,
-// so the corridor's outline budget still applies per tree. Held-gear replays,
-// which draw only a small region, skip a batch none of whose members is in it.
+// never adds triangles to the main pass. Everything else keeps drawing itself.
+// The SHELL_OUTLINE layer is part of the batch key, so the corridor's outline
+// budget still applies per tree. A tree with partial outline ink (one strength
+// per tree) draws itself whole: batching only its colour puts colour and outline
+// on different vertex paths, and their depths fight (dashes across the trunk).
+// Held-gear replays, which draw only a small region, skip a batch none of whose
+// members is in it.
+//
+// Fading trees (own transparent material clones, js/zone-tree-fade.js) get
+// batches of their own, opacity per instance. Transparent draws need back to
+// front order, so those batches are split into FADE_BAND-deep slices of view
+// depth, each sorted like three.js sorts the separate meshes (by bounding-sphere
+// centre) and placed mid-slice among the scene's other transparent objects.
+// Only inside one slice can the order differ from drawing the parts one by one:
+// all of one material before the next. Toggle: setFadingEnabled().
 //
 // Members hidden here are flagged userData.hobunjiDrawProxyHidden while
 // hidden, so a pass that masks specific meshes (Perception Mode) can still
@@ -38,18 +48,23 @@
 
   const STORAGE_KEY = 'hobunjiTreeBatching'; // '0' = switched off by the player. The older opt-in keys belonged to the slower versions.
   const RETIRE_AFTER_FRAMES = 300; // A part unseen this long gives its place in the batch back.
+  const FADING_STORAGE_KEY = 'hobunjiFadingTreeBatching'; // '0' = fading trees draw themselves.
+  const FADE_BAND = 6; // Tiles of view depth per batch of fading parts.
+  const FADE_RETIRE_AFTER_FRAMES = 1800; // Slices empty and refill as the camera turns; a new batch costs a shader build.
+  const FADE_MIN_VERTICES = 8192, FADE_MIN_INDICES = 24576; // Room for the usual tree variants, so slices rarely rebuild.
   const MIN_INSTANCES = 64; // Smallest batch; it is rebuilt at twice the need when full.
   const keyCache = new WeakMap(); // Mesh -> its draw state and the batch that state belongs to.
   const PROXY_FLAG = 'hobunjiDrawProxyHidden';
-  let enabled = (() => {
-    try { return localStorage.getItem(STORAGE_KEY) !== '0'; } catch (_) { return true; }
-  })();
+  const stored = key => { try { return localStorage.getItem(key) !== '0'; } catch (_) { return true; } };
+  let enabled = stored(STORAGE_KEY), fadingEnabled = stored(FADING_STORAGE_KEY);
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
   const treeRadius = new WeakMap(); // tree -> { scale, radius } reach of all its meshes from its origin, in world units.
   let lastScene = null;
   let frustum = null, projection = null, sphere = null; // Reused camera test.
+  let view = null, tint = null, bandPoint = null; // Reused: world-to-camera elements (null without a camera), instance opacity, slice position.
   const stats = { frames: 0, trees: 0, offCamera: 0, members: 0, batches: 0, drawsSaved: 0, slots: 0, matrixWrites: 0,
-    geometriesAdded: 0, rebuilds: 0, keyBuilds: 0, disposed: 0, skipped: {}, enabled };
+    geometriesAdded: 0, rebuilds: 0, keyBuilds: 0, disposed: 0, skipped: {}, enabled,
+    fadingMembers: 0, fadingBatches: 0, colorWrites: 0, adopted: 0, fadingEnabled };
   const prototypeHook = () => window.THREE?.Object3D?.prototype?.onBeforeRender;
 
   function skip(reason) { stats.skipped[reason] = (stats.skipped[reason] || 0) + 1; }
@@ -63,11 +78,12 @@
     return false;
   }
 
-  function memberEligible(mesh) {
+  // fading: mesh draws with a ZoneTreeFade clone, whose transparency the batch reproduces.
+  function memberEligible(mesh, fading = false) {
     if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh) return 'type';
     if (!mesh.geometry || !mesh.material || Array.isArray(mesh.material)) return 'material';
-    if (mesh.material.transparent) return 'transparent';
-    if (mesh.material.visible === false || mesh.material.opacity !== 1) return 'material-visibility';
+    if (mesh.material.transparent && !fading) return 'transparent';
+    if (mesh.material.visible === false || (mesh.material.opacity !== 1 && !fading)) return 'material-visibility';
     if (mesh.frustumCulled === false) return 'uncullable';
     if (mesh.material.isShaderMaterial || mesh.material.isRawShaderMaterial || mesh.material.hobunjiNodePort // WebGPURenderer TSL twins too.
       || (mesh.material.isNodeMaterial && (mesh.material.positionNode || mesh.material.vertexNode || mesh.material.fragmentNode))
@@ -87,15 +103,17 @@
   }
 
   // Visible meshes of one tree (any depth, every intermediate node visible).
-  function collectMembers(tree, out, groupOrder = 0) {
+  // fadingTree: only its fade clones; whatever else it holds keeps drawing itself.
+  function collectMembers(tree, out, groupOrder = 0, fadingTree = false) {
     for (const child of tree.children) {
       if (child.visible === false) continue; // Authored-hidden or already owned by a prior render scope.
       const order = child.isGroup && child.renderOrder !== 0 ? child.renderOrder : groupOrder;
       if (child.isMesh) {
-        const reason = order !== 0 ? 'group-order' : memberEligible(child);
+        const reason = order !== 0 ? 'group-order'
+          : fadingTree && !window.ZoneTreeFade.originalOf?.(child.material) ? 'fading' : memberEligible(child, fadingTree);
         if (reason) skip(reason); else out.push(child);
       }
-      if (child.children?.length) collectMembers(child, out, order);
+      if (child.children?.length) collectMembers(child, out, order, fadingTree);
     }
   }
 
@@ -115,7 +133,8 @@
   }
 
   // The batch this mesh belongs in. Cached until its draw state changes.
-  function batchOf(mesh, record) {
+  // band: depth slice of a fading part, else null.
+  function batchOf(mesh, record, band = null) {
     const data = mesh.userData;
     const mask = mesh.layers.mask, order = mesh.renderOrder || 0;
     const cast = !!mesh.castShadow, receive = !!mesh.receiveShadow;
@@ -123,18 +142,27 @@
     let entry = keyCache.get(mesh);
     if (entry && !entry.batch.disposed && entry.geometry === mesh.geometry && entry.material === mesh.material
       && entry.mask === mask && entry.order === order && entry.cast === cast && entry.receive === receive
-      && entry.noOutline === noOutline && entry.billboard === billboard && entry.surface === surface) return entry.batch;
+      && entry.noOutline === noOutline && entry.billboard === billboard && entry.surface === surface
+      && entry.band === band && (band === null || (entry.depthWrite === mesh.material.depthWrite && entry.map === mesh.material.map
+        && entry.version === mesh.material.version && entry.color === mesh.material.color.getHex()))) return entry.batch;
     const layout = layoutOf(mesh.geometry);
     if (!layout) return null;
     // Flags can be objects; their identity is kept, not their text.
-    const key = `${mesh.material.uuid}|${mask}|${order}|${+cast}${+receive}|${flagId(noOutline)}|${flagId(billboard)}|${flagId(surface)}|${layout}`;
+    const material = mesh.material;
+    const color = band === null ? 0 : material.color.getHex();
+    const source = band === null ? material.uuid // Clones of one original differ only in what is listed here, and in opacity.
+      : `fade|${window.ZoneTreeFade.originalOf(material).uuid}|${+material.depthWrite}|${material.map?.uuid}|${material.version}|${color}`;
+    const look = `${source}|${mask}|${order}|${+cast}${+receive}|${flagId(noOutline)}|${flagId(billboard)}|${flagId(surface)}|${layout}`;
+    const key = band === null ? look : `${band}|${look}`;
     let batch = record.batches.get(key);
     if (!batch) {
-      batch = { key, mesh: null, slots: new Map(), geometryIds: new Map(), members: [], lastUsed: stats.frames, disposed: false,
-        instances: 0, vertices: 0, indices: 0, usedVertices: 0, usedIndices: 0 };
+      batch = { key, look, mesh: null, slots: new Map(), geometryIds: new Map(), members: [], lastUsed: stats.frames, disposed: false,
+        instances: 0, vertices: 0, indices: 0, usedVertices: 0, usedIndices: 0,
+        band, order: band === null ? null : [], material: null };
       record.batches.set(key, batch);
     }
-    entry = { batch, geometry: mesh.geometry, material: mesh.material, mask, order, cast, receive, noOutline, billboard, surface };
+    entry = { batch, geometry: mesh.geometry, material, mask, order, cast, receive, noOutline, billboard, surface,
+      band, depthWrite: material.depthWrite, map: material.map, version: material.version, color };
     keyCache.set(mesh, entry);
     stats.keyBuilds++;
     return batch;
@@ -180,25 +208,27 @@
     batch.mesh = null;
     batch.slots.clear();
     batch.geometryIds.clear();
+    if (batch.order) batch.order.length = 0;
     batch.usedVertices = batch.usedIndices = 0;
     stats.disposed++;
   }
   function dropBatch(record, batch) {
     releaseMesh(record, batch);
+    batch.material?.dispose(); // Only fading batches own one.
     batch.members.length = 0;
     batch.disposed = true;
     record.batches.delete(batch.key);
   }
 
   function makeBatchMesh(THREE, sample, batch) {
-    const mesh = new THREE.BatchedMesh(batch.instances, batch.vertices, batch.indices, sample.material);
+    const mesh = new THREE.BatchedMesh(batch.instances, batch.vertices, batch.indices, batch.material || sample.material);
     mesh.name = 'wilderness_tree_batch';
     mesh.layers.mask = sample.layers.mask;
     mesh.renderOrder = sample.renderOrder || 0;
     mesh.castShadow = !!sample.castShadow;
     mesh.receiveShadow = !!sample.receiveShadow;
     mesh.frustumCulled = mesh.perObjectFrustumCulled = false; // Members are already tested against the main camera.
-    mesh.sortObjects = false; // Opaque; and a sort would re-upload the draw list in every pass.
+    mesh.sortObjects = false; // Opaque, or already in order; and a sort would re-upload the draw list in every pass.
     mesh.matrixAutoUpdate = false; // Identity: member matrices are world matrices.
     mesh.raycast = () => {}; // The hidden originals stay the raycast authority.
     const data = sample.userData || {};
@@ -206,6 +236,20 @@
       hobunjiRenderProxy: true, geometryAutoLODExclude: true }); // Add-time surface and LOD passes must not touch the merged copy.
     for (const key of ['noOutline', 'isBillboard', 'naturalSurface']) if (data[key] !== undefined) mesh.userData[key] = data[key];
     return mesh;
+  }
+
+  // A slice coming into use takes over the mesh of an idle slice that draws the
+  // same way: three.js builds a shader per BatchedMesh, so the meshes must not
+  // come and go as the camera moves. Called once every member is collected.
+  const MESH_FIELDS = ['mesh', 'material', 'order', 'geometryIds', 'instances', 'vertices', 'indices', 'usedVertices', 'usedIndices'];
+  function adoptIdleMesh(record, batch) {
+    for (const idle of record.batches.values()) {
+      if (!idle.mesh || idle.look !== batch.look || idle.members.length > 1) continue;
+      for (const field of MESH_FIELDS) [batch[field], idle[field]] = [idle[field], batch[field]];
+      batch.mesh.userData.hobunjiBatchMembers = batch.members;
+      stats.adopted++;
+      return;
+    }
   }
 
   // Makes room for this frame's members, rebuilding the batch when it is full.
@@ -234,8 +278,12 @@
     }
     incoming.clear();
     batch.instances = Math.max(MIN_INSTANCES, 1 << Math.ceil(Math.log2(members.length * 2)));
-    batch.vertices = vertices * 2;
-    batch.indices = indices * 2;
+    batch.vertices = Math.max(vertices * 2, batch.order ? FADE_MIN_VERTICES : 0);
+    batch.indices = Math.max(indices * 2, batch.order ? FADE_MIN_INDICES : 0);
+    if (batch.order && !batch.material) { // Own copy of a fade clone: full opacity, each instance's alpha scales it.
+      batch.material = members[0].material.clone();
+      batch.material.opacity = 1;
+    }
     batch.mesh = makeBatchMesh(THREE, members[0], batch);
     batch.mesh.userData.hobunjiBatchMembers = members; // The live list: held-gear replays cull the batch by its members (js/held-object-render-order.js).
     record.holder.add(batch.mesh);
@@ -280,12 +328,49 @@
     }
   }
 
+  // Fading parts: instance i is the i-th part from the back. Writes only what changed.
+  const byDepth = (a, b) => keyCache.get(b).depth - keyCache.get(a).depth || a.id - b.id; // three.js's own transparent order.
+  function fillFadingBatch(THREE, batch, camera) {
+    const target = batch.mesh, { members, order } = batch;
+    members.sort(byDepth);
+    for (let i = 0; i < members.length; i++) {
+      const mesh = members[i], alpha = mesh.material.opacity;
+      let slot = order[i];
+      if (!slot) {
+        slot = order[i] = { id: target.addInstance(geometryId(batch, mesh.geometry)), geometry: mesh.geometry, matrix: null, alpha: -1 };
+      } else if (slot.geometry !== mesh.geometry) {
+        target.setGeometryIdAt(slot.id, geometryId(batch, mesh.geometry));
+        slot.geometry = mesh.geometry;
+      }
+      if (!slot.matrix || !slot.matrix.equals(mesh.matrixWorld)) {
+        if (slot.matrix) slot.matrix.copy(mesh.matrixWorld); else slot.matrix = mesh.matrixWorld.clone();
+        target.setMatrixAt(slot.id, slot.matrix);
+        stats.matrixWrites++;
+      }
+      if (slot.alpha !== alpha) {
+        target.setColorAt(slot.id, (tint ||= new THREE.Vector4()).set(1, 1, 1, slot.alpha = alpha));
+        stats.colorWrites++;
+      }
+      target.setVisibleAt(slot.id, true);
+    }
+    for (let i = members.length; i < order.length; i++) target.setVisibleAt(order[i].id, false);
+    // three.js sorts a transparent object by its bounding-sphere centre: put it mid-slice.
+    const spot = target.geometry.boundingSphere ||= new THREE.Sphere();
+    target.boundingSphere = spot; // The WebGL renderer reads it here.
+    spot.radius = 1e4;
+    spot.center.set(0, 0, 0);
+    if (camera) spot.center.copy(bandPoint.set(0, 0, -(batch.band + 0.5) * FADE_BAND).applyMatrix4(camera.matrixWorld));
+  }
+
   function setCamera(THREE, camera) {
+    view = null;
     if (!camera?.projectionMatrix) return false;
     frustum ||= new THREE.Frustum();
     projection ||= new THREE.Matrix4();
     sphere ||= new THREE.Sphere();
     camera.updateMatrixWorld?.();
+    bandPoint ||= new THREE.Vector3();
+    view = camera.matrixWorldInverse.elements;
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
     return true;
@@ -327,7 +412,7 @@
   function suspendForRender(scene, { isZone = false, camera = null } = {}) {
     const THREE = window.THREE;
     if (lastScene && lastScene !== scene) { disposeRecord(lastScene); lastScene = null; }
-    stats.trees = stats.offCamera = stats.members = stats.batches = stats.drawsSaved = stats.slots = 0;
+    stats.trees = stats.offCamera = stats.members = stats.batches = stats.drawsSaved = stats.slots = stats.fadingMembers = stats.fadingBatches = 0;
     if (!enabled || !isZone || !scene?.isScene || !THREE?.BatchedMesh) {
       if (lastScene) { disposeRecord(lastScene); lastScene = null; }
       return null;
@@ -362,7 +447,8 @@
       for (const tree of cullables) {
         if (!tree || tree.userData?.isWildernessGrassChunk || seen.has(tree) || !treeDrawn(tree, scene)) continue;
         seen.add(tree);
-        if (fade?.hasFade?.(tree)) { skip('fading'); continue; }
+        const fading = fade?.hasFade?.(tree) === true;
+        if (fading && !fadingEnabled) { skip('fading'); continue; }
         // A shared batch has no per-tree ink strength.
         if (tree.userData?._outlineEnabled !== false && fade?.hasPartialInk?.(tree)) { skip('outline-fading'); continue; }
         if (cull && !treeOnCamera(tree)) { stats.offCamera++; continue; }
@@ -373,12 +459,19 @@
         for (let node = tree; node && node !== scene; node = node.parent) {
           if (node.isGroup && node.renderOrder !== 0) { groupOrder = node.renderOrder; break; }
         }
-        collectMembers(tree, scratch, groupOrder);
+        collectMembers(tree, scratch, groupOrder, fading);
         if (scratch.length) trees++;
         for (const mesh of scratch) {
           if (cull && !meshOnCamera(mesh)) continue;
-          const batch = batchOf(mesh, record);
-          if (batch) batch.members.push(mesh); else skip('layout');
+          let depth = 0;
+          if (fading && view) { // meshOnCamera left the part's world sphere in `sphere`.
+            const c = sphere.center;
+            depth = -(view[2] * c.x + view[6] * c.y + view[10] * c.z + view[14]);
+          }
+          const batch = batchOf(mesh, record, fading ? Math.max(0, Math.floor(depth / FADE_BAND)) : null);
+          if (!batch) { skip('layout'); continue; }
+          if (fading) keyCache.get(mesh).depth = depth;
+          batch.members.push(mesh);
         }
       }
       for (const batch of record.batches.values()) {
@@ -386,15 +479,17 @@
         if (members.length < 2) { // A lone mesh gains nothing.
           if (batch.mesh) batch.mesh.visible = false;
           members.length = 0;
-          if (stats.frames - batch.lastUsed > RETIRE_AFTER_FRAMES) dropBatch(record, batch);
+          if (stats.frames - batch.lastUsed > (batch.order ? FADE_RETIRE_AFTER_FRAMES : RETIRE_AFTER_FRAMES)) dropBatch(record, batch);
           continue;
         }
+        if (batch.order && !batch.mesh) adoptIdleMesh(record, batch);
         ensureRoom(THREE, record, batch);
-        fillBatch(batch);
+        if (batch.order) { fillFadingBatch(THREE, batch, cull ? camera : null); stats.fadingMembers += members.length; stats.fadingBatches++; }
+        else fillBatch(batch);
         batch.mesh.visible = true;
         batch.lastUsed = stats.frames;
         batchesUsed++;
-        stats.slots += batch.slots.size;
+        stats.slots += batch.order ? batch.order.length : batch.slots.size;
         for (const mesh of members) {
           hidden.push(mesh); // Restore owns the source before mutating presentation state.
           mesh.visible = false;
@@ -426,13 +521,23 @@
     return enabled;
   }
 
+  function setFadingEnabled(value, { persist = false } = {}) {
+    stats.fadingEnabled = fadingEnabled = value !== false;
+    if (persist) { try { localStorage.setItem(FADING_STORAGE_KEY, fadingEnabled ? '1' : '0'); } catch (_) {} }
+    return fadingEnabled;
+  }
+
   window.WildernessTreeInstancer = Object.freeze({
     STORAGE_KEY,
+    FADING_STORAGE_KEY,
+    FADE_BAND,
     RETIRE_AFTER_FRAMES,
     PROXY_FLAG,
     suspendForRender,
     setEnabled,
+    setFadingEnabled,
     enabled: () => enabled,
+    fadingEnabled: () => fadingEnabled,
     snapshot: () => ({ ...stats, skipped: { ...stats.skipped } }),
   });
 })();

@@ -161,9 +161,36 @@
     return false;
   }
 
-  async function commitMemberInBackground({ worldId, capture, isCurrent, onCaptured }) {
+  // Loot and progression saves share one worker and often come due together. Running them in turn stops one
+  // from pushing the other onto the synchronous fallback, and the first usually saves the second's changes too.
+  let backgroundTail = null;
+  async function inBackgroundTurn(run) {
+    while (backgroundTail) await backgroundTail;
+    const turn = run(); // Never rejects: commitInBackground turns errors into a result.
+    backgroundTail = turn;
+    try { return await turn; } finally { if (backgroundTail === turn) backgroundTail = null; }
+  }
+
+  function commitMemberInBackground(options) {
+    if (!options.worldId) return Promise.resolve('fallback');
+    return inBackgroundTurn(() => commitInBackground(options));
+  }
+
+  // Queued progression only. Pending changes stay with the character who earned them, so unlike a member
+  // save this needs no live capture or owner check. Anything unusual falls back to the synchronous flush.
+  async function flushInBackground() {
+    if (!window.HobunjiAutosaveScheduler?.canMergeMetadata?.() || window.document?.hidden) return flush();
+    const isCurrent = () => hasPending() && !window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.();
+    const attempt = () => inBackgroundTurn(async () => isCurrent() ? commitInBackground({ capture: meta => meta, isCurrent }) : 'cancelled');
+    let result = await attempt();
+    if (result === 'conflict') result = await attempt(); // One bounded retry for an intervening canonical write.
+    if (result === 'conflict' || result === 'fallback') return flush();
+    return result !== 'write-failed'; // A failed write keeps its changes pending, as flush() does.
+  }
+
+  async function commitInBackground({ worldId = null, capture, isCurrent, onCaptured }) {
     const scheduler = window.HobunjiAutosaveScheduler;
-    if (!scheduler?.canMergeMetadata?.() || !worldId) return 'fallback';
+    if (!scheduler?.canMergeMetadata?.()) return 'fallback';
     try {
       // Parsing and live capture cannot share one long task. Recheck the exact
       // baseline before applying live state; concurrent edits must win.
@@ -184,9 +211,10 @@
       const prepared = prepareWithPending(meta, capture, { baselineRaw: raw });
       const scope = receiptScope(prepared.receipts);
       if (!scope || prepared.captured !== meta) { backgroundFallbacks++; return 'fallback'; }
-      scope.worlds.add(worldId);
+      if (worldId) scope.worlds.add(worldId);
+      if (!scope.characters.size && !scope.worlds.size) { acknowledge(prepared.receipts); return 'saved'; } // Nothing to change in this save.
       const records = serializeScopedRecords(meta, scope); // Only the touched world/character payloads are stringified synchronously.
-      const readSeed = window.WorldMetaStore?.captureHotReadFields?.(meta, worldId); // Exact small fields from the same capture, detached before yielding.
+      const readSeed = window.WorldMetaStore?.captureHotReadFields?.(meta, worldId || window.__hobunjiPlayerProfile?.worldId); // Exact small fields from the same capture, detached before yielding.
       onCaptured?.();
       recordStage('captureMs', captureStarted);
       let merged = await scheduler.mergeMetadata(raw, records, { timeout: 1200 });
@@ -218,7 +246,7 @@
     return true;
   }
 
-  // Each flush rewrites the whole save blob (tens of ms on a large save) and
+  // Each save rewrites the whole blob (off-thread merge when available) and
   // combat XP schedules one every hit. Wait for a quiet spell after the last
   // change (capped, so steady XP still saves); folder/cloud snapshots already
   // include pending fields (capturePending), and hide/close flushes at once.
@@ -233,7 +261,7 @@
     if (!queued) { queued = true; firstPendingAt = now; }
     const toIdle = () => {
       quietTimer = null;
-      const commit = () => { queued = false; flush(); };
+      const commit = () => { queued = false; void flushInBackground(); };
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(commit, { timeout: 1000 });
       else commit();
     };

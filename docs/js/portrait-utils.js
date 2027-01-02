@@ -19,6 +19,20 @@ function isPortraitMaskCosmeticId(id) {
 }
 window.isPortraitMaskCosmeticId = isPortraitMaskCosmeticId;
 
+const portraitAlternateSlotOptions = new Map(); // Cosmetics with alternateSlots, by id (e.g. Bzabag's helm worn as a mask).
+// The article worn in the mask slot that is not a mask cosmetic (the helm as a faceplate), with that slot's rules and
+// MASK tint, or null. Builders either put the option in profile.mask (save cards) or only mark it in bodyColors.
+function portraitFaceplateFor(profile) {
+  let option = profile?.mask;
+  if (!option?.alternateSlots?.mask) {
+    if (option?.id && option.id !== 'none') return null;
+    option = portraitAlternateSlotOptions.get(window.MetalArmorSystem?.portraitAlternateArticle?.(profile?.bodyColors, 'mask'));
+  }
+  const rules = option?.alternateSlots?.mask;
+  return rules ? { ...option, slot: 'mask', tintSlot: 'MASK', wornOverrides: rules.wornOverrides || null } : null;
+}
+window.portraitFaceplateFor = portraitFaceplateFor;
+
 const _XFORM_PRESET_DEFAULTS = {
   A: { ax: -0.2,    ay: 0,       sx: 2.55, sy: 2.55 },
   B: { ax: -0.0983, ay: -0.0809, sx: 2.49, sy: 2.49 },
@@ -1740,7 +1754,9 @@ function resolveLayerTintSlot(key, baseTintSlot) {
 // ── Rendering ──────────────────────────────────────────────
 
 async function renderProfile(canvas, profile, renderOptions = {}) {
-  const { fighter, hair, hairFront, hairBack, hairSide, hairSideL, hood, mask, eyes, upperFace, facialHair, pauldron, hat, torsoCosmetic, armCosmetic } = profile;
+  const { fighter, hair, hairFront, hairBack, hairSide, hairSideL, hood, eyes, upperFace, facialHair, pauldron, hat, torsoCosmetic, armCosmetic } = profile;
+  const faceplate = portraitFaceplateFor(profile);
+  const mask = faceplate ? null : profile.mask;
   const bodyColors = profile.bodyColors || {};
   const layerImageOverrides=renderOptions?.layerImageOverrides instanceof Map?renderOptions.layerImageOverrides:null; // Per-render fitting images never enter the shared portrait image cache.
   const imageForTint = typeof renderOptions?.imageForTint === 'function' ? renderOptions.imageForTint
@@ -1859,6 +1875,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const hoodShowsFrontHair = hasPortraitTag(hood, hoodShowsFrontHairTag);
   const hiddenCosmeticGroups = new Set([
     ...(hatHidesFrontHair(hat, resolvedFighter) ? [hairFront] : []),
+    // A faceplate that still shows its cap (nothing replaces the cloth) covers the fringe like a hat.
+    ...(faceplate && !_hiddenMaterialKinds(faceplate, { hat, hood }).has('cloth') && hatHidesFrontHair(faceplate, resolvedFighter) ? [hairFront] : []),
     ...(hoodHideFrontAndSideHair ? [...(hoodShowsFrontHair ? [] : [hairFront]), hairSide, hairSideL] : []),
     ...((hoodHidesFacialHair(hood) || hoodHidesFacialHair(mask)) ? [facialHair] : []),
   ].filter(Boolean));
@@ -1874,6 +1892,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const elevatedEyeAccessoryLayers = []; // tagged eye accessories that render above the head overlays, under hats
   const hoodBackLayers = []; // authored hood rear pieces — breathing-warped behind the skull instead of repainting over it.
   const maskLayers = []; // Face masks share the head rig but equip independently from hoods.
+  const faceplateLayers = []; // Helm worn as a mask: over headbands, circlets and crowns; under hoods and over-hood hats (kasas).
   const hoodLayers    = [];  // hood front/opening pieces — breathing-warped above the skull.
   const pauldronLayers = []; // pauldron — static draw order
   const hatOverLayers    = [];  // hat front when hoodLayering=over (default)
@@ -1972,6 +1991,15 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
   if (renderHeadCosmetics) {
     pushToTarget(mask, maskLayers);
+    if (faceplate) {
+      const hidden = _hiddenMaterialKinds(faceplate, { hat, hood });
+      const metalState = metalStateForGroup(faceplate);
+      for (const layer of resolveOptionLayers(faceplate, resolvedFighter)) {
+        if (hidden.has(layer.materialKind) || (layer.overHoodAnatomy && !drawTangs)) continue;
+        (layer.overHoodAnatomy ? tangLayers : layer.pos === 'back' ? preBackLayers : faceplateLayers)
+          .push({ layer, tint: tintFor(resolveLayerTintSlot(layer.paletteColorKey, faceplate.tintSlot)), group: faceplate, metalState });
+      }
+    }
     const hoodIsWorn = !!hood && String(hood.id || '').toLowerCase() !== 'none'; // A selected hood/facewrap counts as occupied even if the structural layer itself is not a selectable hairstyle.
     for (const fixedLayer of (fixedPortraitSlots?.pauldron || [])) { // Structural pauldron-slot layers append after equipped pauldron art unless their own visibility rule suppresses them.
       if (fixedLayer?.hideWhenHood === true && hoodIsWorn) continue; // Generic fixed-layer rule used by Harlyao Skeleton female default hair so it never clips through a hood.
@@ -1979,7 +2007,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     }
   }
 
-  const hiddenHatKinds = _hiddenMaterialKinds(hat, { hat, hood, mask, upperFace });
+  const hiddenHatKinds = _hiddenMaterialKinds(hat, { hat, hood, mask: faceplate || mask, upperFace });
   if (hiddenHatKinds.size) {
     for (const list of [preBackLayers, frontHairLayers, hatUnderLayers, tangLayers, hatOverLayers]) {
       for (let i = list.length - 1; i >= 0; i--) {
@@ -2011,7 +2039,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       preBackLayers, torsoClothingLayers, overwearLayers, sideLeftLayers,
       rightSideHairLayers, facialHairLayers, frontHairLayers, eyesLayers,
       elevatedEyeAccessoryLayers, maskLayers, hoodBackLayers, hoodLayers, pauldronLayers, hatUnderLayers,
-      hatOverLayers,
+      faceplateLayers, hatOverLayers,
     ].forEach(useBehindLayers);
     // The base body (arms/torso) needs the same pre-flip as every cosmetic above. A species
     // layer may name its own back art (behindUrl: female torsos); otherwise the front art is reused.
@@ -2031,7 +2059,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       preBackLayers, torsoClothingLayers, overwearLayers, sideLeftLayers,
       rightSideHairLayers, facialHairLayers, frontHairLayers, eyesLayers,
       elevatedEyeAccessoryLayers, upperFaceLayers, maskLayers, hoodBackLayers, hoodLayers, pauldronLayers,
-      hatUnderLayers, tangLayers, hatOverLayers,
+      hatUnderLayers, faceplateLayers, tangLayers, hatOverLayers,
     ];
     for (const layerList of cosmeticLayerLists) {
       for (const entry of layerList) {
@@ -2068,6 +2096,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ...(renderBehindView ? [] : upperFaceLayers.map(({ layer }) => layer.url)),
     ...frontHairLayers.map(({ layer }) => layer.url),
     ...hatUnderLayers.map(({ layer }) => layer.url),
+    ...faceplateLayers.map(({ layer }) => layer.url),
     ...(renderBehindView ? [] : elevatedEyeAccessoryLayers.map(({ layer }) => layer.url)),
     ...maskLayers.map(({ layer }) => layer.url),
     ...hoodBackLayers.map(({ layer }) => layer.url),
@@ -2082,7 +2111,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const blinkUrls = new Set(blinkOverlayUrlsByBase.values()); // Blink overlays are optional: many species have no blink art.
   const headFallbackUrls = resolvedFighter?.headFallbackUrls || fighter?.headFallbackUrls || []; // Donor heads for a missing required head.
   const hatOnlyBackLayers = hatOnly ? preBackLayers.filter(entry => entry.group === hat) : null; // Hat rear art shares preBackLayers with back hair.
-  const hatOnlyUrls = hatOnly ? [...hatOnlyBackLayers, ...hatUnderLayers, ...hatOverLayers].map(({ layer }) => layer.url).filter(Boolean) : null;
+  if (hatOnly && faceplate) hatOnlyBackLayers.push(...preBackLayers.filter(entry => entry.group === faceplate));
+  const hatOnlyUrls = hatOnly ? [...hatOnlyBackLayers, ...hatUnderLayers, ...faceplateLayers, ...hatOverLayers].map(({ layer }) => layer.url).filter(Boolean) : null;
   let imgMap;
   // Fast synchronous path: all images already resolved in cache — avoid async overhead.
   const _allUrls = onlyOverwear ? [...new Set(overwearLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
@@ -2335,7 +2365,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   if (hatOnly) {
     // Same per-view hat order as the full composite: front draws rear art, then under/over-hood fronts;
     // the behind view follows the configured rear layer order (hat rear art sits in its hairBack slot).
-    const hatDraw = { hairBack: hatOnlyBackLayers, hatUnder: hatUnderLayers, hatOver: hatOverLayers };
+    const hatDraw = { hairBack: hatOnlyBackLayers, hatUnder: [...hatUnderLayers, ...faceplateLayers], hatOver: hatOverLayers };
     const order = renderBehindView
       ? (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER).filter(key => hatDraw[key])
       : ['hairBack', 'hatUnder', 'hatOver'];
@@ -2442,7 +2472,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       },
       torsoClothing: () => drawBreathingLayers(torsoClothingLayers),
       overwear:      () => drawBreathingLayers(overwearLayers),
-      hatUnder:      () => drawEmoteLayers(hatUnderLayers),
+      hatUnder:      () => { drawEmoteLayers(hatUnderLayers); drawEmoteLayers(faceplateLayers); },
       hood:          () => {
         drawBreathingLayers(hoodBackLayers);
         drawBreathingLayers(hoodLayers.filter(entry => !rearHoodTrim.includes(entry))); // The trim was already drawn first, behind the body.
@@ -2672,6 +2702,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   drawEmoteLayers(upperFaceLayers);
   drawEmoteLayers(elevatedEyeAccessoryLayers); // Above the head overlays, but still under every hat.
   drawEmoteLayers(hatUnderLayers);
+  drawEmoteLayers(faceplateLayers);
   // The negotiated beard was drawn in its original location earlier.
   // Only the front hood is composited here; never redraw the beard above eyes,
   // head, cosmetics, or the face mask.
@@ -3116,6 +3147,7 @@ function portraitOptionFromJson(entry, json) {
   const wornOverrides = Array.isArray(json.wornOverrides) ? json.wornOverrides : null; // Parts of this article that other worn clothing replaces (see _hiddenMaterialKinds).
   const maskOnTop = json.maskOnTop === true; // A worn face mask draws over this hat instead of under it.
   const originalId = (json.appearance && json.appearance.originalId) || null;
+  const alternateSlots = json.alternateSlots || null; // Other slots this article can be worn in, each with its own wornOverrides.
   const maskApi = window.PortraitBeardHoodCutout;
   const hoodCutoutMask = maskApi?.normalizeMask?.(json.hoodCutoutMask) || null;
   const hoodWhiskerMask = maskApi?.normalizeMask?.(json.hoodWhiskerMask) || null;
@@ -3184,7 +3216,7 @@ function portraitOptionFromJson(entry, json) {
     if (value?.hoodTuftBelowInfluence != null)
       variantHoodTuftBelowInfluence[key] = maskApi?.normalizeVerticalInfluence?.(value.hoodTuftBelowInfluence) ?? 100;
   }
-  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, wornOverrides, maskOnTop, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
+  const result = { id: shortId, label, alternateSlots, tintSlot: resolvedTintSlot, layers, variantLayers, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, wornOverrides, maskOnTop, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
     hoodTuftAboveInfluence, hoodTuftBelowInfluence,
     variantHoodTuftAboveInfluence, variantHoodTuftBelowInfluence,
     beardCutoutAllowedMask, variantBeardCutoutAllowedMasks,
@@ -3196,6 +3228,8 @@ function portraitOptionFromJson(entry, json) {
     beardCutoutPaintAlphaFloor,variantBeardCutoutPaintAlphaFloor,
     hoodWhiskerMask,variantHoodWhiskerMasks,
     hoodCutoutRequestMode,variantHoodCutoutRequestModes };
+  if (alternateSlots) portraitAlternateSlotOptions.set(shortId, result);
+  return result;
 }
 
 const portraitSpeciesLoadStatus = { phase: 'idle', loaded: 0, retryCount: 0, lastError: null }; // Copied by Pixel Probe; species failures must not be cached as a complete portrait registry.
