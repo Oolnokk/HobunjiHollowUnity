@@ -804,7 +804,8 @@
       members:           {},   // { [characterId]: memberState } — world-scoped data per character who has joined
       livestock:         [],   // [{ id, kind, col, row, releasedAt, name, genotype }] — belongs to the world itself, not any character
       breedingPairs:     [],   // [{ id, parentA, parentB, startedDay, readyDay }] — parentA/B are { source: 'world'|'stable', id, characterId? } refs; resolved on day-tick
-      storage:           { growthTonic: 4 },   // { [itemKey]: count } — shared farm storage pool; new worlds start with 4 Growth Tonics.
+      storage:           { growthTonic: 4, needlegrainSeeds: 6, heftrootSeeds: 4, garlinkSeeds: 4,
+        ongyumsSeeds: 4, blackMustardSeed: 3, greenMustardSeed: 3, uumkaoiiCrate: 1 }, // Original starter stacks now teach withdrawal; specialization grants are additive.
       keyItems:          [],
       lastDay:           1,
       lastSeason:        'Stormtide',

@@ -1,4 +1,4 @@
-// Ruin objective tracker — a small, always-visible dungeon checklist in the
+// Objective tracker — shared tracked-quest HUD and dungeon checklist in the
 // top-left corner while the player is inside a generated ruin (the corner the
 // wilderness minimap uses outdoors). It answers "what am I doing here?" at a
 // glance, the way a dungeon HUD does:
@@ -22,6 +22,8 @@
   const STORAGE_KEY = 'hobunjiRuinTracker';
 
   let root = null, titleEl = null, hintEl = null, listEl = null, seedEl = null;
+  let questEl = null; // Tracked quests share the same panel without replacing the ruin checklist.
+  let lastQuestSignature = ''; // Prevents repeated live-region announcements or DOM mutation.
   let lastAt = -Infinity;
   let lastSignature = '';
   let visible = false;
@@ -46,6 +48,10 @@
       #ruinObjectiveTracker .rot-seed{font-size:9px;opacity:.5;margin-top:5px;letter-spacing:.04em;font-weight:500;}
       #ruinObjectiveTracker .rot-hint{font-weight:500;font-style:italic;font-size:12px;color:#d9e6d4;margin:-2px 0 5px;white-space:normal;}
       #ruinObjectiveTracker .rot-row{display:flex;justify-content:space-between;gap:14px;white-space:nowrap;}
+      #ruinObjectiveTracker .rot-quests:not(:empty){display:grid;gap:6px;}
+      #ruinObjectiveTracker .rot-quests:not(:empty):not(:first-child){margin-top:6px;}
+      #ruinObjectiveTracker .rot-quest{white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:500;}
+      #ruinObjectiveTracker .rot-quest strong{display:block;color:#f9e28a;font-weight:700;}
       #ruinObjectiveTracker .rot-row.done{color:#9fe0a6;}
       #ruinObjectiveTracker .rot-row.pulse{animation:rotPulse .9s ease-out 1;}
       @keyframes rotPulse{0%{transform:scale(1.12);color:#fff7c2;}100%{transform:none;}}
@@ -62,7 +68,9 @@
     listEl = document.createElement('div');
     seedEl = document.createElement('div');
     seedEl.className = 'rot-seed';
-    root.append(titleEl, hintEl, listEl, seedEl);
+    questEl = document.createElement('div');
+    questEl.className = 'rot-quests';
+    root.append(titleEl, hintEl, listEl, seedEl, questEl);
     document.body.appendChild(root);
     return root;
   }
@@ -110,7 +118,10 @@
     const signature = title + '|' + seed + '|' + rows.map(r => r.key + ':' + (r.text ?? (r.have + '/' + r.need))).join('|');
     if (signature === lastSignature) return;
     lastSignature = signature;
-    titleEl.textContent = title || 'Ancient Ruin';
+    const hasRuin = rows.length > 0;
+    titleEl.textContent = hasRuin ? title || 'Ancient Ruin' : '';
+    titleEl.hidden = !hasRuin;
+    listEl.hidden = !hasRuin;
     seedEl.textContent = seed == null ? '' : 'seed ' + seed;
     seedEl.style.display = seed == null ? 'none' : '';
     const hint = nextHint(rows);
@@ -134,6 +145,24 @@
     for (const el of pulses) el.classList.add('pulse');
   }
 
+  function renderQuests(quests) {
+    ensureDom();
+    if (!questEl) return;
+    const signature = JSON.stringify(quests.map(q => [q.id, q.title, q.objective]));
+    if (signature === lastQuestSignature) return;
+    lastQuestSignature = signature;
+    questEl.replaceChildren(...quests.map(q => {
+      const row = document.createElement('div');
+      row.className = 'rot-quest';
+      const title = document.createElement('strong');
+      title.textContent = q.title;
+      const objective = document.createElement('span');
+      objective.textContent = q.objective;
+      row.append(title, objective);
+      return row;
+    }));
+  }
+
   function setVisible(on) {
     if (on === visible) return;
     visible = on;
@@ -145,14 +174,22 @@
   function poll(now = performance.now()) {
     if (now - lastAt < POLL_MS) return;
     lastAt = now;
-    const show = enabled() && inRuin() && !window.GameFeel?.isRevealing?.();
+    // Progress is independent of whether the player chooses to display the HUD.
+    window.FarmTutorial?.sync?.(now);
+    window.FarmTutorial?.guide?.();
+    const show = enabled() && !window.GameFeel?.isRevealing?.() && !window.OpeningStoryCutscene?.isRunning?.();
     if (!show) { setVisible(false); return; }
     let shaft = null, sanctum = null;
-    try { shaft = window.DevRandomRuin?.getShaftNetworkState?.() || null; } catch (_) {}
-    try { sanctum = window.DevRandomRuinSanctum?.getState?.() || null; } catch (_) {}
-    const rows = buildRows({ shaft, sanctum });
-    if (!rows.length) { setVisible(false); return; }
-    render(window.DevRandomRuin?.getTitle?.() || '', rows, window.DevRandomRuin?.getSeed?.() ?? null);
+    const ruin = inRuin();
+    if (ruin) {
+      try { shaft = window.DevRandomRuin?.getShaftNetworkState?.() || null; } catch (_) {}
+      try { sanctum = window.DevRandomRuinSanctum?.getState?.() || null; } catch (_) {}
+    }
+    const rows = ruin ? buildRows({ shaft, sanctum }) : [];
+    const quests = window.__hobunjiGameStarted ? (window.TasksPanel?.trackedObjectives?.() || []) : [];
+    if (!rows.length && !quests.length) { setVisible(false); return; }
+    render(ruin ? window.DevRandomRuin?.getTitle?.() || '' : '', rows, ruin ? window.DevRandomRuin?.getSeed?.() ?? null : null);
+    renderQuests(quests);
     setVisible(true);
   }
 
@@ -170,7 +207,7 @@
 
   function install() {
     if (!window.RuntimeFrameScheduler?.register) return false;
-    window.RuntimeFrameScheduler.register('ruin-objective-tracker', () => poll(), { phase: 'post-game', owner: 'ruin-objective-tracker', description: '4 Hz ruin checklist HUD; DOM writes only on change.' });
+    window.RuntimeFrameScheduler.register('ruin-objective-tracker', () => poll(), { phase: 'post-game', owner: 'ruin-objective-tracker', description: '4 Hz combined ruin and tracked quest checklist HUD; DOM writes only on change.' });
     return true;
   }
   if (!install()) window.addEventListener('load', install, { once: true });
