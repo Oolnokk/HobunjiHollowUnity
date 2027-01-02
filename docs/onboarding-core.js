@@ -1377,6 +1377,7 @@
       <div class="sl-section-label">Farm buildings</div>
       ${window.FarmWorldSettings.colorSelect('stone', _newFarmSettings.stone, 'slFarmStone')}
       ${window.FarmWorldSettings.colorSelect('wood', _newFarmSettings.wood, 'slFarmWood')}
+      ${window.FarmWorldSettings.colorSelect('log', _newFarmSettings.log, 'slFarmLog')}
       <label>Starting farm specialization <select id="slFarmSpecialization">${Object.entries(window.FARM_SPECIALIZATIONS_CONFIG.specializations).map(([key, value]) => `<option value="${key}"${key === _newFarmSettings.specialization ? ' selected' : ''}>${value.label}</option>`).join('')}</select></label>
       <div id="slFarmSpecializationDescription" aria-live="polite">${farmPresetDescriptionHTML(window.FARM_SPECIALIZATIONS_CONFIG.specializations[_newFarmSettings.specialization])}</div>
       <div id="slFarmSpecializationSupplies" class="sl-farm-supplies">${window.FARM_SPECIALIZATIONS_CONFIG.specializations[_newFarmSettings.specialization].starterDescription}</div>
@@ -1581,7 +1582,7 @@
       });
     }
 
-    [['slFarmStone', 'stone'], ['slFarmWood', 'wood'], ['slFarmSpecialization', 'specialization']].forEach(([id, key]) => {
+    [['slFarmStone', 'stone'], ['slFarmWood', 'wood'], ['slFarmLog', 'log'], ['slFarmSpecialization', 'specialization']].forEach(([id, key]) => {
       _el.querySelector('#' + id)?.addEventListener('change', event => {
         _newFarmSettings[key] = event.target.value;
         const description = _el.querySelector('#slFarmSpecializationDescription'); // Draft description follows the selected starter package.
