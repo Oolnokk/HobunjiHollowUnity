@@ -1465,14 +1465,9 @@
       // Used by inventoryHud and planting/harvesting actions.
       // Only real starting stacks are listed; generic empty boxes are drawn by buildInventoryGrid().
       const STARTING_INVENTORY = {
-        needlegrainSeeds: 6, heftrootSeeds: 4, garlinkSeeds: 4, ongyumsSeeds: 4,
-        // Berry seeds are deliberately absent — not purchasable either; all
-        // 5 varieties grow wild across the wilderness zones instead (see
-        // WILD_BERRY_ZONES) and have a small chance to yield a seed when
-        // foraged, which is the only way to get one.
-        blackMustardSeed: 3, greenMustardSeed: 3,
-        uumkaoiiCrate: 1,
-        barnPlanSmall: 1,
+        // The new farm's seed and Uumkao'ii starting stacks live in shared
+        // storage (onboarding-core.js) so the tutorial teaches withdrawal.
+        // The tutorial grants a completed Little Barn instead of a starter plan.
         // Campfire Kit is automatically known; no permanent blueprint item occupies the bag.
         gold: 100, // Covers a first seed order at SUPPLY_CATALOG prices on day 1.
       };
@@ -2256,11 +2251,14 @@
       // Mirrors saveGearInventory()'s pattern. Without this, logging back in
       // always fell back to the starter-gear defaults instead of whatever
       // was actually equipped/held last session.
-      function saveEquipmentSlots() {
-        window.CharacterMetaSave.update(ch => {
-          ch.equipmentSlots = { ...(window.CombatTutorial?.originalEquipment?.()?.equipmentSlots || window.FestivalDuels?.originalEquipment?.()?.equipmentSlots || equipmentSlots) };
-          ch.activeTool = window.CombatTutorial?.originalEquipment?.()?.activeTool || window.FestivalDuels?.originalEquipment?.()?.activeTool || activeTool;
-        });
+      // deferSave: merely switching the held tool queues with combat XP instead of
+      // rewriting the whole save blob inside the button press (~75 ms on a large save).
+      function saveEquipmentSlots(deferSave = false) {
+        const original = window.CombatTutorial?.originalEquipment?.() || window.FestivalDuels?.originalEquipment?.(); // Loaner gear is never saved as the character's own.
+        const patch = { equipmentSlots: { ...(original?.equipmentSlots || equipmentSlots) }, activeTool: original?.activeTool || activeTool };
+        if (deferSave === true) { window.CharacterMetaSave.schedule(patch); return; }
+        // A failed immediate write must still supersede any older queued selection.
+        if (!window.CharacterMetaSave.update(ch => { Object.assign(ch, patch); })) window.CharacterMetaSave.schedule(patch);
       }
 
       // World object system handles sell+supply (see below)
@@ -2791,6 +2789,7 @@
           window.ItemProcessing.ensureProcessedItemDef(output);
           window.CookingSystem.addQualityStock(output.key, plan.stars, plan.units);
         });
+        if (outputs.some(output => output.key === 'plantFodder')) window.HobunjiActivityEvents?.emit('farm_fodder_produced', { amount: plan.units });
         return plan.stars;
       }
 
@@ -12870,12 +12869,20 @@
             const active = getActiveInventoryItem();
             const outputs = active ? window.ItemProcessing.getProcessingOutputs('grindingFeed', active.key) : null;
             if (!active || !outputs) return { ok: false, message: 'Hold a crop, raw meat, or fish to grind it into feed.' };
-            inventory[active.key] = Math.max(0, (inventory[active.key] || 0) - 1);
-            clampInventoryStack(active.key);
             const out = outputs[0];
-            inventory[out.key] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[out.key] || 0) + 1);
+            const originalInput = inventory[active.key] || 0; // Restore both stacks if the member save rejects the grind.
+            const originalOutput = inventory[out.key] || 0;
+            if (originalInput < 1 || originalOutput >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'No crop available or fodder stack is full.' };
+            inventory[active.key] = originalInput - 1;
+            clampInventoryStack(active.key);
+            inventory[out.key] = originalOutput + 1;
+            if (saveMemberWorldData() === false) {
+              inventory[active.key] = originalInput;
+              if (originalOutput) inventory[out.key] = originalOutput; else delete inventory[out.key];
+              return { ok: false, message: 'Could not save ground fodder.' };
+            }
+            if (out.key === 'plantFodder') window.HobunjiActivityEvents?.emit('farm_fodder_produced', { amount: 1 });
             window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar();
-            saveMemberWorldData();
             window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processHandmill);
             return { ok: true, message: `⚙️ Ground 1 ${ITEM_DEFS[out.key]?.label || out.key}.` };
           },
@@ -23228,7 +23235,14 @@
       }
 
       // plantCrop/harvestCrop now live in js/crop-planting.js.
-      window.CropPlanting.init({ inventory, cropData, CropType, canPlantCropOnTile, clampInventoryStack });
+      window.CropPlanting.init({ inventory, cropData, CropType, canPlantCropOnTile, clampInventoryStack, getCurrentArea: () => currentArea });
+      window.FarmTutorial?.init?.({
+        inventory, cropData, itemDefs: ITEM_DEFS, tileTypes: TileType,
+        getGrid: () => grid, loadLivestock: _loadWorldLivestock, loadStorage: _loadWorldStorage, saveStorage: _saveWorldStorage,
+        getBuildings: () => farmBuildings, getDay: () => calendar.day, showToast,
+        ensureBarn: () => window.FarmBuildings.ensureTutorialBarn(),
+        getFarmEntrance: () => openingFarmGuideTarget(false), getShipping: () => shippingBoxObject,
+      });
 
       function getMacheteTargets(col, row, action) {
         const acols = window.GridTileAccessors.getActiveCols(), arows = window.GridTileAccessors.getActiveRows();
@@ -23281,7 +23295,10 @@
             cleared++;
           }
         }
-        if (cleared) window.GameplayHitchRecorder?.noteActivity?.('vegetation cut / mulch',currentArea,cleared,col,row);
+        if (cleared) {
+          window.GameplayHitchRecorder?.noteActivity?.('vegetation cut / mulch',currentArea,cleared,col,row);
+          window.HobunjiActivityEvents?.emit('farm_mulch_gathered', { amount: cleared });
+        }
         return { cleared, targets, zoneVisualsUpdated };
       }
 
@@ -23321,6 +23338,7 @@
         }
         if (cleared > 0) {
           window.GameplayHitchRecorder?.noteActivity?.('weapon cone vegetation cut / mulch',currentArea,cleared);
+          window.HobunjiActivityEvents?.emit('farm_mulch_gathered', { amount: cleared });
           scheduleLootMemberSave(farm);
           debugLog(`weapon cone cleared ${cleared} non-tree vegetation tile${cleared === 1 ? '' : 's'}`);
         }
@@ -23937,13 +23955,15 @@
         if (tool === 'shovel') {
           if (action === 'dig' && tile.dewPile) {
             const colorKey = tile.dewPile;
+            const dewKey = window.ItemProcessing.dewItemKey(colorKey);
+            if ((inventory[dewKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Make room in your bag for the dew.' };
             tile.dewPile = null;
             window.DewVats.removeMesh(col, row);
-            const dewKey = window.ItemProcessing.dewItemKey(colorKey);
-            inventory[dewKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[dewKey] || 0) + 1);
+            inventory[dewKey] = (inventory[dewKey] || 0) + 1;
             awardToolUseMasteryXp('shovel');
             window.SkillSystem?.award?.('farming', window.SkillSystem?.XP_GAINS?.dig || 1, 'dug dew');
             window.FarmEditor.saveFarmLayout();
+            window.HobunjiActivityEvents?.emit('farm_dew_dug', { itemKey: dewKey, col, row });
             return { ok: true, message: `Dug up 1 ${ITEM_DEFS[dewKey]?.label || dewKey}.` };
           }
           if (action === 'dig' && tile.type === TileType.TRENCH) {
@@ -24009,6 +24029,7 @@
           awardToolUseMasteryXp('axe');
           window.SkillSystem?.award?.('foraging', window.SkillSystem?.XP_GAINS?.tree || 8, 'felled tree');
           window.HobunjiActivityEvents?.emit('tree_felled', { area: currentArea });
+          window.HobunjiActivityEvents?.emit('farm_mulch_gathered', { amount: 1 });
           const nutMessage = nutDrop ? `, ${addedNutAmount} ${window.LootRolling.starRatingText(nutDrop.stars)} ${nutDrop.label}${nutDrop.bonusAmount ? ' (Foraging bonus)' : ''}` : ''; // Used to make the skill-driven nut result visible at the point of harvest.
           return { ok: true, zoneVisualsUpdated, message: `Felled the tree — got ${amount} ${logDef?.label || logKey}${amount === 1 ? '' : 's'}${nutMessage}, and 1 Mulch${bonus ? ' (Foraging log bonus)' : ''}.` };
         }
@@ -31237,7 +31258,7 @@
           lastActionMessage = msg;
           showToast(msg, true);
         }
-        saveEquipmentSlots();
+        saveEquipmentSlots(true);
       }
 
       // Weapon quick-switch icon always shows whatever's actually equipped in
@@ -38703,6 +38724,7 @@
         getGrid: () => grid,
         getHousePieceRects: () => window.HousePieces.getPieceRects(),
         getFarmBuildings: () => farmBuildings,
+        playerOccupiesFarmRect: (c, r, w, h) => currentArea === 'farm' && player.x / TILE >= c && player.x / TILE < c + w && player.y / TILE >= r && player.y / TILE < r + h,
         setFarmBuildings: (v) => { farmBuildings = v; },
         setFarmLivestockFocusBarnId: (v) => { _farmLivestockFocusBarnId = v; },
         canRotateBarn: () => !String(currentArea).startsWith('map_i_barn_'), // Never discard an interior containing the player.

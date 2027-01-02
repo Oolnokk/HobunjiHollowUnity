@@ -6,8 +6,9 @@ const code=fs.readFileSync('docs/js/zone-prop-render-batches.js','utf8');
 const start=code.indexOf('  const furnitureAlphaProof =');
 const end=code.indexOf('  function materialEligible(',start);
 assert(start>=0 && end>start);
+const childRule=code.match(/  function hasOtherChildren\(mesh\) \{[\s\S]*?\n  \}\n/)[0]; // Used by the slice, defined above it.
 const timers=[];
-const api=vm.runInNewContext(code.slice(start,end)
+const api=vm.runInNewContext(childRule+code.slice(start,end)
   + '\n({furnitureMaterialKey,furnitureTextureOpaque,captureFurnitureState,furnitureStateMatches})',{
   window:{THREE:{NormalBlending:1}},
   defaultAfterRender:undefined,
@@ -43,6 +44,7 @@ map.version--;
 assert.notEqual(api.furnitureMaterialKey({...mesh,material:{...material,color:{r:0,g:1,b:1}}}),key);
 assert.equal(api.furnitureMaterialKey({...mesh,material:{...material,opacity:.5}}),null);
 assert.equal(api.furnitureMaterialKey({...mesh,children:[{}]}),null);
+assert.equal(api.furnitureMaterialKey({...mesh,children:[{userData:{furniturePattern:{mode:'engraving'}}}]}),key);
 assert.equal(api.furnitureMaterialKey({...mesh,material:{...material,custom:true}}),null);
 const cutout={...map,image:{width:1,height:1,alpha:254}};
 assert.equal(api.furnitureTextureOpaque(cutout),false);

@@ -917,7 +917,7 @@
     buildJubmirFeyScene, nextFeyVisit, playJubmirFeyVisit,
     play: (profile = window.__hobunjiPlayerProfile) => play(profile, { replay: true }),
     debugSnapshot: () => ({ ...status, farmTourComplete: tourComplete(window.__hobunjiPlayerProfile), wildernessUnlocked: canEnterWilderness(), jubmirFey: feyVisitState(), farmGuide: { status: tourComplete(window.__hobunjiPlayerProfile) ? 'tour complete' : guideStatus, nextHour: guideNextHour, walking: farmGuideNeeded() && guideWalking() } }),
-    stateKey, readProgress,
+    stateKey, readProgress, hasCompletedFarmTour: tourComplete, isRunning: () => status.running,
     getStory: (profile = window.__hobunjiPlayerProfile) => storedStory(profile) || {}, // The Guild reads the same portable story record as Jubmir.
     updateStory: changeStory, // Reuses the single world-meta writer for additional story phases.
     tourKey, needsTempleArrival, canEnterWilderness, onFarmEntered, buildFarmTourScene, farmTourCameras,

@@ -176,22 +176,36 @@
   let gpuArcBatchesCreated = 0, gpuArcBatchesReused = 0, gpuArcRecordWrites = 0, gpuArcVertexWritesAvoided = 0;
   function supportsParametricArcs() {
     return !!(THREE.InstancedBufferGeometry && THREE.InstancedBufferAttribute && THREE.Sphere && THREE.Vector3
-      && (!window.HobunjiRenderer?.nodeMaterials || (THREE.MeshBasicNodeMaterial && THREE.TSL?.instancedBufferAttribute)));
+      && (!window.HobunjiRenderer?.nodeMaterials || (THREE.MeshBasicNodeMaterial && THREE.TSL?.attribute)));
   }
 
-  const sharedParametricGlMaterials = new Map(); // GLSL named attributes do not capture a geometry; reuse programs/materials by visual style.
-  function parametricArcMaterial(range, height, options) {
-    if (window.HobunjiRenderer?.nodeMaterials) {
-      const { instancedBufferAttribute, positionGeometry, vec3 } = THREE.TSL;
-      const data = instancedBufferAttribute(range), y = instancedBufferAttribute(height);
-      const angle = data.x.add(positionGeometry.x.mul(data.y));
-      const radial = data.z.add(positionGeometry.y.mul(data.w.sub(data.z)));
-      const material = new THREE.MeshBasicNodeMaterial(options);
-      material.positionNode = vec3(angle.cos().mul(radial), y, angle.sin().mul(radial));
-      return material;
-    }
+  // Arc attributes are read by NAME from the drawn geometry, so no material captures one batch's buffers and
+  // batches share materials by visual style.
+  const sharedParametricMaterials = new Map();
+  let arcPositionNode = null;
+  // One node graph for every style. three.js keys built shaders by node id: a graph per batch (or
+  // instancedBufferAttribute, which binds one buffer) makes WebGPU rebuild the same shader for each new arc.
+  function parametricArcPositionNode() {
+    if (arcPositionNode) return arcPositionNode;
+    const { attribute, positionGeometry, vec3 } = THREE.TSL;
+    const data = attribute('hudArcRange', 'vec4'), y = attribute('hudArcHeight', 'float');
+    const angle = data.x.add(positionGeometry.x.mul(data.y));
+    const radial = data.z.add(positionGeometry.y.mul(data.w.sub(data.z)));
+    return arcPositionNode = vec3(angle.cos().mul(radial), y, angle.sin().mul(radial));
+  }
+
+  function parametricArcMaterial(options) {
     const key = [options.color,options.opacity,options.blending].join("|");
-    const cached=sharedParametricGlMaterials.get(key); if(cached)return cached;
+    const cached=sharedParametricMaterials.get(key); if(cached)return cached;
+    const share = material => {
+      if(sharedParametricMaterials.size<MAX_SHARED_ARC_MATERIALS){sharedParametricMaterials.set(key,material);sharedArcMaterialSet.add(material);}
+      return material;
+    };
+    if (window.HobunjiRenderer?.nodeMaterials) {
+      const material = new THREE.MeshBasicNodeMaterial(options);
+      material.positionNode = parametricArcPositionNode();
+      return share(material);
+    }
     const material = new THREE.MeshBasicMaterial(options);
     material.onBeforeCompile = shader => {
       shader.vertexShader = 'attribute vec4 hudArcRange; attribute float hudArcHeight;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
@@ -201,8 +215,7 @@
       `);
     };
     material.customProgramCacheKey = () => 'hobunji-parametric-resource-arc-v1';
-    if(sharedParametricGlMaterials.size<MAX_SHARED_ARC_MATERIALS){sharedParametricGlMaterials.set(key,material);sharedArcMaterialSet.add(material);}
-    return material;
+    return share(material);
   }
 
   function newParametricArcBatch(descriptor, capacity) {
@@ -220,7 +233,7 @@
     geometry.setAttribute('hudArcRange',range); geometry.setAttribute('hudArcHeight',height);
     geometry.instanceCount = 0;
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(),0); // Real conservative extent, updated with authored radii, not dummy strip positions.
-    const material = parametricArcMaterial(range,height,{color:descriptor.color,opacity:descriptor.opacity,transparent:true,
+    const material = parametricArcMaterial({color:descriptor.color,opacity:descriptor.opacity,transparent:true,
       side:THREE.DoubleSide,depthWrite:false,depthTest:false,fog:false,...(descriptor.additive?{blending:THREE.AdditiveBlending}:{})});
     const mesh = new THREE.Mesh(geometry,material);
     mesh.name = 'parametric-resource-arc'; mesh.userData.noOutline = true; mesh.raycast = () => {};

@@ -355,6 +355,7 @@ async function debris(host,sites,ticket,zoneId){
    }
    prepareStaticRuinVisual(built); // Cull static authored debris fragments; preserve explicitly unculled billboards.
    ignoreHits(built);host.add(built);
+   if(site.marked)root.EngravingRenderBatches?.track?.(built); // Its carvings draw as one mesh once their atlases are ready.
   }
   if(ticket===serial&&host.parent===scene&&zoneId===area){
    updateDebrisCollision?.(finishedBoxes); // Reuse the same movement/NPC/projectile provider, not a separate debris collision service.
@@ -488,6 +489,7 @@ function registerStoneCollision(zone,sites){
 function clear(){
  serial++;
  unregisterStoneCollision?.();unregisterStoneCollision=null;updateDebrisCollision=null; // No stale obstacle or async update may survive a shift/zone.
+ for(const node of group?.children||[])root.EngravingRenderBatches?.release?.(node); // Before the overlays it copied are disposed.
  const witness=[]; // Every scene-local painted rock and pillar owns disposable engraving atlas children.
  group?.traverse?.(node=>{
   if(node.userData?.ownsWildernessWitnessBuffers)witness.push(node); // Never dispose shared quarry/pillar base geometry.

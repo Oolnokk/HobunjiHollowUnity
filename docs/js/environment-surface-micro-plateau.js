@@ -42,6 +42,7 @@
   const PNG_NATIVE_TILES = 6;
   const INK_UV = 0.08; // How far past the PNG edge a rooted lip samples (wraps onto the opposite inked border).
   const EDGE_HEIGHT_EPS = 0.025; // Shared-edge height tolerance used to decide whether two covered tiles are one walkable surface.
+  const WILDERNESS_SNOW_CHUNK_TILES = 32; // Wilderness snow is opaque, edits are rare and all its sheets share one material, so four 16-tile sheets draw as one. Slush keeps 16 (distance limit, wet replay footprints), and so does farm snow (trench edits rebuild a sheet).
   const CHUNK_TILES = 16; // Output mesh partitioning only (frustum culling), applied after the whole zone is stretch-mapped as one connected surface below — never affects texture continuity.
   const LAND_TYPES = new Set(['grass', 'path', 'tilled', 'raised', 'paddy', 'rock', 'shrub', 'cliff', 'ramp', 'weeds']);
   const WATER_TYPES = new Set(['water', 'river', 'stream', 'waterfall']);
@@ -600,8 +601,8 @@
 
   // Appends one chunk's cap+lip triangles (positions and cap UVs) into the given buffers.
   function appendChunkGeometry(state, chunk, pos, uvs, idx, lifted) {
-    const rowEnd = Math.min(state.rows, chunk.row + CHUNK_TILES);
-    const colEnd = Math.min(state.cols, chunk.col + CHUNK_TILES);
+    const rowEnd = Math.min(state.rows, chunk.row + state.chunkTiles);
+    const colEnd = Math.min(state.cols, chunk.col + state.chunkTiles);
     const sides = [['N',0,-1], ['E',1,0], ['S',0,1], ['W',-1,0]];
 
     for (let row = chunk.row; row < rowEnd; row++) {
@@ -752,6 +753,7 @@
     const state = {
       grid, minCol, cols, width, rows, farmBounds, depth, depthScale: depth / SURFACE_DEPTH,
       surfaceCache: new Array(width * rows),
+      chunkTiles: mode === 'snow' && activeArea?.startsWith('map_') ? WILDERNESS_SNOW_CHUNK_TILES : CHUNK_TILES,
       cameraHeights: new Array(width * rows),
       cameraMasks: new Uint32Array(width * rows), // Both seasonal caps can change height without remapping UVs.
       depthBuffers: [],
@@ -775,8 +777,8 @@
     const pos = [], uvs = [], idx = [];
     const lifted = []; // Raised vertices in source index order, before triangles are expanded.
     const chunkRanges = [];
-    for (let row = 0; row < rows; row += CHUNK_TILES) {
-      for (let col = minCol; col < cols; col += CHUNK_TILES) {
+    for (let row = 0; row < rows; row += state.chunkTiles) {
+      for (let col = minCol; col < cols; col += state.chunkTiles) {
         const triStart = idx.length / 3;
         const before = surfaceCounts(); // Isolates this chunk's contribution for local replacement.
         const chunk = { col, row, triStart, triCount: 0, mesh: null, counts: null };
@@ -857,7 +859,8 @@
     for (const [dc,dr] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]]) {
       const c = col+dc, r = row+dr;
       if (c < state.minCol || c >= state.cols || r < 0 || r >= state.rows) continue;
-      const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/CHUNK_TILES)*CHUNK_TILES,Math.floor(r/CHUNK_TILES)*CHUNK_TILES));
+      const size = state.chunkTiles;
+      const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/size)*size,Math.floor(r/size)*size));
       if (chunk) dirty.add(chunk);
     }
     state.surfaceCache[key] = undefined;

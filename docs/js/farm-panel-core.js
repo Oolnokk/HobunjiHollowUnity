@@ -266,11 +266,12 @@
   // just "what does the farm look like right now."
   let glanceLayer = 'crops'; // Map mode persists when switching Farm pages.
   let glanceTile = null; // Shared pointer/controller inspection coordinate.
-  function inspectFarmTile(col, row) {
+  function inspectFarmTile(col, row, userSelected = false) {
     glanceTile = { col, row };
     const tile = deps.getGrid()?.[row]?.[col], label = document.getElementById('farmGlanceInspect');
     if (!label) return;
     const crop = tile?.crop && deps.cropData?.[tile.crop];
+    if (userSelected && glanceLayer === 'water' && crop) window.HobunjiActivityEvents?.emit('farm_water_inspected', { crop: tile.crop });
     const moisture = tile && Number.isFinite(tile.water) ? Math.round(100 * tile.water / (deps.MAX_WATER || 1)) + '% water' : '';
     label.textContent = tile ? col + ', ' + row + ' · ' + (crop?.label || tile.type) + ' · ' + moisture
       + (crop ? ' · ' + (tile.cropReady ? 'Ready' : (tile.stress || 'Growing')) + (tile.fertilized ? ' · Fertilized' : '') : '') : 'Unpurchased land';
@@ -289,7 +290,7 @@
         const bounds = window.FarmExpansion?.bounds || { minCol: 0, cols: deps.COLS, rows: deps.ROWS };
         const [dx, dy] = button.dataset.farmStep.split(',').map(Number);
         const point = glanceTile || { col: Math.floor((bounds.cols + (bounds.minCol || 0)) / 2), row: Math.floor(bounds.rows / 2) };
-        inspectFarmTile(Math.max(bounds.minCol || 0, Math.min(bounds.cols - 1, point.col + dx)), Math.max(0, Math.min(bounds.rows - 1, point.row + dy)));
+        inspectFarmTile(Math.max(bounds.minCol || 0, Math.min(bounds.cols - 1, point.col + dx)), Math.max(0, Math.min(bounds.rows - 1, point.row + dy)), true);
         renderFarmGridGlance();
       };
     }
@@ -413,7 +414,7 @@
         const origin = window.FarmExpansion?.bounds.minCol ?? 0; // The bound handler survives map redraws.
         const col = origin + Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / PX);
         const row = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height) / PX);
-        if ((!_farmPlacementMode && !window.FarmProduction?.hasPlacement()) || !deps.hasFarmPermission('alterFarm')) { inspectFarmTile(col, row); renderFarmGridGlance(); return; }
+        if ((!_farmPlacementMode && !window.FarmProduction?.hasPlacement()) || !deps.hasFarmPermission('alterFarm')) { inspectFarmTile(col, row, true); renderFarmGridGlance(); return; }
         if (window.FarmProduction?.hasPlacement()) {
           const productionResult = window.FarmProduction.placeAt(col, row); // Uses this same map-click owner for multi-tile production buildings.
           deps.showToast(productionResult.message, productionResult.ok); window.FarmPanel.render(); return;
@@ -1495,6 +1496,7 @@
         `<span class="farm-note">×${count}</span>` +
         `<button class="settings-small-btn">Add</button>`;
       window.InventoryStacks.applyHeadIcon(row.querySelector('.farm-row-icon'), deps.LIVESTOCK_ITEM_KINDS[key], stack.genotype, stack.variant);
+      row.querySelector('button').dataset.farmGuideItem = key; // Tutorial identifies actual carried livestock item.
       row.querySelector('button').addEventListener('click', () => {
         const result = window.FarmAnimals.addFromItem(key, { inventoryVariant: stack.variant });
         deps.showToast(result.message, result.ok);
