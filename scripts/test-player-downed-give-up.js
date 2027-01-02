@@ -187,4 +187,24 @@ touchHandlers.get('pointercancel')(pointer(8));
 assert.equal(PD.debugSnapshot().giveUpHeld, false, 'touch cancellation resets hold');
 PD.reset();
 
+// Downing while prone wakes the player so crawl is reachable; airborne
+// downing defers the wake until landing instead of cancelling gravity.
+player.prone = true; player._temporaryKnockdownProne = true; player.somersaultRecovering = true;
+player.proneThrowT = 1; player.knockbackT = 1; player.health = 0;
+assert.equal(PD.tryDown('damage'), true);
+assert.equal(player.prone, false, 'downed while prone wakes up');
+assert.equal(player._temporaryKnockdownProne, false);
+assert.equal(player.somersaultRecovering, false);
+assert.equal(player.proneThrowT + player.knockbackT, 0);
+player.prone = true; // Even a re-prone during downed cannot lock Second Wind.
+assert.equal(PD.secondWind('kill'), true);
+assert.equal(player.prone, false, 'Second Wind returns control standing');
+player.prone = true; player._freeJump = { phase: 'air' }; player.health = 0;
+assert.equal(PD.tryDown('damage'), true);
+assert.equal(player.prone, true, 'airborne downing preserves fall ownership');
+player._freeJump = null;
+PD.update(0.01);
+assert.equal(player.prone, false, 'landing completes the deferred wake');
+PD.reset();
+
 console.log('ok: downed Dodge give-up, input ownership, HUD and cancellation');
