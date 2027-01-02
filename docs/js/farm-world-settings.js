@@ -8,7 +8,7 @@
   }
   function normalize(settings = {}) {
     const valid = (role, value) => config.palettes[role].some(entry => entry[1] === value) ? value : config.palettes[role][0][1]; // Rejects painted/arbitrary colors.
-    return { stone: valid('stone', settings.stone), wood: valid('wood', settings.wood),
+    return { stone: valid('stone', settings.stone), wood: valid('wood', settings.wood), log: valid('log', settings.log),
       specialization: Object.hasOwn(config.specializations, settings.specialization) ? settings.specialization : 'grower' };
   }
   function initializeWorld(world, settings) {
@@ -28,6 +28,10 @@
     } catch { return { meta: null, world: null }; }
   }
   function current() { return normalize(read().world?.farmSettings); }
+  function barnExteriorOptions() {
+    const colors = current(); // Shared barn, nursery and incubator exterior finish contract.
+    return { wallStyle: 'logs', logWall: { barkColor: colors.log, overhang: 0 }, farmNaturalColors: { ...colors, preserveLogBark: true } };
+  }
   function init(injectedDeps) { deps = injectedDeps; }
   function refreshStructures() { // Also called when a co-op host changed the colors (js/coop-farm-objects.js).
     window.FarmBuildings?.refreshColors?.();
@@ -41,7 +45,7 @@
     const { meta, world } = read(); // Fresh authoritative world; never writes an onboarding snapshot.
     if (!world) return { ok: false, message: 'No world selected.' };
     const colors = normalize(settings); // Preserve specialization when editing free cosmetic settings.
-    world.farmSettings = { ...current(), stone: colors.stone, wood: colors.wood };
+    world.farmSettings = { ...current(), stone: colors.stone, wood: colors.wood, log: settings.log === undefined ? current().log : colors.log };
     try { localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta)); }
     catch { return { ok: false, message: 'Could not save building colors.' }; }
     refreshStructures();
@@ -66,6 +70,11 @@
       if (!mesh.isMesh || !mesh.material) return;
       const role = mesh.userData?.farmMaterialRole; // Only tagged wall/floor meshes receive farm colors; furniture remains authored.
       if (!colors[role]) return;
+      if (mesh.userData.stackedLogWall && role === 'log') {
+        const atlas = window.StackedLogWalls?.materialForColor?.(window.THREE, colors.log, mesh.parent?.userData?.logWall); // Reuse the immutable bark atlas; never tint or clone it.
+        if (atlas) mesh.material = atlas;
+        return;
+      }
       const tint = material => { // Floor materials are created privately; brick template materials must first be isolated.
         if (!material.userData?.farmInteriorTintOwned) {
           if (!copies.has(material)) {
@@ -84,6 +93,7 @@
     if (!group) return;
     group.traverse(mesh => {
       if (!mesh.isMesh || !mesh.material) return;
+      if (colors.preserveLogBark && mesh.userData.stackedLogWall) return; // Barn logs already have the selected bark atlas; never apply the shingle tint.
       let role = mesh.userData.farmMaterialRole; // Semantic roles are assigned by the shared structure builder.
       for (let parent = mesh.parent; parent && parent !== group; parent = parent.parent) if (parent.userData.isWallBricks) role = 'stone';
       if (!colors[role]) return;
@@ -92,22 +102,22 @@
     });
   }
   function colorSelect(role, selected, id) {
-    return `<label>${role === 'stone' ? 'Natural stone' : 'Natural wood'} <select id="${id}">${config.palettes[role].map(([label, color]) => `<option value="${color}"${color === selected ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`;
+    return `<label>${role === 'stone' ? 'Natural stone' : role === 'log' ? 'Log color' : 'Natural wood'} <select id="${id}">${config.palettes[role].map(([label, color]) => `<option value="${color}"${color === selected ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`;
   }
   function renderOwnerControls(container) {
     if (!container || !deps) return;
     const settings = current(); // Owner panel uses exactly the creation palettes.
     const section = document.createElement('div'); // Recreated only when the existing Farm menu renders.
     section.className = 'farm-row'; section.style.flexWrap = 'wrap';
-    section.innerHTML = colorSelect('stone', settings.stone, 'farmStoneColor') + colorSelect('wood', settings.wood, 'farmWoodColor');
+    section.innerHTML = colorSelect('stone', settings.stone, 'farmStoneColor') + colorSelect('wood', settings.wood, 'farmWoodColor') + colorSelect('log', settings.log, 'farmLogColor');
     section.querySelectorAll('select').forEach(select => { select.disabled = !deps.isFarmOwner(); });
     if (deps.isFarmOwner()) {
       const button = document.createElement('button'); // Free owner action, with authorization checked again by saveColors.
       button.className = 'settings-small-btn'; button.textContent = 'Apply colors · Free';
-      button.onclick = () => { const result = saveColors({ stone: section.querySelector('#farmStoneColor').value, wood: section.querySelector('#farmWoodColor').value }); deps.showToast(result.message, result.ok); };
+      button.onclick = () => { const result = saveColors({ stone: section.querySelector('#farmStoneColor').value, wood: section.querySelector('#farmWoodColor').value, log: section.querySelector('#farmLogColor').value }); deps.showToast(result.message, result.ok); };
       section.append(button);
     }
     container.append(section);
   }
-  window.FarmWorldSettings = { init, randomName, normalize, initializeWorld, current, read, saveColors, refreshStructures, colorSelect, renderOwnerControls, tintStructure, tintMaterial, tintInterior };
+  window.FarmWorldSettings = { barnExteriorOptions, init, randomName, normalize, initializeWorld, current, read, saveColors, refreshStructures, colorSelect, renderOwnerControls, tintStructure, tintMaterial, tintInterior };
 })();

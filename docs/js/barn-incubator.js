@@ -221,6 +221,7 @@
     if (!mesh) return;
     buildingDeps?.scene?.remove?.(mesh);
     mesh.traverse?.(child => {
+      if (child.userData?.stackedLogWall) return; // Shared cached log geometry and atlas must survive exterior rebuilds.
       child.geometry?.dispose?.();
       if (Array.isArray(child.material)) child.material.forEach(material => material?.dispose?.());
       else child.material?.dispose?.();
@@ -429,7 +430,7 @@
         topCoat: window.BrickTopCoat?.kindFor('farm'),
         wallBuilder: buildingDeps.houseWallBuilder || null,
         rotationDeg: { north: 0, west: 90, south: 180, east: 270 }[addition.side] || 0, // Align exterior with the same orientation as the interior nest.
-        farmNaturalColors: window.FarmWorldSettings?.current(),
+        ...window.FarmWorldSettings?.barnExteriorOptions?.(),
         wbUsePlaceholder: true,
         wbOpts: { unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } },
       }); // Uses the same renderer as authored barns/house pieces.

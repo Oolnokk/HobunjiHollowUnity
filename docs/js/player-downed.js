@@ -59,6 +59,29 @@
 
   function now() { return performance.now(); }
 
+  // Downing wakes the player out of prone: updateMovement returns through
+  // updateProneState before PlayerCrawl.step is consumed, and prone recovery
+  // refuses while _downed, so a prone downing was movement-locked until
+  // bleed-out. Airborne/fall owners keep the body until landing; update()
+  // retries the wake once settled so gravity is never cancelled mid-fall.
+  function wakeFromProne(player) {
+    if (!player) return false;
+    const airborne = player._freeJump?.phase === 'air' || player._freeJump?.phase === 'rope'
+      || !!player._knockbackLedgeAir // Mid ledge crossing: its knockback/throw timer is what starts the descent.
+      || !!player._knockbackLedgeFall || (player.climbing && player._climbFall);
+    if (airborne) return false;
+    const wasProne = !!player.prone;
+    player.prone = false;
+    player._temporaryKnockdownProne = false;
+    player.somersaultRecovering = false;
+    player.proneThrowT = 0; player.proneThrowVX = 0; player.proneThrowVY = 0;
+    player.knockbackT = 0; player.knockbackVX = 0; player.knockbackVY = 0;
+    window.ResourceSystem?.clearTimedDebuff?.(player, 'knockdown');
+    window.ResourceSystem?.clearWindblownProne?.(player);
+    if (wasProne) window.ImpactRagdollPlayback?.stop?.(); // Release the held break-throw rig, as respawn does.
+    return true;
+  }
+
   function tryDown(reason = 'damage') {
     if (!deps) return false;
     if (state) return true;
@@ -70,6 +93,7 @@
     player.health = CONFIG.downedHealth;
     player.vx = 0; player.vy = 0;
     player.invulnUntil = 0;
+    wakeFromProne(player); // Crawl must be reachable from the first downed frame.
     window.Combat?.cancelAllStaged?.();
     window.BandageSystem?.cancel?.('downed');
     const ride = window.Mounts?.rideState;
@@ -101,6 +125,7 @@
     const max = window.ResourceSystem?.getEffectiveMax?.(player, 'health') || player.maxHealth || 100;
     state = null;
     clearDownedFlag();
+    wakeFromProne(player); // Revive never returns control while still prone-locked.
     window.PlayerCrawl?.setActive(false);
     const fraction = Number.isFinite(opts?.healthFraction) ? opts.healthFraction : CONFIG.reviveHealthFraction; // Warm Vigil raises it for a companion revive.
     player.health = Math.max(1, Math.round(max * fraction));
@@ -305,6 +330,7 @@
   function update(dt) {
     if (!deps || !state) { if (hudKey) refreshHud(); return; }
     const player = deps.player;
+    if (player.prone) wakeFromProne(player); // Landing from an airborne downing completes the deferred wake.
     player.health = CONFIG.downedHealth; // Regeneration and damage-over-time cannot move it while down.
     state.remainingS -= dt;
     state.hitWindowS = Math.max(0, state.hitWindowS - dt); // Game time, so pausing does not spend the window.

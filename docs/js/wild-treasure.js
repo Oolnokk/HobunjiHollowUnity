@@ -434,7 +434,20 @@
           .filter(manual => (Number(deps.inventory[manual.key]) || 0) > 0).map(manual => manual.key) || []); // Exclude manuals waiting in the Pack without rerolling the chest's persisted loot.
         if (loot.comboManualKey) excludedBonusManuals.add(loot.comboManualKey); // The base chest manual must not be repeated by a perfect lock.
         const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four extra single rewards from the same town-value-gated treasure picker.
+        let hasJumpBlueprint = !!loot.wagonBlueprintKey; // Limit each chest to one jump blueprint, including its persisted base loot.
         for (let extra = 0; extra < extraCount; extra++) {
+          if (!hasJumpBlueprint) {
+            const jump = window.WagonGarage?.rollJumpBlueprintItem?.(treasureTier(tier), deps.rnd); // Independent normal-rate opportunity per earned lock bonus.
+            const key = jump && Object.keys(jump)[0]; // Shared bundle grant handles inventory caps and reward labels.
+            if (key) {
+              const grant = () => grantTreasureBundle({ wagonBlueprintKey: key }, 'buried-treasure');
+              const labels = window.WorldPopupText?.withBonusReward ? window.WorldPopupText.withBonusReward(grant) : grant();
+              if (labels?.length) {
+                hasJumpBlueprint = true;
+                parts.push(...labels.map(label => '✨ ' + label));
+              }
+            }
+          }
           const manualKey = rollComboManual('buriedTreasure', excludedBonusManuals); // Each earned bonus gets its own normal 15% chance, without duplicating another lesson in this chest.
           if (manualKey && (Number(deps.inventory[manualKey]) || 0) < window.InventoryStacks.MAX_TOTAL) {
             excludedBonusManuals.add(manualKey); // Later bonus draws cannot choose this already-awarded lesson.

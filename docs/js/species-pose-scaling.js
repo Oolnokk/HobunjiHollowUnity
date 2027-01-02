@@ -943,7 +943,7 @@
   // The percent envelope stays portable; the resolved translation respects
   // the owning arm. Measure in unscaled anatomical space, so unequal X/Y
   // character scaling cannot produce a longer diagonal arm.
-  function constrainMaterialGrip(point, options, frame, orbit, side, debug) {
+  function constrainMaterialGrip(point, options, frame, orbit, side, debug, unlimited = false) {
     if (debug) {
       debug.side = side;
       debug.requested = writePoint(debug.requested, point.x, point.y, point.z);
@@ -970,7 +970,7 @@
           distance = length;
           reach = liveReach;
           source = 'live-hand-rig';
-          if (distance > reach) {
+          if (distance > reach && !unlimited) {
             const ratio = reach / distance;
             scratch.grip.set(shoulder.x+dx*ratio, shoulder.y+dy*ratio, shoulder.z+dz*ratio);
             liveRig.parent.localToWorld(scratch.grip);
@@ -992,7 +992,7 @@
       distance=Math.hypot((dx*c-dz*n)/frame.rigX,dy/frame.rigY,(dx*n+dz*c)/frame.rigX);
       reach=anchor.reach;
       source='attachment-profile';
-      if(distance>reach){
+      if(distance>reach&&!unlimited){
         const ratio=reach/distance;
         writePoint(point,sx+dx*ratio,sy+dy*ratio,sz+dz*ratio);
       }
@@ -1001,8 +1001,8 @@
       debug.source=source;
       debug.armLength=reach;
       debug.requestedLength=distance;
-      debug.resolvedLength=Math.min(distance,reach);
-      debug.clamped=distance>reach;
+      debug.resolvedLength=unlimited?distance:Math.min(distance,reach);
+      debug.clamped=distance>reach&&!unlimited;
       debug.resolved=writePoint(debug.resolved,point.x,point.y,point.z);
     }
   }
@@ -1020,6 +1020,21 @@
     if(!projectGripPose(point,options,frame.cache))return false;
     frame.space?.localToWorld(point);
     return true;
+  }
+  // Bows keep their full size on every body, so their spacing must not shrink
+  // with arm length: a short-armed creature would hold the stock inside itself.
+  // These grips sit at least as far out as the Mao'ao authoring rig puts them,
+  // plus this many world units straight ahead, and may exceed the arm's reach.
+  const BODY_STANDOFF=Object.freeze({crossbow:0.1,scatterbow:0.1});
+  const standoffScratch={};
+  function gripStandoff(options,orbit) {
+    if(options.gripContext!=='ranged'||options.gripOffhand)return null;
+    const key=gripApi()?.toolKeyFor?.(options.gripToolKey)||options.gripToolKey;
+    const calibration=Object.hasOwn(BODY_STANDOFF,key)?canonicalGripCalibrationFor(key,'ranged',1,false):null;
+    if(!calibration)return null;
+    standoffScratch.unit=Math.max(orbit.radius/100,calibration.unitsPerPercent); // Sideways and forward only; height still follows the body.
+    standoffScratch.forward=BODY_STANDOFF[key];
+    return standoffScratch;
   }
   function projectGripPose(point,options={},cache=null) {
     if(cache)cache.gripPercentActive=false;
@@ -1045,8 +1060,10 @@
     if(!anatomy)return false;
     const orbit=shoulderOrbitGeometry(options,anatomy);
     const unit=orbit.radius/100;
-    if(!writePoint(point,orbit.center.x+(percent.x*c+percent.z*n)*unit,
-      orbit.center.y+percent.y*unit,orbit.center.z+(-percent.x*n+percent.z*c)*unit))return false;
+    const standoff=gripStandoff(options,orbit),flatUnit=standoff?standoff.unit:unit;
+    const side=percent.x*flatUnit,ahead=percent.z*flatUnit+(standoff?standoff.forward:0);
+    if(!writePoint(point,orbit.center.x+side*c+ahead*n,
+      orbit.center.y+percent.y*unit,orbit.center.z-side*n+ahead*c))return false;
     let ownerFrame=null; // One diagnostic record per holder; independent offhand samples use their own cache.
     if(!options.counterpart && owner?.isVector3){
       ownerFrame=holderFrames.get(owner);
@@ -1056,7 +1073,7 @@
       }
     }
     const debug=cache?(cache.gripReach||={}):ownerFrame?.reach;
-    constrainMaterialGrip(point,options,anatomy,orbit,offhand?'left':'right',debug);
+    constrainMaterialGrip(point,options,anatomy,orbit,offhand?'left':'right',debug,!!standoff);
     if(!writePoint(point,point.x-local.x,point.y-local.y,point.z-local.z))return false;
     if(cache)cache.gripPercentActive=true;
     if(ownerFrame){
@@ -1086,6 +1103,11 @@
     local.x=x*c+z*n;local.z=-x*n+z*c;
     const percent=gripOrbitPercentFromHolder(point,options,local,gripPercentScratch);
     if(!percent)return null;
+    const orbit=shoulderOrbitGeometry(options),standoff=orbit&&gripStandoff(options,orbit);
+    if(standoff){ // Undo projectGripPose's fixed spacing.
+      const unit=orbit.radius/100;
+      percent.x*=unit/standoff.unit;percent.z=(percent.z*unit-standoff.forward)/standoff.unit;
+    }
     angles.x=boundedGrip(percent.x);angles.y=boundedGrip(percent.y);angles.z=boundedGrip(percent.z);
     return orbitPercentToLegacyPose(angles,calibration,out);
   }

@@ -432,6 +432,7 @@
     if (!mesh) return;
     deps.scene.remove(mesh);
     mesh.traverse(o => {
+      if (o.userData?.stackedLogWall) return; // Generated log clones share cached geometry and atlas materials with other buildings.
       o.geometry?.dispose?.();
       if (Array.isArray(o.material)) o.material.forEach(material => material?.dispose?.());
       else o.material?.dispose?.();
@@ -444,7 +445,7 @@
       if (!piece || entry.stage !== 'built' || !deps.getFarmBuildings().includes(entry)) return;
       _disposeMesh(entry._mesh);
       entry._mesh = HousePieceGen.buildGroupFromPiece(THREE, _prepareBarnPiece(piece, entry), entry.col, entry.row, {
-        topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, farmNaturalColors: window.FarmWorldSettings?.current(),
+        topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, ...window.FarmWorldSettings?.barnExteriorOptions?.(),
         ..._barnFaceMats(),
         rotationDeg: ((4 - rotationOf(entry)) % 4) * 90, // HousePieceGen's signed planar transform is opposite farm-grid clockwise turns.
       });

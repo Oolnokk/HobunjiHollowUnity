@@ -117,7 +117,7 @@ vm.runInContext(rangedSource.replace(/\}\)\(\);\s*$/, 'window.__testPoseAtAction
 const api = rangedContext.RangedWeapons;
 const channels = ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'];
 const values = p => channels.map(k => p[k]);
-const ready = [0, .12, .18, -8, 0, 0, 0];
+const ready = [0, .12, .33, -8, 0, 0, 0];
 const empty = [.23, .08, .14 + (0.21415597061790578 - .12), 16, 65, -52, 11]; // Unloaded rest inherits the fire Strike translation delta.
 const same = (actual, expected, message) => {
   assert.equal(actual.length, expected.length, message);
@@ -142,7 +142,7 @@ for (const key of ['crossbow', 'scatterbow']) {
   same(values(def.firePose.windup), [.34, .14, 0.23675161136369383, -9, 86, -76, 12], key + ' exported fire windup');
   same(values(def.firePose.strike), [.33, .11, 0.21415597061790578, -9, 84, -109, 9], key + ' exported fire strike');
   same(values(def.loadPose.windup), [0, -.17, .09, 77, 0, -10, 0], key + ' unchanged reload windup');
-  same(values(def.loadPose.strike), [0, .18, .08, -11, 0, 7, 0], key + ' unchanged reload strike');
+  same(values(def.loadPose.strike), [0, .18, .27, -11, 0, 7, 0], key + ' reload strike');
   for (const kind of ['load', 'fire']) {
     const header = editorSource.split('\n').findIndex(line => line.includes("{ id: '" + key + "_" + kind + "', label:"));
     assert.ok(header >= 0);
