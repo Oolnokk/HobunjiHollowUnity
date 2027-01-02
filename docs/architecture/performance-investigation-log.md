@@ -4826,3 +4826,19 @@ Report: 18.4 FPS, 54 ms frame interval, 43 ms scheduler frame, `render: main sce
 - ~100 ms timer callbacks from `npc-farm-plots.js` (every ~5 s) and `controller-ui-nav.js` were not reproduced; both now record
   `npc farm plots: …` / `controller UI: reconcile panels` so the next report names the step.
 - Weaving pixel jobs were still running (27 waiting), which takes frame time in this window.
+
+## 2 Jan 2027 — generated animal art at 512 px
+
+- Animals were recoloured, assembled and pattern-painted at native size (up to 1617×1000), then shrunk for display.
+  Assembly and painting now run at a 512 px long edge; recolouring stays native because shrinking the source art moves the
+  auto-detected shade peak (up to 0.5 luminance on some layers), which changes tints.
+- Side by side at 600 px on screen: no visible difference from 600 upward, very slight softening at 512, visible at 448.
+- Headless (GPU fill off), repaint of a painted animal, median ms: moot 163→57, voorg-ass 118→51, gar-wolf 148→122, nelk 62→52.
+  Unpainted animals are dominated by recolouring and barely change.
+
+## 2 Jan 2027 — why a new bandit restarts weaving
+
+- Patterned ranks roll a random frame size and rotation, so each one misses the composite cache. Headless, GPU fill off:
+  identical rebuild 17 ms; same outfit with only the rotation changed 377 ms, about 250 ms of it dye recolouring.
+- A shared pattern library alone would therefore save little. Repeats only become near-free if pattern, pattern dye and cloth
+  dyes all come from a small per-session set of looks (not implemented: it reduces colour variety).

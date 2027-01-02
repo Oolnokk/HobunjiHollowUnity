@@ -671,6 +671,7 @@
         if (!isOverpass) delete pattern.inkColorHex; // The primary and all fused shapes use exactly the region's primary dye.
         const secondaryInk = paint.overpassDyeHex || window.DyeSystem?.getById?.(paint.overpassDyeId)?.hex;
         patterns.push({ ...pattern, usageScaleMultiplier: animalPatternScale,
+          ...(compositorOptions?.rasterScale ? { renderRasterScale: (Number(pattern.renderRasterScale) || 1) * compositorOptions.rasterScale } : {}),
           ...(isOverpass && /^#[0-9a-f]{6}$/i.test(secondaryInk || '') ? { inkColorHex: secondaryInk } : {}) });
       }
       const compositor = window.ClothingWeavingSystem?.applyPatternStackToTintedImage
@@ -725,7 +726,23 @@
     }
   }
 
-  // One native-resolution animal composite at a time, prioritizing pets without raising peak canvas memory.
+  // Assembly and surface painting happen at this long edge. Recoloring stays native, so the auto-detected
+  // shade peak (and with it every authored tint) is unchanged; screenshots showed no visible loss down to
+  // 512 px at the closest in-game camera, with softening from 448.
+  const COMPOSE_MAX_EDGE = 512;
+  function composeSize(width, height) {
+    const scale = Math.min(1, COMPOSE_MAX_EDGE / Math.max(width, height));
+    return { scale, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+  }
+  function fitLayer(image, size) {
+    if (!image || size.scale === 1) return image;
+    const canvas = makeCanvas(size.width, size.height), ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, size.width, size.height);
+    return canvas;
+  }
+
+  // One animal composite at a time, prioritizing pets without raising peak canvas memory.
   const composeQueue = []; // Pending whole-appearance jobs (fur, inherited patterns, Color Pools motifs and eyes).
   const COMPOSE_PET_BURST = 4; // One lower-priority job after four pet jobs prevents indefinite starvation.
   let activeComposePriority = 0; // Forward the single active animal composition's priority to its serialized raster jobs.
@@ -906,12 +923,14 @@
     // always undefined for it and this would otherwise fire every call for
     // no reason.
     if (baseColor && !mask && !fullBaseRecolor && !sourceKey) window.__farmLog?.(`[genotype-render] composeFrame(${kind},${frame}): no base mask found — base fur will render unrecolored`, 'wildlife');
-    const baseSource = (baseColor && (mask || fullBaseRecolor || sourceKey))
+    const nativeBase = (baseColor && (mask || fullBaseRecolor || sourceKey))
       ? await recoloredBase(baseUrl, baseColor, mask, fullBaseRecolor, spec.baseShadeReferenceHex || null, kind, sourceKey)
       : await loadComposeImage(baseUrl);
     const tBase = performance.now();
     markComposeStage('coat patterns');
-    const bw = baseSource.naturalWidth || baseSource.width, bh = baseSource.naturalHeight || baseSource.height;
+    const size = composeSize(nativeBase.naturalWidth || nativeBase.width, nativeBase.naturalHeight || nativeBase.height);
+    const baseSource = fitLayer(nativeBase, size), bw = size.width, bh = size.height;
+    const paintOptions = size.scale === 1 ? null : { rasterScale: size.scale }; // Keeps painted motifs the same size on the animal.
     const c = makeCanvas(bw, bh), ctx = c.getContext('2d');
     const drawnPatterns = []; // Shared diagnostics include anatomical underlays as well as ordinary optional overlays.
     const incompleteLayers = []; // Required artwork/paint failures make this frame retryable rather than silently caching missing details.
@@ -922,9 +941,9 @@
       const underlayColor = expressed ? tint : (baseColor || spec.baseShadeReferenceHex || null);
       const url = patternUrl(kind, patternId, frame, genotype);
       try {
-        const underlay = underlayColor ? await recoloredPattern(url, underlayColor) : await loadComposeImage(url);
+        const underlay = fitLayer(underlayColor ? await recoloredPattern(url, underlayColor) : await loadComposeImage(url), size);
         const painted = await applyColorPoolPaint(underlay, genotype, patternId, null,
-          `animal:${kind}:${frame}:${patternId}:${underlayColor || 'native'}`).catch(error => {
+          `animal:${kind}:${frame}:${patternId}:${underlayColor || 'native'}`, paintOptions).catch(error => {
           window.__farmLog?.(`[genotype-render] underlay paint for "${patternId}" failed: ${error.message}`, 'warn');
           incompleteLayers.push('paint:' + patternId);
           return null;
@@ -942,7 +961,7 @@
       const url = patternUrl(kind, defaultPattern.id, frame, genotype);
       try {
         const coatColor = baseColor || spec.baseShadeReferenceHex || '#99BF99';
-        defaultCoatOverlays.push({ id: defaultPattern.id, url, image: await recoloredPattern(url, coatColor) });
+        defaultCoatOverlays.push({ id: defaultPattern.id, url, image: fitLayer(await recoloredPattern(url, coatColor), size) });
       } catch (error) {
         window.__farmLog?.(`[genotype-render] default coat pattern "${defaultPattern.id}" missing (${url}): ${error.message}`, 'warn');
         incompleteLayers.push('default:' + defaultPattern.id);
@@ -979,7 +998,7 @@
         basePaintSource = combined;
       }
       const paintedBase = await applyColorPoolPaint(basePaintSource, genotype, 'base', fullBaseRecolor ? null : basePaintMask, `animal:${kind}:${frame}:base:${baseColor || 'native'}:coat:${defaultCoatOverlays.map(overlay => overlay.id).join('+') || 'body'}`,
-        defaultCoatOverlays.length ? { continuousSurface: true } : null); // Only anatomical coat extensions require matching motif phase across separate silhouette islands.
+        defaultCoatOverlays.length ? { ...paintOptions, continuousSurface: true } : paintOptions); // Only anatomical coat extensions require matching motif phase across separate silhouette islands.
       if (coatPaint && !paintedBase) incompleteLayers.push('paint:base');
       if (paintedBase) {
         ctx.drawImage(paintedBase, 0, 0, c.width, c.height);
@@ -1004,13 +1023,13 @@
       try {
         // The centralized tint resolver selects the shared A/B pigment without changing sprite masks or drawing order.
         const patternSourceKey = spec.patternRecolorKeys?.[patternId] || null; // Only anatomically keyed overlay regions opt into selective pigment tinting.
-        const recolored = await recoloredPattern(url, renderColor, patternSourceKey, patternSourceKey ? spec.baseShadeReferenceHex : null);
+        const recolored = fitLayer(await recoloredPattern(url, renderColor, patternSourceKey, patternSourceKey ? spec.baseShadeReferenceHex : null), size);
         let renderedLayer = recolored;
         try {
           const paintRegionId = patternUsesBaseCoat ? 'base' : patternId; // Base-coat surface motifs carry onto the beard without an independent beard dye.
           const patternPaintMask = patternSourceKey && colorPoolPaintFor(genotype, paintRegionId)
             ? await sourceKeyPaintMask(url, patternSourceKey) : null; // Color Pools motifs avoid black ink and neighboring anatomy.
-          const painted = await applyColorPoolPaint(recolored, genotype, paintRegionId, patternPaintMask, `animal:${kind}:${frame}:${patternId}:${renderColor || 'native'}`);
+          const painted = await applyColorPoolPaint(recolored, genotype, paintRegionId, patternPaintMask, `animal:${kind}:${frame}:${patternId}:${renderColor || 'native'}`, paintOptions);
           if (colorPoolPaintFor(genotype, paintRegionId) && !painted) incompleteLayers.push('paint:' + patternId);
           renderedLayer = painted || recolored;
         } catch (paintError) {

@@ -270,7 +270,7 @@
     ctx.putImageData(frame,0,0);
     coreCtx.putImageData(glow,0,0);
     const halo=Object.assign(document.createElement('canvas'),{width,height}),haloCtx=halo.getContext('2d');
-    haloCtx.filter='blur('+EYE_GLOW_BLUR_PX+'px)';haloCtx.globalAlpha=EYE_GLOW_ALPHA;haloCtx.drawImage(core,0,0);
+    haloCtx.filter='blur('+(EYE_GLOW_BLUR_PX*Math.min(1,width/800))+'px)'; // Authored for the 800 px body; smaller cards keep the same relative halo.haloCtx.globalAlpha=EYE_GLOW_ALPHA;haloCtx.drawImage(core,0,0);
     haloCtx.filter='none';haloCtx.globalAlpha=1;
     haloCtx.globalCompositeOperation='destination-in';haloCtx.drawImage(canvas,0,0); // Halo stays on the bird; no translucent bubble past the inked outline.
     ctx.save();ctx.globalCompositeOperation='lighter';ctx.drawImage(halo,0,0);ctx.restore(); // Additive, like the rig's AdditiveBlending glow.
