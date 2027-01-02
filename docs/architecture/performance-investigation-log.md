@@ -4721,7 +4721,11 @@ caused 64 of 81 node builds (81 ms over 20 s, up to 24 builds in one frame).
 
 - Swapping melee/ranged rewrote the whole save blob inside the press. `setActiveTool` now queues it
   (`saveEquipmentSlots(true)` → `CharacterMetaSave.schedule`); equipping gear still saves immediately. The write moves
-  to the shared quiet-time flush, which is still one synchronous ~80 ms write on a large save. Not yet fixed.
+  to the shared quiet-time save.
+- That quiet-time save now uses the worker path loot saves already had (`flushInBackground`; the two take turns).
+  Exit, hide, conflicts and worker failure still use the synchronous `flush()`. Running game, save padded to 3.5M
+  characters, headless: one 49–59 ms block became parse 21–31 ms, capture 2 ms, write 15–17 ms in separate tasks. The
+  parse and `localStorage` write cannot leave the main thread while `localStorage` is the canonical store.
 - Each WebGPU arc batch had its own `instancedBufferAttribute` node graph. three.js keys built shaders by node id, so
   every new arc rebuilt the same shader. All styles now share one graph that reads attributes by name. Isolated page,
   6 HUDs × 40 changing frames, software GPU: 827 → 7 node builds, render submission about 1950 → 700 ms,
