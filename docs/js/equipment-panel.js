@@ -758,7 +758,7 @@
     const cosmeticId = item?.cosmeticId; // The original cosmetic type remains the grouping key for unpatterned dyes.
     if (!cosmeticId) return null;
     if (item?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID && item?.uid) return 'annual-prize:' + item.uid; // Each year's earned crown must survive clothing save migration independently.
-    return hasIndividualClothingPattern(item) && item.uid
+    return (hasIndividualClothingPattern(item) || window.MetalArmorSystem?.wearSlotsFor?.(item).length > 1) && item.uid // Two-slot helms differ by metal and verdigris.
       ? 'woven:' + item.uid : 'cosmetic:' + cosmeticId; // Bandit pattern frames are individual collectibles across saves and equip swaps.
   }
 
@@ -876,14 +876,16 @@
       }
       const item = gearInventory?.clothing?.[slot];
       if (!item || isClothingArchived(item)) continue;
+      // An article worn outside its home slot (helm as mask) is drawn from its metal marker, not as a cosmetic id.
+      const wornElsewhere = slot !== item.slot && !!window.MetalArmorSystem?.wearSlotsFor?.(item).includes(slot);
       const originalCosmeticId = item.baseCosmeticId || item.cosmeticId; // Loom/smith instances have unique ids; portrait config is keyed by their authored base id.
       const portraitCosmeticId = window.canonicalRiverlandKasaId?.(originalCosmeticId) || originalCosmeticId; // Retain old purchases while using the normal Riverland art resolver.
-      if (portraitCosmeticId) equippedCosmetics.add(portraitCosmeticId);
+      if (portraitCosmeticId && !wornElsewhere) equippedCosmetics.add(portraitCosmeticId);
       const [primaryTintKey, secondaryTintKey] = clothingTintKeysForSlot(slot);
       if (primaryTintKey && item.colorA) bodyColors[primaryTintKey] = { ...item.colorA };
       if (secondaryTintKey && item.colorB) bodyColors[secondaryTintKey] = { ...item.colorB };
     }
-    const equippedArticles = Object.values(gearInventory?.clothing || {}).filter(item => item && !isClothingArchived(item)); // Used by the generic metal-armor portrait bridge; any slot may contain metal or non-metal clothing.
+    const equippedArticles = (window.MetalArmorSystem?.wornArticles?.(gearInventory?.clothing) || Object.values(gearInventory?.clothing || {})).filter(item => item && !isClothingArchived(item)); // Used by the generic metal-armor portrait bridge; any slot may contain metal or non-metal clothing.
     const decoratedBodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
       ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, equippedArticles)
       : bodyColors;
@@ -1131,7 +1133,7 @@
       gearInventory.clothingItems.push(item);
     }
     delete equippedItem.archived; // Explicit Pack-to-Gear transfer makes an already collected archived article available again.
-    gearInventory.clothing[equippedItem.slot] = equippedItem;
+    wearInSlot(gearInventory, equippedItem);
     packClothing.splice(idx, 1);
     if (deps.getManualHeldItem?.()?.kind === 'clothing' && deps.getManualHeldItem().uid === uid) deps.setManualHeldItem?.(null);
     deps.saveGearInventory();
@@ -1338,19 +1340,32 @@
     };
   }
 
-  function equipGearClothing(uid) {
+  function wearSlotsFor(item) {
+    return window.MetalArmorSystem?.wearSlotsFor?.(item) || [item.slot];
+  }
+
+  // One article is worn in one place: equipping it in a slot takes it out of any other.
+  function wearInSlot(gearInventory, item, slot = item.slot) {
+    for (const [other, worn] of Object.entries(gearInventory.clothing)) if (worn?.uid === item.uid) gearInventory.clothing[other] = null;
+    gearInventory.clothing[slot] = item;
+  }
+
+  const slotName = slot => slot.charAt(0).toUpperCase() + slot.slice(1);
+
+  function equipGearClothing(uid, slot = null) {
     ensureGearClothingCollection();
     const gearInventory = deps.getGearInventory();
     const item = gearInventory.clothingItems.find(c => c.uid === uid);
     if (!item) return;
     if (item.cursed) { deps.showToast(cursedMessage(item), false); return; } // Defends old saves or other routes that put a cursed piece in gear.
     if (isClothingArchived(item)) { deps.showToast('Take this garment out of Gear storage before equipping it.', false); return; }
-    gearInventory.clothing[item.slot] = item;
+    const target = slot && wearSlotsFor(item).includes(slot) ? slot : item.slot;
+    wearInSlot(gearInventory, item, target);
     deps.saveGearInventory();
     deps.refreshPlayerAvatar();
     deps.showToast(clothingArticleLabel(item) + ' equipped!', true);
     buildEquipmentSlots();
-    selectGearClothing(item.slot, item);
+    selectGearClothing(target, item);
   }
 
   function selectGearClothing(slot, item) {
@@ -1365,7 +1380,9 @@
     set('iiPrice', 'Permanent gear — cannot sell or give away');
     set('iiTags',  '');
     const gearInventory = deps.getGearInventory();
-    const isWorn = gearInventory?.clothing?.[slot]?.uid === item.uid;
+    const wearSlots = wearSlotsFor(item);
+    const wornSlot = wearSlots.find(s => gearInventory?.clothing?.[s]?.uid === item.uid) || null;
+    const isWorn = !!wornSlot;
     const metalArmorDetail = window.MetalArmorSystem?.detailText?.(item) || ''; // Mobile-visible material/Temper/weight diagnostics for any smith-crafted metal clothing.
     const weaveDetail = hasIndividualClothingPattern(item) ? 'Patterned garment — its unique woven design is saved with this article.' : ''; // Mobile-visible confirmation for inspected bandit loot.
     set('iiDesc',  [item.description, metalArmorDetail, weaveDetail, isClothingArchived(item) ? 'Stowed for long-term storage; take it out to wear or redye it.' : isWorn ? 'Currently worn. Select another collected piece below to swap.' : 'Collected clothing in gear. Equip it to wear it.'].filter(Boolean).join(' '));
@@ -1378,18 +1395,20 @@
         takeOutBtn.textContent = 'Take Out of Storage';
         takeOutBtn.onclick = () => setClothingArchived(item.uid, false);
         actEl.appendChild(takeOutBtn);
-      } else if (!isWorn) {
+      } else for (const target of wearSlots) { // One button per other place this article can go.
+        if (target === wornSlot) continue;
         const equipBtn = document.createElement('button');
         equipBtn.className = 'ii-btn equip';
-        equipBtn.textContent = 'Equip';
-        equipBtn.onclick = () => equipGearClothing(item.uid);
+        equipBtn.textContent = wearSlots.length > 1 ? `Wear as ${slotName(target)}` : 'Equip';
+        equipBtn.onclick = () => equipGearClothing(item.uid, target);
         actEl.appendChild(equipBtn);
-      } else {
+      }
+      if (isWorn && !isClothingArchived(item)) {
         const btn = document.createElement('button');
         btn.className = 'ii-btn';
         btn.textContent = 'De-equip';
         btn.onclick = () => {
-          gearInventory.clothing[slot] = null;
+          gearInventory.clothing[wornSlot] = null;
           deps.saveGearInventory();
           deps.refreshPlayerAvatar();
           buildEquipmentSlots();
@@ -1784,7 +1803,8 @@
       const ownedClothRow = document.createElement('div'); // Shared renderer preserves thumbnails, dyes and labels in both lists.
       ownedClothRow.className = 'inv-equip-row inv-owned-clothing-row';
       const renderLeaf = item => {
-        const worn = !archived && gearInventory?.clothing?.[item.slot]?.uid === item.uid;
+        const wornSlot = archived ? null : wearSlotsFor(item).find(s => gearInventory?.clothing?.[s]?.uid === item.uid) || null;
+        const worn = !!wornSlot;
         const articleLabel = clothingArticleLabel(item);
         const cell = document.createElement('div');
         cell.className = 'inv-equip-slot clothing-owned-slot gear-archiveable-cell occupied' + (worn ? ' active-slot' : '');
@@ -1810,14 +1830,14 @@
         cell.appendChild(nameEl);
         const lbl = document.createElement('span');
         lbl.className = 'ies-label';
-        lbl.textContent = item.slot.charAt(0).toUpperCase() + item.slot.slice(1);
+        lbl.textContent = slotName(wornSlot || item.slot);
         cell.appendChild(lbl);
         const stowBtn = document.createElement('button'); // A single click archives or restores one specific garment.
         stowBtn.className = 'settings-small-btn gear-archive-action';
         stowBtn.textContent = archived ? 'Take Out' : 'Stow';
         stowBtn.addEventListener('click', event => { event.stopPropagation(); setClothingArchived(item.uid, !archived); });
         cell.appendChild(stowBtn);
-        cell.addEventListener('click', () => selectGearClothing(item.slot, item));
+        cell.addEventListener('click', () => selectGearClothing(wornSlot || item.slot, item));
         return cell;
       };
       for (const nest of buildClothingNameNests(items, archived ? 'stowed-gear' : 'gear', renderLeaf, true)) ownedClothRow.appendChild(nest);

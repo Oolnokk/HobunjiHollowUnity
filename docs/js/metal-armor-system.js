@@ -87,6 +87,7 @@
       referenceSteelMassKg: 0.70, // Faceguard metal only; the independent cap weight is added by the wool variant.
       craftBarCost: DEFAULT_CRAFT_BAR_COST, craftLaborGold: DEFAULT_CRAFT_LABOR_GOLD,
       woolOptions: Object.freeze(['light', 'heavy']), woolCost: HELM_WOOL_COST,
+      wearSlots: Object.freeze(['hat', 'mask']), // Also wearable as a faceplate in the mask slot (look: the cosmetic's alternateSlots).
       allowDuplicates: true, strictAppearance: true,
       clothLayerRoles: Object.freeze(['base']), metalLayerRoles: Object.freeze(['trim']),
       sourceHex: '#4F6F6C', hueToleranceDeg: 35, saturationTolerance: 0.22, // Sampled from the actual faceguard PNG. Excludes the separate black ink outlines from metal and verdigris masks.
@@ -179,6 +180,28 @@
 
   function blueprintForItem(item) {
     return blueprintForId(baseCosmeticId(item));
+  }
+
+  // Most articles only wear in their own `slot`; a blueprint's wearSlots adds others. item.slot stays the home slot,
+  // and the key in gear.clothing says where the article is actually worn.
+  function wearSlotsFor(item) {
+    return blueprintForItem(item)?.wearSlots || (item?.slot ? [item.slot] : []);
+  }
+
+  function wornSlotOf(clothing, uid) {
+    return (uid && Object.keys(clothing || {}).find(slot => clothing[slot]?.uid === uid)) || null;
+  }
+
+  // Worn articles as render/weight data sees them: one worn outside its home slot is a copy naming the worn slot.
+  function wornArticles(clothing) {
+    return Object.entries(clothing || {}).filter(([, item]) => item).map(([slot, item]) =>
+      (slot !== item.slot && wearSlotsFor(item).includes(slot) ? { ...item, slot, wornAlternate: true } : item));
+  }
+
+  // Cosmetic id of the article these portrait colors say is worn in `slot` outside its home slot, or null.
+  function portraitAlternateArticle(bodyColors, slot) {
+    return (bodyColors?.[PORTRAIT_MARKER_KEY] || []).find(state => state?.slot === slot
+      && blueprintForId(state.blueprintId)?.wearSlots?.includes(slot) && blueprintForId(state.blueprintId).slot !== slot)?.blueprintId || null;
   }
 
   function isLegacySmithMetalItem(item) {
@@ -1136,6 +1159,10 @@
     spriteForBlueprintAppearance,
     portraitStateForItem,
     portraitStateForGroup,
+    wearSlotsFor,
+    wornSlotOf,
+    wornArticles,
+    portraitAlternateArticle,
     isMetalPortraitLayer,
     reportResolvedPortraitGroup,
     defaultPortraitState,

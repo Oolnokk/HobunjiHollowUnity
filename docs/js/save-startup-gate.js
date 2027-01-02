@@ -309,7 +309,8 @@
         if (secondaryKey) delete bodyColors[secondaryKey];
         if (primaryKey) delete bodyColors[primaryKey + '_C']; // Clear stale accent dyes before the shared item decorator restores the worn article's third channel.
 
-        if (item && window.MetalArmorSystem?.isMetalArmor?.(item)) continue; // Metal pixels are authored by the material bridge; same-slot non-metal clothing still uses ordinary dyes below.
+        if (item && !item.colorA && window.MetalArmorSystem?.isMetalArmor?.(item)) continue; // Hybrid helms still dye their cloth cap.
+        // Metal pixels are authored by the material bridge; same-slot non-metal clothing still uses ordinary dyes below.
         const primary = portraitTintColor(item?.colorA);
         const secondary = portraitTintColor(item?.colorB);
         if (primaryKey && primary) bodyColors[primaryKey] = primary;
