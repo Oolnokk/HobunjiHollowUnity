@@ -170,14 +170,14 @@
   // Only the neutral endpoints are paired; each action retains its own authored windup and strike.
   // Unloaded Neutral carries the fire Strike X/Z delta from the prior authored poses (X +0, Z +0.09415597061790578).
   const AUTHORED_FIRE_POSE = {
-    neutral: { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, bodyYaw: 0, roll: 0, scale: 1.77, shoulderAim: { grip: true, palmNormal: false } },
+    neutral: { x: 0, y: 0.12, z: 0.33, pitch: -8, yaw: 0, bodyYaw: 0, roll: 0, scale: 1.77, shoulderAim: { grip: true, palmNormal: false } },
     windup:  { x: 0.34, y: 0.14, z: 0.23675161136369383, pitch: -9, yaw: 86, bodyYaw: -76, roll: 12, shoulderAim: { grip: true, palmNormal: false } },
     strike:  { x: 0.33, y: 0.11, z: 0.21415597061790578, pitch: -9, yaw: 84, bodyYaw: -109, roll: 9, shoulderAim: { grip: true, palmNormal: false } },
   };
   const AUTHORED_LOAD_POSE = {
     neutral: { x: 0.23, y: 0.08, z: 0.2341559706179058, pitch: 16, yaw: 65, bodyYaw: -52, roll: 11, scale: 1.77, shoulderAim: { grip: true, palmNormal: false } },
     windup:  { x: 0, y: -0.17, z: 0.09, pitch: 77, yaw: 0, bodyYaw: -10, roll: 0, shoulderAim: { grip: true, palmNormal: false } },
-    strike:  { x: 0, y: 0.18, z: 0.08, pitch: -11, yaw: 0, bodyYaw: 7, roll: 0, shoulderAim: { grip: true, palmNormal: false } },
+    strike:  { x: 0, y: 0.18, z: 0.27, pitch: -11, yaw: 0, bodyYaw: 7, roll: 0, shoulderAim: { grip: true, palmNormal: false } },
   };
   function clonePoseSet(source) {
     return {

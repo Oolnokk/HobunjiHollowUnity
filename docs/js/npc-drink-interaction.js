@@ -63,6 +63,31 @@
     if (bottlePlane) bottlePlane.rotation.x = Math.PI / 2;
   }
 
+  const NECK_FRACTION = 0.2; // Hand position up the bottle's neck, as a fraction of its height (see publishHandTarget).
+  // Resting hold for a carried vessel: upright in front of the gripping side. out/down/ahead place the hand
+  // from that shoulder as fractions of this character's own arm reach, so it is reachable on every body.
+  // (The drink clip's Neutral is mouth-relative at a fixed distance: idling in it left the item far out to the
+  // side and, on short characters, at the floor.) x/y/z are hand-anchor offsets used only without a hand rig.
+  const CARRY_POSE = Object.freeze({ out: 0.15, down: 0.6, ahead: 0.7, x: 0.1, y: 0, z: 0.16, pitch: -90, yaw: -15, roll: 0 });
+
+  function applyCarryPose(state) {
+    const avatar = state.avatarGroup || state.walker?.avatarGroup;
+    applyHolderPose(state, CARRY_POSE);
+    const rig = avatar?.userData?.proceduralHandRig, holder = state.holder;
+    const reach = Number(rig?.armLengthForSide?.('right'));
+    if (!(reach > 0) || !rig.parent?.localToWorld || !holder.parent?.worldToLocal) return;
+    const target = state.carryTarget ||= new deps.THREE.Vector3();
+    if (!rig.shoulderPositionLocal?.('right', target)) return;
+    target.set(target.x - reach * CARRY_POSE.out, target.y - reach * CARRY_POSE.down, target.z + reach * CARRY_POSE.ahead); // -X is the right-hand side.
+    rig.parent.updateWorldMatrix?.(true, false);
+    holder.parent.updateWorldMatrix?.(true, false);
+    holder.parent.worldToLocal(rig.parent.localToWorld(target));
+    const height = (Number(state.bottlePlane?.geometry?.parameters?.height) || 0.2) * (Number(state.bottlePlane?.scale?.y) || 1);
+    const grip = state.carryGrip ||= new deps.THREE.Vector3();
+    grip.set(0, 0, height * NECK_FRACTION).multiply(holder.scale).applyQuaternion(holder.quaternion);
+    holder.position.copy(target).sub(grip); // The hand, not the item's middle, lands on the reachable point.
+  }
+
   function makePoseQuaternion(THREE) {
     return {
       up: new THREE.Vector3(0, 1, 0), right: new THREE.Vector3(1, 0, 0), forward: new THREE.Vector3(0, 0, 1),
@@ -124,41 +149,45 @@
       carry = null;
     }
 
-    // Already attached to this exact root/avatarGroup/item — the hand anchor
-    // (static portrait userData) and neutral pose (frame 0 of the drink
-    // animation) can't have changed since creation, so there's nothing left
-    // to recompute here. Callers may invoke this every frame; only the first
-    // call after a real change (or the initial attach, below) does any work.
-    if (carry) return true;
+    // Already attached to this exact root/avatarGroup/item: the pose only
+    // depends on static anatomy, so it is solved again only if the hand rig
+    // was attached or rebuilt after the item. Callers may invoke this every frame.
+    if (carry) {
+      const rig = avatarGroup.userData?.proceduralHandRig || null;
+      if (carry.posedRig !== rig) { carry.posedRig = rig; applyCarryPose(carry); publishHandTarget(root, carry.holder, carry.bottlePlane, avatarGroup); }
+      return true;
+    }
 
     const animation = deps.getDrinkAnimation?.();
     const itemDef = deps.getItemDef?.(itemKey);
-    const neutralPose = animation ? deps.poseAt?.(animation, 0) : null;
-    if (!animation || !itemDef || !neutralPose) {
+    if (!animation || !itemDef) {
       clearAmbientCarry(key);
       return false;
     }
 
     const { THREE } = deps;
-    const holder = new THREE.Group(); // Persistent local-space bottle holder; posed once below against the hand anchor, which doesn't move while attached.
+    const holder = new THREE.Group(); // Persistent local-space bottle holder, posed below against this character's hand and arm.
     holder.name = `npc_ambient_drink_holder_${key}`;
     const bottlePlane = deps.makeBottlePlane?.({ ...itemDef, key: itemKey });
     if (!bottlePlane) return false;
     holder.add(bottlePlane);
-    (avatarGroup.userData?.proceduralHandParent || root).add(holder);
+    const holderParent = avatarGroup.userData?.proceduralHandParent || root;
+    holderParent.add(holder);
     carry = {
       ownerId: key,
       root,
       avatarGroup,
       itemKey,
       holder,
+      holderParent,
       bottlePlane,
       hand: npcHandAnchor({ avatarGroup }),
       poseQuaternion: makePoseQuaternion(THREE),
     };
     ambientCarries.set(key, carry);
     publishHandTarget(root, holder, bottlePlane, avatarGroup);
-    applyHolderPose(carry, neutralPose);
+    carry.posedRig = avatarGroup.userData?.proceduralHandRig || null;
+    applyCarryPose(carry);
     log(`NPC ambient bottle start: owner=${key} item=${itemKey}`);
     return true;
   }
@@ -166,7 +195,7 @@
   function publishHandTarget(root, holder, plane, avatarGroup) {
     const handParent = avatarGroup?.userData?.proceduralHandRig?.parent
       || avatarGroup?.userData?.proceduralHandParent || avatarGroup?.parent; // Direct hand driver queries the actual hand-rig parent, not the outer NPC world root.
-    const target = { holder, plane, mode: 'bottle', width: .2, height: .2, neckFraction: .2, handParent }; // One shared target holds both root-key aliases.
+    const target = { holder, plane, mode: 'bottle', width: .2, height: .2, neckFraction: NECK_FRACTION, handParent }; // One shared target holds both root-key aliases.
     heldTargets.set(root, target);
     if (handParent && handParent !== root) heldTargets.set(handParent, target); // O(1) hand lookup during every rig frame, no ancestor scan.
   }
@@ -266,15 +295,15 @@
     const targetProbe = new THREE.Group(); // Resolves the NPC-local neutral hand pose into active-scene coordinates.
     (walker.avatarGroup?.userData?.proceduralHandParent || walker.root).add(targetProbe);
     interaction.holder = targetProbe;
-    interaction.bottlePlane = null;
-    applyHolderPose(interaction, neutralPose);
+    applyCarryPose(interaction);
+    interaction.carryPosition = targetProbe.position.clone(); // The drink lifts from, and returns to, this resting hold.
+    interaction.carryQuaternion = targetProbe.quaternion.clone();
     targetProbe.updateWorldMatrix(true, false);
     targetProbe.getWorldPosition(interaction.targetPosition);
     targetProbe.getWorldQuaternion(interaction.targetQuaternion);
     targetProbe.getWorldScale(interaction.targetScale);
     targetProbe.parent.remove(targetProbe);
     interaction.holder = holder;
-    interaction.bottlePlane = bottlePlane;
 
     holder.position.copy(interaction.startPosition);
     holder.quaternion.copy(interaction.startQuaternion);
@@ -317,17 +346,31 @@
     return start;
   }
 
-  function blendAutonomousIdleStart(interaction) {
-    if (!interaction?.idleHandStart) return;
-    const windup = Math.max(0.01, Number(deps.getDrinkAnimation?.()?.windupFrac) || 0.38); // End this transition at the original windup keyframe.
-    const t = Math.max(0, Math.min(1, interaction.elapsed / (interaction.durationS * windup)));
-    const eased = t * t * (3 - 2 * t);
+  // The clip's Neutral endpoints are far from any short arm, so the opening lift and the closing return
+  // both blend to where the item (or, for food and leaves with no carry, the free wrist) actually rests.
+  function restWeight(interaction) {
+    const animation = deps.getDrinkAnimation?.();
+    const windup = Math.max(0.01, Number(animation?.windupFrac) || 0.38); // Fully on the authored pose by the windup keyframe.
+    const hold = Math.min(0.99, Math.max(windup, Number(animation?.holdFrac) || 0.78)); // The authored return begins here.
+    const progress = interaction.elapsed / interaction.durationS;
+    const t = Math.max(0, Math.min(1, progress < hold ? 1 - progress / windup : (progress - hold) / (1 - hold)));
+    return t * t * (3 - 2 * t);
+  }
+  function blendFromRest(interaction) {
+    const weight = interaction ? restWeight(interaction) : 0;
+    if (!(weight > 0)) return;
     const holder = interaction.holder;
+    if (interaction.carryPosition) {
+      holder.position.lerp(interaction.carryPosition, weight);
+      holder.quaternion.slerp(interaction.carryQuaternion, weight);
+      return;
+    }
+    if (!interaction.idleHandStart) return;
     const height = (Number(interaction.bottlePlane?.geometry?.parameters?.height) || 0.2)
       * (Number(interaction.bottlePlane?.scale?.y) || 1); // Matches heldItemTarget's real neck-grip height.
-    interaction.idleGripOffset.set(0, 0, height * 0.2).multiply(holder.scale).applyQuaternion(holder.quaternion);
+    interaction.idleGripOffset.set(0, 0, height * NECK_FRACTION).multiply(holder.scale).applyQuaternion(holder.quaternion);
     interaction.idleHolderStart.copy(interaction.idleHandStart).sub(interaction.idleGripOffset); // Keep the *hand*, not the holder origin, on its original wrist.
-    holder.position.lerp(interaction.idleHolderStart, 1 - eased); // Koma/food lift starts with the actual gripping hand at rest.
+    holder.position.lerp(interaction.idleHolderStart, weight);
   }
 
   function playAutonomous(walker, itemKey, onDrink, options = {}) {
@@ -338,10 +381,11 @@
     const lockHandle = deps.actionLocks?.acquire?.({ owner:'npc-autonomous-drink', reason: options.reason || 'eating a meal',
       participants:[participantId], channels: options.allowWalking ? ['tools','actions'] : ['movement','tools','actions'] }); // Koma follows the same drink pose but lets the shared yawn speed modifier handle movement.
     if (!lockHandle) return 0;
+    const carried = [...ambientCarries.values()].find(carry => carry.root === walker.root && carry.itemKey === itemKey); // A sip starts from the cup already in hand.
     clearAmbientCarryForRoot(walker.root);
     const holder = new deps.THREE.Group(), bottlePlane = options.plane || deps.makeBottlePlane?.({ ...itemDef, key:itemKey }); // Existing bottles and transient ceremonial PNGs use one pose/cleanup path.
     if (!bottlePlane) { lockHandle.release(); return 0; }
-    holder.add(bottlePlane); walker.root.add(holder);
+    holder.add(bottlePlane); (carried?.holderParent || walker.root).add(holder);
     const interaction = { walker,itemKey,holder,bottlePlane,lockHandle,onDrink,autonomous:true,
       phase:'drink',elapsed:0,durationS:Math.max(.1,Number(options.durationS)||Number(animation.durationS)||.95),effectApplied:false,finished:false,
       allowWalking: !!options.allowWalking, // Only NPC Koma ceremonies allow slow walking; the player stays still while chewing.
@@ -351,8 +395,9 @@
     interaction.idleHandStart = idleHandStart(interaction); // Capture the neutral wrist before moving the prop toward the mouth.
     interaction.idleGripOffset = new deps.THREE.Vector3(); // Reused local prop-neck offset, converted to the holder's space every frame.
     interaction.idleHolderStart = new deps.THREE.Vector3(); // Reused holder-position target that puts the real hand exactly on idle.
+    if (carried) { interaction.carryPosition = carried.holder.position.clone(); interaction.carryQuaternion = carried.holder.quaternion.clone(); }
     applyHolderPose(interaction,deps.poseAt(animation,0));
-    blendAutonomousIdleStart(interaction);
+    blendFromRest(interaction);
     activeInteractions.add(interaction);
     publishHandTarget(walker.root, holder, bottlePlane, walker.avatarGroup);
     return interaction.durationS*1000;
@@ -407,6 +452,7 @@
           publishHandTarget(interaction.walker.root, interaction.holder, interaction.bottlePlane, interaction.walker.avatarGroup);
           interaction.elapsed = 0;
           applyHolderPose(interaction, deps.poseAt(deps.getDrinkAnimation(), 0));
+          blendFromRest(interaction);
         }
         continue;
       }
@@ -415,7 +461,7 @@
       const progress = deps.clamp(interaction.elapsed / interaction.durationS, 0, 1);
       const pose = deps.poseAt(animation, progress);
       applyHolderPose(interaction, pose);
-      if (interaction.autonomous) blendAutonomousIdleStart(interaction); // Continue the native-idle lift through windup.
+      blendFromRest(interaction); // Lift from, and return to, the resting hold.
       if (!interaction.preserveFacing) {
         if (interaction.allowWalking && interaction.walker._moveSpeedTiles > 0.05) {
           interaction.baseNpcFacing = interaction.walker.root.rotation.y; // Follow real NPC movement facing; never restore the stale pre-Koma direction.

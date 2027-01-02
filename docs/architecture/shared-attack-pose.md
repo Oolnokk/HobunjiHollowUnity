@@ -127,3 +127,12 @@ XYZ keyframes use the older melee envelope: the mirrored Pick-Shovel holders
 for lateral travel, Pick-Shovel and Counter Shield for forward reach, and the
 Bronze Hoe for height. These are authored offsets before shared spacing,
 body clearance, or held-item transforms, not a new per-frame clamp.
+
+## Crossbow and scatterbow body spacing
+
+Bows keep their full size on every species, so their spacing does not shrink
+with arm length. For the keys in `BODY_STANDOFF` (`species-pose-scaling.js`) the
+grip's sideways and forward distances use at least the Mao'ao authoring radius,
+plus a fixed world distance straight ahead, and may exceed the arm's reach.
+Height still follows the body. Other weapons keep the arm-reach limit. Player,
+bandits and the Attack Animation Editor (including drag readback) share this.
