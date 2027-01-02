@@ -55,7 +55,7 @@ keyed.set([46, 34, 24, 255], 55 * 4); // Half-bright wood.
 keyed.set([0x58, 0x30, 0x32, 255], 56 * 4);
 keyed.set([0x5a, 0x84, 0x80, 255], 57 * 4);
 assert.deepStrictEqual([55, 56, 57].map(p => window.WoodEngraving.toolWoodMask(keyed, 10)[p]), [1, 0, 0]);
-window.ToolMaterials.recolor(keyed, { woodHex: '#c86432', gripHex: '#204080' });
+window.ToolMaterials.recolor(keyed, '', { woodHex: '#c86432', gripHex: '#204080' });
 assert.deepStrictEqual(Array.from(keyed.slice(55 * 4, 55 * 4 + 3)), [100, 50, 25]);
 assert.deepStrictEqual(Array.from(keyed.slice(56 * 4, 56 * 4 + 3)), [32, 64, 128]);
 assert.deepStrictEqual(Array.from(keyed.slice(57 * 4, 57 * 4 + 3)), [0x5a, 0x84, 0x80]);

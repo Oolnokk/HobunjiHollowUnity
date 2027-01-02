@@ -868,7 +868,7 @@
 
   function loadImage(spritePath, opts = {}) {
     const modular = window.ModularWeapons?.decode?.(spritePath); // Virtual sprites reuse the normal metal/plating/icon recolor cache.
-    if (modular) return window.ModularWeapons.compose(modular.shaft, modular.head);
+    if (modular) return window.ModularWeapons.compose(modular.shaft, modular.head, '', { keyed: true });
 
     let promise = _imgCache.get(spritePath);
     if (promise) {
@@ -914,7 +914,7 @@
       clamp01(opts.oxidationAmount).toFixed(3), opts.seed ?? DEFAULT_OXIDATION_SEED, opts.blotchCount ?? DEFAULT_BLOTCH_COUNT,
       opts.outlineWidth ?? DEFAULT_OUTLINE_WIDTH, opts.hueToleranceDeg ?? DEFAULT_HUE_TOL_DEG,
       opts.saturationTolerance ?? DEFAULT_SAT_TOL, opts.alphaMin ?? DEFAULT_ALPHA_MIN, opts.saturationMode || 'target',
-      patterns.length ? JSON.stringify(patterns) : '', window.WoodEngraving?.cacheKey(opts.carving) || '', opts.skipMetal ? 1 : 0, opts.woodHex || '', opts.gripHex || '', _cacheGeneration].join('|');
+      patterns.length ? JSON.stringify(patterns) : '', window.WoodEngraving?.cacheKey(opts.carving) || '', opts.skipMetal ? 1 : 0, opts.woodHex || '', opts.gripHex || '', opts.fiberHex || '', _cacheGeneration].join('|');
   }
 
   // Sprites that finish loading together used to recolor in one task (a 250 ms
@@ -978,7 +978,7 @@
       authoredPatternKey,
       window.WoodEngraving?.cacheKey(opts.carving) || '',
       opts.skipMetal ? 1 : 0,
-      opts.woodHex || '', opts.gripHex || '',
+      opts.woodHex || '', opts.gripHex || '', opts.fiberHex || '',
     ].join('|');
 
     debugLog(opts, 'recolor request', requestInfo);
@@ -999,7 +999,8 @@
     // being embedded directly; resolve each optional slot independently.
     const motifLoads = authoredPatterns.map(pattern => patternMotifPromise(pattern, opts));
 
-    const work = Promise.all([loadImage(spritePath, opts), Promise.all(motifLoads)]).then(([img, motifImages]) => inPixelTurn(() => {
+    const source = window.ToolMaterials?.keyedPath(spritePath) || spritePath; // Keyed master: dyes and carving find wood and grips on it.
+    const work = Promise.all([loadImage(source, opts), Promise.all(motifLoads)]).then(([img, motifImages]) => inPixelTurn(() => {
       const canvas = document.createElement('canvas');
       canvas.width = img.naturalWidth || img.width || 1;
       canvas.height = img.naturalHeight || img.height || 1;
@@ -1034,7 +1035,7 @@
           imageData.data[at + 2] = beforeMetal[at + 2]; imageData.data[at + 3] = beforeMetal[at + 3];
         } // Keep the entire authored shaft and its off-white fire markers unplated, regardless of hue or verdigris patterns.
       }
-      if (opts.woodHex || opts.gripHex) window.ToolMaterials?.recolor(imageData.data, opts); // Varnish / dye over the keyed art.
+      window.ToolMaterials?.recolor(imageData.data, spritePath, opts); // Chosen varnish / dye, else the weapon's default, over the keyed art.
       ctx.putImageData(imageData, 0, 0);
       return opts.carving && window.WoodEngraving
         ? window.WoodEngraving.carve(canvas, img, opts.carving, { kind: 'tool', spritePath }) // Wood is located on the untouched source art.

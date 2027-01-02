@@ -395,6 +395,7 @@
       targetHex: metal.hex, verdigrisHex: clean ? null : base.verdigrisHex,
       oxidationAmount: clean ? 0 : pattern ? 1 : amount, authoredPattern: pattern,
       carving: fresh ? null : window.WoodEngraving?.toolCarving(itemKey) || null,
+      ...(fresh ? {} : window.ToolDyes?.options(itemKey)),
     } };
   }
 

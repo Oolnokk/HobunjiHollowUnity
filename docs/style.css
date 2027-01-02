@@ -3145,6 +3145,7 @@
       background: rgba(255,255,255,0.04); border-radius: var(--inv-radius, 8px);
       min-height: 32px;
     }
+    .dye-panel-preview:has(canvas) { flex-shrink: 0; justify-content: center; } /* The tool dye panel's 3D viewport keeps its height; the swatch list scrolls instead. */
     .dye-preview-chip { width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.5); flex-shrink: 0; }
     .dye-preview-label { font-size: 12px; color: var(--text); }
     .dye-panel-groups { overflow-y: auto; flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; gap: 10px; }

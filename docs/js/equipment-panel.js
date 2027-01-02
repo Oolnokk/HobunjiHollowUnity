@@ -1182,6 +1182,7 @@
           buildEquipmentSlots(); selectGearTool(key);
         });
       }
+      if (!archived && window.ToolDyes?.canDye(key)) mkBtn('🎨 Dye', 'redye', () => window.ToolDyes.open(key));
       mkBtn(archived ? 'Take Out of Storage' : 'Stow Tool', 'equip', () => setToolArchived(key, !archived));
     }
   }

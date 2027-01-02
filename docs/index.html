@@ -358,7 +358,7 @@
   <script src="js/metal-armor-system.js?v=20270102h61ceff1"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
-  <link rel="stylesheet" href="style.css?v=20270101ordersDetails">
+  <link rel="stylesheet" href="style.css?v=20270102toolDyePreview">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -901,6 +901,8 @@
        definition; used today by metal-craft-shop.js's authored
        verdigris-removal pattern service, meant to be reused later by a
        weaving/dye system. No deps injection, so load order doesn't matter. -->
+  <script src="js/tool-3d-preview.js?v=1"></script>
+  <script src="js/tool-dyes.js?v=1"></script>
   <script src="js/wood-engraving.js?v=20270102hc863d2d"></script>
   <script src="js/pattern-authoring.js?v=20261213h9617047"></script>
   <!-- Character-saved pattern library (window.PatternLibrary) — the
@@ -927,7 +929,7 @@
        its own setup. -->
   <script src="config/modular-weapons.js?v=20261230h1819bce"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
-  <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
+  <script src="js/modular-weapons.js?v=20270102h74c7093"></script>
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20270101hee9ae6f"></script>
   <script src="js/mail-delivery.js?v=20270101hca54886"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
@@ -938,7 +940,7 @@
   <script src="js/tool-reinforcement.js?v=20261223hf6e7ab4"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
   <script src="js/smithy-item-preview.js?v=20261213heea0997"></script>
-  <script src="js/metal-craft-shop.js?v=20261230h6c229b5"></script>
+  <script src="js/metal-craft-shop.js?v=20270102h376f7aa"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -1104,7 +1106,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20270102h350bcbc"></script>
+  <script src="js/equipment-panel.js?v=20270102h7cf47fa"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -3459,7 +3461,8 @@
        — must load before game.js, which calls window.KurrayaInstrument.init(...)
        during its own setup, mirroring window.Fishing above. -->
   <script src="js/kurraya-instrument.js?v=20270101h70c64a6"></script>
-  <script src="js/tnakatong-instrument.js?v=20270101h58700c5"></script>
+  <script src="js/tnakatong-style.js?v=1"></script>
+  <script src="js/tnakatong-instrument.js?v=20270102h297e9a4"></script>
   <!-- Music (Lyre) performance minigame (window.MusicMinigame) — must
        load before game.js, which calls window.MusicMinigame.init(...)
        during its own setup, mirroring window.Fishing above. -->
@@ -3578,7 +3581,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20270102hf8923c8"></script>
+  <script src="game.js?v=20270102h1757f9c"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20270102h468e7f4"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
