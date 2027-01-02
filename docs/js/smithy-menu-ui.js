@@ -106,7 +106,7 @@
   // `current` is the item's real saved state; the dropdown starts on it so
   // "Apply" never silently means "go back to plain verdigris".
   // describe(value) → { label, disabled } for the action button.
-  function finishChooser({ groups, current, describe, onPreview, onApply, ariaLabel = 'Finish' }) {
+  function finishChooser({ groups, current, describe, onPreview, onApply, ariaLabel = 'Finish', currentPattern = null }) {
     const row = el('div', 'mc-tool-controls smithy-finish-controls');
     const input = document.createElement('select');
     input.className = 'mc-plate-select';
@@ -135,6 +135,12 @@
     button.onclick = () => onApply(input.value);
     sync();
     row.append(input, button);
+    if (groups.some(group=>group.options.some(option=>option.value.startsWith('library-pattern:') || option.value==='pattern'))) {
+      window.GameChoicePalette?.bindPattern(input,{title:ariaLabel,getPattern:id=>{
+        if ((id===current || id==='keep') && currentPattern) return currentPattern;
+        return id.startsWith('library-pattern:') ? window.PatternLibrary?.getById?.(id.slice('library-pattern:'.length)) : null;
+      }});
+    }
     return { element: row, select: input, button };
   }
 

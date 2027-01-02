@@ -714,6 +714,7 @@
       const id = draft?.patternLibraryId;
       if (id && !entries.some(entry => entry.id === id)) add(id, `Saved pattern (${id})`);
       patternSelect.value = draft ? (id || '__custom') : '';
+      window.GameChoicePalette?.refresh(patternSelect);
     }
 
     function choosePiece(id) {
@@ -729,6 +730,7 @@
       return refreshPreview();
     }
 
+    window.GameChoicePalette?.bindPattern(patternSelect,{title:'Carving pattern',getPattern:id=>id==='__custom'?piece?.customDraft?.pattern || draft?.pattern : id===draft?.patternLibraryId ? draft?.pattern || window.PatternLibrary?.getById?.(id) : window.PatternLibrary?.getById?.(id)});
     pieceSelect.onchange = () => choosePiece(pieceSelect.value);
     patternSelect.onchange = () => {
       const value = patternSelect.value;

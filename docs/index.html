@@ -352,7 +352,7 @@
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20270102heabf869"></script>
+  <script src="js/pixel-work-yield.js?v=20270102h8c8c581"></script>
   <script src="js/tool-metal-recolor.js?v=20261227h5ef416d"></script>
   <script src="js/metal-armor-system.js?v=20270102he21f7c0"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
@@ -487,7 +487,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20270102h654642e"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20270102h2f24228"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -675,6 +675,7 @@
        load before game.js, which calls window.DyeSystem.init(...) during
        its own setup. -->
   <script src="js/dye-system.js?v=20261213materialAudit4"></script>
+  <script src="js/choice-palette.js?v=1"></script> <!-- Shared owned dye and framed pattern picker windows. -->
   <!-- Uumkao'ii dew piles + livestock-to-vat assignment (window.DewVats) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -918,7 +919,7 @@
   <!-- Banubu Color Pools: max-level Stable animal paint UI + cave pool visuals.
        Uses PatternAuthoring/PatternLibrary now; the shared weaving compositor
        is resolved at interaction/render time after combat-config-loader loads it. -->
-  <script src="js/color-pools-system.js?v=20270101h087645f"></script>
+  <script src="js/color-pools-system.js?v=20270102h08c8741"></script>
   <!-- Sloomi/Kzubug's smithing counter (window.MetalCraftShop) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -930,7 +931,7 @@
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20270101hee9ae6f"></script>
   <script src="js/mail-delivery.js?v=20270101hca54886"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
-  <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
+  <script src="js/smithy-menu-ui.js?v=20270102h735c711"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
   <script src="js/foundry-shop.js?v=20261213he7d0134"></script>
   <script src="js/metal-reinforcement.js?v=20261230haed9d4c"></script>
   <script src="js/metal-rarity.js?v=20261202rarity1"></script>

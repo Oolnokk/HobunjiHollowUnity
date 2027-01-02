@@ -188,7 +188,7 @@
   }
 
   // ── Menu ─────────────────────────────────────────────────────────
-  const ownedDyes = () => window.DyeSystem?.getCatalog?.().filter(dye => window.DyeSystem.owns(dye.id)) || [];
+  const ownedDyes = () => { window.DyeSystem?.ensureCollection?.(); return window.DyeSystem?.getCatalog?.().filter(dye => window.DyeSystem.owns(dye.id)) || []; };
   const dyeLabel = id => garage().dye(id)?.label || id;
   const patterns = () => window.PatternLibrary?.listAvailable?.() || [];
   const patternLabel = id => patterns().find(entry => entry.id === id)?.label || 'Current pattern';
@@ -321,7 +321,7 @@
     if (kind === 'finish') {
       const current = record.finish?.[a] || '';
       const option = (dyeId, label, group) => ({
-        label, value: group, installed: current === dyeId, change: { field: 'finish', key: a, dyeId: dyeId || null },
+        label, value: group, paletteId: dyeId, installed: current === dyeId, change: { field: 'finish', key: a, dyeId: dyeId || null },
         swatch: dyeId ? garage().dye(dyeId)?.hex : '#8a5a32', help: `${label} on the ${partLabel(a).toLowerCase()}.`,
         apply: () => garage().setFinish(wagonId, a, dyeId || null),
       });
@@ -348,11 +348,14 @@
             { label: 'Reset Framing', action: true, help: 'Back to the pattern as it was drawn.', apply: () => garage().setDecal(wagonId, a, b, { patternId: current.patternId, pattern: null }) },
           ] : []),
           { label: current ? 'Edit in Pattern Editor' : 'Draw a New Pattern', action: true, help: 'Open the pattern editor.', apply: () => openPatternEditor(a, b) },
-          { label: 'None', installed: !current, change: decal(null), help: 'No pattern here.', apply: () => garage().setDecal(wagonId, a, b, null) },
-          ...list.map(entry => ({
-            label: entry.label, installed: current?.patternId === entry.id, change: decal({ patternId: entry.id }), help: `Paint ${entry.label}.`,
-            apply: () => garage().setDecal(wagonId, a, b, { patternId: entry.id }),
-          })),
+          { label: 'Choose Pattern', value: current ? patternLabel(current.patternId) : 'None', action:true, help:'Open the pattern gallery.',
+            palette:{kind:'pattern',title:'Choose painted pattern', rows:[
+              {label:'None',paletteId:'',installed:!current,change:decal(null),apply:()=>garage().setDecal(wagonId,a,b,null)},
+              ...list.map(entry=>({label:entry.label,paletteId:entry.id,installed:current?.patternId===entry.id,
+                getPattern:()=>current?.patternId===entry.id && current.pattern || window.PatternLibrary?.getById?.(entry.id),
+                change:decal({patternId:entry.id}),apply:()=>garage().setDecal(wagonId,a,b,{patternId:entry.id})})),
+            ]} },
+
         ],
       };
     }
@@ -366,7 +369,7 @@
       };
     }
     const ink = (dyeId, label) => ({
-      label, installed: (current?.dyeId || '') === dyeId, swatch: dyeId ? garage().dye(dyeId)?.hex : '#2a2018',
+      label, paletteId: dyeId, installed: (current?.dyeId || '') === dyeId, swatch: dyeId ? garage().dye(dyeId)?.hex : '#2a2018',
       change: decal({ patternId: current?.patternId, dyeId: dyeId || null }), help: `Paint the pattern in ${label.toLowerCase()}.`,
       apply: () => garage().setDecal(wagonId, a, b, { patternId: current?.patternId, dyeId: dyeId || null }),
     });
@@ -388,7 +391,7 @@
     if (!rerollers.has(id)) rerollers.set(id, window.PatternQuickControls.createFrameReroller());
     return garage().setDecal(wagonId, field, key, { patternId: current.patternId, pattern: rerollers.get(id)(pattern) });
   }
-  const editorOpen = () => !!document.querySelector('.pa-overlay');
+  const editorOpen = () => !!document.querySelector('.pa-overlay') || !!window.GameChoicePalette?.isOpen();
   function openPatternEditor(field, key) {
     const surfaces = window.FurniturePatternSurfaces, id = wagonId, current = wagon()[field]?.[key];
     const library = window.PatternLibrary;
@@ -452,6 +455,24 @@
     const row = rows[index];
     if (!row) return;
     stack[stack.length - 1].index = index;
+    const picker = window.GameChoicePalette;
+    const dyePage = row.to && /^(finish|ink):/.test(row.to) ? page(row.to) : null;
+    if (picker && (dyePage || row.palette)) {
+      const config = dyePage ? {kind:'dye',title:dyePage.title,rows:dyePage.rows} : row.palette;
+      const id = wagonId, pageId = stack[stack.length-1].id; // A closed/replaced workshop never applies a stale picker action.
+      const valid = () => open && wagonId===id && stack[stack.length-1]?.id===pageId;
+      const entries = () => config.kind==='dye'
+        ? picker.dyeEntries(config.rows.filter(option=>option.paletteId).map(option=>option.paletteId),
+            config.rows.filter(option=>option.paletteId==='').map(option=>({id:'',label:option.label,hex:option.swatch,group:'Default'})))
+        : config.rows.map(option=>({id:option.paletteId,label:option.label,pattern:option.getPattern?.()}));
+      const selected=config.rows.find(option=>option.installed);
+      picker.open({title:config.title,kind:config.kind,entries,selectedId:selected?.paletteId,currentLabel:selected?.label,currentHex:selected?.swatch,valid,
+        onPreview:entry=>{if(valid()){change=config.rows.find(option=>option.paletteId===entry.id)?.change || null;syncSoon();}},
+        onCancel:()=>{if(valid()){change=null;syncSoon();}},
+        onApply:entry=>{if(!valid())return;const result=config.rows.find(option=>option.paletteId===entry.id)?.apply?.();change=null;render();if(result?.message)ui.help.textContent=result.message;}
+      });
+      return;
+    }
     if (row.to) { stack.push({ id: row.to, index: null }); render(); return; } // A list opens on what is fitted.
     const result = row.apply?.() || { ok: true };
     change = null; previewAnimalId = null;
@@ -486,7 +507,7 @@
       if (row.swatch) { const swatch = el('i', 'ww-swatch'); swatch.style.background = row.swatch; button.append(swatch); }
       button.append(el('span', 'ww-label', row.label));
       if (row.value) button.append(el('span', 'ww-value', row.value));
-      button.append(el('span', 'ww-mark', row.installed ? '✓' : row.to ? '›' : ''));
+      button.append(el('span', 'ww-mark', row.installed ? '✓' : row.to || row.palette ? '›' : ''));
       // A finger has no hover, so its first tap previews a row and the second one takes it.
       let previewTap = false;
       button.addEventListener('pointerdown', event => { previewTap = event.pointerType === 'touch' && !row.to && !row.action && stack[stack.length - 1].index !== index; });

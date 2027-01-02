@@ -518,7 +518,7 @@
     const motes = Math.max(0, Number(gearInventory?.motesOfProwess) || 0);
     const chooser = window.SmithyMenuUI.finishChooser({
       ariaLabel: 'Weapon finish',
-      current,
+      current, currentPattern: plating?.mode === 'pattern' ? plating.pattern : null,
       groups: [
         { label: 'Plain', options: [
           { value: 'clear', label: 'Live verdigris (grows with Mastery)' },

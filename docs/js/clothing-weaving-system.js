@@ -1334,6 +1334,7 @@
         const select = document.createElement('select');
         populatePatternSelect(select, state.layerPatterns[key]?.patternId, state.layerPatterns[key]?.pattern && !state.layerPatterns[key]?.patternId ? 'Custom pattern' : '');
         row.appendChild(select);
+        window.GameChoicePalette?.bindPattern(select,{title:label.textContent,getPattern:id=>id===state.layerPatterns[key]?.patternId || id==='__custom' ? state.layerPatterns[key]?.pattern || window.PatternLibrary?.getById?.(id) : window.PatternLibrary?.getById?.(id)});
         let overpassSelect = null; // Advanced Loom-only second pattern selector for this garment role.
         let overpassDyeSelect = null; // This garment role's optional independent overpass dye.
         if (advanced) {
@@ -1353,6 +1354,7 @@
             refreshPreview();
           };
           row.appendChild(overpassSelect);
+          window.GameChoicePalette?.bindPattern(overpassSelect,{title:'Overpass pattern',getPattern:id=>id===state.overpassPatterns[key]?.patternId || id==='__custom' ? state.overpassPatterns[key]?.pattern || window.PatternLibrary?.getById?.(id) : window.PatternLibrary?.getById?.(id)});
           const overpassInkLabel = document.createElement('label');
           overpassInkLabel.textContent = state.crossDyePatterns ? 'Overpass ink (uses opposite dye)' : 'Overpass ink';
           overpassInkLabel.setAttribute('data-overpass-ink-label', ''); // Checkbox updates this explanation without remounting the authoring rows.
@@ -1373,6 +1375,7 @@
             refreshPreview();
           };
           row.appendChild(overpassDyeSelect);
+          window.GameChoicePalette?.bindDye(overpassDyeSelect,{title:'Overpass ink',currentHex:()=>state.overpassPatterns[key]?.inkColorHex});
         }
         const swapWrap = document.createElement('label'); // Holds the per-layer cloth/pattern color-swap control outside PatternAuthoring.
         swapWrap.className = 'loomcraft-pattern-swap';
@@ -1474,6 +1477,7 @@
         primarySelect.dataset.materialDyeGroup = primaryGroup;
         overlay.querySelector('[data-primary-field] label').textContent = primaryGroup === 'cloth' ? 'Dye A — primary' : window.ClothingDyeGroups.labelFor(primaryGroup) + ' — primary';
       }
+      primarySelect.value = state.dyeA; window.GameChoicePalette?.refresh(primarySelect);
       const blueprintId = bp.baseCosmeticId; // Used to reject a render for a template that is no longer selected.
       const material = selectedMaterial();
       const weaving = weavingFromState(); // One immutable snapshot drives stats, controls, and pixels for this refresh.
@@ -1553,6 +1557,10 @@
       };
     });
     for (const key of ['dyeA', 'dyeB', 'dyeC']) overlay.querySelector(`[data-field="${key}"]`).onchange = event => { state[key] = event.target.value; refreshPreview(); };
+    for (const key of ['dyeA','dyeB','dyeC']) {
+      const control=overlay.querySelector('[data-field="' + key + '"]');
+      window.GameChoicePalette?.bindDye(control,{title:()=>overlay.querySelector(key==='dyeA'?'[data-primary-field] label':key==='dyeB'?'[data-trim-field] label':'[data-pattern-dye-field] label').textContent});
+    }
     crossDyeInput.onchange = () => {
       state.crossDyePatterns = !crossDyeInput.disabled && !!crossDyeInput.checked; // Route both motif inks from the existing garment dyes.
       for (const swap of patternLayersEl.querySelectorAll('[data-pattern-swap-role]')) swap.disabled = state.crossDyePatterns || !state.layerPatterns[swap.dataset.patternRole]; // Keep previous per-layer swaps for when mode is unchecked.
@@ -2667,8 +2675,8 @@
     }
     return step.value;
   }
-  async function buildPatternMaskAsync(width,height,rawPatternDef,motifImg,pixelWork) {
-    const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg);
+  async function buildPatternMaskAsync(width,height,rawPatternDef,motifImg,pixelWork,frameThumbnail=false) {
+    const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg,frameThumbnail);
     await pixelWork?.maybeYield?.();
     const advance=value=>pixelWork?.measureMainStep
       ?pixelWork.measureMainStep('weaving mask raster step',()=>steps.next(value)):steps.next(value);
@@ -2681,7 +2689,7 @@
     }
     return step.value;
   }
-  function* buildPatternMaskSteps(width, height, rawPatternDef, motifImg) {
+  function* buildPatternMaskSteps(width, height, rawPatternDef, motifImg, frameThumbnail = false) {
     const patternDef = legacyFrameFields(rawPatternDef);
     if (patternDef?.directMask === true) {
       const canvas = Object.assign(document.createElement('canvas'), { width, height }); // Garment trim authoring uses an exact sprite-space alpha mask: no frame, centering, rotation, or mesh transform is allowed to move painted pixels afterward.
@@ -2782,6 +2790,21 @@
         targetCtx.restore();
       }
 
+      if (frameThumbnail) {
+        // One real authored crop, scaled to fit the card without changing the motif or tile.
+        const thumb = Object.assign(document.createElement('canvas'), {width,height});
+        const context = thumb.getContext('2d');
+        const fit = Math.min((width - 12) / cellW, (height - 12) / cellH);
+        context.translate((width - cellW * fit) / 2, (height - cellH * fit) / 2);
+        context.scale(fit,fit);
+        const trace = () => { context.beginPath(); polygon.forEach((p,i)=>i ? context.lineTo(p.x,p.y) : context.moveTo(p.x,p.y)); context.closePath(); };
+        trace(); context.fillStyle = patternDef.invert ? '#eee0be' : '#354847'; context.fill();
+        if (patternDef.invert) context.globalCompositeOperation = 'destination-out';
+        drawCell(context, adjustedSrc);
+        context.globalCompositeOperation = 'source-over';
+        trace(); context.strokeStyle = '#b8c9bc'; context.lineWidth = 1.5 / fit; context.stroke();
+        return thumb;
+      }
       function stampCell(targetCtx, sourceImage, ox, oy) {
         targetCtx.save(); targetCtx.translate(ox, oy); drawCell(targetCtx, sourceImage); targetCtx.restore();
         if (!shape.paired) return;
@@ -2835,6 +2858,31 @@
     if (clusterSeparatorSrc) clusterSeparatorCtx.restore();
     if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;yield null;for(let i=0;i<data.length;i+=4){data[i+3]=255-data[i+3];if((i&262143)===262140)yield null;}ctx.putImageData(image,0,0);}
     canvas.__motifClusterSeparatorCanvas = clusterSeparatorSrc ? clusterSeparatorCanvas : null; // Consumed only by the later thickness/outline passes; ordinary callers still receive a Canvas.
+    return canvas;
+  }
+
+  async function renderSinglePatternFrameThumbnail(pattern) {
+    if (!pattern) return null;
+    const repo = pattern.repoPatternId && !pattern.motifDataUrl && !pattern.motifUrl
+      ? await window.RepoPatternLibrary?.getById?.(pattern.repoPatternId) : null;
+    pattern = repo ? {...repo,...pattern,motifUrl:pattern.motifUrl || repo.motifUrl} : pattern; // Keep instance crop overrides on a reference-only library entry.
+    const source = pattern.motifDataUrl || pattern.motifUrl || await window.MotifStore?.loadMotif?.(pattern.customMotifId); // Same sources as the real pattern compositor.
+    const motif = source ? await loadImageUrl(source) : null;
+    if (!motif) return null;
+    return buildPatternMaskAsync(96,96,pattern,motif,null,true);
+  }
+  async function renderPatternFrameThumbnail(pattern) {
+    if (!pattern) return null;
+    const merged = Array.isArray(pattern.mergedPatterns) ? pattern.mergedPatterns.slice(0,5) : [];
+    if (!merged.length) return renderSinglePatternFrameThumbnail(pattern);
+    // A fused group may have distinct crop shapes; show each actual constituent frame, not just its first ink.
+    const items = [pattern,...merged], columns = items.length > 4 ? 3 : 2, rows = Math.ceil(items.length / columns);
+    const canvas = Object.assign(document.createElement('canvas'),{width:96,height:96});
+    const context = canvas.getContext('2d');
+    for (const [index,item] of items.entries()) {
+      const frame = await renderSinglePatternFrameThumbnail(item);
+      if (frame) context.drawImage(frame,index%columns*96/columns,Math.floor(index/columns)*96/rows,96/columns,96/rows);
+    }
     return canvas;
   }
 
@@ -3878,6 +3926,7 @@
     scaledOutlineWidth,
     patternGarmentPixelEligible, // Shared original surface mask for combined engraving + weaving sampling.
     injectStationStyles: injectStyles, // Loom panel styling shared with the Engraving Station.
+    renderPatternFrameThumbnail, // Single-crop gallery preview without modifying the authoring UI.
     applyPatternToTintedImage, // Save-compatible single-pattern wrapper.
     applyPatternStackToTintedImage, // Shared primary+overpass and opt-in fused-primary compositor; slot 2 punches an authored 3×..12×-outline-width invisible clearance through slot 1 before black outlining.
     renderProfileWithWovenPatterns, // Stable adapter used by NpcAvatarPreview when later runtime wrappers replace the initially wrapped global renderer.

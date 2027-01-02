@@ -1016,7 +1016,7 @@
       if (current.startsWith('library-pattern:') && !library.some(option => option.value === current)) library.unshift({ value: current, label: 'Current pattern' });
       const chooser = ui.finishChooser({
         ariaLabel: 'Armor finish',
-        current,
+        current, currentPattern: active?.mode === 'pattern' ? active.pattern : null,
         groups: [
           { label: 'Plain', options: [{ value: 'clear', label: 'Live verdigris (no treatment)' }, { value: 'resistant', label: 'Resistant coat — stays clean' }] },
           { label: 'Plating (uses that metal\'s bars)', options: cosmetic },
