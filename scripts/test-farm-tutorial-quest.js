@@ -90,8 +90,13 @@ const afterComplete = writes; sync(); assert.equal(writes, afterComplete);
 window.__hobunjiPlayerProfile = { worldId: 'old', characterId: 'owner', isWorldOwner: true };
 store.restore({}); stock = { ongyumsSeeds: 3, uumkaoiiEgg: 2, growthTonic: 4 }; livestock = []; buildings = [{ id:'ranch-barn', kind:'barn', tier:'medium', stage:'built' }];
 for (const key of Object.keys(inventory)) delete inventory[key];
+delete grid[0][0].crop; // An old farm with nothing planted still starts at seeds.
 expect('seeds'); assert.equal(stock.ongyumsSeeds, 3); assert.equal(stock.uumkaoiiEgg, 2); assert.equal(stock.growthTonic, 4);
 assert.equal(storageWrites, 2); assert.equal(barnWrites, 1); assert.equal(buildings.length, 1); assert.equal(stock.__farmTutorialBarnV1, 1);
+// A planted farm with every seed already in the ground is not sent back for more.
+grid[0][0].crop = 'ongyums'; expect('egg');
+delete grid[0][0].crop; store.setStatus(tutorial.ID, 'active', { step: 'inspectWater' }); expect('inspectWater');
+assert.match(tutorial.menuStatus().objective, /^Plant a crop again/);
 tutorial.setPaused(true); assert.equal(tutorial.isPaused(), true);
 tutorial.setPaused(false); assert.equal(tutorial.isPaused(), false);
 

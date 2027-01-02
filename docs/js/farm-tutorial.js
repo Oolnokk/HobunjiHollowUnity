@@ -37,13 +37,14 @@
     const grid = deps.getGrid(); // Farm grid even while the player is elsewhere.
     const { minCol = 0, cols = 0, rows = 0 } = window.FarmExpansion?.bounds || {};
     const types = deps.tileTypes;
-    const result = { trench: false, tilled: false, planted: false, raised: false, dew: null };
+    const result = { trench: false, tilled: false, planted: false, crop: false, raised: false, dew: null };
     for (let r = 0; r < rows; r++) for (let c = minCol; c < cols; c++) {
       const tile = grid[r]?.[c];
       if (!tile) continue;
       if (tile.dewPile && !result.dew) result.dew = { col: c, row: r, key: window.ItemProcessing?.dewItemKey?.(tile.dewPile) || tile.dewPile + 'Dew' };
       if (tile.type === types.TRENCH) result.trench = true;
       if (tile.type === types.RAISED) result.raised = true;
+      if (tile.crop) result.crop = true; // Any growing crop proves this farm already has seeds in the ground.
       const adjacent = () => [[c-1,r],[c+1,r],[c,r-1],[c,r+1]].some(([x,y]) => grid[y]?.[x]?.type === types.TRENCH);
       if (tile.type === types.TILLED && adjacent()) result.tilled = true;
       if (tile.crop && (tile.type === types.TILLED || tile.type === types.RAISED) && adjacent()) result.planted = true;
@@ -84,7 +85,7 @@
     const cropKeys = Object.values(deps.cropData).map(c => c.cropKey);
     return { inventory, livestock, animal, barn, trough, seedKeys, seedKey, storage,
       seedLabel: deps.itemDefs[seedKey]?.label || seedKey, cropKeys,
-      farm: ['trench','till','plant','raise','waitDew','digDew'].includes(step) ? scanFarm() : null,
+      farm: ['seeds','inspectWater','trench','till','plant','raise','waitDew','digDew'].includes(step) ? scanFarm() : null,
       tour: window.OpeningStoryCutscene?.hasCompletedFarmTour?.(currentProfile()) === true,
       room: (window.LivestockNursery?.adultCount?.() || 0) < (window.LivestockNursery?.adultCapacity?.() || 0),
       day: deps.getDay(),  };
@@ -93,7 +94,7 @@
     const { inventory: bag, animal, barn, trough, farm } = snap;
     switch (step) {
       case 'entrance': return snap.tour;
-      case 'seeds': return snap.seedKeys.some(k => count(bag, k) > 0) || !!evidence.planted;
+      case 'seeds': return snap.seedKeys.some(k => count(bag, k) > 0) || farm.crop;
       case 'egg': return hasEgg(bag) || !!animal;
       case 'trench': return farm.trench;
       case 'till': return farm.tilled || farm.planted;
@@ -124,7 +125,7 @@
       case 'trench': return ['Equip the shovel and dig a trench on clear farm ground.', 'Hold Dig until the trench is complete. Trenches collect and route water; connect them to water sources or a rainwater silo.'];
       case 'till': return ['Equip the hoe and Till a tile directly beside the trench.', 'Cardinal neighbors (not diagonals) count. Crops beside ditches grow better when the variety needs a ditch.'];
       case 'plant': return ['Equip a seed and plant it in the prepared soil beside a trench.', 'Check the seed’s ideal water range. The Farm Map’s Water layer and tile inspection show moisture and crop stress.'];
-      case 'inspectWater': return ['Open Farm → Overview → Water, then select your planted crop.', 'The water percentage should be within the crop’s ideal range. The map shows wet and dry tiles; check crop stress before extending a trench or switching to raised soil.'];
+      case 'inspectWater': return [s.farm?.crop ? 'Open Farm → Overview → Water, then select your planted crop.' : 'Plant a crop again, then open Farm → Overview → Water and select it.', 'The water percentage should be within the crop’s ideal range. The map shows wet and dry tiles; check crop stress before extending a trench or switching to raised soil.'];
       case 'mulch': return ['Cut weeds or shrubs for Mulch, an organic material (not a soil cover).', 'Mulch is an organic clearing by-product, not a soil cover you apply. Compost fertilizer is separate: compost suitable foods in a compost bin and use Fertilize planted crops for 25% faster growth.'];
       case 'raise': return ['Use the shovel’s Raise action to make a higher, better-drained planting bed.', 'Raised soil is plantable at a higher elevation and drains more readily. Mulch from clearing vegetation is a material, not soil cover; compost food in a compost bin for fertilizer.'];
       case 'release': return [!hasEgg(s.inventory) ? "Get a Uumkao'ii egg or crate from storage or a wild nest." : "Open Farm → Animals and Add Livestock: choose the Uumkao'ii egg or crate.", 'This creates a baby in the Nursery. Do not add it to your personal Stable.'];
