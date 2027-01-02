@@ -3,8 +3,8 @@
 //
 // Which pixels are wood is read from the untouched source PNG, never from the
 // recoloured result, so dyes and metal finishes can't move the carving:
-//   * tools    — per-sprite sampled wood hexes (TOOL_WOOD_HEXES). Teal metal,
-//     cord grips, bindings and black ink are deliberately not listed.
+//   * tools    — shades of the one wood key in js/tool-material-keys.js. Metal,
+//     grips, bindings and black ink are painted otherwise.
 //   * clothing — eligible wooden layers (whole wood garments, explicit wood layers,
 //     or varnish-channel layers of mixed garments); ink and purple cords stay protected.
 // Carved masses step darker toward their middles and get the same thick black pattern
@@ -19,7 +19,6 @@
 
   if (window.WoodEngraving) return;
 
-  const HEX_TOLERANCE = 14; // RGB distance; wide enough for anti-aliasing inside a wood fill, short of the dark teal metal.
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
   const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
@@ -50,55 +49,9 @@
   const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
   const LIP_PIXELS = 1.5; // Width of the light lip between an outline and the mid band.
   const SOFT_INK_MAX = 64; // Brightest channel of the soft edge around authored ink.
-  const SPECK = 24; // Wood patches under this many pixels are stray colour matches.
+  const SPECK = 24; // Wood patches under this many pixels are too small to carve.
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
-  const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
-  const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
-  const WEATHERED = ['#403b36', '#5e564f', '#2d2b26', '#3f3a35'];
-  const PLAIN = ['#2c2926', '#3c372d'];
-  const BOW_STOCK = ['#443b2f', '#857e6d', '#605342', '#5c574b'];
-  const OLIVE = ['#504a2a', '#6c6438', '#655d34'];
-  // Sampled from docs/assets/toolsprites/<name>.png. A sprite missing here has no wood.
-  const TOOL_WOOD_HEXES = Object.freeze({
-    'axe_hatchet': ['#2a241e', '#4a4036', '#3f3a36', '#5c544e'],
-    "b'gungku": HAFT,
-    "b'shuakauitl": OLIVE,
-    'flute': OLIVE,
-    'grapple-flail_handle': PLAIN,
-    'hachutu_torch-flail_handle': DARK_HAFT,
-    'hachutu_torch-staff': DARK_HAFT,
-    'hachutu_torch-staff_compact': DARK_HAFT,
-    'harpoon_fishingmace': ['#2f2b22', '#474133'],
-    'harpoon_fishingspear': WEATHERED,
-    'heavy_mallet': HAFT,
-    'hoe_bronzehoe': WEATHERED,
-    'kurraya_front': ['#75511c', '#a77328', '#734f1c'],
-    'kylie': ['#4a4945', '#5e5c57', '#342e27', '#423a31'],
-    'plains-sword': ['#444039', '#302d28'],
-    'porakaneki_greatclub': ['#403b36', '#5e564f', '#2d2b26', '#3c3833'],
-    'ranged_crossbow': BOW_STOCK,
-    'ranged_crossbow_loaded': BOW_STOCK,
-    'ranged_scatterbow': BOW_STOCK,
-    'ranged_scatterbow_loaded': BOW_STOCK,
-    'roundshield': ['#302e29', '#45423b'],
-    'shovel_pickshovel': ['#47423b', '#2f2c27'],
-    'torch': PLAIN,
-    'war-cleaver': ['#474439', '#2d2820', '#3f382d', '#636050'],
-    'warhammer': HAFT,
-    'work_hammer': HAFT,
-  });
-  const ALL_TOOL_WOOD = Object.freeze([...new Set(Object.values(TOOL_WOOD_HEXES).flat())]); // Modular weapons compose any haft with any head.
-
-  const rgbOf = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
-
-  function woodHexesFor(spritePath) {
-    const path = String(spritePath || '');
-    if (window.ModularWeapons?.decode?.(path)) return ALL_TOOL_WOOD;
-    const name = decodeURIComponent(path.split(/[?#]/)[0].split('/').pop() || '').replace(/\.png$/i, '');
-    return TOOL_WOOD_HEXES[name] || null;
-  }
-
-  function toolHasWood(def) { return !!(def?.sprite && (def.modular || woodHexesFor(def.sprite))); }
+  function toolHasWood(def) { return !!(def?.sprite && window.ToolMaterials?.has(def.sprite, 'wood')); } // Foundry weapons only when a part is wood.
 
   // Material membership is authored, not guessed from current dye RGB or a layer's name.
   function clothingLayerHasWood(cosmeticId, config, layer) {
@@ -112,30 +65,12 @@
     return def?.isInstrument || def?.slots?.includes('instrument') ? 'Instruments' : 'Weapons / Tools'; // Canonical equipment-slot classification, not sprite naming.
   }
 
-  // Listed colours find the wood; then every painted pixel of a mostly-wood cell
-  // (black-ink or empty-space bounded) counts, so the soft pixels between two
-  // shades don't leave dotted holes. Stray matches elsewhere are dropped.
-  function toolWoodMask(data, hexes, width = data.length >> 2) {
-    const colors = hexes.map(rgbOf);
+  function toolWoodMask(data, width = data.length >> 2) {
     const mask = new Uint8Array(data.length >> 2);
-    const limit = HEX_TOLERANCE * HEX_TOLERANCE;
-    for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
-      if (data[i + 3] < 128) continue;
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      if (Math.max(r, g, b) <= OUTLINE_MAX || g - r > 12) continue; // Ink, then teal/green metal markers.
-      for (const c of colors) {
-        if ((r - c[0]) ** 2 + (g - c[1]) ** 2 + (b - c[2]) ** 2 <= limit) { mask[p] = 1; break; }
-      }
-    }
-    const painted = new Uint8Array(mask.length);
-    for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
-      painted[p] = data[i + 3] >= 128 && Math.max(data[i], data[i + 1], data[i + 2]) > OUTLINE_MAX && data[i + 1] - data[i] <= 12 ? 1 : 0;
-    }
-    for (const cell of regions(painted, width)) {
-      let matched = 0;
-      for (const p of cell) matched += mask[p];
-      if (matched * 2 > cell.length) { for (const p of cell) mask[p] = 1; }
-    }
+    window.ToolMaterials?.forEachShade(data, 'wood', p => {
+      const i = p * 4;
+      if (data[i + 3] >= 128 && Math.max(data[i], data[i + 1], data[i + 2]) > OUTLINE_MAX) mask[p] = 1;
+    });
     const solid = p => mask[p - 1] && mask[p + 1] && mask[p - width] && mask[p + width]; // Not a hairline on the ink's soft edge.
     for (const patch of regions(mask, width)) if (patch.length < SPECK || !patch.some(solid)) { for (const p of patch) mask[p] = 0; }
     return mask;
@@ -434,15 +369,14 @@
   async function carveLayers(base, source, carving, { kind = 'tool', spritePath = '', includeShading = false } = {}) {
     const unchanged = { canvas: base, shadingSource: source, engraving: null }; // Every no-op keeps the unmodified source available to weaving.
     const pattern = resolvePattern(carving);
-    const hexes = kind === 'tool' ? woodHexesFor(spritePath) : null;
-    if (!base || !source || !pattern || (kind === 'tool' && !hexes)) return unchanged;
+    if (!base || !source || !pattern || (kind === 'tool' && !window.ToolMaterials?.has(spritePath, 'wood'))) return unchanged;
     const weaving = window.ClothingWeavingSystem;
     const compositor = weaving?.applyPatternStackToTintedImage;
     if (!compositor) return unchanged;
     const [width, height] = sizeOf(base);
     const sourceCanvas = canvasOf(source, width, height), sourceCtx = sourceCanvas.getContext('2d'); // Private original raster, reused as a shade canvas only for combined patterns.
     const sourceImage = sourceCtx.getImageData(0, 0, width, height), sourcePixels = sourceImage.data;
-    const wood = kind === 'tool' ? toolWoodMask(sourcePixels, hexes, width) : clothingWoodMask(sourcePixels);
+    const wood = kind === 'tool' ? toolWoodMask(sourcePixels, width) : clothingWoodMask(sourcePixels);
     if (!wood.includes(1)) return unchanged;
     const stencil = Object.assign(document.createElement('canvas'), { width, height });
     const stencilCtx = stencil.getContext('2d');
@@ -829,7 +763,7 @@
   }
 
   const api = {
-    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolGroup, clothingLayerHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
+    toolHasWood, toolGroup, clothingLayerHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
     resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, carveLayers, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;

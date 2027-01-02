@@ -914,7 +914,7 @@
       clamp01(opts.oxidationAmount).toFixed(3), opts.seed ?? DEFAULT_OXIDATION_SEED, opts.blotchCount ?? DEFAULT_BLOTCH_COUNT,
       opts.outlineWidth ?? DEFAULT_OUTLINE_WIDTH, opts.hueToleranceDeg ?? DEFAULT_HUE_TOL_DEG,
       opts.saturationTolerance ?? DEFAULT_SAT_TOL, opts.alphaMin ?? DEFAULT_ALPHA_MIN, opts.saturationMode || 'target',
-      patterns.length ? JSON.stringify(patterns) : '', window.WoodEngraving?.cacheKey(opts.carving) || '', opts.skipMetal ? 1 : 0, _cacheGeneration].join('|');
+      patterns.length ? JSON.stringify(patterns) : '', window.WoodEngraving?.cacheKey(opts.carving) || '', opts.skipMetal ? 1 : 0, opts.woodHex || '', opts.gripHex || '', _cacheGeneration].join('|');
   }
 
   // Sprites that finish loading together used to recolor in one task (a 250 ms
@@ -978,6 +978,7 @@
       authoredPatternKey,
       window.WoodEngraving?.cacheKey(opts.carving) || '',
       opts.skipMetal ? 1 : 0,
+      opts.woodHex || '', opts.gripHex || '',
     ].join('|');
 
     debugLog(opts, 'recolor request', requestInfo);
@@ -1033,6 +1034,7 @@
           imageData.data[at + 2] = beforeMetal[at + 2]; imageData.data[at + 3] = beforeMetal[at + 3];
         } // Keep the entire authored shaft and its off-white fire markers unplated, regardless of hue or verdigris patterns.
       }
+      if (opts.woodHex || opts.gripHex) window.ToolMaterials?.recolor(imageData.data, opts); // Varnish / dye over the keyed art.
       ctx.putImageData(imageData, 0, 0);
       return opts.carving && window.WoodEngraving
         ? window.WoodEngraving.carve(canvas, img, opts.carving, { kind: 'tool', spritePath }) // Wood is located on the untouched source art.
