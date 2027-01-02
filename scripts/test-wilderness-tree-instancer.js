@@ -14,14 +14,14 @@ const vm = require('node:vm');
 const read = file => fs.readFileSync(path.join(__dirname, '../docs', file), 'utf8');
 
 const storage = new Map();
-const fading = new Set(), partialInk = new Set();
+const fading = new Set(), partialInk = new Set(), originalOf = new Map();
 let cullables = [];
 const element = () => ({ style: {}, setAttribute() {}, addEventListener() {}, getContext: () => null });
 const win = { devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, console, performance, setTimeout, clearTimeout, URL, TextDecoder, TextEncoder,
   navigator: { userAgent: '' }, document: { readyState: 'complete', createElement: element, createElementNS: element, getElementById: () => null, addEventListener() {}, head: { appendChild() {} } },
   localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
   ZoneVegetationCull: { currentCullables: () => cullables },
-  ZoneTreeFade: { hasFade: tree => fading.has(tree), hasPartialInk: tree => partialInk.has(tree) } };
+  ZoneTreeFade: { hasFade: tree => fading.has(tree), hasPartialInk: tree => partialInk.has(tree), originalOf: material => originalOf.get(material) } };
 win.window = win.self = win;
 const context = vm.createContext(win);
 vm.runInContext(read('vendor/three/three.webgpu.global.min.js'), context);
@@ -108,6 +108,7 @@ restore();
 trees[1].position.x -= 1;
 
 // Trees that must draw themselves.
+I.setFadingEnabled(false);
 fading.add(trees[0]); partialInk.add(trees[1]);
 restore = suspend();
 assert(trees[0].children.every(mesh => mesh.visible) && trees[1].children.every(mesh => mesh.visible), 'fading and partly inked trees');
@@ -118,6 +119,14 @@ restore = suspend();
 assert(!trees[1].children[0].visible, 'ink does not matter to a tree without an outline');
 restore();
 fading.clear(); partialInk.clear(); delete trees[1].userData._outlineEnabled;
+I.setFadingEnabled(true);
+
+// Colour and outline stay on one vertex path: a partly inked tree is never split.
+partialInk.add(trees[1]);
+restore = suspend();
+assert(trees[1].children.every(mesh => mesh.visible) && drawnBy(barkBatch).length === 6);
+restore();
+partialInk.clear();
 trees[2].visible = false;
 restore = suspend();
 assert.equal(drawnBy(barkBatch).length, 6, 'corridor-culled trees are not drawn');
@@ -158,6 +167,81 @@ assert.equal(I.snapshot().offCamera, 1);
 assert(!trees[1].children[0].visible && trees[2].children[0].visible);
 assert.equal(drawnBy(batches().find(mesh => mesh.material === bark)).length, 4);
 restore();
+
+// Fading trees: per-instance opacity, back to front, split by view depth.
+{
+  const fadeCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
+  fadeCamera.position.set(0.5, 2, 30); fadeCamera.updateMatrixWorld();
+  const viewDepth = mesh => 30 - new THREE.Sphere().copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld).center.z;
+  const row = [place(0, 0, 9), place(1, 1, 7), place(2, -1, 8), place(0, 2, -14), place(1, 0, -13)]; // Two slices.
+  const fade = (tree, opacity, depthWrite = true) => {
+    fading.add(tree);
+    for (const mesh of tree.children) {
+      const original = originalOf.get(mesh.material) || mesh.material;
+      if (mesh.material === original) { mesh.material = original.clone(); mesh.material.transparent = true; originalOf.set(mesh.material, original); }
+      Object.assign(mesh.material, { opacity, depthWrite });
+    }
+  };
+  row.forEach((tree, i) => fade(tree, 0.2 + i * 0.1));
+  const rowParts = row.flatMap(tree => tree.children);
+  const alphaOf = (batch, i) => batch._colorsTexture.image.data[i * 4 + 3];
+  const shown = () => batches().flatMap(batch => batch.userData.hobunjiBatchMembers);
+  const check = what => {
+    for (const batch of batches()) {
+      const members = [...batch.userData.hobunjiBatchMembers], drawn = drawnBy(batch);
+      assert.deepEqual(drawn, members.map(expected), what + ': every part at its place, in order');
+      members.forEach((mesh, i) => assert(Math.abs(alphaOf(batch, i) - mesh.material.opacity) < 1e-6, what + ': own opacity'));
+      for (let i = 1; i < members.length; i++) assert(viewDepth(members[i - 1]) >= viewDepth(members[i]) - 1e-4, what + ': back to front');
+      const depths = members.map(viewDepth), middle = 30 - batch.geometry.boundingSphere.center.z;
+      assert(depths.every(depth => Math.abs(depth - middle) <= I.FADE_BAND / 2 + 1e-4), what + ': one slice, sorted from its middle');
+      assert(batch.material.transparent && batch.material.opacity === 1 && !rowParts.some(mesh => mesh.material === batch.material));
+      assert(members.every(mesh => mesh.material.depthWrite === batch.material.depthWrite && originalOf.get(mesh.material).side === batch.material.side), what + ': same draw state');
+    }
+  };
+  cullables = row;
+  const go = () => suspend({ camera: fadeCamera });
+  restore = go();
+  assert.equal(I.snapshot().fadingMembers, 15);
+  assert(rowParts.every(mesh => !mesh.visible) && new Set(shown()).size === 15);
+  check('first frame'); restore();
+  assert(rowParts.every(mesh => mesh.visible));
+  // Nothing changed, nothing written.
+  let before = I.snapshot(); go()();
+  for (const key of ['matrixWrites', 'colorWrites', 'keyBuilds', 'geometriesAdded', 'rebuilds']) assert.equal(I.snapshot()[key], before[key], key);
+  // Opacity alone rewrites only opacity.
+  fade(row[0], 0.75); restore = go();
+  assert.equal(I.snapshot().colorWrites, before.colorWrites + 3);
+  assert.equal(I.snapshot().matrixWrites, before.matrixWrites);
+  check('opacity'); restore();
+  // A tree in front of the player stops writing depth, so it cannot share the others' batch.
+  fade(row[0], 0.25, false); fade(row[1], 0.25, false); restore = go(); check('blocking'); restore();
+  fade(row[0], 0.25); fade(row[1], 0.25);
+  // Walking moves trees between slices; their meshes are reused, not rebuilt (each costs a shader).
+  go()();
+  before = I.snapshot();
+  const made = holder().children.length;
+  for (const z of [25, 20, 14, 30]) {
+    fadeCamera.position.z = z; fadeCamera.updateMatrixWorld();
+    restore = go();
+    for (const batch of batches()) {
+      const depths = batch.userData.hobunjiBatchMembers.map(mesh => viewDepth(mesh) - 30 + z);
+      assert(Math.max(...depths) - Math.min(...depths) <= I.FADE_BAND + 1e-4);
+      assert.deepEqual(drawnBy(batch), [...batch.userData.hobunjiBatchMembers].map(expected));
+    }
+    restore();
+  }
+  assert(I.snapshot().adopted > before.adopted, 'idle meshes are taken over');
+  assert(holder().children.length <= made + 2, `no pile of meshes: ${made} -> ${holder().children.length}`);
+  // A mesh whose material is no fade clone draws itself; so does every fading tree when switched off.
+  row[0].children[0].material = new THREE.MeshBasicMaterial({ transparent: true });
+  restore = go(); assert(row[0].children[0].visible); assert.equal(I.snapshot().skipped.fading, 1); restore();
+  I.setFadingEnabled(false);
+  assert.equal(go(), null); assert.equal(I.snapshot().skipped.fading, 5);
+  I.setFadingEnabled(true);
+  fading.clear(); for (const tree of row) chunk.remove(tree);
+  I.setEnabled(false); I.setEnabled(true); // Fresh batches for what follows.
+  cullables = trees; suspend()();
+}
 
 // Growing past the first batch rebuilds it with everything still in place.
 const many = Array.from({ length: 60 }, (_, i) => place(i % 3, i % 10, Math.floor(i / 10)));

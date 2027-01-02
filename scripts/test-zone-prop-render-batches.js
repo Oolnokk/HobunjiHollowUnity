@@ -235,11 +235,78 @@ Batches.setEnabled(false);
 assert.strictEqual(frame(), null);
 Batches.setEnabled(true);
 
+// Ore-rock grass rims: one material clone per rock (terrain-render-chunks.js), identical state, the seam pass's ID hook.
+{
+  const stamped = [];
+  win.WorldRenderPipeline = { stampSeamIdColor(mesh, color) { const hook = () => stamped.push(color); hook.__hobunjiSeamIdHook = true; hook.__hobunjiSeamChained = null; mesh.onBeforeRender = hook; } };
+  const s = new THREE.Scene(), map = new THREE.Texture(), id = new THREE.Color(0.2, 0.4, 0.6);
+  const rim = (x, color = 0x2f711e, seam = id) => {
+    const group = new THREE.Group(); group.userData.facetedOreRock = true; group.position.set(x, 0, 1);
+    const mesh = new THREE.Mesh(panel.clone(), new THREE.MeshBasicMaterial({ map, color }));
+    mesh.material.userData.terrainJigsawMaterial = true;
+    mesh.userData.hobunjiTerrainEdgeIdColor = seam;
+    mesh.layers.enable(3); win.WorldRenderPipeline.stampSeamIdColor(mesh, seam);
+    group.add(mesh); s.add(group); return mesh;
+  };
+  const same = [rim(1), rim(2), rim(3)], tinted = rim(4, 0xffffff), otherSeam = rim(5, 0x2f711e, new THREE.Color(1, 0, 0)), chained = rim(6);
+  chained.onBeforeRender.__hobunjiSeamChained = () => {}; // Does more than stamp a colour.
+  const draw = () => { s.updateMatrixWorld(); const back = Batches.suspendForRender(s, { isZone: true }); clock += 100; return back; };
+  draw()?.(); clock += 1000;
+  let back = draw();
+  assert(same.every(m => !m.visible) && tinted.visible && otherSeam.visible && chained.visible, 'only rims that draw identically merge');
+  const batch = s.children.find(c => c.userData.hobunjiZonePropBatchHolder).children[0];
+  assert(!same.some(m => m.material === batch.material) && batch.material.map === map && batch.material.color.getHex() === 0x2f711e, 'the batch owns a clone of the shared look');
+  assert.strictEqual(batch.layers.mask, same[0].layers.mask, 'stays in the seam pass');
+  batch.onBeforeRender(); assert(stamped.at(-1).equals(id), 'and stamps the rims\' ID colour there');
+  back();
+  same[0].material.color.set(0xff0000); // A live edit of one rock.
+  back = draw();
+  assert(same[0].visible && !same[1].visible && !same[2].visible, 'a rim whose look changed leaves the batch at once');
+  back();
+  Batches.releaseScene(s); delete win.WorldRenderPipeline;
+}
+// Roadside hedges and fort banner rods are owners; the swinging cloth is not merged.
+{
+  const s = new THREE.Scene(), hedges = [1, 2].map(x => { const g = new THREE.Group(); g.userData.komaRoadsideHedge = true; g.position.x = x; g.add(new THREE.Mesh(panel, canvas)); s.add(g); return g.children[0]; });
+  hedges.forEach(m => m.layers.enable(1));
+  const banners = new THREE.Group(); banners.name = 'RuinedFortBanners'; s.add(banners);
+  const rods = [1, 2].map(x => { const m = new THREE.Mesh(panel, canvas); m.position.x = x; banners.add(m); return m; });
+  const cloth = new THREE.Mesh(panel, canvas); cloth.onBeforeRender = () => {}; banners.add(cloth);
+  const draw = () => { s.updateMatrixWorld(); return Batches.suspendForRender(s, { isZone: true }); };
+  draw()?.(); clock += 1100;
+  const back = draw(), made = s.children.find(c => c.userData.hobunjiZonePropBatchHolder).children;
+  assert(hedges.every(m => !m.visible) && rods.every(m => !m.visible) && cloth.visible);
+  assert.deepStrictEqual([...made.map(m => m.userData.hobunjiZonePropKind + m.layers.mask)].sort(), ['fortBanner1', 'hedge3'], 'the hedge batch keeps its outline layer');
+  back(); Batches.releaseScene(s);
+}
+
+// An engraved part joins its batch; only its own draw is suppressed, never the engraving child.
+{
+  const s = new THREE.Scene(), g = new THREE.Group(); g.userData.projectileCoverKind = 'bandit-tent'; s.add(g);
+  const stones = [0, 1, 2].map(x => { const m = new THREE.Mesh(panel, canvas); m.position.x = x; g.add(m); return m; });
+  const carving = new THREE.Mesh(panel, new THREE.MeshBasicMaterial({ transparent: true }));
+  carving.userData.furniturePattern = { mode: 'engraving' }; stones[0].add(carving); stones[0].layers.enable(1); stones[1].layers.enable(1); stones[2].layers.enable(1);
+  const draw = () => { s.updateMatrixWorld(true); return Batches.suspendForRender(s, { isZone: true }); };
+  draw()?.(); clock += 1500; let back = draw();
+  const batch = s.children.find(c => c.userData.hobunjiZonePropBatchHolder).children[0];
+  assert.strictEqual(batch.geometry.attributes.position.count, 3 * panel.attributes.position.count);
+  assert.strictEqual(batch.layers.mask, 3);
+  assert(stones[0].visible && stones[0].layers.mask === 0 && carving.visible && carving.layers.mask === 1, 'the carving still draws');
+  assert(!stones[1].visible && stones[1].layers.mask === 3);
+  assert(Batches.drawsEngraved(stones[0]) && !Batches.drawsEngraved(stones[1]));
+  back(); back(); assert(!Batches.drawsEngraved(stones[0]));
+  assert(stones.every(m => m.visible && m.layers.mask === 3), 'layers and visibility are put back');
+  back = draw(); assert.strictEqual(s.children.find(c => c.userData.hobunjiZonePropBatchHolder).children[0], batch, 'and the batch is kept'); back();
+  stones[0].add(new THREE.Mesh(panel, canvas)); back = draw();
+  assert(stones[0].visible && stones[0].layers.mask === 3, 'any other child still keeps a part out'); back();
+}
+
 // Actual Three.js integration for separate furniture source materials. Untextured
 // transparent= true/opacity=1 is provably opaque without needing a browser.
 const furnitureScene = new THREE.Scene();
 const furniture = new THREE.Group();
 furniture.userData.authoredFurnitureKey = 'campfire';
+furniture.position.x = 7.8; // Across a cell border: one placement is still one batch.
 furnitureScene.add(furniture);
 const parts = Array.from({length: 3}, (_, i) => {
   const part = new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),

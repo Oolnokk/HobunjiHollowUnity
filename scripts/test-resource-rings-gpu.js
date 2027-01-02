@@ -59,6 +59,10 @@ for(const nodeMaterials of [false,true]){
   assert.equal(api.debugSnapshot().gpuArcBatchesCreated,before.gpuArcBatchesCreated,'steady resource changes allocate zero GPU meshes');
   assert(originalMeshes.every(m=>m.parent&&m.geometry.getAttribute('position').version===geometryVersions.get(m)),'immutable strip buffers never reupload');
   assert(api.debugSnapshot().gpuArcBatchesReused>before.gpuArcBatchesReused);
+  // Every TSL style must present one shader key to three.js. A key per batch rebuilt the same shader for each new arc on WebGPU.
+  if(nodeMaterials)assert.equal(new Set(originalMeshes.map(m=>m.material.customProgramCacheKey())).size,1,'all arc batches share one node-graph key');
+  const styleMaterials=new Map();
+  for(const m of originalMeshes){const key=[m.material.color.getHex(),m.material.opacity,m.material.blending].join('|');assert.equal(styleMaterials.get(key)||m.material,m.material,'same style reuses one material');styleMaterials.set(key,m.material);}
   // Exhaustion, negative sweeps, disappearing status pieces, target toggling,
   // capacity marks and risk dashes all use the same exact old geometry plan.
   now+=1000;a.exhaustion.active=b.exhaustion.active=true;a.exhaustion.blackStamina=b.exhaustion.blackStamina=33;

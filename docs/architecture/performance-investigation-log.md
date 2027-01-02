@@ -4713,3 +4713,104 @@ metadata under quota pressure; the durable folder publication can consume
 the receipt. Canonical saved histories take priority over stale legacy ones;
 full checkpoint restores remain authoritative. This is save-boundary work
 and adds no per-frame checks.
+
+### 2 Jan 2027 — Weapon-swap save and resource-arc shader rebuilds
+
+Device report (GTX 10-series, WebGPU, Southern Cloud Forest fight, 11.9 FPS): Y presses took 73–82 ms and resource arcs
+caused 64 of 81 node builds (81 ms over 20 s, up to 24 builds in one frame).
+
+- Swapping melee/ranged rewrote the whole save blob inside the press. `setActiveTool` now queues it
+  (`saveEquipmentSlots(true)` → `CharacterMetaSave.schedule`); equipping gear still saves immediately. The write moves
+  to the shared quiet-time save.
+- That quiet-time save now uses the worker path loot saves already had (`flushInBackground`; the two take turns).
+  Exit, hide, conflicts and worker failure still use the synchronous `flush()`. Running game, save padded to 3.5M
+  characters, headless: one 49–59 ms block became parse 21–31 ms, capture 2 ms, write 15–17 ms in separate tasks. The
+  parse and `localStorage` write cannot leave the main thread while `localStorage` is the canonical store.
+- Each WebGPU arc batch had its own `instancedBufferAttribute` node graph. three.js keys built shaders by node id, so
+  every new arc rebuilt the same shader. All styles now share one graph that reads attributes by name. Isolated page,
+  6 HUDs × 40 changing frames, software GPU: 827 → 7 node builds, render submission about 1950 → 700 ms,
+  pixel-identical on both WebGPURenderer backends. Arc meshes are still created at the same rate (730).
+- `lunge-trail-renderer.js` and `movement-streak-renderer.js` still use `instancedBufferAttribute`; check for the same
+  pattern if they show up in node builds.
+- Steady frame rate is unaffected: the report's main cost is ~35 ms/frame of render submission.
+
+### 2 Jan 2027 — Roadside hedges, ore-rock rims and fort banners
+
+Same device report: ~547 draws and ~35 ms/frame of CPU render submission. A Southern Cloud Forest draw census grouped by
+owner found three static groups no batcher covered.
+
+- Koma roadside hedges are not in the zone cullables, so the tree instancer never saw them (2 meshes each, one drawn
+  again in the outline mask). `ZonePropRenderBatches` now owns them (`hedge`).
+- Ore-rock grass rims: 83 draws in one view, 83 material clones with identical state and one shared texture. They now
+  merge by material state, and the batch stamps the rims' seam-ID colour.
+- Fort banner cloth had `frustumCulled = false`, so all 24 cloths of the nearby forts drew wherever the camera looked.
+  They now carry a bounding sphere about the rod that holds the cloth at every swing angle. Rods and brackets are batched.
+
+Headless WebGPU, one frozen frame per spot, all passes; "before" is the same scene with only these three turned off:
+
+| spot | before | after | differing pixels | control (props hidden) |
+|---|---|---|---|---|
+| camp (104, 80) | 496 | 475 | 0 | 3,463 |
+| outside a fort (125, 67) | 542 | 498 | 0 | 7,813 |
+
+With batching fully off against on, a hedge road (101, 30) differed by 10 pixels of 73,080 (at most 3/255) and a fort
+with 63 rims on camera by 0. The saving depends on the view. **No frame time on a device yet.**
+
+Measurement traps: stubbing `queue.submit` to settle batches faster loses real uploads and blanks the canvas; the game
+loop outruns a software GPU and blocks the page, so make `requestAnimationFrame` wait for `onSubmittedWorkDone`.
+
+Still open: partly faded trees were the largest group left (17-74 draws by view; see the next entry). Broken-pillar landmarks
+draw each part and its engraving separately (~54 draws beside them; see the entry after next).
+
+### 2 Jan 2027 — Partly faded wilderness trees
+
+`js/wilderness-tree-instancer.js` now batches fading trees too. Each part is an instance with its own opacity (the alpha
+of `BatchedMesh.setColorAt`), sorted back to front; a batch covers one 6-tile slice of view depth and is placed mid-slice
+among the other transparent objects. Order can differ from separate draws only inside a slice. three.js builds a shader
+per `BatchedMesh` (its cache key holds the matrices texture), so a slice coming into use takes over an idle slice's mesh.
+
+Frozen-frame comparison, software GPU, 360×203, spot (60,40): 293 → 219 main-pass draws (88 faded parts in 14 batches).
+2,572 of 73,080 pixels differ, 28 of them by more than 8/255, maximum 20; repeat of the old frame 0; faded trees hidden
+12,373. The scope costs about 0.2 ms more per frame there. 1,800 frames of wide camera sweeps built 12 meshes and reused
+30. No device timing yet. Switch: Settings "Batch fading trees too" / `WildernessTreeInstancer.setFadingEnabled(false)`.
+
+Rejected: also batching the colour of partly *inked* trees and leaving only the outline to the source mesh. Main-pass
+draws at a camp fell from 571 to 503, but the near trunk showed dashed streaks up to 60/255, which went away when those
+trees drew themselves whole again. Likely cause: the two vertex paths round differently and their depths fight. The faded
+trees in the dense view carried no outline, so little is lost.
+
+### 2 Jan 2027 — Broken pillars and their engravings
+
+Plain broken-pillar parts already merged; the ~54 draws seen beside them were engraved parts, which the prop batcher
+refused because each carries its engraving as a child, plus the engravings, one atlas texture each. Now:
+
+- `zone-prop-render-batches.js` batches an engraved part and clears its layers instead of its `visible`, so the engraving
+  child keeps drawing. Parts of one placement use the placement's own cell, so a cell border no longer splits them.
+- `engraving-render-batches.js` (scope order 620) draws one pillar's engravings as one mesh with a packed atlas.
+
+A fully batched pillar with n engraved stones goes from 2n main-pass draws (n = 4-5) to 2, and its stones also leave the other
+passes that draw them one by one. Frozen frames, software GPU, 360x203, camera aimed at two pillars, *all* prop batches off
+-> on: 428 -> 309 and 183 -> 152 main-pass draws; 758 and 419 of 73,080 pixels differ, 19 and 14 of them by more than
+8/255 (max 86, 34). Merging the engravings added no difference to those counts. Engravings hidden: 2,158 and 2,921 pixels. No device timing.
+
+Caught on the way: unbatched stones are transparent and depth-sorted, so one engraving mesh drew before some of them and was
+painted over (6,451 pixels). The merged mesh is used only while the prop batcher draws every stone of that pillar.
+
+### 2 Jan 2027 — Western Slope: snow sheets, and three merges that did not pay
+
+Settled main pass near 100,90: 435 draws. The largest same-material family was the 16-tile snow sheets (47 draws, one
+material). Wilderness snow is now cut into 32-tile sheets (`environment-surface-micro-plateau.js`,
+`WILDERNESS_SNOW_CHUNK_TILES`). Sheets in the camera frustum, summed over four fixed headings: 219 -> 79 and 211 -> 75 at
+two spots (about 35 fewer draws per view) for ~25% more snow triangles. Same triangles and UVs, so nothing looks different.
+Slush keeps 16 tiles (distance limit, wet footprints) and so does farm snow (trench edits rebuild a sheet). One wilderness edit
+that changes cover rebuilds in 3-20 ms headless. No device timing.
+
+Measured and not kept:
+
+- Path ground cells of 48 tiles: 90 -> 39 draws over four views but 54% more triangles; 36 tiles: 58 draws, 37% more.
+- Prop batch cells of 16 tiles (8 now), with 48 for berry bushes: about 5 fewer draws per view, a third more prop triangles.
+- Log benches and stump chairs (4-5 draws each, shared materials) carry a different seam-ID colour per part; merging them as
+  they are would remove the lines between parts.
+
+Ridge rocks are left alone: `distant-scenery-view-cull.js` hides them one by one. Nelks and bandits near that spot drew 76 of
+the card draws in two passes, half of them facing away; that is the existing, off-by-default `portrait-backface-skip`.

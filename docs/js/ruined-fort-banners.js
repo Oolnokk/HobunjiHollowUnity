@@ -167,6 +167,14 @@
     return texture;
   };
 
+  // A sphere about the geometry's own origin (the rod) that holds it at every angle it can swing to.
+  function turningSphere(T, geometry) {
+    const p = geometry.attributes.position;
+    let reach = 0;
+    for (let i = 0; i < p.count; i++) reach = Math.max(reach, Math.hypot(p.getX(i), p.getY(i), p.getZ(i)));
+    return new T.Sphere(new T.Vector3(), reach);
+  }
+
   // Adds the banners to `group`. `wallAt(site, depthBelowTop)` returns the world
   // point of the wall face there, as sunk and leaned. userData.dispose frees
   // everything the banners own.
@@ -206,7 +214,7 @@
       const phase = rng() * Math.PI * 2, middle = move.rest, reach = Math.max(move.high - middle, middle - move.low);
       sheet.userData.swing = move;
       sheet.rotation.x = -middle;
-      sheet.frustumCulled = false; // It turns after culling looked.
+      geometry.boundingSphere = turningSphere(T, geometry); // It turns about its rod after culling looked.
       sheet.onBeforeRender = () => {
         const time = root.performance.now() / 1000;
         const wind = Math.sin(time * 1.25 + phase) * 0.7 + Math.sin(time * 2.9 + phase * 2.3) * 0.3;
@@ -231,5 +239,5 @@
     return banners;
   }
 
-  root.RuinedFortBanners = { sites, swing, wedge, ragEdge, raggify, hang, WIDTH, HEIGHT, STANDOFF };
+  root.RuinedFortBanners = { sites, swing, wedge, ragEdge, raggify, turningSphere, hang, WIDTH, HEIGHT, STANDOFF };
 })(typeof window !== 'undefined' ? window : globalThis);

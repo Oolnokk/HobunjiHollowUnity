@@ -487,7 +487,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261231h2484223"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20270102h654642e"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -580,7 +580,7 @@
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
   <script src="js/combat/burning-affliction-vfx.js?v=20261129perchedAudit1"></script>
-  <script src="js/combat/resource-rings.js?v=20261220hf01d428"></script>
+  <script src="js/combat/resource-rings.js?v=20270102hc04f113"></script>
   <script src="js/movement-streak-renderer.js?v=1"></script> <!-- GPU condition movement streaks (pooled instanced quads). -->
   <script src="js/impact-refraction.js?v=20270101h5cf5178"></script> <!-- GPU impact air refraction (pooled instanced quads, scratch-copy sampling). -->
   <script src="js/combat/weapon-glow.js?v=1"></script> <!-- Weapon silhouette glow extracted from Counter Shield presentation. -->
@@ -618,7 +618,7 @@
   <script src="js/bandit-camps.js?v=20261231h59719fe"></script>
   <script src="js/ruined-fort-damage.js?v=20261227h720a11c"></script>
   <script src="js/ruined-fort-interior.js?v=20261227hf47ccda"></script>
-  <script src="js/ruined-fort-banners.js?v=1"></script>
+  <script src="js/ruined-fort-banners.js?v=20270102h1ef566b"></script>
   <script src="js/ruined-fort-canopy.js?v=20261227hc083c85"></script>
   <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
@@ -3537,7 +3537,7 @@
   <!-- Shoulder Cam / Character View Pointer Lock (window.ShoulderCamPointerLock); game.js calls init(...) during setup. -->
   <script src="js/shoulder-cam-pointer-lock.js?v=20261106hed5723a"></script>
   <!-- Shared character-scoped hobunjiSaveMeta update step used by game.js's save* helpers. -->
-  <script src="js/character-meta-save.js?v=20261220h2025623"></script>
+  <script src="js/character-meta-save.js?v=20270102hb0b5159"></script>
   <!-- Dating / marriage / children + the hold-Action-1 NPC command wheel.
        romance-family.js must load before romance-system.js (whose init()
        wires the family module in); game.js calls both init()s. -->
@@ -3576,7 +3576,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20270102h8a82f01"></script>
+  <script src="game.js?v=20270102hb534b4f"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
