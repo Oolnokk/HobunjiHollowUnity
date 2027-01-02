@@ -15,6 +15,9 @@ select,textarea{width:100%}textarea{min-height:130px;font:11px/1.35 ui-monospace
 .app{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,440px);gap:10px;padding:10px;align-items:start}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
 .stage{position:sticky;top:10px;display:flex;flex-direction:column;gap:8px}
+#viewWrap{position:relative;width:100%;min-width:0}
+#activeGuide:not([hidden]){display:flex;align-items:center;gap:6px;position:absolute;bottom:6px;left:6px;max-width:calc(100% - 12px);padding:4px;background:#172633e8;border-radius:6px;pointer-events:none}
+#activeGuideLabel{font-size:11px}
 #view{display:block;width:100%;aspect-ratio:4/3;border-radius:10px;background:#5a6b7d;touch-action:none}
 #small{display:block;width:234px;max-width:100%;background:#5a6b7d;border-radius:8px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -26,13 +29,16 @@ h1{margin:0 0 4px;font-size:17px;color:var(--accent)}h2{margin:12px 0 6px;font-s
 label.check{display:flex;gap:6px;align-items:center;min-height:32px}
 #status{color:var(--muted);font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap}
 /* Narrow screens: the big preview stays on screen while the sliders scroll. */
-@media(max-width:800px){.app{display:flex;flex-direction:column}.stage{display:contents}#view{position:sticky;top:0;z-index:2;max-height:44vh;object-fit:contain}}
+@media(max-width:800px){.app{display:flex;flex-direction:column}.stage{display:contents}#viewWrap{position:sticky;top:0;z-index:2}#view{max-height:44vh;object-fit:contain}}
 </style>
 </head>
 <body>
 <div class="app">
   <section class="panel stage">
-    <canvas id="view" width="960" height="720"></canvas>
+    <div id="viewWrap">
+      <canvas id="view" width="960" height="720"></canvas>
+      <div id="activeGuide" hidden><canvas id="guideCanvas" width="120" height="68"></canvas><span id="activeGuideLabel"></span></div>
+    </div>
     <div class="row">
       <canvas id="small" width="234" height="173" title="Actual size"></canvas>
       <div>
@@ -46,7 +52,7 @@ label.check{display:flex;gap:6px;align-items:center;min-height:32px}
   </section>
   <section class="panel">
     <h1>Eye Limits Editor</h1>
-    <div class="hint">Set how far each species may move its neutral eyes. <b>min</b> and <b>max</b> are the limits; the slider previews a value inside them. Limits are written for the screen-left eye; the right eye gets the mirror image, scaled to its size. Units are head-sprite pixels (degrees for rotation).</div>
+    <div class="hint">Set how far each species may move its neutral eyes. <b>min</b> and <b>max</b> are the limits; the slider previews a value inside them. Limits are written for the screen-left eye; the right eye gets the mirror image, scaled to its size. Units are head-sprite pixels (degrees for rotation). Positive height means up; exported limits retain sprite coordinates.</div>
     <h2>Species</h2>
     <select id="species"></select>
     <div class="row" style="margin-top:8px">
@@ -64,7 +70,7 @@ label.check{display:flex;gap:6px;align-items:center;min-height:32px}
     <div class="hint">Edits are kept in this browser. Send me the copied JSON (or commit the download) to make them the game's limits.</div>
   </section>
 </div>
-<script src="../../js/eye-shapes.js?v=20270101eye1"></script>
-<script src="editor.js?v=20270101eye1"></script>
+<script src="../../js/eye-shapes.js?v=20270102hc341e80"></script>
+<script src="editor.js?v=20270102h951cf91"></script>
 </body>
 </html>

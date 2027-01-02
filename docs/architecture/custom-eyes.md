@@ -27,7 +27,16 @@ Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
   random and parent-blend looks, and `bake()` (look → replacement canvases).
 - `js/custom-eyes-controls.js`: the editor used by the character creator (which
   also covers the grooming station and adopted child) and the Dev Mode wardrobe.
-  A setting whose range has min = max gets no slider.
+  A setting whose range has min = max gets no slider. The host supplies its
+  preview's horizontal flip; the editor labels the actual screen side and
+  converts slider values/ranges via `HobunjiEyeShapes.editorDirection/editorRange`
+  (positive height means up). Saved looks and limits are unchanged. The selected
+  control's schematic uses the shared lid/spline math and updates on input or
+  native/controller focus, without per-frame work. Eye sliders opt out of the
+  generic confirm-only stepper so ControllerUI can focus and adjust them
+  directly. Display step sizes divide their fractional spans into whole intervals,
+  keeping both endpoints reachable. The limits tool keeps its guide attached to
+  the sticky preview on mobile.
 - `tools/eye-expression-editor/`: previews every species and edits the limits.
 
 ## Data and wiring
@@ -46,7 +55,7 @@ Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
   snapshotted when the pregnancy is announced. Dev Mode adds an eye editor with
   a close-up to a child's wardrobe.
 - The creator's face view moves the 3D camera to the head (editing eyes
-  switches to it); +/- zoom from there.
+  switches to it and restores front-facing resting yaw); +/- zoom from there.
 - Co-op needs nothing of its own: a player's look travels as the whole
   `appearance`, and a shared bandit as its whole roster record, so both carry
   `eyeLook` and each window bakes the sprites itself. NPC eyes come from each

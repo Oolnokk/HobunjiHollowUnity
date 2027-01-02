@@ -489,8 +489,114 @@
     return { points: limits.points.map(p => p && { x: flip(p.x), y: same(p.y) }), bend: limits.bend, thickness: limits.thickness, tip: limits.tip, ends: limits.ends };
   }
 
+  // UI-only coordinate projection. Saved looks and authored limits always stay
+  // in sprite coordinates; display ranges are reordered when the sign flips.
+  function editorDirection(id, flipped = false) {
+    const axis = id.split('.').pop();
+    return axis === 'y' || (flipped && (axis === 'x' || axis === 'rot')) ? -1 : 1;
+  }
+
+  function editorRange(id, min, max, flipped = false) {
+    return editorDirection(id, flipped) < 0 ? [-max, -min] : [min, max];
+  }
+
+  // Native range inputs anchor their step lattice at min; mirrored far-eye
+  // ranges can have fractional spans. Divide the span into whole intervals
+  // so both authored endpoints remain reachable by mouse and controller.
+  function editorStep(min, max, preferred) {
+    const span = max - min;
+    if (!(span > 0) || !(preferred > 0)) return preferred;
+    const intervals = Math.max(1, Math.ceil(span / preferred - 1e-9));
+    return span / intervals;
+  }
+
+  function editorSide(side, flipped = false) {
+    return flipped ? (side === 'left' ? 'right' : 'left') : side;
+  }
+
+  // A lightweight editor-only schematic: the exact current lid edges or spline,
+  // with the selected region marked. No portrait bake or gameplay render hooks.
+  function drawEditorGuide(ctx, spec, look, side, id, flipped = false) {
+    const { width, height } = ctx.canvas;
+    ctx.clearRect(0, 0, width, height);
+    const base = spec.entry.eyes[side], offsets = offsetsForSide(spec.kind, spec.entry, look, side);
+    if (!base) return;
+    const shape = spec.kind === 'mask' ? null : applyOffsets(base, offsets);
+    const center = shape ? base.points[1] : [base.cx, base.cy];
+    // Fit against authored ranges, not the currently dragged point. Otherwise
+    // the diagram zooms as a point moves, disguising the displacement.
+    const range = spec.limits && limitsForSide(spec.kind, spec.entry, spec.limits, side);
+    const far = bounds => bounds ? Math.max(Math.abs(bounds[0]), Math.abs(bounds[1])) : 0;
+    const extent = shape
+      ? Math.max(12, ...base.points.map((p, i) => Math.hypot(Math.abs(p[0] - center[0]) + far(range?.points[i]?.x), Math.abs(p[1] - center[1]) + far(range?.points[i]?.y)) + (base.radii?.[i] || 0)))
+      : Math.max(base.rx * 2 + Math.max(far(range?.upper.x), far(range?.lower.x)), base.ry + 1 + Math.max(far(range?.upper.y), far(range?.lower.y)) + far(range?.lower.curve), 8);
+    const scale = Math.min(width / 2.8, height / 2.5) / extent;
+    const map = ([x, y]) => [width / 2 + (x - center[0]) * scale * (flipped ? -1 : 1), height / 2 + (y - center[1]) * scale];
+    const line = (points, color, size = 2) => {
+      ctx.beginPath(); points.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...map(p)));
+      ctx.strokeStyle = color; ctx.lineWidth = size; ctx.stroke();
+    };
+    const dot = (point, active) => {
+      ctx.beginPath(); ctx.arc(...map(point), active ? 5 : 3, 0, Math.PI * 2);
+      ctx.fillStyle = active ? '#ffd166' : '#90a9c1'; ctx.fill();
+    };
+    const activeColor = '#ffd166', muted = '#90a9c1';
+    let anchor;
+    if (!shape) {
+      ctx.beginPath(); ctx.ellipse(...map(center), base.rx * scale, base.ry * scale, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#526477'; ctx.fill();
+      for (const which of ['upper', 'lower']) {
+        const o = lidOutline(base, which, offsets?.[which]);
+        const active = id.startsWith(which + '.');
+        ctx.beginPath(); ctx.moveTo(...map(o.start)); ctx.quadraticCurveTo(...map(o.control), ...map(o.end));
+        ctx.strokeStyle = active ? activeColor : muted; ctx.lineWidth = active ? 3 : 1.5; ctx.stroke();
+        if (active) anchor = [(o.start[0] + 2 * o.control[0] + o.end[0]) / 4, (o.start[1] + 2 * o.control[1] + o.end[1]) / 4];
+      }
+    } else {
+      const parts = id.split('.');
+      const index = parts[0] === 'points' ? +parts[1] : parts[0] === 'ends' ? +parts[1] * 2 : id === 'tip' ? 2 : 1;
+      const path = samplePath(shape.points, shape.curves, shape.radii, shape.bend);
+      if (shape.radii) {
+        for (let i = 1; i < path.length; i++) line([[path[i - 1].x, path[i - 1].y], [path[i].x, path[i].y]], muted, Math.max(1.5, (path[i - 1].r + path[i].r) * scale));
+      } else if (spec.kind === 'stripe') {
+        // Stripe paint is mesh-warped, not a stroke. Show a schematic width
+        // changing with the same middle/tip multipliers, not a pixel-perfect preview.
+        const middle = (path.length - 1) / 2;
+        const thickness = offsets?.thickness || 1, tip = (offsets?.tip ?? 100) / 100;
+        for (let i = 1; i < path.length; i++) {
+          const factor = thickness * (1 + (tip - 1) * smooth((i - middle) / middle));
+          line([[path[i - 1].x, path[i - 1].y], [path[i].x, path[i].y]], muted, Math.max(1, 5 * factor));
+        }
+      } else line(path.map(p => [p.x, p.y]), muted, 3);
+      if (id === 'bend' || id === 'thickness' || id === 'tip' || parts[0] === 'ends') {
+        const region = id === 'bend' ? path : path.filter((p, i) => Math.abs(i - index * (path.length - 1) / 2) <= 7);
+        line(region.map(p => [p.x, p.y]), activeColor, 1.5);
+      }
+      shape.points.forEach((p, i) => dot(p, i === index));
+      anchor = shape.points[index];
+    }
+    // Axis arrows are screen-relative, independent of the authored X/Y signs.
+    const axis = id.split('.').pop();
+    if (anchor && (axis === 'x' || axis === 'y' || axis === 'rot' || axis === 'curve')) {
+      const [x, y] = map(anchor), vertical = axis === 'y' || axis === 'curve';
+      const dx = vertical ? 0 : 13, dy = vertical ? 13 : 0;
+      if (axis === 'rot') {
+        ctx.beginPath(); ctx.arc(x, y, 12, -2.6, 0.6);
+      } else {
+        ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy);
+        for (const sign of [-1, 1]) {
+          const ex = x + sign * dx, ey = y + sign * dy;
+          ctx.moveTo(ex - sign * dx * .35 - dy * .3, ey - sign * dy * .35 - dx * .3);
+          ctx.lineTo(ex, ey); ctx.lineTo(ex - sign * dx * .35 + dy * .3, ey - sign * dy * .35 + dx * .3);
+        }
+      }
+      ctx.strokeStyle = activeColor; ctx.lineWidth = 2; ctx.stroke();
+    }
+  }
+
   global.HobunjiEyeShapes = Object.freeze({
     SIDES, controlPoint, samplePath, applyOffsets, drawnEnd, renderStroke, lidOutline, cutLids,
     prepareStripe, warpStripe, warpOverlay, sideScale, mirrorOffsets, offsetsForSide, limitsForSide,
+    editorDirection, editorRange, editorStep, editorSide, drawEditorGuide,
   });
 })(typeof window === 'object' ? window : globalThis);
