@@ -969,9 +969,10 @@ assert(facewrap.tags.includes('hides-facial-hair')&&!facewrap.beardCutoutTopCone
 // Exercise the production tag and group-filtering logic with the authored mask definitions.
 const layeringSource=portrait.slice(portrait.indexOf('function getPortraitLayeringConfig()'),portrait.indexOf('function eyeAccessoryLayersAboveUnderHoodHat(')); // Shared tag helpers.
 const hiddenGroupSource=portrait.slice(portrait.indexOf('  const hiddenCosmeticGroups = new Set(['),portrait.indexOf('  const preBackLayers')); // Actual renderer decision.
-const hiddenHairGroups=new Function('window','hood','mask','hat',layeringSource+
+const hiddenHairGroups=new Function('window','hood','mask','hat','faceplate',layeringSource+
   'const facialHair={},hairFront={},hairBack={},hairSide={},hairSideL={},resolvedFighter={};'+
   'const resolveOptionLayers=option=>option?.layers||[];'+
+  'const _hiddenMaterialKinds=(article,worn)=>new Set(worn.hood||worn.hat?["cloth"]:[]);'+
   'const hoodHideFrontAndSideHair=Boolean(resolveOptionLayers(hood).length);'+
   'const hoodShowsFrontHair=hasPortraitTag(hood,"shows-front-hair");\n'+hiddenGroupSource+
   'return {facialHair: hiddenCosmeticGroups.has(facialHair),hairFront: hiddenCosmeticGroups.has(hairFront),hairBack: hiddenCosmeticGroups.has(hairBack),hairSide: hiddenCosmeticGroups.has(hairSide),hairSideL: hiddenCosmeticGroups.has(hairSideL)};');
@@ -1002,6 +1003,11 @@ assert.equal(beardHidden(layeringWindow,null,bindingMask),true,'binding mask exp
 assert.equal(beardHidden(layeringWindow,facewrap,null),true,'facewrap retains its independent hide rule');
 assert.equal(beardHidden(layeringWindow,null,{slot:'mask'}),false,'untagged future masks preserve facial hair');
 assert.equal(beardHidden(layeringWindow,facewrap,{slot:'mask'}),true,'an ordinary mask does not disable the hood override');
+
+// A helm worn as a mask hides the fringe only while its own cap shows (nothing on the head).
+const capPlate={id:'replica_bzabag_helm',layers:[{url:'cap.png'}]};
+assert.equal(hiddenHairGroups({},null,null,null,capPlate).hairFront,true,'bare-headed faceplate cap hides the fringe');
+assert.equal(hiddenHairGroups({},null,null,{id:'basic_headband',layers:[{url:'hat.png'}]},capPlate).hairFront,false,'a headband replaces the cap and keeps the fringe');
 
 const original=fs.readFileSync('docs/index.html','utf8');
 const studio=fs.readFileSync('docs/tools/character-studio/index.html','utf8');
