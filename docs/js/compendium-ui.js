@@ -405,7 +405,7 @@
         {
           title: 'Farmhands & Permissions', icon: '🤝', kicker: 'Owner-controlled access',
           text: 'Other characters first join as visitors. The owner can accept up to three farmhands and grant work permissions separately.',
-          notes: ['Permissions cover Storage, Planting, Harvesting, Furniture, Till/Dig changes, and Livestock management.', 'Visitors can befriend villagers but cannot date or earn Romance. Accepted farmhands reserve a starter cabin; cabin construction and farmhand marriage are still in development.'],
+          notes: ['Permissions cover Storage, Planting, Harvesting, Furniture, Till/Dig changes, and Livestock management.', 'An animal the owner marks as “Farmhands may take it” can be moved by any farmhand into their own stable from the Farm menu.', 'Visitors can befriend villagers but cannot date or earn Romance. Accepted farmhands reserve a starter cabin; cabin construction and farmhand marriage are still in development.'],
           keywords: ['multiplayer farmhand permission owner storage plant harvest furniture dig livestock'],
         },
         {

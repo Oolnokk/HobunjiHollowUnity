@@ -1992,9 +1992,9 @@
     } catch {}
   }
 
-  function notAsGuest() { // The host's farm would keep its animal as well.
+  function notAsGuest() { // The gold would have to reach the host's own bag.
     if (!window.CoopFarmAnimals?.isGuest()) return false;
-    deps.showToast('Animals cannot move to your stable while you are visiting a co-op farm yet.', false);
+    deps.showToast('You cannot buy animals while you are visiting a co-op farm yet.', false);
     return true;
   }
   function buyLivestock(id) {
@@ -2021,12 +2021,31 @@
   function takeStableableLivestock(id) {
     const livestock = deps._loadWorldLivestock();
     const target = livestock.find(l => l.id === id);
-    if (!target?.stableable || notAsGuest()) return;
+    if (!target?.stableable) return;
+    if (window.CoopFarmAnimals?.isGuest()) { // The host lets go of it first; it arrives with their answer.
+      const asked = window.CoopFarmAnimals.take(id, given => _addToOwnStable(_stableEntryFromLivestock(given)));
+      deps.showToast(asked.message, asked.ok);
+      return;
+    }
     const entry = _removeWorldLivestockAndCleanup(id);
     if (!entry) return;
     _addToOwnStable(_stableEntryFromLivestock(entry));
     deps.showToast(`${entry.name} moved to your stable.`, true);
     renderFarmLivestock(); renderFarmGridGlance();
+  }
+
+  // Host: a co-op farmhand takes one the owner marked (js/coop-farm-animals.js). It leaves this farm here and goes into
+  // the stable in their window; nothing touches the host's own stable.
+  function releaseStableableLivestock(id) {
+    const target = deps._loadWorldLivestock().find(l => l.id === id);
+    if (!target) return { ok: false, message: 'That animal is no longer on the farm.' };
+    if (!target.stableable) return { ok: false, message: 'The owner no longer lets farmhands take that animal.' };
+    const entry = _removeWorldLivestockAndCleanup(id);
+    if (!entry) return { ok: false, message: 'That animal is waiting to be sold.' };
+    farmPairPicks.delete('world:' + id);
+    deps.showToast(`A farmhand took ${entry.name} into their stable.`, true);
+    window.CoopFarmAnimals?.refreshViews();
+    return { ok: true, message: `${entry.name} moved to your stable.`, entry };
   }
 
   function renderFarmStoragePane() {
@@ -2412,7 +2431,7 @@
   window.FarmPanel = {
     ensureStarterFurnitureStorage: ensureStarterWindowsInFarmStorage,
     init,
-    render: renderFarmPanel, setBreedingPair,
+    render: renderFarmPanel, setBreedingPair, releaseStableableLivestock,
     showMap: showFarmMap,
     renderStablePanel,
     renderFarmProcessors, refreshProductionViews, renderFamilyProgress, refreshVisibleFamilyProgress,

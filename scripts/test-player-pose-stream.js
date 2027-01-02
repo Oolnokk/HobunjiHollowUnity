@@ -44,6 +44,11 @@ draw();
 pose = JSON.parse(JSON.stringify(pose));
 assert(stream.valid(pose)); assert(JSON.stringify(pose).length < 400, 'small');
 stream.request(() => assert.fail('cancelled')); stream.cancel(); draw();
+// Drawn less often than asked (an open menu): the newest request gets the next drawn frame.
+let answered = 0;
+assert.equal(stream.request(() => assert.fail('cancelled')), true); assert.equal(stream.cancel(), true);
+assert.equal(stream.request(p => { assert(p.k); answered++; }), true, 'a cancelled request does not block the next one');
+draw(); assert.equal(answered, 1); assert.equal(stream.cancel(), false, 'nothing waits any more');
 assert.deepEqual({ ...stream.gearLooks() }, { hatchet: { mastery: 3 } });
 
 // Receiver: a walker in its own scene.
@@ -85,6 +90,11 @@ const b = { o: [1, 2, 0], w: -3, f: 1, k: 'hatchet', m: [1, 0, 0, 0, 0, 0, -1, 1
 stream.blend(a, b, 0.5, out);
 assert(Math.abs(Math.cos(out.w) + 1) < 1e-9); assert.deepEqual(Array.from(out.o), [0.5, 1, 0]);
 assert.equal(Math.abs(out.m[6]), 1); assert.equal(out.f, 1);
+// The animal on their shoulder: turns the short way round, and snaps between its two perches.
+stream.blend({ ...a, p: [0, 3, 10, 0] }, { ...b, p: [0, -3, 20, 4] }, 0.5, out);
+assert(Math.abs(Math.cos(out.p[1]) + 1) < 1e-9); assert.deepEqual(Array.from(out.p).filter((_, i) => i !== 1), [0, 15, 2]);
+stream.blend({ ...a, p: [0, 3, 10, 0] }, { ...b, p: [1, -3, 20, 4] }, 0.6, out); assert.deepEqual(out.p, [1, -3, 20, 4]);
+assert.equal(stream.valid({ ...a, p: [0, 1] }), false);
 const kept = out.m; stream.blend(a, b, 0.6, out); assert.equal(out.m, kept);
 stream.blend(a, { ...b, k: 'spear' }, 0.4, out); assert.equal(out.m, a.m, 'two different weapons are not blended');
 stream.blend(a, { ...b, m: [1, 0, 0, 0, 0, 0, 1, -1, 1, 1] }, 0.4, out); assert.equal(out.m, a.m);

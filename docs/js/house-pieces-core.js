@@ -69,7 +69,8 @@
 
   // Cabins occupy integral farm cells; the authored mesh and indoor room
   // use twice the exterior dimensions on each horizontal axis.
-  const CABIN_SIZE = 2; // 4×4 authored room, compressed to 2×2 farm cells.
+  const CABIN_SIZE = Object.freeze({ w: 3, h: 2 }); // 6×4 authored room, compressed to 3×2 farm cells: the door has the middle one to itself.
+  const OLD_CABIN_W = 2; // Cabins placed before that. widenOldCabins() brings them up to size where there is room.
   const isCabin = entry => !!entry?.homeId;
   const isCabinStarter = entry => isCabin(entry) && entry.id === 'cabin:' + entry.homeId;
   const homeRooms = homeId => deps.getHousePieces().filter(entry => entry.homeId === homeId);
@@ -307,18 +308,20 @@
   function cabinDoor(entry) {
     return { id: 'cabin_entry:' + entry.homeId, type: 'entrance', lx: 1, ly: 1, side: 'south', edgeSlot: 1, invalid: false };
   }
+  function cabinApproachClear(size, col, row) { // The tile in front of the door, for a cabin of this size standing there.
+    const approach = deps.getGrid()[row + size.h]?.[col + 1];
+    return cabinGround(approach) && !approach.crop && _footprintClearOfHazardsAndBarns(col + 1, row + size.h, 1, 1);
+  }
   function canPlaceCabinAt(col, row) {
     if (![col, row].every(Number.isInteger)) return false;
-    if (!_footprintClearOfHazardsAndBarns(col, row, CABIN_SIZE, CABIN_SIZE)) return false;
+    if (!_footprintClearOfHazardsAndBarns(col, row, CABIN_SIZE.w, CABIN_SIZE.h)) return false;
     // The south-facing tunnel/approach must remain usable; do not reserve
     // an obstructed or cropped entrance.
     const grid = deps.getGrid();
-    for (let r = row; r < row + CABIN_SIZE; r++) for (let c = col; c < col + CABIN_SIZE; c++) {
+    for (let r = row; r < row + CABIN_SIZE.h; r++) for (let c = col; c < col + CABIN_SIZE.w; c++) {
       if (!cabinGround(grid[r]?.[c])) return false;
     }
-    const approach = grid[row + CABIN_SIZE]?.[col + 1];
-    return cabinGround(approach) && !approach.crop
-      && _footprintClearOfHazardsAndBarns(col + 1, row + CABIN_SIZE, 1, 1);
+    return cabinApproachClear(CABIN_SIZE, col, row);
   }
   function placeCabin(characterId, col, row) {
     const entitlement = window.FarmAccess?.cabinEntitlement?.(characterId);
@@ -330,7 +333,7 @@
     const slot = Array.from({ length: window.FarmMembership.MAX_FARMHANDS }, (_, i) => i).find(i => !used.has(i));
     if (slot == null) return { ok: false, message: 'All cabin positions are in use.' };
     const entry = { id: 'cabin:' + entitlement.id, homeId: entitlement.id, cabinSlot: slot,
-      pieceKey: 'starter', stage: 'built', col, row, w: CABIN_SIZE, h: CABIN_SIZE, features: [] };
+      pieceKey: 'starter', stage: 'built', col, row, w: CABIN_SIZE.w, h: CABIN_SIZE.h, features: [] };
     entry.features.push(cabinDoor(entry));
     const fixtures = captureExteriorFixtures();
     const windows = window.HouseWindowLinkage?.beginCabinRelocation?.(entry.homeId,0,0); // Existing homes' windows must remain exposed even on initial cabin placement.
@@ -367,6 +370,25 @@
     window.FarmAccess?.invalidateOtherHouseholds?.(); // A previously pending residence can now appear in family/social rosters.
     return { ok: true, message: 'Starter cabin placed.', addition: entry };
   }
+  // After a farm has loaded completely. A 2×2 cabin grows one cell to the east: its door, and everything indoors, stay where
+  // they are and the room gets longer. Without free ground there it stays 2×2. blocked(entry, east): the caller's own reasons.
+  function widenOldCabins(blocked) {
+    const widened = [];
+    for (const entry of deps.getHousePieces().filter(isCabinStarter)) {
+      if (entry.w !== OLD_CABIN_W || entry.h !== CABIN_SIZE.h || homeRooms(entry.homeId).length > 1) continue; // Additions would be pushed along indoors.
+      if (entry.features?.some(f => f.type === 'chimney' && f.side === 'east')) continue;
+      const east = { col: entry.col + entry.w, row: entry.row, w: CABIN_SIZE.w - entry.w, h: entry.h };
+      if (!cabinRoomGroundClear(east.col, east.row, east.w, east.h) || blocked(entry, east)) continue;
+      const fixtures = captureExteriorFixtures(); // Nobody else's chimney or entrance may end up behind the new wall.
+      entry.w = CABIN_SIZE.w;
+      if (!exteriorFixturesStillExposed(fixtures)) { entry.w = OLD_CABIN_W; continue; }
+      _registerFootprint(entry);
+      cutCabinWeeds([east]);
+      widened.push(entry.id);
+    }
+    if (widened.length) _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+    return widened;
+  }
   function moveCabin(id, col, row) {
     if (!window.FarmAccess?.isFarmOwner?.()) return { ok: false, message: 'Only the farm owner can move a cabin.' };
     if (deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before moving a cabin.' };
@@ -381,7 +403,7 @@
     const rooms = homeRooms(entry.homeId), original = rooms.map(piece => ({ piece, col:piece.col, row:piece.row }));
     const unregister = () => rooms.forEach(piece => { _unregisterFeatureDoors(piece); _unregisterFootprint(piece); });
     unregister();
-    if (!canPlaceCabinAt(col, row) || !rooms.every(p => cabinRoomGroundClear(p.col + dc, p.row + dr, p.w, p.h))) {
+    if (!cabinApproachClear(entry, col, row) || !rooms.every(p => cabinRoomGroundClear(p.col + dc, p.row + dr, p.w, p.h))) {
       rooms.forEach(_registerFootprint); rooms.forEach(_registerFeatureDoors);
       return { ok: false, message: 'Choose clear ground for every cabin room and its entrance.' };
     }
@@ -948,14 +970,12 @@
       const entry = actual.get(room.id);
       _disposeMesh(entry._mesh);
       entry._exteriorRenderRect = { col: entry.col, row: entry.row, w: entry.w, h: entry.h };
-      // Fixture metadata stays in farm cells. The fixed cabin door uses the
-      // first authored tile of its compressed wall cell; farmhouse indices
-      // retain their previous one-to-one mapping.
+      // Fixture metadata stays in farm cells; farmhouse indices map one to one.
       const visualTile = f => ({ col: room.col + f.lx / scale.x, row: room.row + f.ly / scale.z });
       const entrances = (entry.features || []).filter(f => f.type === 'entrance' && !f.invalid);
       const doorCuts = entrances.map(f => {
-        const tile = visualTile(f), horizontal = f.side === 'south' || f.side === 'north';
-        return { side: f.side, idx: horizontal ? tile.col - room.col : tile.row - room.row, len: horizontal ? room.w : room.h };
+        const horizontal = f.side === 'south' || f.side === 'north'; // One whole farm cell of wall, in a cabin two authored tiles.
+        return { side: f.side, idx: horizontal ? f.lx : f.ly, len: horizontal ? entry.w : entry.h };
       });
       // The tunnel starts on the outside edge of the authored rectangle,
       // not halfway into the last compact tile.
@@ -979,7 +999,16 @@
       for (const f of entry.features || []) {
         if (f.invalid) continue;
         const { col, row } = tunnelTile(f);
-        if (f.type === 'entrance') entry._mesh.add(HousePieceGen.buildEntryTunnelGroup(THREE, col, row, f.side, walls));
+        if (f.type === 'entrance') {
+          // A door has one size. The cabin's compression is undone for it, so it fills its farm cell as on the farmhouse.
+          const tunnel = HousePieceGen.buildEntryTunnelGroup(THREE, entry.col - origin.col + f.lx, entry.row - origin.row + f.ly, f.side, walls);
+          if (!cabin) { entry._mesh.add(tunnel); continue; }
+          const fullSize = new THREE.Group();
+          fullSize.name = 'fullSizeEntrance';
+          fullSize.scale.set(1 / scale.x, 1 / scale.y, 1 / scale.z);
+          fullSize.add(tunnel);
+          entry._mesh.add(fullSize);
+        }
         else if (f.type === 'chimney') {
           // Centre the narrow authored stack along the compact exterior
           // cell; its back touches the real wall rather than an indoor pad.
@@ -1859,7 +1888,7 @@
 
   window.HousePieces = {
     roofPlan,
-    CABIN_SIZE, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin, demolishVacantCabin, npcHouseTransitions,
+    CABIN_SIZE, OLD_CABIN_W, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin, widenOldCabins, demolishVacantCabin, npcHouseTransitions,
     init,
     canPlaceAt,
     clearFootprint,

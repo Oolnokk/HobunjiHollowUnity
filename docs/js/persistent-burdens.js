@@ -24,7 +24,7 @@
   const held = new Set();    // Records a courier is bringing: saved where they will land, whatever the model is doing.
   const busy = id => pending.has(id) || held.has(id);
   let deps = null, records = [], worldId = null, clock = 0, saveClock = 0, dirty = false, lastArea = '';
-  const debug = { latestChange: 'Saved carry slots survive login and registry resets; committed wagon cargo takes precedence', registryRepairs: 0, spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
+  const debug = { latestChange: 'Fast travel leaves personal trade cargo at the last exterior position', travelDrops: 0, registryRepairs: 0, spawned: 0, relocated: 0, saves: 0, failedSaves: 0, lastError: null };
 
   const burdens = () => window.Shattercasks;
   const area = () => String(deps?.getArea?.() || '');
@@ -104,16 +104,32 @@
     const spawnWorld = worldId, spawnCharacter = characterId(); // Reject async restoration into a different save.
     try {
       const mapId = area(), origin = place.carrySlot ? deps.playerTile() : record.at;
-      const spot = place.exact ? origin : deps.openSpot(origin.x, origin.z) || origin;
+      const placement = record.where; // An in-flight restore must not undo a fast-travel drop.
+      const isCurrent = () => spawnWorld === deps.worldId() && spawnCharacter === characterId() && mapId === area()
+        && get(record.id)?.where === placement && (!place.carrySlot || get(record.id)?.carrySlot === place.carrySlot || !get(record.id)?.carrySlot);
+      const markedGround = record.dropped && placement === 'ground' && !place.carrySlot;
+      // Reserve the validated tile before awaiting art so two travel drops never choose the same open tile.
+      const excluded = markedGround ? records.filter(other => other !== record && other.dropped && other.where === 'ground' && other.at.area === mapId).map(other => other.at) : null;
+      let spot = place.exact ? origin : markedGround ? deps.openSpot(origin.x, origin.z, 0, excluded) : deps.openSpot(origin.x, origin.z);
+      if (markedGround && !spot) { // Terrain can regenerate while cargo is unattended; never spawn it embedded in solid ground.
+        const nearby = deps.playerTile();
+        spot = deps.openSpot(nearby.x, nearby.z, 0, excluded);
+        if (!spot) return null; // Retain the saved marker and retry when safe ground becomes available.
+      }
+      spot ||= origin;
+      if (markedGround && (record.at.x !== spot.x || record.at.z !== spot.z)) {
+        record.at = { area: mapId, x: spot.x, z: spot.z };
+        dirty = true; saveClock = Infinity;
+      }
       const x = place.x ?? spot.x, z = place.z ?? spot.z;
       const burden = await burdens()?.createHangingBurden?.({
         id: record.id, kind: record.kind, payloadId: record.id, mapId, hanging: false,
         x, y: place.y ?? deps.groundY(x, z), z,
-        isCurrent: () => spawnWorld === deps.worldId() && spawnCharacter === characterId() && mapId === area(),
+        isCurrent,
       });
       if (!burden) return null;
-      if (spawnWorld !== deps.worldId() || spawnCharacter !== characterId() || !get(record.id)) {
-        burdens().discardBurden(burden); return null;
+      if (!isCurrent()) {
+        burdens().discardBurden(burden); live.delete(record.id); return null;
       }
       if (place.carrySlot && !burdens().restorePlayerCarry(burden, place.carrySlot)) {
         // A competing carry (or an area transition during loading) must never be overwritten.
@@ -193,6 +209,57 @@
     if (!flush()) dirty = true;
     return true;
   }
+  // Commit the loss of both personal slots before changing scenes or destroying their visual models.
+  // A saved wagon slot takes precedence over a stale personal carry record, just as in reconcile().
+  function dropTradeCargoForTravel() {
+    const physical = [burdens()?.heldBurdenInfo?.(), burdens()?.backCarriedInfo?.()].filter(info => info?.kind === 'tradeBarrel');
+    if (!deps || !sync()) return physical.length === 0; // A real carried load must not travel without its durable ledger.
+    const wagonPayloads = savedWagonPayloads();
+    const cargo = records.filter(record => {
+      if (record.kind !== 'tradeBarrel' || wagonPayloads.has(record.id)) return false;
+      if (record.carrierId && record.carrierId !== characterId()) return false;
+      const burden = liveFor(record);
+      return burden ? burdens().isPlayerCarried(burden) : record.where === 'carried';
+    });
+    if (physical.some(info => !cargo.some(record => record.id === info.payloadId))) {
+      deps.showToast?.('Trade cargo is still being reconciled. Try travelling again shortly.', false);
+      return false; // An untracked personal model may not be silently teleported or lost.
+    }
+    if (!cargo.length) return true;
+    const exterior = deps.travelDropOrigin?.(); // Last overworld doorway or the current outdoor tile.
+    const spots = []; // One planned ground position per cargo record, before mutating the ledger.
+    for (const record of cargo) {
+      const origin = exterior || (deps.isExteriorArea?.(record.at.area) ? record.at : null);
+      if (!origin || !Number.isFinite(origin.x) || !Number.isFinite(origin.z)) {
+        deps.showToast?.('Cannot find a safe exterior spot for your trade cargo.', false);
+        return false;
+      }
+      const x = Math.floor(origin.x) + 0.5, z = Math.floor(origin.z) + 0.5;
+      const occupied = spots.filter(spot => spot.area === origin.area);
+      const spot = origin.area === area()
+        ? deps.openSpot(x, z, 0, occupied)
+        : { x: x + occupied.length, z }; // The destination map will validate the tile when restored.
+      if (!spot) {
+        deps.showToast?.('No open ground to leave your trade cargo.', false);
+        return false;
+      }
+      spots.push({ area: origin.area, x: spot.x, z: spot.z });
+    }
+    if (!transaction(() => {
+      cargo.forEach((record, i) => {
+        record.where = 'ground'; record.dropped = true; record.at = spots[i];
+        delete record.carrySlot; delete record.carrierId;
+        delete record.camp; delete record.sighting;
+      });
+    })) {
+      deps.showToast?.('Could not save your trade cargo. Travel cancelled.', false);
+      return false;
+    }
+    for (const record of cargo) discardModel(record.id);
+    debug.travelDrops += cargo.length;
+    deps.showToast?.('Trade cargo left behind and marked on your map.', true);
+    return true;
+  }
   function moveToRandomCamp(record) {
     const all = deps.zoneIds().flatMap(campsIn).filter(camp => camp.instance?.id !== record.camp?.key);
     const pick = list => list[Math.floor(deps.random() * list.length)];
@@ -234,7 +301,16 @@
       if (where === 'carried' || where === 'wagon') { delete record.camp; delete record.dropped; delete record.sighting; } // Taken back.
       saveClock = Infinity; dirty = true;
     }
-    if ((moved || changedPlacement) && isStable(burden.mapId) && (!burden.flying || changedPlacement) && burden.mapId === here) {
+    const keepExterior = player && record.kind === 'tradeBarrel' && deps.isExteriorArea && !deps.isExteriorArea(here);
+    if (keepExterior) { // Persist the exact outer doorway, even when entering before the next outdoor sample.
+      const exterior = deps.travelDropOrigin?.();
+      if (exterior && deps.isExteriorArea(exterior.area) && Number.isFinite(exterior.x) && Number.isFinite(exterior.z)
+          && (record.at.area !== exterior.area || Math.hypot(record.at.x - exterior.x, record.at.z - exterior.z) > 0.6)) {
+        record.at = { area: exterior.area, x: exterior.x, z: exterior.z };
+        dirty = true;
+      }
+    }
+    if (!keepExterior && (moved || changedPlacement) && isStable(burden.mapId) && (!burden.flying || changedPlacement) && burden.mapId === here) {
       record.at = { area: burden.mapId, x: spot.x, z: spot.z };
       if (where === 'ground') saveClock = Infinity;
       dirty = true;
@@ -345,7 +421,7 @@
   const debugSnapshot = () => ({ ...debug, world: worldId, area: lastArea, dirty, records: clone(records), live: [...live.keys()], pending: [...pending], held: [...held] });
   window.PersistentBurdens = Object.freeze({
     STORE_KEY, init, registerKind, create, spawn, remove, discardModel, refresh, get, transaction, flush, tick, captureCarryChange,
-    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, dropped, debugSnapshot,
+    list: () => records.slice(), live: liveFor, recordOf, nearestCamp, campCentre, campInterior, leaveAtCamp, dropped, dropTradeCargoForTravel, debugSnapshot,
     hold: id => held.add(id), unhold: id => held.delete(id),
     markDirty: () => { dirty = true; },
   });

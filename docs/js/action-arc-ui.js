@@ -243,6 +243,7 @@
             // (same fire-and-forget async-inside-startSceneTransition
             // pattern performTravel's own 'zone' case uses for an
             // ordinary authored zone transition).
+            if (window.PersistentBurdens?.dropTradeCargoForTravel?.() === false) return;
             window.CompanionDowned?.reviveAll?.({ reason: 'return-camp', teleport: 'deferred' }); // The destination scene respawns the companion standing; a deferred teleport covers the in-place case.
             if (window.TownMine?.floorFromMapId?.(campfire.mapId)) {
               window.WildernessCampfire?.requestReturnToCampfire?.();
@@ -272,7 +273,6 @@
       {
         id: 'return-farm', icon: '🏡', label: 'Return to Farm', // Lands indoors by the bed, so it is useful from the yard too.
         onSelect: () => {
-          window.CompanionDowned?.reviveAll?.({ reason: 'return-farm', teleport: 'deferred' }); // Teleporting to the farm revives a downed companion beside you.
           deps.startSceneTransition(() => deps.performTravel({ target: 'home' }));
         },
       },

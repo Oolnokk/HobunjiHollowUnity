@@ -99,6 +99,13 @@ api.update();
 const defaultPlayerSpeed = 238 * cookingMul * combatMul * alchemyMul;
 assert.ok(Math.abs(playerPet.def.moveSpeed - defaultPlayerSpeed) < 1e-9, 'ordinary follow speed equals 100% of the player’s current effective speed');
 assert.ok(Math.abs(playerPet.def.chaseSpeed - defaultPlayerSpeed) < 1e-9, 'chase speed also follows the player’s current effective pace');
+const unburdened = api.playerRunningSpeed(player); // The mounted target uses the same cargo multiplier as foot movement.
+let cargoMul = 1;
+windowStub.Shattercasks = { tradeCargoSpeedMultiplier: () => cargoMul };
+for (const factor of [0.5, 0.25, 1]) {
+  cargoMul = factor;
+  assert.equal(api.playerRunningSpeed(player), unburdened * factor);
+}
 const prePotionWrapperRunSpeed = api.playerRunningSpeed(player); // Baseline before a late AlchemySystem getter replacement.
 windowStub.AlchemySystem.getSpeedMul = () => alchemyMul * 1.125; // Mirrors a Well Rested potion-strength wrapper installed after Mounts.init.
 assert.ok(Math.abs(api.playerRunningSpeed(player) / prePotionWrapperRunSpeed - 1.125) < 1e-9,

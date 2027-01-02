@@ -22,7 +22,7 @@
     if (n < 2 || n > 100) return [];
     return Array.from({ length: n + 1 }, (_, i) => cell(a.c + Math.sign(b.c - a.c) * i, a.r + Math.sign(b.r - a.r) * i));
   }
-  const CABIN_SLOT_WIDTH = 36, CABIN_ROOM_WIDTH = 28, CABIN_ROOM_HEIGHT = 32; // Reserved per household, with room for an exit marker.
+  const CABIN_SLOT_WIDTH = 36, CABIN_ROOM_WIDTH = 32, CABIN_ROOM_HEIGHT = 32; // Reserved per household, with room for an exit marker.
   function groupLayout(rooms, scale, offsetCol, offsetRow, normalize) {
     if (!rooms.length) return new Map();
     const verticalCuts = new Set(), horizontalCuts = new Set(); // Indoor-only separation at shared exterior edges.

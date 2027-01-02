@@ -933,7 +933,7 @@
 
   // ── The parked wagon ─────────────────────────────────────────────
   // Saved in the world (not on a character): { wagonId, livestockId, areaId, x, z, heading }. x/z is the hinge.
-  let parkedRecord = null, parkedWorld, parkedSince = 0, restoreRetryAt = 0, arrivingUntil = 0;
+  let parkedRecord = null, parkedWorld, parkedSince = 0, restoreRetryAt = 0, arrivingUntil = 0, arriveWaitUntil = 0;
   function parked() {
     if (!deps) return null;
     const world = deps.worldId();
@@ -1032,7 +1032,8 @@
     if (!at) return refuse('The farm has no wagon out.');
     if (playerAboard()) return refuse('You are already on a wagon.');
     if (window.JailSystem?.active?.()) return refuse('You cannot travel from jail.');
-    arrivingUntil = performance.now() + 60000;
+    if (window.PersistentBurdens?.dropTradeCargoForTravel?.() === false) return false;
+    arrivingUntil = performance.now() + 60000; arriveWaitUntil = 0;
     if (at.areaId !== deps.getCurrentArea()) {
       // Aim beside the axle; arrive() settles the exact spot once that map's ground can be read.
       const back = def().hitchToAxle, side = at.heading + Math.PI / 2;
@@ -1046,6 +1047,8 @@
     if (!arrivingUntil || cart().wallTravel) return; // Wait for solid ground; never arrive beside a wall pose.
     if (performance.now() > arrivingUntil) { arrivingUntil = 0; return; }
     if (!rig || rig.area !== deps.getCurrentArea() || rig.record?.id !== parked()?.wagonId) return;
+    // Somebody else is driving it: the parked record is where it was seconds ago. Wait for their word of where it is now.
+    if (coop()?.placed(rig) === false && performance.now() < (arriveWaitUntil ||= performance.now() + 5000)) return;
     arrivingUntil = 0;
     const spot = besideWagon(1, [1.5, 2.2, 3]);
     if (!spot) return;
@@ -1468,7 +1471,8 @@
   }
   // Up from the reins; anything driving carries on by itself.
   function standUp() {
-    if (!riding() || cart().wallTravel || Math.abs(rig.sim.roll) > 0.3) return false;
+    if (!riding() || cart().wallTravel) return false;
+    if (Math.abs(rig.sim.roll) > 0.3) return refuse('You cannot stand in a tipped wagon. Hop off, or wait until it levels.');
     const index = seat;
     seat = null;
     intoBed(index);
@@ -3520,6 +3524,11 @@
         cart().intent = sim.heading;
       });
       refreshHud();
+    },
+    atReins: () => seat !== null && !!rig?.record,
+    restHere() { // Say where it is now, when it is not rolling or is about to be found.
+      const at = parked();
+      if (rig?.record && rig.area === deps.getCurrentArea() && !rig.sim.air && !(at && at.wagonId === rig.record.id && at.areaId === rig.area && Math.hypot(at.x - rig.sim.x, at.z - rig.sim.z) < 0.15)) savePark();
     },
     lostReins() { if (!rig || seat === null) return; const index = seat; seat = null; intoBed(index); deps.showToast('Somebody else has the reins.', false); },
     applyPark(next) {

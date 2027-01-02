@@ -590,7 +590,7 @@
       // HousePieces.computeInteriorLayout()) — sized to the whole farm
       // rather than tightly to the current house, since the merged interior
       // grows as more pieces get built.
-      const INTERIOR_COLS        = COLS * 3; // One added indoor grid cell per joined section fits within 3× the exterior bounds.
+      const INTERIOR_COLS        = COLS * 3 + 6; // One added indoor grid cell per joined section fits within 3× the exterior bounds; the last of the cabin slots needs the rest.
       const FARMHOUSE_INTERIOR_ROWS = ROWS * 3; // Existing farmhouse coordinates are unchanged.
       const CABIN_INTERIOR_ROW = FARMHOUSE_INTERIOR_ROWS + 24; // Disconnected cabin slots, with a camera-sized void buffer.
       const INTERIOR_ROWS = CABIN_INTERIOR_ROW + 34; // Bounded independent cabin slots support full-size expanded rooms and exit markers.
@@ -10050,7 +10050,7 @@
           targetYawDeg: 0,
         });
         state.timer -= dt;
-        const holdOutward = _isShoulderPetHeldOutward();
+        const holdOutward = !c.coopPerch && _isShoulderPetHeldOutward(); // Our own load or instrument says nothing about another player's pet.
         if (holdOutward && state.facingInward) state.timer = 0; // Turn outward as soon as the load or instrument appears, not when the hold expires.
         if (state.timer <= 0) {
           const facingInward = !holdOutward && rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
@@ -14251,6 +14251,8 @@
         } else if (t.target === 'zone') {
           return enterZone(t.targetMapId, t.targetCol, t.targetRow).then(finishTravel);
         } else if (t.target === 'home') {
+          if (window.PersistentBurdens?.dropTradeCargoForTravel?.() === false) return;
+          window.CompanionDowned?.reviveAll?.({ reason: 'return-farm', teleport: 'deferred' });
           travelHomeToBed();
         } else { // 'farm'
           _returnToFarmMeshes();
@@ -15581,6 +15583,7 @@
         THREE, TILE, makeCreatureEntity, despawnCreature, updateCreatureMesh, updateCreatureAnimFrame, lookAround: _applyShoulderPetCuriosity,
         getCurrentArea: () => currentArea,
         ownPet: () => { const id = window.FarmPanel?.activeStableIdForRole?.('shoulderPet'), entry = id ? stable.find(s => s.id === id) : null; return entry && CREATURE_DB[entry.kind] ? entry : null; },
+        ownPetCreature: () => { for (const c of shoulderPetObjects) if (c.health > 0 && c.areaId === currentArea && c.stableRole === 'shoulderPet' && (c.master || player) === player) return c; return null; },
         perchFor: appearance => (appearance ? _computePlayerAttachmentAnchor('shoulderPerch', appearance) : null),
         gripFor: (kind, genotype) => creatureAttachmentAnchor(kind, 'shoulderGrip', genotype),
       });
@@ -22745,7 +22748,7 @@
         // ── Tile-speed lookup ─────────────────────────────────
         const rawSpeed = tileSpeedAt(player.x, player.y, null, 'player', true); // Terrain speed does not require another collision query.
         // If the player ever gets nudged onto an invalid edge/solid sample, keep input alive so they can step back out.
-        const speedMul = rawSpeed === null ? 1 : rawSpeed;
+        const speedMul = (rawSpeed === null ? 1 : rawSpeed) * (window.Shattercasks?.tradeCargoSpeedMultiplier?.() ?? 1); // One multiplier for normal and crawling foot movement.
 
         // ── Acceleration / deceleration ──────────────────────
         const analogEase = usingKeyboard ? 1 : (0.28 + 0.72 * inputStrength);
@@ -37762,12 +37765,12 @@
           const tile = window.GridTileAccessors.getActiveGrid()?.[row]?.[col];
           return !!tile && !isSolid(tile.type) && !WATERWAY_TYPES.has(tile.type) && canOccupyAt((col + 0.5) * TILE, (row + 0.5) * TILE, TILE * 0.3);
         };
-        const openSpot = (x, z, from = 0) => { // Nearest open tile at least `from` tiles away.
+        const openSpot = (x, z, from = 0, excluded = null) => { // Nearest open tile at least `from` tiles away, not another travel drop.
           const col = Math.floor(x), row = Math.floor(z);
           let best = null, range = Infinity;
           for (let dr = -7; dr <= 7; dr++) for (let dc = -7; dc <= 7; dc++) {
             const d = dc * dc + dr * dr;
-            if (d >= range || d < from * from || !walkable(col + dc, row + dr)) continue;
+            if (d >= range || d < from * from || !walkable(col + dc, row + dr) || excluded?.some(spot => Math.floor(spot.x) === col + dc && Math.floor(spot.z) === row + dr)) continue;
             best = { x: col + dc + 0.5, z: row + dr + 0.5 }; range = d;
           }
           return best;
@@ -37787,6 +37790,13 @@
         window.PersistentBurdens?.init({
           ...shared,
           loadWagons: () => window.WagonGarage?.list?.() || [],
+          isExteriorArea: id => id === 'farm' || id === 'town' || (_isZoneArea(id) && !_isBuildingArea(id)),
+          travelDropOrigin: () => {
+            const exterior = id => id === 'farm' || id === 'town' || (_isZoneArea(id) && !_isBuildingArea(id));
+            if (exterior(currentArea)) return { area: currentArea, x: player.x / TILE, z: player.y / TILE };
+            const last = farmPlayerSave; // enterBuilding preserves the original exterior return point on nested entry.
+            return last && exterior(last.area) ? { area: last.area, x: last.x / TILE, z: last.y / TILE } : null;
+          },
           zoneIds: () => Object.keys(WMAP_ZONE_LABELS),
           farthestSpot: () => { // The back of a cave hideout: the open tile farthest from where the player came in.
             const rows = window.GridTileAccessors.getActiveGrid() || [], px = player.x / TILE, pz = player.y / TILE;
@@ -38069,6 +38079,11 @@
         TILE,
         npcWalkers,
         WMAP_ZONE_LABELS,
+        localCargoMapLayout: id => { // Farm/town map tabs are only needed when there is cargo to recover.
+          const cells = id === 'farm' ? grid : id === 'town' ? townGrid : null;
+          if (!cells?.length || !cells[0]?.length) return null;
+          return { cols: cells[0].length, rows: cells.length, tiles: cells.flatMap((row, r) => row.map((tile, c) => ({ c, r, type: tile.type, elevTier: tile.elevTier }))) };
+        },
       });
 
       window.WildernessChunks?.init({
@@ -39046,6 +39061,7 @@
         window.FarmEditor.applyFarmLayoutObjects(_worldLayout);
         window.FarmProduction.load(_worldLayout?.productionBuildings || []);
         window.MessengerCoop?.restore?.(_worldLayout?.objects?.birdCoop); // Last, so the coop steps around everything already placed (js/messenger-coop.js).
+        window.FarmEditor.widenOldCabins(); // After everything that could be standing beside one.
         // repositions again if THIS world saved custom crate positions
         // Seed a starter bed in the farmhouse for a brand-new world — the Sleep passage
         // (see getInteriorInteractableAt) needs somewhere to sleep, and a fresh

@@ -17,15 +17,18 @@
 (() => {
   'use strict';
 
-  const PROTOCOL = 7;             // Bump when messages change shape; mismatched windows refuse each other.
+  const PROTOCOL = 8;             // Bump when messages change shape; mismatched windows refuse each other.
   const SEND_INTERVAL_MS = 50;    // Position updates, 20 per second.
   const BUSY_INTERVAL_MS = 25;    // ...and 40 while a hand or weapon is moving: a strike lasts only about 50 ms.
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
   const PROFILE_INTERVAL_MS = 2000; // How often the local look is compared with what was last sent.
   const BEAT_MS = 1000;           // Keep-alive, and how often a guest looks for a host.
+  const STALL_MS = 3000;          // A beat this late means that this window was held up itself.
+  const HELD_POSE_MS = 1000;      // The world is drawn less often than we send (an open menu): say the last pose again for this long.
   const INTERPOLATION_MS = 120;   // Remote players are drawn this far in the past, so there is a next position to move to.
   const TIMEOUT_MS = 10000;       // Silence after which a visible window counts as gone...
   const HIDDEN_TIMEOUT_MS = 150000; // ...and a hidden one, whose timers browsers slow to one a minute.
+  const BUSY_TIMEOUT_MS = 90000; // ...and one behind a loading screen: building a map can hold a window still for longer than TIMEOUT_MS.
   const SNAP_PX = 165;            // Three tiles. Longer jumps (teleport, door) are not glided across.
   const MAX_SAMPLES = 40;
   const MAX_CHAT = 300;
@@ -37,8 +40,9 @@
   let phase = 'off';              // 'off' | 'loading' | 'hosting' | 'searching' | 'connected' | 'refused'
   let note = '';                  // Why a guest is not connected, in words for the player.
   let selfId = null, hostId = null, hostHeardAt = 0, startedAt = 0;
-  let transport = null, beatTimer = 0;
+  let transport = null, beatTimer = 0, beatAt = -Infinity, wasStalled = false;
   let lastStateAt = -Infinity, lastClockAt = -Infinity, lastProfileAt = -Infinity, sentProfileJson = '', selfProfile = null;
+  let drawn = { pose: null, at: -Infinity, area: null }; // The last pose this window drew of its own player.
   let detachers = [];
   const peers = new Map();        // id -> { id, name, profile, profileJson, samples, offset, hidden, heardAt, entity }
   const listeners = new Set();
@@ -49,6 +53,8 @@
   const ready = () => window.__hobunjiGameStarted === true && !!localPlayer() && !!window.__hobunjiPlayerProfile;
   const isAway = () => window.CoopBackground?.running?.() === true; // Hidden, but still running.
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true && !isAway(); // Hidden and therefore paused.
+  const isLoading = () => window.LoadingScreenRuntime?.coversWorld?.() === true;
+  const patience = peer => (peer?.hidden ? HIDDEN_TIMEOUT_MS : peer?.busy ? BUSY_TIMEOUT_MS : TIMEOUT_MS); // How long it may say nothing.
   const toast = (text, ok = true) => { try { window.ToastNotifications?.showToast?.(text, ok); } catch (_) {} };
   const finite = value => typeof value === 'number' && Number.isFinite(value);
 
@@ -64,7 +70,7 @@
   const ownArea = area => { const cut = typeof area === 'string' ? area.indexOf('#') : -1; return cut > 0 && netArea(area.slice(0, cut)) === area ? area.slice(0, cut) : area; };
 
   function send(type, body, options) {
-    transport?.send({ v: PROTOCOL, type, from: selfId, role, hidden: isHidden(), ...body }, options);
+    transport?.send({ v: PROTOCOL, type, from: selfId, role, hidden: isHidden(), ...(isLoading() ? { busy: true } : {}), ...body }, options);
   }
 
   // ── What this window says about its own player ────────────────────────
@@ -105,20 +111,27 @@
   // ── Remote players ────────────────────────────────────────────────────
   function touch(peer, message) {
     peer.heardAt = performance.now();
+    peer.busy = message.busy === true;
     const hidden = message.hidden === true;
     if (peer.hidden !== hidden) { peer.hidden = hidden; changed(); }
   }
 
   function addPeer(id) {
     let peer = peers.get(id);
-    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, away: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
+    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, busy: false, away: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
     return peer;
+  }
+
+  // An entry that says the same stays the same object: a weapon is rebuilt when its look is another one (js/player-pose-stream.js).
+  function keepSameLooks(previous, gear) {
+    for (const key in gear || {}) if (previous?.[key] && JSON.stringify(previous[key]) === JSON.stringify(gear[key])) gear[key] = previous[key];
   }
 
   function setProfile(peer, profile) {
     if (!profile?.look?.appearance) return;
     const json = JSON.stringify(profile);
     if (json === peer.profileJson) return;
+    keepSameLooks(peer.profile?.gear, profile.gear);
     const lookJson = JSON.stringify([profile.name, profile.look]), newLook = lookJson !== peer.lookJson;
     peer.profileJson = json; peer.lookJson = lookJson; peer.profile = profile; peer.name = String(profile.name || 'Player').slice(0, 40);
     if (peer.entity) {
@@ -132,7 +145,7 @@
     if (!s || !finite(s.t) || !finite(s.x) || !finite(s.y)) return;
     const last = peer.samples[peer.samples.length - 1];
     if (last && s.t <= last.t) return; // Late or repeated.
-    if (last) peer.intervalMs = s.t - last.t;
+    if (last && s.t - last.t > BUSY_INTERVAL_MS / 2) peer.intervalMs = s.t - last.t; // Not a repeated pose and the drawn one right behind it.
     if (s.p && window.PlayerPoseStream?.valid(s.p) !== true) s.p = null;
     // Sender clock -> our clock: the fastest delivery seen, allowed to creep up so a clock drift cannot strand it.
     const offset = performance.now() - s.t;
@@ -379,7 +392,10 @@
   // Runs from a timer, not the frame loop, so a window that is paused (hidden, in a browser without background workers) still says "I am here".
   function beat() {
     const now = performance.now();
-    const silentFor = peer => now - peer.heardAt > (peer.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS);
+    // This window itself stood still (it built a map): what the others said meanwhile is still waiting to be read, so judge them next time.
+    const stalled = now - beatAt > STALL_MS && !wasStalled;
+    beatAt = now; wasStalled = stalled;
+    const silentFor = peer => !stalled && now - peer.heardAt > patience(peer);
     if (role === 'host') {
       setPhase(ready() ? 'hosting' : 'loading');
       send('beat', { startedAt });
@@ -389,7 +405,7 @@
     if (!ready()) { setPhase('loading'); return; }
     if (hostId) {
       const host = peers.get(hostId);
-      if (now - hostHeardAt > (host?.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS)) loseHost('Lost the host. Trying again…');
+      if (!stalled && now - hostHeardAt > patience(host)) loseHost('Lost the host. Trying again…');
       else { send('beat', {}); return; }
     }
     if (phase === 'loading' || (phase === 'refused' && now - hostHeardAt > TIMEOUT_MS)) setPhase('searching', window.HobunjiCoopGuest.online ? 'Waiting for the host…' : 'Looking for a window that is hosting…');
@@ -403,9 +419,16 @@
     return SEND_INTERVAL_MS;
   }
 
-  function sendState(pose) {
+  function sendDrawn(pose) { // From inside the frame that was just drawn.
+    drawn = { pose, at: performance.now(), area: registry()?.areaOf(localPlayer()) };
+    sendState(pose);
+  }
+  // Nothing was drawn since the last message. No pose would make the others put this player's weapon away and build it again.
+  const heldPose = now => (now - drawn.at <= HELD_POSE_MS && drawn.area === registry().areaOf(localPlayer()) ? drawn.pose : null);
+
+  function sendState(pose, held = null) {
     if (role === 'off' || !peers.size || !ready()) return;
-    const aboard = window.CoopWagons?.localSpot(pose), own = localState(pose || (aboard && window.CoopWagons.heldPose()));
+    const aboard = window.CoopWagons?.localSpot(pose), own = localState(pose || (aboard && window.CoopWagons.heldPose()) || held);
     if (aboard) own.k = aboard; // Their place in a wagon.
     if (role === 'join') { send('state', { s: own }, { reliable: false }); return; }
     const players = [{ id: selfId, s: own }];
@@ -434,8 +457,9 @@
     if (now - lastStateAt >= sendInterval()) {
       lastStateAt = now;
       const stream = window.PlayerPoseStream;
-      stream?.cancel(); // Nothing was drawn since the last request (a loading screen): do not wait for it.
-      if (isAway() || !stream?.request(sendState)) sendState(null); // Normally answered by the frame about to be drawn.
+      const undrawn = stream?.cancel() === true; // Nothing was drawn since the last request (an open menu, a loading screen): do not wait for it.
+      if (isAway()) sendState(null);
+      else if (!stream?.request(sendDrawn) || undrawn) sendState(null, heldPose(now)); // Normally answered by the frame about to be drawn.
     }
     if (role === 'host' && now - lastClockAt >= CLOCK_INTERVAL_MS) { lastClockAt = now; send('clock', { clock: clockNow() }, { reliable: false }); }
     if (now - lastProfileAt >= PROFILE_INTERVAL_MS) { lastProfileAt = now; if (refreshLocalProfile()) send('profile', { id: selfId, profile: selfProfile }); }
@@ -470,7 +494,7 @@
     window.CoopBackground?.install?.();
     selfId = 'peer-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); // New every page load: a duplicated tab is another player.
     startedAt = Date.now(); hostId = null; sentProfileJson = ''; selfProfile = null;
-    lastStateAt = lastClockAt = lastProfileAt = -Infinity;
+    lastStateAt = lastClockAt = lastProfileAt = -Infinity; drawn = { pose: null, at: -Infinity, area: null };
     window.RuntimeFrameScheduler.register(FRAME_ID, frame, { phase: 'pre-game', owner: 'CoopSession', description: 'Moves remote players and sends this player\'s position while a co-op session is open.', enabled: true });
     detachers = [window.TimeConsensus?.onEvent?.(onVote), window.CalendarSystem?.onPassageComplete?.(onHostPassage)].filter(Boolean);
     window.addEventListener('hobunji-player-chat-send', onLocalChat);

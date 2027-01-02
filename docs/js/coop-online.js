@@ -91,6 +91,13 @@
     } catch (error) { connection.link.send({ online: 'no', note: String(error?.message || error) }); }
   }
 
+  // The desktop app's pages have no web address, so its links lead to the public copy of the game, which any browser opens.
+  const PUBLIC_GAME = 'https://oolnokk.github.io/HobunjiHollowUnity/';
+  function joinAddress(code) {
+    const here = window.location.href.split(/[?#]/)[0];
+    return new URL('coop.html#' + code, /^https?:/.test(here) ? here : PUBLIC_GAME).href;
+  }
+
   // ── Invites ───────────────────────────────────────────────────────────
   async function invite() {
     if (window.HobunjiCoopGuest) throw new Error('Only the host can invite.');
@@ -105,7 +112,7 @@
     connections.set(made.id, connection);
     if (window.CoopSession.getStatus().role !== 'host') window.CoopSession.host();
     changed();
-    return { id: made.id, url: new URL('coop.html#' + made.code, window.location.href.split(/[?#]/)[0]).href };
+    return { id: made.id, url: joinAddress(made.code) };
   }
 
   async function accept(replyText) {
@@ -128,7 +135,7 @@
       onInfo: ({ url, token }) => {
         localStorage.setItem(SERVER_CODE_KEY, String(code).trim());
         try { sessionStorage.setItem(HOSTING_KEY, '1'); } catch (_) {}
-        say({ url: url ? new URL('coop.html#' + window.CoopRelay.makeInvite(url, token), window.location.href.split(/[?#]/)[0]).href : null });
+        say({ url: url ? joinAddress(window.CoopRelay.makeInvite(url, token)) : null });
       },
       onGuest: (number, link) => { connections.set('server-' + number, { id: 'server-' + number, link, peerId: null, state: 'open', version: 0 }); changed(); },
       onMessage: (number, message) => { const connection = connections.get('server-' + number); if (connection) { connection.version = message?.v ?? connection.version; receive(connection, message); } },

@@ -2,7 +2,8 @@
 
 const { isGameUrl } = require('./game-protocol.cjs');
 
-const ALLOWED_PERMISSIONS = new Set(['fileSystem', 'persistent-storage', 'fullscreen', 'clipboard-sanitized-write']); // Only the game's trusted renderer may request these permissions.
+const ALLOWED_PERMISSIONS = new Set(['fileSystem', 'persistent-storage', 'fullscreen', 'clipboard-sanitized-write',
+  'loopback-network', 'local-network', 'local-network-access']); // Only the game's trusted renderer may request these permissions. The last three: online co-op with the player's own server on this computer, or a friend in the same house.
 
 function configureSaveFolderPermissions({ session, dialog, getGameWindow }) {
   let lastRestriction = 'none'; // Shown by View → Save Folder Status when Chromium blocks a sensitive directory.

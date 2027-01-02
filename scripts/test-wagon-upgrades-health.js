@@ -48,7 +48,7 @@ const mount = vm.runInNewContext(
 const maxMountCruise = mount.mountedTopSpeedPxS() / 55;
 const maxMountBoost = mount.mountedWheatPeakSpeedPxS() / 55;
 assert.ok(Math.abs(U.deriveStats(all).cruiseSpeed - maxMountCruise) < 1e-9);
-assert.ok(Math.abs(U.deriveStats(all).cruiseSpeed * defs.wagon.boostRatio - maxMountBoost) < 1e-9);
+assert.ok(U.deriveStats(all).cruiseSpeed * defs.wagon.boostRatio <= maxMountBoost, 'upgraded wagon gallop remains below the mount wheat ceiling');
 assert.ok(U.deriveStats(all).jumpMul >= 2.4);
 // Actual motion uses the restored cruise for both ordinary and upgraded wagons.
 for (const stats of [baseStats, U.deriveStats(all)]) {

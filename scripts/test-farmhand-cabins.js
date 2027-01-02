@@ -94,8 +94,8 @@ assert.equal(house.placeCabin('a',4,4).ok,true);
 const a=house.cabinForHome('home:a');
 assert.ok(a);
 assert.equal(house.placeCabin('a',10,4).ok,false);
-assert.equal(house.placeCabin('b',6,4).ok,true); // touching cabins: still two isolated homes
-assert.equal(house.placeCabin('c',8,4).ok,true);
+assert.equal(house.placeCabin('b',7,4).ok,true); // touching cabins: still two isolated homes
+assert.equal(house.placeCabin('c',10,4).ok,true);
 assert.deepEqual(Array.from(pieces.filter(p=>p.homeId),p=>p.cabinSlot),[0,1,2]);
 assert.deepEqual(Array.from(a._mesh.scale.toArray()),[.5,1,.5]);
 assert.deepEqual(Array.from(a._mesh.position.toArray()),[4,0,4]);
@@ -106,13 +106,21 @@ a._mesh.scale.set(.5,1,.5);
 for (const axis of ['x','z']) assert.ok(Math.abs(compressed[axis]-authored[axis]*.5)<1e-6);
 assert.ok(Math.abs(compressed.y-authored.y)<1e-6,'height preserved on real generated geometry');
 
-assert.deepEqual([a.w,a.h],[2,2]);
+assert.deepEqual([a.w,a.h],[3,2]);
+// The door is as big as the farmhouse's, alone in the middle cell, and the hole in the wall is that whole cell.
+{
+  const tunnel = piece => { let found; piece._mesh.updateMatrixWorld(true); piece._mesh.traverse(o=>{if(o.userData.isEntryTunnel) found=o;}); return new THREE.Box3().setFromObject(found); };
+  const cabinDoor = tunnel(a), houseDoor = tunnel(pieces.find(p=>p._mesh && !p.homeId && p.features?.some(f=>f.type==='entrance'&&!f.invalid)));
+  const size = box => Array.from(box.getSize(new THREE.Vector3()).toArray(), n=>+n.toFixed(4));
+  assert.deepEqual(size(cabinDoor),size(houseDoor),'a cabin door is not squeezed');
+  assert.deepEqual([cabinDoor.min.x,cabinDoor.max.x,cabinDoor.max.z].map(n=>+n.toFixed(4)),[5,6,6]);
+}
 assert.equal(objects.get('4,4').id,a.id);
 assert.equal(objects.get('5,5').type,'house_entrance');
 assert.equal(objects.get('5,6').type,'house_entrance_approach');
 assert.equal(objects.get('4,6'),undefined);
 const room=planner.roomRect(a);
-assert.deepEqual([room.w,room.h],[8,8]);
+assert.deepEqual([room.w,room.h],[12,8]);
 assert.deepEqual(planner.roomRect('house_starter'),original);
 const layout=house.computeInteriorLayout();
 assert.equal(layout.doors.length,4);
@@ -121,7 +129,7 @@ for (const cabin of pieces.filter(p=>p.homeId)) {
   const roof = cabin._mesh.children.find(m=>m.userData.housePieceRoofOnly);
   assert.ok(roof && roof.userData.housePieceRoofExtension===false,'adjacent separate households never extend roofs into each other');
 }
-assert.equal(layout.floorSet.size, 48+36+1+3*64);
+assert.equal(layout.floorSet.size, 48+36+1+3*96);
 assert.equal(layout.exitSet.size,4);
 assert.equal(layout.floorSet.has((room.col+5)+','+(room.row+7)),true);
 assert.equal(layout.floorSet.has((room.col+5)+','+(room.row+8)),false);
@@ -137,27 +145,27 @@ assert.equal(membership.canLeave(world,'a',saved),false);
 assert.equal(house.moveCabin(a.id,7,4).ok,false);
 // An untended farm is mostly weeds: they never block a cabin, are cut only
 // by a committed edit, and grow back when the save is rejected.
-grid[4][12].type=grid[5][13].type=grid[6][13].type='weeds';
-grid[5][12].water=0.47; // Rain wets every open tile for most of Stormtide.
-grid[4][13].type='rock';
-assert.equal(house.canPlaceCabinAt(12,4),false,'rocks still block a cabin');
-grid[4][13].type='grass';
+grid[4][14].type=grid[5][15].type=grid[6][15].type='weeds';
+grid[5][14].water=0.47; // Rain wets every open tile for most of Stormtide.
+grid[4][15].type='rock';
+assert.equal(house.canPlaceCabinAt(14,4),false,'rocks still block a cabin');
+grid[4][15].type='grass';
 rejectSave=true;
-assert.equal(house.moveCabin(a.id,12,4).ok,false);
+assert.equal(house.moveCabin(a.id,14,4).ok,false);
 assert.equal(a.col,4);
-assert.equal(grid[4][12].type,'weeds','a rejected move restores the weeds');
+assert.equal(grid[4][14].type,'weeds','a rejected move restores the weeds');
 rejectSave=false;
-assert.equal(house.moveCabin(a.id,12,4).ok,true);
-assert.equal(a.col,12);
-assert.deepEqual([grid[4][12].type,grid[5][13].type,grid[6][13].type],['grass','grass','weeds'],'only the built footprint is cut');
+assert.equal(house.moveCabin(a.id,14,4).ok,true);
+assert.equal(a.col,14);
+assert.deepEqual([grid[4][14].type,grid[5][15].type,grid[6][15].type],['grass','grass','weeds'],'only the built footprint is cut');
 assert.deepEqual(planner.roomRect(a),room,'cabin relocation never moves indoor coordinates');
 assert.equal(house.moveHouse(24,10).ok,true);
-assert.equal(a.col,12,'moving the main farmhouse does not move cabins');
+assert.equal(a.col,14,'moving the main farmhouse does not move cabins');
 const player={};
 assert.equal(spawn.frontDoor().pieceId,'house_starter');
 assert.equal(spawn.frontDoor('home:a').pieceId,a.id);
 assert.equal(spawn.frontDoor('home:visitor'),null);
-assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,true,'owner can visit a built cabin');
+assert.equal(objects.get('15,5').onAction('obj_enter_house').ok,true,'owner can visit a built cabin');
 assert.equal(selected.id,a.id);
 assert.equal(access.ownsHome(null),true);
 assert.equal(access.ownsHome(a.homeId),false,'entrance permission never grants ownership');
@@ -166,22 +174,22 @@ profile={worldId:'world',characterId:'visitor',membershipRole:'visitor',isWorldO
 assert.equal(access.canVisitHome(null),true,'preserve farmhouse visit access');
 assert.equal(access.ownsHome(null),false);
 assert.equal(access.canVisitHome(a.homeId),false,'unaccepted visitors cannot enter cabins');
-assert.equal(objects.get('13,5').getButtons()[0].allowed,false);
-assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,false);
+assert.equal(objects.get('15,5').getButtons()[0].allowed,false);
+assert.equal(objects.get('15,5').onAction('obj_enter_house').ok,false);
 // Switch character without changing layout. Private door and normal login route to its real entrance.
 profile={worldId:'world',characterId:'a',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:a',kind:'cabin'}};
 assert.equal(access.ownsHome(a.homeId),true);
 assert.equal(access.ownsHome(null),false);
 assert.equal(access.ownsHome('home:b'),false);
 assert.equal(access.canVisitHome('home:b'),true);
-assert.equal(objects.get('7,5').onAction('obj_enter_house').ok,true,'accepted farmhand visits another resident');
+assert.equal(objects.get('8,5').onAction('obj_enter_house').ok,true,'accepted farmhand visits another resident');
 assert.equal(selected.id,house.cabinForHome('home:b').id);
-assert.equal(house.moveCabin(a.id,14,4).ok,false);
-assert.equal(house.placeCabin('a',14,4).ok,false);
-assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,true);
+assert.equal(house.moveCabin(a.id,16,4).ok,false);
+assert.equal(house.placeCabin('a',16,4).ok,false);
+assert.equal(objects.get('15,5').onAction('obj_enter_house').ok,true);
 assert.equal(selected.id,a.id);
 assert.equal(spawn.placeInFarmhouse({player,TILE:1,homeId:'home:a',enterInterior:shared.enterInterior}),true);
-assert.equal(player.x,13.5); assert.equal(player.y,6.5);
+assert.equal(player.x,15.5); assert.equal(player.y,6.5);
 assert.equal(selected.id,a.id);
 assert.equal(spawn.placeInFarmhouse({player,TILE:1,homeId:'home:missing',enterInterior:shared.enterInterior}),false);
 // Reload serialized pieces into a new registry: physical footprint, full-size cabin and door identity survive.
@@ -195,7 +203,7 @@ assert.equal(decor.find(o=>o.id==='bed:home:a').ownerPieceId,a.id);
 assert.equal(decor.length,3);
 
 const restored=house.cabinForHome('home:a');
-assert.equal(restored.col,12);
+assert.equal(restored.col,14);
 assert.deepEqual(planner.roomRect(restored),room);
 assert.equal(spawn.frontDoor('home:a').pieceId,restored.id);
 // The real restored door geometry supplies an exact walkable transition
@@ -212,12 +220,12 @@ pathing.init({
 });
 const cabinEntrance=realLinks.find(link=>link.area==='farm'&&link.homeId==='home:a');
 const ownerEntrance=realLinks.find(link=>link.area==='farm'&&!link.homeId);
-assert.equal(cabinEntrance.col,13); assert.equal(cabinEntrance.row,6);
-assert.equal(pathing.isNpcTileWalkable('farm',13,6),true,'reserved exterior approach is walkable to NPCs');
-assert.equal(pathing.isNpcTileWalkable('farm',13,5),false,'house wall remains solid');
+assert.equal(cabinEntrance.col,15); assert.equal(cabinEntrance.row,6);
+assert.equal(pathing.isNpcTileWalkable('farm',15,6),true,'reserved exterior approach is walkable to NPCs');
+assert.equal(pathing.isNpcTileWalkable('farm',15,5),false,'house wall remains solid');
 assert.equal(pathing.findNpcAreaLink('farm','interior',{toHomeId:'home:a'}).spawn.r,cabinEntrance.targetRow);
 assert.equal(pathing.findNpcAreaLink('farm','interior').spawn.r,ownerEntrance.targetRow);
-assert.equal(pathing.findNpcAreaLink('interior','farm',{fromHomeId:'home:a'}).spawn.c,13);
+assert.equal(pathing.findNpcAreaLink('interior','farm',{fromHomeId:'home:a'}).spawn.c,15);
 assert.equal(pathing.findNpcAreaLink('interior','interior',{fromHomeId:'home:a',toHomeId:'home:b'}).toArea,'farm');
 assert.equal(pathing.findNpcAreaLink('interior','interior',{fromHomeId:'home:a',toHomeId:'home:a'}),null);
 assert.equal(pathing.findNpcAreaLink('farm','interior',{toHomeId:'home:missing'}),null);
@@ -248,31 +256,31 @@ assert.equal(actions.makePlacedBedInteractable(scope,'interior').onAction('obj_i
 assert.equal(sleepOpened,1);
 // Expansion uses ordinary deeds only when the current accepted resident owns the home and has alterFarm.
 const starter = house.cabinForHome('home:a');
-assert.equal(house.placeDeed('smallRoom',14,4).ok,false); // No land alteration grant.
+assert.equal(house.placeDeed('smallRoom',17,4).ok,false); // No land alteration grant.
 profile.farmhandPermissions={alterFarm:true};
 assert.equal(house.placeDeed('smallRoom',8,4).ok,false,'cannot attach to B’s home');
-assert.equal(house.placeDeed('smallRoom',12,6).ok,false,'cannot swallow the starter’s approach');
+assert.equal(house.placeDeed('smallRoom',14,6).ok,false,'cannot swallow the starter’s approach');
 assert.equal(house.placeDeed('smallRoom',28,13).ok,false,'cannot attach a cabin deed to the farmhouse');
 rejectSave=true;
-assert.equal(house.placeDeed('smallRoom',14,4).ok,false);
+assert.equal(house.placeDeed('smallRoom',17,4).ok,false);
 assert.equal(inventory.smallDeed,5);
-assert.equal(objects.get('14,4'),undefined);
+assert.equal(objects.get('17,4'),undefined);
 rejectSave=false;
 rejectMemberSave=true;
-assert.equal(house.placeDeed('smallRoom',14,4).ok,false);
+assert.equal(house.placeDeed('smallRoom',17,4).ok,false);
 assert.equal(inventory.smallDeed,5,'member save failure refunds the deed');
-assert.equal(objects.get('14,4'),undefined);
+assert.equal(objects.get('17,4'),undefined);
 assert.equal(editor.loadFarmLayout().housePieces.filter(p=>p.homeId==='home:a').length,1,'compensation removed the persisted foundation');
 rejectMemberSave=false;
-assert.equal(house.previewDeedPlacement('smallRoom',14,4).valid,true);
-assert.equal(house.previewDeedPlacement('smallRoom',12,6).valid,false);
-assert.equal(house.placeDeed('smallRoom',14,4).ok,true);
+assert.equal(house.previewDeedPlacement('smallRoom',17,4).valid,true);
+assert.equal(house.previewDeedPlacement('smallRoom',14,6).valid,false);
+assert.equal(house.placeDeed('smallRoom',17,4).ok,true);
 const extra = pieces.find(p=>p.homeId==='home:a' && p.pieceKey==='smallRoom');
 assert.equal(inventory.smallDeed,4);
 assert.deepEqual([extra.w,extra.h,extra.authoredW,extra.authoredH],[2,2,3,3]);
 assert.equal(extra.stage,'foundation');
 assert.equal(house.cabinForHome('home:a').id,starter.id);
-assert.equal(house.placeDeed('smallRoom',16,4).ok,false,'new additions must touch a built room');
+assert.equal(house.placeDeed('smallRoom',19,4).ok,false,'new additions must touch a built room');
 const memberProfile = profile;
 profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
 assert.equal(house.build(extra.id).ok,false,'owner cannot build a private cabin room');
@@ -303,12 +311,12 @@ assert.ok(seam,'same home has a walkable indoor join');
 assert.equal(planner.cabinHomeAtCell(seam.door.c,seam.door.r),'home:a');
 assert.equal(expansionLayout.floorSet.has(seam.door.c+','+seam.door.r),true);
 assert.equal(expansionLayout.doors.filter(d=>d.pieceId===extra.id).length,0,'extensions do not create extra exterior entrances');
-assert.equal(house.placeDeed('largeWing',16,4).ok,true);
+assert.equal(house.placeDeed('largeWing',19,4).ok,true);
 const wing = pieces.find(p=>p.homeId==='home:a' && p.pieceKey==='largeWing');
 assert.deepEqual([wing.w,wing.h],[3,4]);
 assert.equal(house.build(wing.id).ok,true);
 assert.deepEqual([planner.roomRect(wing).w,planner.roomRect(wing).h],[10,14]);
-assert.equal(house.placeDeed('smallRoom',19,4).ok,false,'bounded independent cabin slot cannot overflow');
+assert.equal(house.placeDeed('smallRoom',22,4).ok,false,'bounded independent cabin slot cannot overflow');
 assert.equal(house.rotatePiece('house_starter_annex').ok,false);
 assert.equal(house.moveHouse(24,2).ok,false);
 const wingRect=planner.roomRect(wing);
@@ -317,10 +325,10 @@ const farmAdapter=ctx.FarmLayoutEditor.createAdapter();
 assert.equal(farmAdapter.getPieces().filter(p=>p.homeId==='home:a').length,1);
 assert.equal(farmAdapter.getPieces().find(p=>p.homeId==='home:a').rooms,3);
 rejectSave=true;
-assert.equal(house.moveCabin(starter.id,12,15).ok,false);
+assert.equal(house.moveCabin(starter.id,14,15).ok,false);
 assert.equal(wing.row,4);
 rejectSave=false;
-assert.equal(house.moveCabin(starter.id,12,15).ok,true);
+assert.equal(house.moveCabin(starter.id,14,15).ok,true);
 assert.deepEqual([starter.row,extra.row,wing.row],[15,15,15]);
 assert.deepEqual(planner.roomRect(wing),wingRect,'whole-cabin relocation keeps full indoor room coordinates');
 profile={worldId:'world',characterId:'b',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:b'},farmhandPermissions:{alterFarm:true}};
@@ -386,21 +394,21 @@ const tableRect=planner.roomRect(liveWing);
 const table={id:'test-table',key:'testTable',area:'interior',ownerPieceId:liveWing.id,localCol:2,localRow:3,col:tableRect.col+2,row:tableRect.row+3,rotYDeg:0,mesh:new THREE.Group()};
 table.mesh.position.set(table.col+1,0,table.row+.5);decor.push(table);
 const foreignRoom=planner.roomRect(north.id);
-assert.equal(house.movePiece(liveWing.id,14,17).ok,false,'owner cannot rearrange another household');
+assert.equal(house.movePiece(liveWing.id,17,17).ok,false,'owner cannot rearrange another household');
 profile={worldId:'world',characterId:'a',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:a'},farmhandPermissions:{alterFarm:true}};
 assert.equal(house.canMovePieceTo(liveExtra.id,20,20),false,'bridge room cannot disconnect the wing');
 assert.equal(house.demolish(starter.id).ok,false,'starter residence is permanent');
 assert.equal(house.demolish(liveWing.id).ok,false,'furnished rooms cannot be demolished');
-assert.equal(house.canMovePieceTo(liveWing.id,14,17),true);
+assert.equal(house.canMovePieceTo(liveWing.id,17,17),true);
 ctx.npcWalkers.push({area:'interior',root:{position:{x:tableRect.col+.5,z:tableRect.row+.5}}});
-assert.equal(house.movePiece(liveWing.id,14,17).ok,false,'occupied rooms cannot strand their residents');
+assert.equal(house.movePiece(liveWing.id,17,17).ok,false,'occupied rooms cannot strand their residents');
 ctx.npcWalkers.length=0;
 rejectSave=true;
-assert.equal(house.movePiece(liveWing.id,14,17).ok,false);
-assert.deepEqual([liveWing.col,liveWing.row],[16,15]);
+assert.equal(house.movePiece(liveWing.id,17,17).ok,false);
+assert.deepEqual([liveWing.col,liveWing.row],[19,15]);
 assert.deepEqual([table.col,table.row],[tableRect.col+2,tableRect.row+3]);
 rejectSave=false;
-assert.equal(house.movePiece(liveWing.id,14,17).ok,true);
+assert.equal(house.movePiece(liveWing.id,17,17).ok,true);
 assert.equal(recoverySuppressed,true,'temporary layout must not recover furniture to storage');
 assert.equal(table.col,planner.roomRect(liveWing).col+2);
 assert.equal(table.row,planner.roomRect(liveWing).row+3);
@@ -445,10 +453,10 @@ rejectSave=false;
 assert.equal(house.demolish(liveWing.id).ok,true);
 assert.ok(!editor.loadFarmLayout().housePieces.some(p=>p.id===liveWing.id));
 const beforeCancel=inventory.smallDeed;
-assert.equal(house.placeDeed('smallRoom',10,15).ok,true);
+assert.equal(house.placeDeed('smallRoom',12,15).ok,true);
 const foundation=pieces.find(p=>p.homeId==='home:a' && p.stage==='foundation');
-assert.equal(house.canMovePieceTo(foundation.id,12,13),true);
-assert.equal(house.movePiece(foundation.id,12,13).ok,true);
+assert.equal(house.canMovePieceTo(foundation.id,14,13),true);
+assert.equal(house.movePiece(foundation.id,14,13).ok,true);
 rejectMemberSave=true;
 assert.equal(house.demolish(foundation.id).ok,false);
 assert.ok(pieces.includes(foundation));
@@ -565,6 +573,41 @@ assert.throws(()=>editor.applyFarmLayoutObjects(broken),/Invalid cabin room/);
 // Exercise the actual wall sidecar, linked-window bridge, HousePieces geometry
 // transaction, and FarmEditor serialization together. No browser timers run
 // here: deterministic explicit restore mirrors the post-rebuild lifecycle.
+// Cabins placed while they were 2×2 grow to the east when the farm has loaded, and only where nothing is in the way.
+{
+  const before = { pieces, decor: decor.slice(), objects: new Map(objects), layout: storage.get(editor.farmLayoutKey()) };
+  house.clearAll(); objects.clear();
+  for (const row of grid) for (const tile of row) { tile.type = 'grass'; tile.crop = ''; }
+  const cabin = (slot, col, features = []) => ({ id:'cabin:home:'+'abc'[slot], homeId:'home:'+'abc'[slot], cabinSlot:slot, pieceKey:'starter', stage:'built', col, row:4, w:2, h:2,
+    features:[{id:'door'+slot,type:'entrance',lx:1,ly:1,side:'south'},...features] });
+  const old = { version:3, housePieces:[{id:'house_starter',pieceKey:'starter',stage:'built',col:26,row:2,w:4,h:3}, cabin(0,4), cabin(1,8), cabin(2,12,[{id:'ch',type:'chimney',lx:0,ly:0,side:'north'}])], decor:[] };
+  const restore = (change = () => {}) => { const copy = JSON.parse(JSON.stringify(old)); change(copy); decor.length = 0; storage.set(editor.farmLayoutKey(), JSON.stringify(copy)); house.clearAll(); objects.clear(); house.seedStarter(26,2); editor.applyFarmLayoutObjects(copy); };
+  const widths = () => [0,1,2].map(slot => house.cabinForHome('home:'+'abc'[slot]).w);
+  restore();
+  assert.deepEqual(widths(), [2,2,2], 'an old farm loads as it was saved');
+  const doorAt = () => JSON.stringify(house.computeInteriorLayout().doors.find(d=>d.pieceId==='cabin:home:a'));
+  const indoors = planner.roomRect('cabin:home:a'), door = doorAt(), hearth = JSON.stringify(house.computeInteriorLayout().hearths);
+  grid[4][6].type = 'weeds'; grid[5][10].type = 'rock';
+  assert.deepEqual(Array.from(editor.widenOldCabins()), ['cabin:home:a','cabin:home:c'], 'the rock keeps the second one small');
+  assert.deepEqual(widths(), [3,2,3]); assert.equal(grid[4][6].type, 'grass');
+  assert.equal(objects.get('6,5').id, 'cabin:home:a'); assert.equal(objects.get('5,5').type, 'house_entrance');
+  assert.deepEqual([planner.roomRect('cabin:home:a').col,planner.roomRect('cabin:home:a').w], [indoors.col,12]);
+  assert.equal(doorAt(), door, 'the way in stays where it was'); assert.equal(JSON.stringify(house.computeInteriorLayout().hearths), hearth, 'and the hearth');
+  assert.deepEqual(Array.from(editor.widenOldCabins()), [], 'once');
+  const now = editor.captureFarmLayout(old); restore(copy => { copy.housePieces = JSON.parse(JSON.stringify(now.housePieces)); }); assert.deepEqual(widths(), [3,2,3], 'both sizes load again');
+  grid[5][10].type = 'grass';
+  const east = { wallPoint:[indoors.col+8,.8,indoors.row+2], wallNormal:[-1,0,0] };
+  ctx.WallOrnamentPlacement = { getAllPlayerPlacements: () => ({ picture: east }) };
+  restore(copy => { copy.housePieces[2].col = 7; }); // The second cabin two cells away: one free column, which the first may take.
+  assert.deepEqual(Array.from(editor.widenOldCabins()), ['cabin:home:b','cabin:home:c'], 'a picture on the wall that would move');
+  ctx.WallOrnamentPlacement = { getAllPlayerPlacements: () => ({ window: { houseWindowLink:{binding:{pieceId:'cabin:home:b'}} } }) };
+  restore(copy => { copy.housePieces[1].col = 6; copy.housePieces[3].features.push({id:'e',type:'chimney',lx:1,ly:0,side:'east'}); });
+  assert.deepEqual(Array.from(editor.widenOldCabins()), [], 'next to another cabin, with a window, with a chimney on that side');
+  delete ctx.WallOrnamentPlacement;
+  ctx.HobunjiCoopGuest = {}; restore(); assert.deepEqual(Array.from(editor.widenOldCabins()), [], 'a guest shows the host’s farm'); delete ctx.HobunjiCoopGuest;
+  storage.set(editor.farmLayoutKey(), before.layout); decor.length = 0; house.clearAll(); objects.clear(); house.seedStarter(26,2);
+  editor.applyFarmLayoutObjects(JSON.parse(before.layout));
+}
 async function testCabinWindowRelocation() {
   ctx.setTimeout = () => 0;
   ctx.clearTimeout = () => {};

@@ -3,6 +3,10 @@
 // Closure-free renderer operation: Electron executes this in the sandboxed game
 // window. The same function is called with fake save APIs by Node regression tests.
 async function persistBeforeClose(game) {
+  if (game.HobunjiOnlineJoin) { // The join page (docs/coop.html) is playing in a friend's world.
+    await game.HobunjiOnlineJoin.saveBeforeClose();
+    return { ok: true, mode: 'joined-game' };
+  }
   const folder = game.LocalSaveFolder; // Existing canonical local-folder save system, not another persistence backend.
   const status = folder?.getStatus?.() || null; // Checked once to distinguish armed sync from a disconnected folder.
   const hasLiveGame = game.__hobunjiGameStarted === true; // Determines whether a live snapshot needs to be captured.

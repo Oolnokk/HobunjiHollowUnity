@@ -103,6 +103,35 @@ guest.w.FarmAnimals.assignToTrough('a', null); talk(); assert.equal(at(host, 'a'
 guest.w.DewVats.assignToVat('a', 'v1'); assert.equal(guest.w.LivestockNursery.growBaby('c').ok, false, 'no tonic'); guest.bag.tonic = 1; guest.w.LivestockNursery.growBaby('c'); assert.equal(guest.bag.tonic, undefined); guest.w.CoopFarmAnimals.pair({ source: 'world', id: 'a' }, { source: 'world', id: 'b' }); talk();
 same(host.calls, [['vat', 'a', 'v1'], ['grow', 'c', true], ['pair', { source: 'world', id: 'a' }, { source: 'world', id: 'b' }]]); same(guest.calls, []); assert.ok(guest.toasts.includes('no room')); assert.equal(guest.bag.tonic, 1, 'refused: the tonic comes back');
 assert.equal(guest.w.CoopFarmAnimals.pair({ source: 'stable', id: 's' }, { source: 'world', id: 'b' }).ok, false);
+// Taking an animal the owner marked: the shipped Farm menu code in both windows. Any farmhand may, with no livestock grant.
+{
+  const source = read('farm-panel-core.js'), cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+  const panel = t => {
+    t.stable = []; t.stableSaves = 0;
+    const deps = { _loadWorldLivestock: () => t.w.WorldMetaStore.readField('w1', 'livestock'), _saveWorldLivestock: list => t.w.WorldMetaStore.saveField('w1', 'livestock', list),
+      _loadWorldBreedingPairs: () => t.w.WorldMetaStore.readField('w1', 'breedingPairs'), _saveWorldBreedingPairs: list => t.w.WorldMetaStore.saveField('w1', 'breedingPairs', list),
+      animalObjects: new Set(), worldObjects: new Map(), getStable: () => t.stable, companionAiTypeForKind: () => 'guard', _autoAssignStableRole() {}, saveStable: () => { t.stableSaves++; }, showToast: m => t.toasts.push(m) };
+    const ctx = vm.createContext({ window: t.w, deps, document: { getElementById: () => null }, farmPairPicks: new Map(), renderFarmLivestock() {}, renderFarmGridGlance() {} });
+    vm.runInContext(cut('  function _removeWorldLivestockAndCleanup(', '  function onAnimalSalesCollected(') + cut('  function _stableEntryFromLivestock(', '  function moveLivestockToStable(') + cut('  function takeStableableLivestock(', '  function renderFarmStoragePane(')
+      + 'this.take = takeStableableLivestock; this.release = releaseStableableLivestock;', ctx);
+    t.w.FarmPanel.releaseStableableLivestock = ctx.release; return ctx.take;
+  };
+  panel(host); const take = panel(guest);
+  host.fields.livestock.push(naz('pip', { name: 'Pip', genotype: { sizeClass: 'small' }, stableable: true }), naz('keep'), naz('fox', { stableable: true }));
+  host.fields.breedingPairs = [{ id: 'q', parentA: { source: 'world', id: 'pip' }, parentB: { source: 'world', id: 'keep' } }]; host.revision++; sync();
+  grant = null; take('pip'); talk(); same(guest.stable, []); assert.ok(at(host, 'pip'), 'a visitor is not a farmhand'); assert.match(guest.toasts.at(-1), /farmhands/);
+  grant = { permissions: 1 }; guest.may = false; // A farmhand without any grant for livestock.
+  take('keep'); assert.equal(guest.sent.length, 0, 'not marked');
+  take('pip'); take('pip'); same(guest.stable, [], 'nothing before the host agrees'); talk(1); reconnect(); talk(2); reconnect(); talk(); // Lost request, then lost answer.
+  assert.equal(guest.stable.length, 1, 'once'); same([guest.stable[0].name, guest.stable[0].kind, guest.stable[0].genotype, guest.stable[0].lifeStage], ['Pip', 'naz', { sizeClass: 'small' }, 'adult']);
+  assert.equal(guest.stableSaves, 1); assert.equal(guest.api.takeSaveRequest(), true, 'their farmer is saved at once');
+  assert.equal(at(host, 'pip'), undefined); assert.equal(at(guest, 'pip'), undefined); same(host.stable, []); same(host.fields.breedingPairs, []);
+  // The owner changed their mind, or somebody else was faster, before the request arrived.
+  take('fox'); host.fields.livestock.find(record => record.id === 'fox').stableable = false; host.revision++; talk(); assert.ok(at(host, 'fox')); assert.match(guest.toasts.at(-1), /no longer lets/);
+  host.fields.livestock.find(record => record.id === 'fox').stableable = true; host.revision++; sync(); take('fox'); host.fields.livestock = host.fields.livestock.filter(record => record.id !== 'fox'); host.revision++; talk();
+  assert.equal(guest.stable.length, 1); assert.match(guest.toasts.at(-1), /no longer on the farm/);
+  grant = { livestock: true }; guest.may = true;
+}
 host.fields.livestock[0].pendingAnimalSale = { price: 5 }; host.revision++; guest.w.FarmAnimals.renameLivestock('a', 'Zed'); talk(); assert.equal(at(host, 'a').name, 'a'); assert.match(guest.toasts.at(-1), /sold/);
 guest.api.askHost('animals', { act: 'constructor' }, () => {}); guest.api.askHost('animals', { act: 'rename', args: { id: { x: 1 }, name: 'q' } }, () => {}); talk(); assert.equal(guest.api.debug().asked, 0);
 

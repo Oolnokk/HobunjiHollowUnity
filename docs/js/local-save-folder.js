@@ -10,12 +10,12 @@ document.write('<script src="js/browser-drive-config.js?v=20261127drive1"><\/scr
 document.write('<script src="js/browser-drive-folder.js?v=20261226hf8cf683"><\/script>');
 document.write('<script src="js/autosave-scheduler.js?v=20261220h5336d6c"><\/script>');
 document.write('<script src="js/local-save-folder-core.js?v=20270101h9d49c9b"><\/script>');
-document.write('<script src="js/folder-save-primary.js?v=20261226h5f42607"><\/script>');
+document.write('<script src="js/folder-save-primary.js?v=20270102h172ca40"><\/script>');
 document.write('<script src="js/folder-save-empty-bootstrap.js?v=20260914a"><\/script>');
 document.write('<script src="js/folder-save-device-provenance.js?v=20261210bootShellAudit1"><\/script>');
 document.write('<script src="js/folder-save-runtime-flush.js?v=20261220h209eb66"><\/script>');
 document.write('<script src="js/save-checkpoint-manager.js?v=20261229h6ccafd3"><\/script>');
-document.write('<script src="js/folder-save-quit-guard.js?v=20261212resetAll1"><\/script>');
+document.write('<script src="js/folder-save-quit-guard.js?v=20270102h574e3b8"><\/script>');
 document.write('<script src="js/folder-save-debug-ui.js?v=20261211ancestorSaveAudit2"><\/script>');
 document.write('<script src="js/local-save-flow.js?v=20260812a"><\/script>');
-document.write('<script src="js/save-startup-gate.js?v=20270101h810962b"><\/script>');
+document.write('<script src="js/save-startup-gate.js?v=20270102h559dfa7"><\/script>');

@@ -288,6 +288,8 @@
     const animals = window.FarmAnimals, looks = record => JSON.stringify([record.kind, record.genotype ?? null, record.lifeStage ?? null, record.barnId ?? null]);
     if (!animals || (!set.length && !gone.length)) return;
     for (const id of gone) animals.removeLive(id);
+    const offer = record => JSON.stringify([record?.stableable === true, record?.forSale ?? null]); // Decides which buttons the open Farm menu shows.
+    if (gone.length || set.some(({ record, was }) => !was || offer(record) !== offer(was))) window.CoopFarmAnimals?.refreshViews?.();
     let missing = false;
     for (const { id, record, was } of set) if (!was || looks(record) !== looks(was)) { animals.removeLive(id); missing = true; }
     if (!missing) return;

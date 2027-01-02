@@ -215,6 +215,9 @@ function createWindow() {
     saveBeforeClose: () => saveGameBeforeExit(win), // Existing folder/browser final-save policy remains authoritative.
     authorizeClose: () => { closeAllowed = true; }, // Only a completed save or deliberate override permits closure.
   });
+  // Pages that ask "leave?" cannot show that question here: Electron would just silently stay. Closing saves first (closeGuard),
+  // and the game only leaves a page by itself (joining a friend, loading a save).
+  win.webContents.on('will-prevent-unload', event => event.preventDefault());
   win.once('ready-to-show', () => win.show());
   win.on('page-title-updated', event => { event.preventDefault(); win.setTitle(desktopTitle); });
   win.on('close', event => {

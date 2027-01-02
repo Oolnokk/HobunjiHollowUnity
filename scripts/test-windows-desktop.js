@@ -261,6 +261,8 @@ async function checkFolderPickerPermissions() {
   assert.equal(checkHandler(gameContents, 'fileSystem', GAME_URL, { requestingUrl: 'https://example.invalid' }), false, 'Cross-origin iframe cannot borrow the main window permission');
   assert.equal(checkHandler(foreignContents, 'fileSystem', GAME_URL), false, 'Foreign WebContents cannot borrow folder permission');
   assert.equal(checkHandler(gameContents, 'camera', GAME_URL), false, 'Unlisted permissions remain denied');
+  assert.equal(checkHandler(gameContents, 'loopback-network', GAME_URL), true, 'Online co-op may reach the player’s own server on this computer');
+  assert.equal(checkHandler(gameContents, 'loopback-network', 'https://example.invalid'), false, 'Other origins may not reach local programs');
   let requested = null; // Records Electron permission-request callback results.
   requestHandler(gameContents, 'fileSystem', value => { requested = value; }, { requestingUrl: GAME_URL });
   assert.equal(requested, true);
@@ -631,6 +633,10 @@ async function checkClosePersistence() {
     flushNow: async options => { calls.push(['browser', options.reason]); return { ok: true, captured: true }; },
   }; // Live browser fallback used whenever the folder is not writable.
   const game = { LocalSaveFolder: folder, HobunjiRuntimeSave: runtime, __hobunjiGameStarted: true }; // Game facade provided by the renderer.
+
+  let farmerSaved = false; // The join page (docs/coop.html) has neither a folder nor a live game of its own.
+  const joined = await persistBeforeClose({ HobunjiOnlineJoin: { saveBeforeClose: async () => { farmerSaved = true; } } });
+  assert.deepEqual([joined.ok, joined.mode, farmerSaved], [true, 'joined-game', true], 'Closing while joined sends the farmer’s last save first');
 
   let output = await persistBeforeClose(game);
   assert.equal(output.ok, true);

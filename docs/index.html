@@ -228,7 +228,7 @@
   <!-- Player/companion portrait depth-write ranking, extracted out of game.js;
        must load before game.js, which calls window.AvatarDepthPriority.init(...). -->
   <script src="js/avatar-depth-priority.js?v=20261227a"></script>
-  <script src="js/format-utils.js?v=20270101h474bcf8"></script>
+  <script src="js/format-utils.js?v=20270102h80d11c1"></script>
   <!-- Creature/zone data tables extracted out of game.js; must load before game.js. -->
   <script src="js/creature-zone-data.js?v=20261231hec57f4f"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
@@ -292,7 +292,7 @@
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
   <script src="js/selection-arch-info.js?v=20261228info1"></script> <!-- Readable detail card for the selection arch; ActionArcUI reports to it. -->
-  <script src="js/action-arc-ui.js?v=20261229h2bcafe3"></script>
+  <script src="js/action-arc-ui.js?v=20270102hdf199db"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -347,14 +347,14 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261231h682d63c"></script>
-  <script src="config/scratchbones-config.js?v=20261231h739bc08"></script>
+  <script src="config/scratchbones-config.js?v=20270102h48b3519"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
   <script src="js/pixel-work-yield.js?v=20261231h902430f"></script>
   <script src="js/tool-metal-recolor.js?v=20261227h5ef416d"></script>
-  <script src="js/metal-armor-system.js?v=20261231h4446735"></script>
+  <script src="js/metal-armor-system.js?v=20270102hec8ae2c"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
   <link rel="stylesheet" href="style.css?v=20270101ordersDetails">
@@ -375,7 +375,7 @@
   <script src="js/eye-shapes.js?v=20270102hc341e80"></script>
   <script src="js/custom-eyes.js?v=20270102h6d51f07"></script>
   <script src="js/custom-eyes-controls.js?v=20270102he5efcf6"></script>
-  <script src="js/portrait-utils.js?v=20270101h2d7a30d"></script>
+  <script src="js/portrait-utils.js?v=20270102h9515661"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20270101hdaceccc"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -471,7 +471,7 @@
   <script src="js/ruin-interaction-audio.js?v=20261224hc82b516"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
   <script src="js/interior-door-tiles.js?v=20261225hd5f06c4"></script>
-<script src="js/farmhouse-room-planner.js?v=20261231heeb3a02"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
+<script src="js/farmhouse-room-planner.js?v=20270102hf5bcbd4"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
@@ -533,6 +533,8 @@
        own ?v= token there); it is fetched fresh on every load, like the
        classic-script group manifests, so bumping a save module never has to
        touch this shared page. -->
+  <script src="js/coop-kept-farmers.js?v=1"></script> <!-- Farmers played in a friend's world, put back after a save folder loads. -->
+  <script src="js/coop-join-button.js?v=1"></script> <!-- "Join a friend" in Settings and on the save screens. -->
   <script>document.write('<script src="js/local-save-folder.js?load=' + Date.now() + '"><\/script>');</script>
   <!-- Onboarding overlay -->
   <link rel="stylesheet" href="onboarding.css?v=20261005h64e87e5">
@@ -540,7 +542,7 @@
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20270101h0854005"></script>
   <script src="js/farm-membership.js?v=20261231h2e8dd97"></script>
-  <script src="onboarding.js?v=20270102hd1b779d"></script>
+  <script src="onboarding.js?v=20270102hmerge1"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20270101h8adeb16"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -550,24 +552,24 @@
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
   <script src="js/remote-player-state.js?v=20270101h252572f"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
-  <script src="js/coop-shoulder-pets.js?v=1"></script> <!-- The animal on another co-op player's shoulder. Driven by remote-player-avatar.js, initialised by game.js. -->
+  <script src="js/coop-shoulder-pets.js?v=20270101h24a8429"></script> <!-- The animal on another co-op player's shoulder. Driven by remote-player-avatar.js, initialised by game.js. -->
   <script src="js/remote-player-avatar.js?v=20270101he66d827"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
-  <script src="js/player-pose-stream.js?v=1"></script> <!-- One player's drawn pose as data (body, hands, held weapon/item), for the other co-op windows. Initialised by game.js. -->
+  <script src="js/player-pose-stream.js?v=20270101h5a0fd89"></script> <!-- One player's drawn pose as data (body, hands, held weapon/item), for the other co-op windows. Initialised by game.js. -->
   <script src="js/coop-background.js?v=1"></script> <!-- Keeps a co-op window going while it is hidden. Inert without a co-op session. -->
   <script src="js/coop-webrtc.js?v=1"></script> <!-- Direct connection to another computer, invite/reply codes, and cleaning of what it sends. Inert until used. -->
   <script src="js/coop-relay.js?v=1"></script> <!-- Co-op through the server program on the host's own computer. -->
-  <script src="js/coop-online.js?v=1"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
+  <script src="js/coop-online.js?v=20270102hf63b139"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-indoors.js?v=1"></script> <!-- Caves, mines, forts and ruins shared by the co-op windows in them: which build of a floor, rocks, holes, puzzles, levers. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
-  <script src="js/coop-farm-objects.js?v=1"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
-  <script src="js/coop-farm-animals.js?v=1"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
+  <script src="js/coop-farm-objects.js?v=20270101h7cc90d7"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
+  <script src="js/coop-farm-animals.js?v=20270101hf888df4"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
   <script src="js/coop-farm-buildings.js?v=1"></script> <!-- A co-op guest working the larger farm buildings. Initialised by game.js; asked by farm-production.js, answered through coop-farm-objects.js. -->
   <script src="js/coop-world.js?v=1"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
-  <script src="js/coop-session.js?v=1"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
+  <script src="js/coop-session.js?v=20270101hf8a1f1e"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
   <script src="js/coop-ui.js?v=1"></script> <!-- Co-op badge + Settings buttons; starts ?coop=host / ?coop=join. -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
@@ -700,7 +702,7 @@
        window.FarmAnimals.init(...) during its own setup. -->
   <script src="js/farm-production.js?v=20270101hb3b964e"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261231h6374fdb"></script>
+  <script src="js/farm-layout-editor.js?v=20270102hfa43e06"></script>
   <script src="js/world-meta-store.js?v=20270101h4c94a9b"></script>
   <script src="js/farm-animals.js?v=20270101h4351541"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
@@ -995,8 +997,8 @@
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
   <script src="js/vehicles/wagon-upgrades.js?v=20261231h6be73b6"></script> <!-- Upgrade catalog, blast health, repair rules. -->
   <script src="js/combat/coop-combat.js?v=1"></script> <!-- Co-op: traps, barricades, flasks, ground fire and blasts in every window of an area. Driven by coop-session.js. -->
-  <script src="js/vehicles/coop-wagons.js?v=1"></script> <!-- Co-op: who runs each wagon, riders, cargo and enemy wagons between windows. Driven by coop-session.js. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231h987a41c"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/coop-wagons.js?v=20270101hf086268"></script> <!-- Co-op: who runs each wagon, riders, cargo and enemy wagons between windows. Driven by coop-session.js. -->
+  <script src="js/vehicles/wagon-prototype.js?v=20270102haf3f1b9"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/enemy-wagons.js?v=20270101h23fe500"></script> <!-- Bandit crews that hunt on wagons. -->
   <script src="js/vehicles/wagon-garage.js?v=20270101h63ec09b"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
@@ -1021,7 +1023,7 @@
        Mine floors, where player death destroys an underground camp.
        Self-contained aside from deps injected via init(); must load before game.js, which calls
        window.WildernessCampfire.init(...) during its own setup. -->
-  <script src="js/wilderness-campfire.js?v=20261227h9bfe350"></script>
+  <script src="js/wilderness-campfire.js?v=20270102hf3caab0"></script>
   <!-- Per-tile grid water simulation (rain/absorption/flow/siltation) and
        the merged dynamic-water mesh renderer (window.WaterSystem). Must
        load before game.js — unusually early among these, in fact: game.js
@@ -1061,7 +1063,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20270101h87b68d1"></script>
+  <script src="js/farm-panel.js?v=20270101h616dd3f"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1193,13 +1195,13 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=20261231h5910018"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20270101hba2b662"></script>
-  <script src="js/crate-piles.js?v=20270102h5aa87ac"></script>
-  <script src="js/persistent-burdens.js?v=0"></script>
-  <script src="js/burden-deliveries.js?v=0"></script>
+  <script src="js/shattercasks.js?v=20270102h3d4d438"></script>
+  <script src="js/crate-piles.js?v=20261230ha2a59f0"></script>
+  <script src="js/persistent-burdens.js?v=20270102he2e5ebb"></script>
+  <script src="js/burden-deliveries.js?v=20270102h8c9c028"></script>
   <script src="js/trade-barrels.js?v=20270101h3576467"></script>
   <script src="js/orders-panel.js?v=20270101h1370cbb"></script> <!-- Orders tab: active orders, unread/read letters. -->
-  <script src="js/barrel-raiders.js?v=0"></script>
+  <script src="js/barrel-raiders.js?v=20270102h79cac90"></script>
   <script src="js/hronal-witch-bombs.js?v=20270101h612e375"></script>
   <script src="js/pingdort-flocks.js?v=20261231hf2dd5a5"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
@@ -2270,9 +2272,10 @@
           <div class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Play online with a friend</div>
-              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open; it may be in the background.</div>
+              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open; it may be in the background. Or join a friend with the invite link they sent you; your game is saved first.</div>
             </div>
             <button type="button" id="coopInviteBtn" class="settings-small-btn">Invite</button>
+            <button type="button" id="coopJoinBtn" class="settings-small-btn">Join a friend</button>
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
@@ -3427,7 +3430,7 @@
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
-  <script src="js/loading-screen-runtime.js?v=20261228hb8cecc1"></script>
+  <script src="js/loading-screen-runtime.js?v=20270101h583faf0"></script>
   <script id="hobunjiBootHandoff">
     // If the lore loader is late or failed, keep the diagnostic splash only
     // until another real foreground (save menu, recovery gate, game) exists.
@@ -3573,7 +3576,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20270101h50549bb"></script>
+  <script src="game.js?v=20270102hc35e6f8"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

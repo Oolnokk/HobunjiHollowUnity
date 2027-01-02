@@ -174,6 +174,22 @@ function enterWall(w) {
   assert.equal(w.api.wallSession, null);
 }
 
+// Personal cargo reduces voluntary climbing speed but leaves the wall's real timing intact.
+{
+  const measure = ratio => {
+    const w = setup();
+    w.win.Shattercasks = { tradeCargoSpeedMultiplier: () => ratio };
+    enterWall(w); w.input.x = 1;
+    const start = w.api.wallSession.s;
+    w.step(0.1);
+    return w.api.wallSession.s - start;
+  };
+  const full = measure(1);
+  assert(full > 0);
+  assert(Math.abs(measure(0.5) - full*0.5) < 1e-8);
+  assert(Math.abs(measure(0.25) - full*0.25) < 1e-8);
+}
+
 // --- Descend from the top --------------------------------------------------
 {
   const w = setup({ attach: { angle: Math.PI } });

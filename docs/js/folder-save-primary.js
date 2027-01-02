@@ -38,6 +38,7 @@
     if (guarded) return guarded;
     return withFolderLock(async () => {
     const result = await rawLoadFromFolder(...args);
+    if (folderActionSucceeded(result) && window.CoopKeptFarmers?.restore()) result.changed = true; // Progress made in a friend's world.
     if (result && typeof result.message === 'string') {
       result.message = result.message.replace(/\s*Reload the page to apply it\.?\s*$/i, '');
     }

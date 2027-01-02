@@ -192,7 +192,7 @@
     for (const record of saved()?.list?.() || []) {
       const delivery = deliveryFor(record), point = delivery && where(delivery.pointId);
       if (point?.area === zoneId) mark('delivery:' + delivery.pointId, 'Drop-off: ' + label(delivery.pointId), point.x, point.z, '◎', '#fbbf24');
-      const name = record.kind === CARGO_KIND ? record.label || 'delivery crate' : 'barrel';
+      const name = record.kind === CARGO_KIND ? record.label || 'delivery crate' : (record.data?.container === 'crate' ? 'crate' : 'barrel');
       if (record.dropped && record.where === 'ground' && record.at.area === zoneId) mark('lost:' + record.id, `Your ${name} (left behind)`, record.at.x, record.at.z, '◆', '#d08a46');
       if (record.where === 'camp' && record.camp?.zoneId === zoneId && mail.has(record.sighting)) {
         const layout = record.camp.key ? null : deps.layout(zoneId); // No camp picked yet: only the region is known.

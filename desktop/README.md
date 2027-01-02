@@ -106,6 +106,15 @@ developer-approved tester distribution, **not access-controlled**: anybody with
 a public release URL can download that installer. Both editions are unsigned;
 Windows SmartScreen warnings remain possible.
 
+## Playing online with a friend
+
+- **Hosting:** load your world, Settings → **Play online with a friend** → *Invite*. The link opens the web version of the game
+  in your friend's browser. Friends who have the app can paste it there instead.
+- **Joining:** **Join a friend** on the first save screen or in Settings, then paste the link. *← Back to my own farm* returns.
+  Your farmer's progress goes into your own saves; your save folder gets it once your own game has loaded again.
+- **My own server** (`server/README.md`) works as in a browser. The app asks no permission for it.
+- Everyone needs the same version. The website, the app and the Friends Edition are published separately, so update before you play.
+
 ## Using your existing Google Drive save directory
 
 1. Use Google Drive for Desktop to ensure your game save folder is locally
