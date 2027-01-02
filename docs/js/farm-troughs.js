@@ -448,8 +448,8 @@
 (() => {
   'use strict';
   if (window.LivestockNursery) return;
-  const nurserySrc = 'js/livestock-nursery.js?v=20270101hc721ed2';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20270102h43b506b';
+  const nurserySrc = 'js/livestock-nursery.js?v=20270102barnLogs2';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20270102barnLogs2';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);
