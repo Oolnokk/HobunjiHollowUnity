@@ -346,7 +346,6 @@
     // unscaled shoulders and the side-specific anatomical limits separately.
     const math = window.HOBUNJI_ATTACHMENT_RIG_MATH;
     const rawHandY = Number(options.baseY) - (Number(options.floorY) || 0);
-    const posteriorY = math?.characterPosteriorY?.(shoulders.profile?.posteriorRule, options.modelHeight, rawHandY); // Unscaled, floor-relative hip for posterior-relative grips.
     const avatar = options.gripAvatar; // Actual built avatar, when available; its individual dimensions supersede adult defaults.
     const data = avatar?.userData;
     const sideLength = side => validScale(math?.characterArmLength?.(shoulders.profile, options.modelHeight,
@@ -366,7 +365,7 @@
       const measured = validScale(data?.armLengthBySide?.[side]);
       return { x:anchor.x, y:anchor.y, z:anchor.z, reach:measured ?? (mean ? reach*length/mean : reach) };
     }
-    return { midX, midY, midZ, posteriorY, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius,
+    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius,
       left: arm('left', left, leftLength),
       right: arm('right', right, rightLength),
       scale: referenceRadius > 0 ? diameter / (2 * referenceRadius) : null };
@@ -944,7 +943,7 @@
   // The percent envelope stays portable; the resolved translation respects
   // the owning arm. Measure in unscaled anatomical space, so unequal X/Y
   // character scaling cannot produce a longer diagonal arm.
-  function constrainMaterialGrip(point, options, frame, orbit, side, debug) {
+  function constrainMaterialGrip(point, options, frame, orbit, side, debug, unlimited = false) {
     if (debug) {
       debug.side = side;
       debug.requested = writePoint(debug.requested, point.x, point.y, point.z);
@@ -971,7 +970,7 @@
           distance = length;
           reach = liveReach;
           source = 'live-hand-rig';
-          if (distance > reach) {
+          if (distance > reach && !unlimited) {
             const ratio = reach / distance;
             scratch.grip.set(shoulder.x+dx*ratio, shoulder.y+dy*ratio, shoulder.z+dz*ratio);
             liveRig.parent.localToWorld(scratch.grip);
@@ -993,7 +992,7 @@
       distance=Math.hypot((dx*c-dz*n)/frame.rigX,dy/frame.rigY,(dx*n+dz*c)/frame.rigX);
       reach=anchor.reach;
       source='attachment-profile';
-      if(distance>reach){
+      if(distance>reach&&!unlimited){
         const ratio=reach/distance;
         writePoint(point,sx+dx*ratio,sy+dy*ratio,sz+dz*ratio);
       }
@@ -1002,8 +1001,8 @@
       debug.source=source;
       debug.armLength=reach;
       debug.requestedLength=distance;
-      debug.resolvedLength=Math.min(distance,reach);
-      debug.clamped=distance>reach;
+      debug.resolvedLength=unlimited?distance:Math.min(distance,reach);
+      debug.clamped=distance>reach&&!unlimited;
       debug.resolved=writePoint(debug.resolved,point.x,point.y,point.z);
     }
   }
@@ -1022,28 +1021,20 @@
     frame.space?.localToWorld(point);
     return true;
   }
-  // Posterior-relative ranged grips (crossbow, scatterbow) hang from the hip
-  // instead of scaling a Mao'ao hand offset by arm reach, because the weapon
-  // keeps its size on every body: a scaled-down offset drags a full-size stock
-  // through a small torso. Channels, in the pose's own facing frame:
-  //   x  world units sideways from the gripping hand's own shoulder (negative = away from the body on the right)
-  //   y  fraction of the hip-to-shoulder height above the hip
-  //   z  world units in front of the shoulder
-  // The arm-reach limit still applies to the result. Only placement is
-  // posterior-relative; aiming stays with the reticle frame of the caller.
-  function isPosteriorGrip(pose,options) {
-    return pose?.posteriorRelative===true && options.gripContext==='ranged';
-  }
-  const posteriorGripScratch={};
-  function posteriorGripFrame(options,anatomy,orbit,offhand) {
-    if(!Number.isFinite(anatomy.posteriorY))return null;
-    const anchor=offhand?anatomy.left:anatomy.right;
-    const f=posteriorGripScratch;
-    f.x=(anchor.x-anatomy.midX)*anatomy.rigX; // Relative to the orbit centre, in facing axes.
-    f.z=(anchor.z-anatomy.midZ)*anatomy.rigX;
-    f.hipY=(Number(options.floorY)||0)+anatomy.posteriorY*anatomy.rigY;
-    f.rise=orbit.center.y+(anchor.y-anatomy.midY)*anatomy.rigY-f.hipY;
-    return Math.abs(f.rise)>1e-6?f:null;
+  // Bows keep their full size on every body, so their spacing must not shrink
+  // with arm length: a short-armed creature would hold the stock inside itself.
+  // These grips sit at least as far out as the Mao'ao authoring rig puts them,
+  // plus this many world units straight ahead, and may exceed the arm's reach.
+  const BODY_STANDOFF=Object.freeze({crossbow:0.1,scatterbow:0.1});
+  const standoffScratch={};
+  function gripStandoff(options,orbit) {
+    if(options.gripContext!=='ranged'||options.gripOffhand)return null;
+    const key=gripApi()?.toolKeyFor?.(options.gripToolKey)||options.gripToolKey;
+    const calibration=Object.hasOwn(BODY_STANDOFF,key)?canonicalGripCalibrationFor(key,'ranged',1,false):null;
+    if(!calibration)return null;
+    standoffScratch.unit=Math.max(orbit.radius/100,calibration.unitsPerPercent); // Sideways and forward only; height still follows the body.
+    standoffScratch.forward=BODY_STANDOFF[key];
+    return standoffScratch;
   }
   function projectGripPose(point,options={},cache=null) {
     if(cache)cache.gripPercentActive=false;
@@ -1051,13 +1042,12 @@
     if(!options.counterpart)clearGripProjection(owner);
     if(!point)return false;
     const pose=options.gripPose, key=options.gripToolKey;
-    const posterior=isPosteriorGrip(pose,options);
-    if(!pose||!key||pose.headRelative||(pose.posteriorRelative&&!posterior))return false;
+    if(!pose||!key||pose.headRelative||pose.posteriorRelative)return false;
     const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
     const mirror=options.gripMirrorBlend??pose.mirrorBlend??1;
-    const percent=posterior?null:canonicalPercentForPose(pose,key,context,mirror,offhand,gripPercentScratch);
-    if(!percent&&!posterior)return false;
-    if(percent){percent.x=boundedGrip(percent.x);percent.y=boundedGrip(percent.y);percent.z=boundedGrip(percent.z);}
+    const percent=canonicalPercentForPose(pose,key,context,mirror,offhand,gripPercentScratch);
+    if(!percent)return false;
+    percent.x=boundedGrip(percent.x);percent.y=boundedGrip(percent.y);percent.z=boundedGrip(percent.z);
     const grip=resolvedGrip(key,context,options.speciesId,options.gender,offhand);
     if(!grip)return false;
     const local=rotatedGripForPose(grip,gripAngles(options.gripTargetPose||pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
@@ -1070,13 +1060,10 @@
     if(!anatomy)return false;
     const orbit=shoulderOrbitGeometry(options,anatomy);
     const unit=orbit.radius/100;
-    if(posterior){
-      const hip=posteriorGripFrame(options,anatomy,orbit,offhand);
-      if(!hip)return false;
-      const px=hip.x+(Number(pose.x)||0),pz=hip.z+(Number(pose.z)||0);
-      if(!writePoint(point,orbit.center.x+px*c+pz*n,hip.hipY+(Number(pose.y)||0)*hip.rise,orbit.center.z-px*n+pz*c))return false;
-    } else if(!writePoint(point,orbit.center.x+(percent.x*c+percent.z*n)*unit,
-      orbit.center.y+percent.y*unit,orbit.center.z+(-percent.x*n+percent.z*c)*unit))return false;
+    const standoff=gripStandoff(options,orbit),flatUnit=standoff?standoff.unit:unit;
+    const side=percent.x*flatUnit,ahead=percent.z*flatUnit+(standoff?standoff.forward:0);
+    if(!writePoint(point,orbit.center.x+side*c+ahead*n,
+      orbit.center.y+percent.y*unit,orbit.center.z-side*n+ahead*c))return false;
     let ownerFrame=null; // One diagnostic record per holder; independent offhand samples use their own cache.
     if(!options.counterpart && owner?.isVector3){
       ownerFrame=holderFrames.get(owner);
@@ -1086,7 +1073,7 @@
       }
     }
     const debug=cache?(cache.gripReach||={}):ownerFrame?.reach;
-    constrainMaterialGrip(point,options,anatomy,orbit,offhand?'left':'right',debug);
+    constrainMaterialGrip(point,options,anatomy,orbit,offhand?'left':'right',debug,!!standoff);
     if(!writePoint(point,point.x-local.x,point.y-local.y,point.z-local.z))return false;
     if(cache)cache.gripPercentActive=true;
     if(ownerFrame){
@@ -1104,20 +1091,8 @@
   // with the existing path/timing/undo code; the stored percent export is the
   // same point independent of which species is being previewed.
   function readCanonicalGripPose(point,pose,options,out=null) {
-    const posterior=isPosteriorGrip(options.gripPose,options);
-    if(!pose||pose.headRelative||(pose.posteriorRelative&&!posterior))return null;
+    if(!pose||pose.headRelative||pose.posteriorRelative)return null;
     const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
-    if(posterior){ // Exact inverse of the hip placement (before the reach limit, which has none).
-      const grip=resolvedGrip(options.gripToolKey,context,options.speciesId,options.gender,offhand);
-      const anatomy=grip&&shoulderOrbitFrame(options,null);
-      const orbit=anatomy&&shoulderOrbitGeometry(options,anatomy);
-      const hip=orbit&&posteriorGripFrame(options,anatomy,orbit,offhand);
-      const local=hip&&rotatedGripForPose(grip,gripAngles(pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
-      if(!local)return null;
-      const yaw=Number(options.yawRad)||0,c=Math.cos(yaw),n=Math.sin(yaw);
-      const dx=point.x-orbit.center.x,dz=point.z-orbit.center.z;
-      return writePoint(out,dx*c-dz*n+local.x-hip.x,(point.y+local.y-hip.hipY)/hip.rise,dx*n+dz*c+local.z-hip.z);
-    }
     const calibration=canonicalGripCalibrationFor(options.gripToolKey,context,options.gripMirrorBlend??1,offhand);
     const grip=resolvedGrip(options.gripToolKey,context,options.speciesId,options.gender,offhand);
     if(!calibration||!grip)return null;
@@ -1128,6 +1103,11 @@
     local.x=x*c+z*n;local.z=-x*n+z*c;
     const percent=gripOrbitPercentFromHolder(point,options,local,gripPercentScratch);
     if(!percent)return null;
+    const orbit=shoulderOrbitGeometry(options),standoff=orbit&&gripStandoff(options,orbit);
+    if(standoff){ // Undo projectGripPose's fixed spacing.
+      const unit=orbit.radius/100;
+      percent.x*=unit/standoff.unit;percent.z=(percent.z*unit-standoff.forward)/standoff.unit;
+    }
     angles.x=boundedGrip(percent.x);angles.y=boundedGrip(percent.y);angles.z=boundedGrip(percent.z);
     return orbitPercentToLegacyPose(angles,calibration,out);
   }

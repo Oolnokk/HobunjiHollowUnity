@@ -318,7 +318,6 @@
     mergeChannels(_returnNeutral, _neutral, pose.returnNeutral);
     const scale = Number(_neutral.scale);
     out.headRelative = pose.headRelative === true || pose.neutral?.headRelative === true;
-    out.posteriorRelative = pose.posteriorRelative === true || pose.neutral?.posteriorRelative === true; // Hip-anchored grip placement (species-pose-scaling.js projectGripPose).
     out.scale = Number.isFinite(scale) ? Math.max(0.1, scale) : 1;
 
     // The hand attachment is part of a true midline flip: it stays on the attack
@@ -370,7 +369,6 @@
     out.mirrorBlend = 1;
     out.hasMirrorSequence = false;
     out.headRelative = false;
-    out.posteriorRelative = false;
     return out;
   }
 
@@ -395,7 +393,6 @@
     out.mirrorBlend = dir;
     out.hasMirrorSequence = false;
     out.headRelative = false;
-    out.posteriorRelative = false;
     return out;
   }
 

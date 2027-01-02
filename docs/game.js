@@ -28412,11 +28412,9 @@
         _toolPoseCentroidDebug.reticleTargetWorld = reticleFrame?.target ? { ...reticleFrame.target } : null;
         if (Math.abs(pitch) < 1e-8) return point;
 
-        // A hip-anchored bow tilts about the trigger hand, which stays at the hip; everything else orbits the body centroid.
-        const hipGrip = gripPose?.posteriorRelative && _playerPoseFrameCache.gripPercentActive ? _playerPoseFrameCache.gripReach?.resolved : null;
-        const pivotX = hipGrip ? hipGrip.x : Number.isFinite(reticleFrame?.pivotX) ? reticleFrame.pivotX : playerMesh.position.x;
-        const pivotY = hipGrip ? hipGrip.y : Number.isFinite(reticleFrame?.pivotY) ? reticleFrame.pivotY : playerMesh.position.y;
-        const pivotZ = hipGrip ? hipGrip.z : Number.isFinite(reticleFrame?.pivotZ) ? reticleFrame.pivotZ : playerMesh.position.z;
+        const pivotX = Number.isFinite(reticleFrame?.pivotX) ? reticleFrame.pivotX : playerMesh.position.x;
+        const pivotY = Number.isFinite(reticleFrame?.pivotY) ? reticleFrame.pivotY : playerMesh.position.y;
+        const pivotZ = Number.isFinite(reticleFrame?.pivotZ) ? reticleFrame.pivotZ : playerMesh.position.z;
         const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw); // Reticle-right axis: the pitch rotation axis for the entire scaled orbit.
         const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw); // Reticle-forward axis points horizontally toward the reticle.
         const dx = point.x - pivotX, dy = point.y - pivotY, dz = point.z - pivotZ; // Already species/gender-scaled centroid-relative weapon vector.
