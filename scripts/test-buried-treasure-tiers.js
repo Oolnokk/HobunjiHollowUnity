@@ -123,6 +123,16 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const placement = persist.get(mapId).placements[0]; // Reads the actual saved placement, not test-generated loot.
   return {
     api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls, trinketCapacity, manualRolls,
+    enableJumpRolls(draws) {
+      const upgrades = require('../docs/js/vehicles/wagon-upgrades.js'); // Real tier odds, with a deterministic independent draw stream.
+      const calls = []; // Tracks attempts made by the actual chest action.
+      context.window.WagonGarage = { rollJumpBlueprintItem(tier) {
+        calls.push(tier);
+        const entry = upgrades.rollJumpBlueprint(tier, new Set(), inventory, () => draws.shift() ?? .99);
+        return entry ? { [upgrades.blueprintKey(entry.id)]: 1 } : null;
+      } };
+      return calls;
+    },
     setLootRandom(value) { lootRandom = value; },
     setComboChance(value) { comboChance = value; },
     setTownValue(value) { townValue = value; },
@@ -215,6 +225,41 @@ const noBonus = harness(0);
 noBonus.dig().onAction('obj_open_treasure_chest');
 noBonus.started[0].onSuccess({bonusDrops:0});
 assert.equal(noBonus.manualRolls.length,0,'ordinary chest opening does not reroll its saved manual');
+
+// Exercise the real chest success callback and production jump probability table.
+const jumpUpgrades = require('../docs/js/vehicles/wagon-upgrades.js');
+for (const [roll, tier, id] of [[0,1,'jump-springs-1'],[.62,2,'jump-springs-1'],[.87,3,'jump-springs-2'],[.97,4,'jump-springs-3']]) {
+  const key = jumpUpgrades.blueprintKey(id); // Expected physical blueprint for this chest tier.
+  for (const scenario of [
+    { bonus:0, draws:[0], calls:0, expected:0 },
+    { bonus:4, draws:[.99,.99,.99,.99], calls:4, expected:0 },
+    { bonus:4, draws:[jumpUpgrades.JUMP_CHANCE[tier],0,0,0], calls:2, expected:1 },
+    { bonus:4, draws:[0,0,0,0], calls:0, expected:1, base:true },
+    { bonus:4, draws:[0,0,0,0], calls:4, expected:999, capped:true },
+    { bonus:99, draws:[.99,.99,.99,.99,0], calls:4, expected:0 },
+  ]) {
+    const h = harness(roll); // New chest with persisted base loot and real lock callback.
+    if (scenario.base) h.placement.loot.wagonBlueprintKey = key;
+    if (scenario.capped) h.inventory[key] = 999;
+    const calls = h.enableJumpRolls(scenario.draws.slice());
+    h.setComboChance(.15);
+    h.setLootRandom(.01);
+    const chest = h.dig();
+    chest.onAction('obj_open_treasure_chest');
+    assert.equal(calls.length,0,'opening the minigame cannot roll bonus blueprints');
+    h.started[0].onSuccess({bonusDrops:scenario.bonus});
+    assert.deepEqual(calls,Array(scenario.calls).fill(tier));
+    assert.equal(h.inventory[key] || 0,scenario.expected);
+    if (scenario.bonus >= 2) {
+      assert.equal(h.inventory.combatManualComboWhirl,1,'blueprints do not consume manual bonuses');
+      assert.equal(h.inventory.combatManualComboCyclone,1);
+    }
+    assert.equal(h.flushed.length,1);
+    h.started[0].onSuccess({bonusDrops:4});
+    assert.equal(h.inventory[key] || 0,scenario.expected,'stale callback cannot duplicate blueprint');
+    assert.equal(calls.length,scenario.calls);
+  }
+}
 
 const fullMetals = harness(0.999); // An earned material bonus must not vanish when its corresponding Pack stack is full.
 fullMetals.dig().onAction('obj_open_treasure_chest');
