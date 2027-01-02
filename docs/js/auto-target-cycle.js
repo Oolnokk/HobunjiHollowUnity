@@ -139,16 +139,20 @@
   // Soft assist: the selection drifts to a clearly better opening and the camera only nudges. game.js gathers the
   // facts (distance, bearing, visibility) and applies the result; everything here is arithmetic on those.
   const SOFT = Object.freeze({
+    pullStrength: 0.4, // Share of full tracking speed the assist turns the camera with.
     switchMargin: 0.3, // A challenger must score this much better than the current target.
     switchCooldownS: 0.35, // Shortest time between two automatic switches.
     pinS: 2.5, // A flicked/cycled/dragged pick is left alone this long.
     lookYieldS: 0.6, // Camera assist stays off this long after the player turns the camera.
-    lookThresholdDeg: 0.3, // Per-frame camera change that counts as the player's own.
+    lookThresholdDeg: 0.05, // Per-frame camera change that counts as the player's own; low, so slow fine aim registers.
+    leadMaxRad: 20 * Math.PI / 180, // Furthest the player can hold the reticle off the target (leading a shot or lunge).
+    leadDeadZoneRad: Math.PI / 180, // A held lead is followed closely, not loosely.
     yawDeadZoneRad: 10 * Math.PI / 180, pitchDeadZoneRad: 2 * Math.PI / 180,
     bearingWeight: 0.6, // Score per 90 degrees away from camera forward; distance costs 1.0 per full range.
     openingBonus: 0.35, // A floored enemy is worth switching to.
   });
   let clockS = 0, pinnedUntilS = 0, switchAfterS = 0, lookUntilS = 0, assistYawDeg = null, assistPitchDeg = null;
+  let inputYawDeg = 0, inputPitchDeg = 0, leadTarget = null, leadYaw = 0, leadPitch = 0, leadHeld = false;
   const soft = {
     CONFIG: SOFT,
     // assistedYawDeg is what the assist itself left last frame; any other movement is the player looking around.
@@ -160,34 +164,50 @@
       clockS += Math.max(0, Math.min(0.1, Number(dt) || 0));
       const yawMoved = assistYawDeg !== null && Math.abs(((yawDeg - assistYawDeg + 540) % 360) - 180) > SOFT.lookThresholdDeg;
       const pitchMoved = pitchDeg !== null && assistPitchDeg !== null && Math.abs(pitchDeg - assistPitchDeg) > SOFT.lookThresholdDeg;
-      if (yawMoved || pitchMoved) {
-        lookUntilS = clockS + SOFT.lookYieldS;
-        pinnedUntilS = 0; // Looking away overrides an earlier pick.
-      }
+      if (yawMoved || pitchMoved) lookUntilS = clockS + SOFT.lookYieldS;
+      inputYawDeg = yawMoved ? ((yawDeg - assistYawDeg + 540) % 360) - 180 : 0;
+      inputPitchDeg = pitchMoved ? pitchDeg - assistPitchDeg : 0;
       assistYawDeg = yawDeg;
       if (pitchDeg !== null) assistPitchDeg = pitchDeg;
     },
+    // The player's camera input, kept as an offset from the tracked target: the lock follows the target and the
+    // player decides how far ahead of it to sit. Looking around never switches or drops the target.
+    lead(target) {
+      const max = SOFT.leadMaxRad, rad = Math.PI / 180;
+      const add = (value, deg) => Math.max(-max, Math.min(max, value + deg * rad));
+      if (target !== leadTarget) { leadTarget = target; leadYaw = leadPitch = 0; leadHeld = false; }
+      else if (inputYawDeg || inputPitchDeg) {
+        leadYaw = add(leadYaw, inputYawDeg);
+        leadPitch = add(leadPitch, inputPitchDeg);
+        leadHeld = true;
+        soft.pin(); // Aiming at this one.
+      }
+      inputYawDeg = inputPitchDeg = 0;
+      return { yaw: leadYaw, pitch: leadPitch, held: leadHeld };
+    },
+    leadYaw: () => (leadTarget ? leadYaw : 0),
     noteAssist(yawDeg, pitchDeg) { assistYawDeg = yawDeg; if (pitchDeg !== undefined) assistPitchDeg = pitchDeg; },
     looking: () => clockS < lookUntilS,
     pin() { pinnedUntilS = clockS + SOFT.pinS; },
     // Attacking a held pick keeps it held: the countdown restarts once the swing ends.
     extendPin() { if (clockS < pinnedUntilS) pinnedUntilS = clockS + SOFT.pinS; },
-    reset() { pinnedUntilS = switchAfterS = lookUntilS = 0; assistYawDeg = assistPitchDeg = null; },
-    // sample(c) returns { distance01, bearingRad, visible, opening, threat, cueTier } or null when c is not a candidate.
-    // cueTier (Quick Attack reticle: 0 none, 1 floating, 2 spinning) outranks every other consideration.
+    reset() { pinnedUntilS = switchAfterS = lookUntilS = 0; assistYawDeg = assistPitchDeg = leadTarget = null; inputYawDeg = inputPitchDeg = 0; },
+    // sample(c) returns { distance01, bearingRad, visible, onScreen, opening, threat, cueTier } or null when c is not a candidate.
+    // cueTier (Quick Attack reticle: 0 none, 1 floating, 2 spinning) outranks every other consideration
+    // among on-screen enemies. An automatic switch never picks one the player cannot see on screen.
     choose(current, candidates, sample) {
       if (!current || clockS < pinnedUntilS) return current;
       const now = sample(current);
       if (!now) return current;
       const score = s => Math.abs(s.bearingRad) / (Math.PI / 2) * SOFT.bearingWeight + s.distance01 - (s.opening ? SOFT.openingBonus : 0);
-      const nowTier = now.visible ? now.cueTier || 0 : 0;
+      const nowTier = now.visible && now.onScreen ? now.cueTier || 0 : 0;
       const coolingDown = clockS < switchAfterS; // A better reticle may still interrupt: those windows are brief.
       let best = current, bestTier = nowTier;
       let bestScore = now.visible ? score(now) - SOFT.switchMargin : Infinity; // A hidden target yields to any visible one.
       for (const c of candidates) {
         if (c === current) continue;
         const s = sample(c);
-        if (!s || !s.visible) continue;
+        if (!s || !s.visible || !s.onScreen) continue;
         const tier = s.cueTier || 0, value = score(s);
         if (tier < bestTier) continue;
         // Within a tier: respect the cooldown and margin, and never drift from an attacker to passive prey.
@@ -198,7 +218,8 @@
       return best;
     },
     deadZone: (errorRad, zoneRad) => Math.sign(errorRad) * Math.max(0, Math.abs(errorRad) - zoneRad),
-    // Camera turn toward the target (positive turns right) that never pushes an enemy already on screen off it.
+    // Camera turn toward the target (positive turns right) that avoids pushing an enemy already on screen off it.
+    // When the target and the others cannot share the screen the target wins: stopping partway aims at nothing.
     limitYaw(turnRad, otherBearingsRad, halfViewRad) {
       let low = -Math.PI, high = Math.PI;
       for (const bearing of otherBearingsRad) {
@@ -206,7 +227,8 @@
         low = Math.max(low, bearing - halfViewRad);
         high = Math.min(high, bearing + halfViewRad);
       }
-      return Math.max(low, Math.min(high, turnRad));
+      const limited = Math.max(low, Math.min(high, turnRad));
+      return Math.abs(turnRad - limited) <= Math.max(0, halfViewRad - SOFT.yawDeadZoneRad) ? limited : turnRad;
     },
   };
 

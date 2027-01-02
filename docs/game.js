@@ -6793,6 +6793,7 @@
       let mobileAutoLookFrame = -1; // Prevents multiple camera pose updates from applying the same smoothing step.
       let mobileAutoBlockedTarget = null; // Tracks only uninterrupted obstruction of the current lock.
       let mobileAutoBlockedS = 0; // Grace time before an unreachable lock yields to manual aim.
+      let mobileAutoLead = { yaw: 0, pitch: 0, held: false }; // Player-held aim offset from the locked target (AutoTargetCycle.soft.lead).
       let mobileAutoElevation = 0; // Debug: world-space target height relative to player body center.
       let mobileAutoCameraTarget = null; // Creature actually driving the current camera pose.
       let mobileAutoLungeHoldFrom = null; // Player position at the previous held frame of a lunge.
@@ -6813,6 +6814,7 @@
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
         mobileAutoElevatedTarget = mobileAutoBlockedTarget = mobileAutoCameraTarget = null;
+        mobileAutoLead = { yaw: 0, pitch: 0, held: false };
         mobileAutoLookInitialized = false;
         mobileAutoBlockedS = 0;
         mobileAutoTrackingFrame = -1;
@@ -6891,7 +6893,9 @@
         soft.watchLook(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg, dt); // Pitch input yields assist too, not just yaw.
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target && !window.AutoTargetCycle?.killPause.pending()) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
-        const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
+        const suppressed = !autoTargetPlatformAllowed() || !target
+          || (manualCombatReticleAim() && mobileAutoElevatedTarget !== target) // An elevated view stays up while the attack button aims; dropping it loses the bird.
+          || menuOpen || dialogueOpen || sitInteraction
           || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
           || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
           || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
@@ -6928,12 +6932,7 @@
         // view into the legacy orbit controller creates a false angular error.
         if (mobileAutoElevatedTarget && mobileAutoElevatedTarget !== target) mobileAutoElevatedTarget = target;
         camera.updateMatrixWorld?.();
-        if (soft.looking() && Math.abs(autoTargetViewBearing(target)) > autoTargetViewHalfAngle()) { // Turned away from it: let go.
-          manualAutoTarget = null;
-          invalidateAutoTargetCache();
-          resetAutoTargetCameraTracking();
-          return;
-        }
+        mobileAutoLead = soft.lead(target);
         mobileAutoCameraTarget = target;
         mobileAutoTrackingFrame = gameFrameSerial;
         // The legacy orbit can center ground targets, but an elevated target can
@@ -6947,13 +6946,13 @@
           const distanceTiles = Math.hypot(horizontalTiles, mobileAutoElevation);
           const combat = window.Combat;
           const speed = 1.75 - 0.25 / (1 + distanceTiles);
-          const multiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * speed;
-          mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / speed;
+          const multiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * speed * soft.CONFIG.pullStrength;
+          mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / (speed * soft.CONFIG.pullStrength);
           // Directly overhead/underfoot has no stable ground bearing. Preserve
           // azimuth rather than spinning the player around an arbitrary heading.
           if (horizontalTiles > 0.15) {
             const yaw = angleDiff(activeCameraAzimuthRad(), Math.atan2(-dx, -dz));
-            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(softAutoTargetYaw(target, yaw), dt, distanceTiles, multiplier) * 180 / Math.PI);
+            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(softAutoTargetYaw(target, angleDiff(yaw, mobileAutoLead.yaw)), dt, distanceTiles, multiplier) * 180 / Math.PI);
             soft.noteAssist(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg);
           }
           const desiredOrbitPitch = Math.max(8, Math.min(70, basePitch - Math.atan2(mobileAutoElevation, Math.max(horizontalTiles, 0.15)) * 90 / Math.PI));
@@ -6974,12 +6973,13 @@
         const pitchError = Math.atan2(mobileAutoTargetView.y, horizontal); // Positive screen-up error needs a smaller downward camera pitch.
         const distanceTiles = Math.hypot(target.x - player.x, target.y - player.y) / TILE; // Close sidesteps should take longer to track than distant motion.
         const combat = window.Combat; // Shared angular response owned by Combat.
-        const cameraTrackingSpeed = 1.75 - 0.25 / (1 + distanceTiles); // 1.5–1.75x: keep extra close-range lag even with orbit compensation.
+        const cameraTrackingSpeed = (1.75 - 0.25 / (1 + distanceTiles)) * soft.CONFIG.pullStrength; // Keeps extra close-range lag even with orbit compensation.
         mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / cameraTrackingSpeed;
         const turnMultiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * cameraTrackingSpeed; // Retains post-attack recovery and the shared frame-rate-independent integrator.
         const orbitGain = Math.max(1, Math.hypot(horizontal, mobileAutoTargetView.y) / Math.max(0.5, distanceTiles)); // Compensates a long camera boom: orbiting the player moves a close target less than rotating a camera in place.
-        const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, softAutoTargetYaw(target, yawError) * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
-        const pitchCorrection = soft.looking() ? 0 : Math.max(-Math.PI / 2, Math.min(Math.PI / 2, soft.deadZone(pitchError, soft.CONFIG.pitchDeadZoneRad) * orbitGain)); // Same bounded correction for a close target's vertical movement.
+        const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, softAutoTargetYaw(target, angleDiff(yawError, mobileAutoLead.yaw)) * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
+        const pitchZone = mobileAutoLead.held ? soft.CONFIG.leadDeadZoneRad : soft.CONFIG.pitchDeadZoneRad;
+        const pitchCorrection = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, soft.deadZone(pitchError - mobileAutoLead.pitch, pitchZone) * orbitGain)); // Same bounded correction for a close target's vertical movement.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yawCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
         cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI, basePitch);
         soft.noteAssist(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg);
@@ -7014,11 +7014,7 @@
           mobileAutoLookFrame = -1;
         }
         if (mobileAutoLookFrame !== gameFrameSerial) {
-          if (window.AutoTargetCycle?.soft?.looking?.()) { // Manual look: ease back to the ordinary orbit pivot, so yielding and resuming never snap the view.
-            mobileAutoLookWorld.x += (safe.lookAtX - mobileAutoLookWorld.x) * mobileAutoLookBlend;
-            mobileAutoLookWorld.y += (lookY - mobileAutoLookWorld.y) * mobileAutoLookBlend;
-            mobileAutoLookWorld.z += (safe.lookAtZ - mobileAutoLookWorld.z) * mobileAutoLookBlend;
-          } else mobileAutoLookWorld.lerp(mobileAutoAimWorld, mobileAutoLookBlend);
+          mobileAutoLookWorld.lerp(mobileAutoAimWorld, mobileAutoLookBlend);
           mobileAutoLookFrame = gameFrameSerial;
         }
         let dx = mobileAutoLookWorld.x - safe.x, dz = mobileAutoLookWorld.z - safe.z;
@@ -7032,8 +7028,16 @@
           dx = -Math.sin(azimuth) * minHorizontal;
           dz = -Math.cos(azimuth) * minHorizontal;
         }
-        camera.lookAt(safe.x + dx, mobileAutoLookWorld.y, safe.z + dz);
-        _lastCameraLookPoint.set(safe.x + dx, mobileAutoLookWorld.y, safe.z + dz);
+        let aimY = mobileAutoLookWorld.y;
+        if (mobileAutoLead.yaw || mobileAutoLead.pitch) { // Rotate the tracked view by the player's held lead.
+          const reach = Math.hypot(dx, dz), heading = Math.atan2(-dx, -dz) + mobileAutoLead.yaw;
+          const elevation = Math.max(-85 * Math.PI / 180, Math.min(85 * Math.PI / 180, Math.atan2(aimY - safe.y, reach) - mobileAutoLead.pitch));
+          dx = -Math.sin(heading) * reach;
+          dz = -Math.cos(heading) * reach;
+          aimY = safe.y + Math.tan(elevation) * reach;
+        }
+        camera.lookAt(safe.x + dx, aimY, safe.z + dz);
+        _lastCameraLookPoint.set(safe.x + dx, aimY, safe.z + dz);
         _cachedPerspectiveTargetAt = -1; // The actual center ray has changed.
         return true;
       }
@@ -7046,6 +7050,7 @@
       function autoTargetCandidatePresent(target) {
         return !!target && target.health > 0 && target.areaId === currentArea
           && !target._denHidden && !target._grehlrBurrowProtected && !target._wildlifeVisualsReleased && !target.isCompanion
+          && !target._wildlifeVisualLodHidden // Distance LOD hides a live actor before (bandits: instead of) releasing its rig.
           && window.FestivalDuels?.playerCanTarget?.(target) !== false
           && Number.isFinite(target.x) && Number.isFinite(target.y)
           && (typeof hostileObjects.has !== 'function' || hostileObjects.has(target));
@@ -7321,6 +7326,11 @@
       function autoTargetViewHalfAngle() { // Slightly inside the screen edge.
         return Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov || 50) / 2) * (camera.aspect || 1)) * 0.85;
       }
+      function autoTargetOnScreen(target) {
+        const view = resolveAutoTargetAimPoint(target, softTargetView).applyMatrix4(camera.matrixWorldInverse);
+        const halfHeight = -view.z * Math.tan(THREE.MathUtils.degToRad(camera.fov || 50) / 2); // Negative behind the camera, so nothing there passes.
+        return Math.abs(view.y) <= halfHeight && Math.abs(view.x) <= halfHeight * (camera.aspect || 1);
+      }
       function isAutoTargetThreat(c) {
         return (c.state === 'chase' || c.state === 'searching') && !c.denDisplacedPrey
           && c._porakanekiPlannerControlled !== true && !(c._chunkCombatTarget?.health > 0);
@@ -7336,21 +7346,20 @@
         manualAutoTarget = window.AutoTargetCycle.soft.choose(manualAutoTarget, hostileObjects, c => {
           const distance = autoTargetCandidateDistance(c, c === manualAutoTarget ? autoTargetRetentionRange() : range);
           if (!Number.isFinite(distance) || (c !== manualAutoTarget && distance > range)) return null;
-          return { distance01: distance / range, bearingRad: autoTargetViewBearing(c), visible: autoTargetVisible(c), opening: !!c.prone, threat: isAutoTargetThreat(c), cueTier: window.QuickAttackBonusIndicator?.cueTier(c) || 0 };
+          return { distance01: distance / range, bearingRad: angleDiff(autoTargetViewBearing(c), window.AutoTargetCycle.soft.leadYaw()), onScreen: autoTargetOnScreen(c), visible: autoTargetVisible(c), opening: !!c.prone, threat: isAutoTargetThreat(c), cueTier: window.QuickAttackBonusIndicator?.cueTier(c) || 0 };
         });
       }
 
       // Nudge, don't drag: ignore small errors and never swing another on-screen attacker out of view.
       function softAutoTargetYaw(target, errorRad) {
         const soft = window.AutoTargetCycle.soft;
-        if (soft.looking()) return 0;
         softOtherBearings.length = 0;
         const range = TILE * LOCK_ON_ACQUIRE_TILES;
         for (const c of hostileObjects) {
-          if (c === target || !isAutoTargetThreat(c) || !autoTargetCandidateValid(c, range)) continue;
+          if (c === target || !isAutoTargetThreat(c) || !autoTargetCandidateValid(c, range) || !autoTargetVisible(c)) continue; // One behind a wall is not on screen to keep.
           softOtherBearings.push(autoTargetViewBearing(c));
         }
-        return soft.limitYaw(soft.deadZone(errorRad, soft.CONFIG.yawDeadZoneRad), softOtherBearings, autoTargetViewHalfAngle());
+        return soft.limitYaw(soft.deadZone(errorRad, mobileAutoLead.held ? soft.CONFIG.leadDeadZoneRad : soft.CONFIG.yawDeadZoneRad), softOtherBearings, autoTargetViewHalfAngle());
       }
 
       function invalidateAutoTargetCache() {
@@ -24623,7 +24632,8 @@
           ? configuredDistance
           : DEFAULT_PERSPECTIVE_POINT_DISTANCE_TILES; // Stable far-distance fallback for old/custom configs.
         let rayDistance = Math.max(0.5, alongToPlayer + distanceBeyondPlayer); // Manual aim retains the distant horizon.
-        if (mobileAutoCameraActive && mobileAutoCameraTarget && mobileAutoCameraTarget === manualAutoTarget && !manualCombatReticleAim()) {
+        if (mobileAutoCameraActive && mobileAutoCameraTarget && mobileAutoCameraTarget === manualAutoTarget
+          && (!manualCombatReticleAim() || mobileAutoElevatedTarget === manualAutoTarget)) { // A led lunge at an overhead target must converge at its height.
           // Preserve the actual center ray, changing only convergence depth.
           // A distant horizon can send a nearby elevated melee/lunge above or below its intended body.
           const targetDepth = (mobileAutoAimWorld.x - ox) * direction.x
@@ -33916,13 +33926,11 @@
         const statusEl = document.getElementById('controllerInputStatus'); // Used to diagnose browser mappings without a developer console.
         if (statusEl) statusEl.textContent = nextText;
       }
-      let controllerTargetStickLatch = 0; // 0 neutral, 1 other owner, 2 target flick: retain camera ownership until release.
       function releaseControllerGameplayInput(reason = 'released') {
         window.GameplayInputRouter.cancelPhysical('controller:');
         gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
         gamepadState.activeShift = null;
-        controllerTargetStickLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
         controllerCameraX = 0; controllerCameraY = 0;
         controllerLookActive = false;
@@ -33991,7 +33999,6 @@
         }
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
-          controllerTargetStickLatch = 0; // Editor owns this stick, never a combat target.
           if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
           gamepadState.primeButtonsOnResume=true;
           return;
@@ -34107,38 +34114,7 @@
           }
         }
         if (heldShift && !heldWorldArchStick) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
-        const targetSelectorOpen = window._desktopSelectionArc?.isOpen?.() === true || window.SocialActionWheel?.isOpen?.() === true
-          || window.FurniturePlacer?.isOpen?.() === true; // Existing menus keep ownership of the stick.
-        let worldStickOwned = false; // A remapped stick interaction outranks target cycling without an extra per-frame collection.
-        for (const button of down) {
-          if (button.startsWith('RightStick') && router.ownsPhysicalWorldInput('controller:' + button)) { worldStickOwned = true; break; }
-        }
-        const targetStickMagnitudeSq = rx * rx + ry * ry; // Radial threshold also captures diagonal and vertical flicks.
-        const targetStickHeld = targetStickMagnitudeSq >= 0.25 * 0.25; // Hysteresis: release must return both axes to neutral.
-        if (worldStickOwned && targetStickHeld) controllerTargetStickLatch = 1; // No deferred target swap on return to neutral.
-        const directionalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
-          && targetStickMagnitudeSq >= 0.6 * 0.6
-          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request a directional switch.
-        if (directionalTargetIntent) {
-          if (!gamepadState.primeButtonsOnResume && controllerTargetStickLatch === 0) {
-            const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
-            try { cycleAutoTarget(rx, ry); } finally { window.PerfProfiler?.end(cyclePerf); }
-          }
-          if (!controllerTargetStickLatch) controllerTargetStickLatch = 2; // A genuine target flick owns the gesture until neutral.
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the chosen target.
-        } else if (!targetStickHeld) {
-          controllerTargetStickLatch = 0; // Stick must return to center before a second flick.
-        } else if (controllerTargetStickLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
-          controllerTargetStickLatch = 1; // Menu close cannot turn a still-held stick into a target change.
-        }
-        if (controllerTargetStickLatch === 2 && targetStickHeld && !worldStickOwned && rightStickOwner === 'camera'
-          && !menuOpen && !farmEditMode && !targetSelectorOpen) {
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Do not rotate the camera on the falling edge of an owned flick.
-        }
-        if (!heldControllerArch && !worldStickOwned && (directionalTargetIntent || (controllerTargetStickLatch !== 0 && targetStickHeld))) {
-          down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
-          down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
-        }
+        // The right stick never switches targets: under a lock it aims within it (AutoTargetCycle.soft.lead). Swap Target switches.
         if (gamepadState.primeButtonsOnResume) {
           // A menu-closing B/View press must not become a fresh gameplay
           // Dodge/action press on the very next frame. Seed edge state from
