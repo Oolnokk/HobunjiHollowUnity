@@ -246,6 +246,7 @@ for (let r = -2; r < 8; r++) {
   roomTiles[r] = Object.create(null);
   for (let c = -3; c < 4; c++) roomTiles[r][c] = { type: 'floor' };
 }
+const passThroughRayCache = { distance: (ray, meshes) => ray.intersectObjects(meshes, true)[0]?.distance ?? Infinity }; // The cache itself is covered by test-camera-ray-cache.js.
 const collisionContext = vm.createContext({
   activeCameraMode: 'npcDialogue', SHOULDER_SURF_MODE: 'shoulderSurf',
   cutscenePreviewActive: true, dialogueZoomActive: () => false,
@@ -254,7 +255,7 @@ const collisionContext = vm.createContext({
   npcGridForArea: () => roomTiles, tileSurfaceYInArea: () => 0, isSolid: type => type === 'rock', INTERIOR_WALL_HEIGHT: 1.75,
   isNpcTileWalkable: (_, c, r) => !!roomTiles[r]?.[c] && roomTiles[r][c].type !== 'rock' && !roomTiles[r][c].npcFurnitureCollider,
   performance: { now: () => elapsedMs }, THREE: { MathUtils: { degToRad: n => n * Math.PI / 180 } },
-  window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) }, CinematicCameraRuntime: { isActive: () => true, activeRecord: () => ({signature:shotSignature, camera:{horizontalCameraCollision:horizontalRequested}}) } },
+  window: { CameraRayCache: passThroughRayCache, FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) }, CinematicCameraRuntime: { isActive: () => true, activeRecord: () => ({signature:shotSignature, camera:{horizontalCameraCollision:horizontalRequested}}) } },
   _cameraOcclusionOriginVec: rayOrigin, _cameraOcclusionDirVec: rayDirection, _cameraOcclusionRaycaster: raycaster,
 });
 vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../docs/js/world-collision.js'), 'utf8'), collisionContext); // Shared analytical geometry dependency.

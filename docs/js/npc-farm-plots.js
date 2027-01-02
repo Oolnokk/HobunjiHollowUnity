@@ -43,6 +43,15 @@
   const keyOf = (c, r) => `${c},${r}`;
   const area = id => deps?.normalizeNpcArea?.(id) || id;
 
+  // Names the slow step of the 500 ms tick in a Pixel Probe report (it showed up as ~100 ms callbacks with no detail).
+  function timed(step, run) {
+    const profiler = window.PerfProfiler;
+    if (!profiler) return run();
+    const start = performance.now();
+    try { return run(); }
+    finally { profiler.record('npc farm plots: ' + step, performance.now() - start); }
+  }
+
   // ── Registration ──────────────────────────────────────────────────────
   function init(injected) {
     deps = injected || {};
@@ -50,7 +59,7 @@
     // Town farmwork is a world-level override. Family work must run *inside* RomanceSystem /
     // RomanceFamily's own overrides, otherwise it preempts sleep, town visits and child vat duties.
     window.NpcScheduling?.registerTargetOverride?.('farm-plots', rec => targetFor(rec));
-    if (!timer) timer = setInterval(() => { try { tick(); } catch (error) { console.warn('[NpcFarmPlots] tick failed', error); } }, TICK_MS);
+    if (!timer) timer = setInterval(() => { try { timed('whole tick', tick); } catch (error) { console.warn('[NpcFarmPlots] tick failed', error); } }, TICK_MS);
     return api;
   }
 
@@ -467,12 +476,12 @@
 
   function tick() {
     if (!deps) return;
-    window.FarmEditor?.flushFamilyHarvests?.(); // Retry durable harvest deliveries even when no NPC is currently working.
+    timed('harvest retry', () => window.FarmEditor?.flushFamilyHarvests?.()); // Retry durable harvest deliveries even when no NPC is currently working.
     if (deps.isPaused?.()) return; // This interval keeps firing behind menus; co-op never reports paused.
     const dt = TICK_MS / 1000;
     const hiredId = budget()?.HIRED_ID;
     if (hiredId && budget().isHired(hiredId) && budget().purse() > 0 && !claims.has(hiredId) && !familyClaims.has(hiredId) && !deps.findWalker?.(hiredId)) targetFor({ id: hiredId }, { familyOnly: true });
-    if (familyClaims.size) tickFamilyChores(dt);
+    if (familyClaims.size) timed('family chores', () => tickFamilyChores(dt));
     if (inactivePresentations.size) tickInactivePresentations(dt);
     if (!plotsById.size) return; // Family chores also work without a crop plot.
     const raining = !!deps.isRaining?.();
@@ -493,7 +502,7 @@
       if (claim.workedS >= JOB_SECONDS[claim.job]) { releaseClaim(npcId); applyJob(plot, claim); }
       else if (claim.ageS > 180) releaseClaim(npcId); // Unreachable tile: let the planner pick something else.
     }
-    syncVisuals(deps.getCurrentArea?.());
+    timed('plot visuals', () => syncVisuals(deps.getCurrentArea?.()));
   }
 
   // ── Skipped time ──────────────────────────────────────────────────────

@@ -4814,3 +4814,15 @@ Measured and not kept:
 
 Ridge rocks are left alone: `distant-scenery-view-cull.js` hides them one by one. Nelks and bandits near that spot drew 76 of
 the card draws in two passes, half of them facing away; that is the existing, off-by-default `portrait-backface-skip`.
+
+## 2 Jan 2027 — Southern Cloud Forest, standing still
+
+Report: 18.4 FPS, 54 ms frame interval, 43 ms scheduler frame, `render: main scene` 13 ms.
+
+- The camera boom cast the same wall ray every frame. `js/camera-ray-cache.js` now reuses it for up to 200 ms (83% reused in a
+  headless run). The report's `camera pose and collision` was 0.95 ms, so the gain on that device is under 1 ms.
+- Wilderness cull distance is not a lever here: 112 → 40 tiles removed 8 of 325 main-pass draws at the measured spot (headless).
+- `wilderness-distance-cull` (3.2 ms in the report) is inflated by the capture itself: its settled-entry shortcut is off while profiling.
+- ~100 ms timer callbacks from `npc-farm-plots.js` (every ~5 s) and `controller-ui-nav.js` were not reproduced; both now record
+  `npc farm plots: …` / `controller UI: reconcile panels` so the next report names the step.
+- Weaving pixel jobs were still running (27 waiting), which takes frame time in this window.

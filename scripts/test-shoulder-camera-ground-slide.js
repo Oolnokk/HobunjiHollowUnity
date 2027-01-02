@@ -7,6 +7,7 @@ const game = fs.readFileSync('docs/game.js', 'utf8'); // Source for both terrain
 const start = game.indexOf('      const CAMERA_FLOOR_CLEARANCE ='); // Begins at the solver's shared constants and smoothing state.
 const end = game.indexOf('      // How far under a tree canopy', start); // Ends after the complete game-owned boom implementation.
 assert.ok(start >= 0 && end > start, 'live camera solver must be available');
+const passThroughRayCache = { distance: (ray, meshes) => ray.intersectObjects(meshes, true)[0]?.distance ?? Infinity }; // The cache itself is covered by test-camera-ray-cache.js.
 const context = vm.createContext({
   activeCameraMode: 'shoulderSurf', SHOULDER_SURF_MODE: 'shoulderSurf',
   cutscenePreviewActive: false, dialogueZoomActive: () => false,
@@ -18,7 +19,7 @@ const context = vm.createContext({
   THREE: { MathUtils: { degToRad: degrees => degrees * Math.PI / 180 } },
   clampCameraPitchOffsetDeg: (value, baseAngleDeg = 9) => Math.max(-90 - baseAngleDeg, Math.min(90 - baseAngleDeg, Number(value) || 0)), // Mirrors the production absolute-vertical clamp for the extracted camera update.
   applyElevatedAutoTargetLook: () => false, // Isolated collision fixtures model manual camera ownership; lock-on is exercised separately.
-  window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) } },
+  window: { CameraRayCache: passThroughRayCache, FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) } },
   _cameraOcclusionOriginVec: { set() { return this; } },
   _cameraOcclusionDirVec: { set() { return this; } },
   _cameraOcclusionRaycaster: { set() {}, intersectObjects: () => [] },

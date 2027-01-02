@@ -25758,7 +25758,7 @@
               // A short ray start keeps nearby chairs and walls detectable.
               _cameraOcclusionRaycaster.near = activeCameraMode === 'seated' || shoulderBoom || horizontalSqueezeEnabled ? 0.02 : 0.3;
               _cameraOcclusionRaycaster.far = dist;
-              meshDistance = _cameraOcclusionRaycaster.intersectObjects(obstacles, true)[0]?.distance ?? Infinity;
+              meshDistance = window.CameraRayCache.distance(_cameraOcclusionRaycaster, obstacles); // Now lives in js/camera-ray-cache.js.
             }
             const tileDistance = horizontalSqueezeEnabled
               ? cameraTileCollisionDistance(lookAtX, lookAtY, lookAtZ, idealX, idealY, idealZ) : null;

@@ -1515,16 +1515,21 @@
       }
     });
   }
+  function timedReconcile() {
+    const start = performance.now(); // A 100 ms timer callback from this file appeared in a Pixel Probe report.
+    reconcileStack();
+    window.PerfProfiler?.record('controller UI: reconcile panels', performance.now() - start);
+  }
   function scheduleVisibilitySettle() {
     clearTimeout(visibilityEarlyTimer);
     clearTimeout(visibilitySettleTimer);
     visibilityEarlyTimer = setTimeout(() => {
       visibilityEarlyTimer = 0;
-      reconcileStack();
+      timedReconcile();
     }, 32);
     visibilitySettleTimer = setTimeout(() => {
       visibilitySettleTimer = 0;
-      reconcileStack();
+      timedReconcile();
     }, 240);
   }
   function isControllerPanel(panel) {
