@@ -6876,10 +6876,19 @@
         hud.refreshTargetVitalsHud(manualVitalsTarget);
       }
 
+      let _autoTargetProneDowned = false; // Prone/downed transitions invalidate the elevated latch and boom smoothing.
       function updateMobileAutoTargetCamera(dt) {
+        const proneDowned = !!(player.prone || player._downed);
+        if (proneDowned !== _autoTargetProneDowned) {
+          _autoTargetProneDowned = proneDowned;
+          mobileAutoElevatedTarget = null; // A latch earned standing must not steer a prone/downed view.
+          mobileAutoLookInitialized = false;
+          _seatedOcclusionDistance = null; // Boom smoothing restarts from the new body height.
+          _shoulderRadialSample = null;
+        }
         if (!player.lunging) window.AutoTargetCycle?.killPause.tick(dt); // A kill mid-lunge still gets its full pause after landing.
         const soft = window.AutoTargetCycle.soft;
-        soft.watchLook(cameraAzimuthOffsetDeg, dt);
+        soft.watchLook(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg, dt); // Pitch input yields assist too, not just yaw.
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target && !window.AutoTargetCycle?.killPause.pending()) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
@@ -6945,11 +6954,12 @@
           if (horizontalTiles > 0.15) {
             const yaw = angleDiff(activeCameraAzimuthRad(), Math.atan2(-dx, -dz));
             cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(softAutoTargetYaw(target, yaw), dt, distanceTiles, multiplier) * 180 / Math.PI);
-            soft.noteAssist(cameraAzimuthOffsetDeg);
+            soft.noteAssist(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg);
           }
           const desiredOrbitPitch = Math.max(8, Math.min(70, basePitch - Math.atan2(mobileAutoElevation, Math.max(horizontalTiles, 0.15)) * 90 / Math.PI));
           const pitchError = (desiredOrbitPitch - basePitch - cameraAngleOffsetDeg) * Math.PI / 180;
-          cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg + combat.alignmentTurnStep(pitchError, dt, distanceTiles, multiplier) * 180 / Math.PI, basePitch);
+          if (!soft.looking()) cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg + combat.alignmentTurnStep(pitchError, dt, distanceTiles, multiplier) * 180 / Math.PI, basePitch); // Manual pitch owns vertical centering while it lasts.
+          soft.noteAssist(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg); // Assist's own pitch move is not manual input next frame.
           mobileAutoLookBlend = 1 - Math.exp(-Math.min(0.1, Math.max(0, Number(dt) || 0)) * Math.max(0, combat.postAttackTurnMultiplier?.(player) ?? 1) / Math.max(0.001, mobileAutoCameraResponseS));
           mobileAutoCameraActive = true;
           _cachedPerspectiveTargetAt = -1;
@@ -6972,7 +6982,7 @@
         const pitchCorrection = soft.looking() ? 0 : Math.max(-Math.PI / 2, Math.min(Math.PI / 2, soft.deadZone(pitchError, soft.CONFIG.pitchDeadZoneRad) * orbitGain)); // Same bounded correction for a close target's vertical movement.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yawCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
         cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI, basePitch);
-        soft.noteAssist(cameraAzimuthOffsetDeg);
+        soft.noteAssist(cameraAzimuthOffsetDeg, cameraAngleOffsetDeg);
         mobileAutoCameraActive = true;
         _cachedPerspectiveTargetAt = -1;
       }
@@ -6996,6 +7006,7 @@
       }
 
       function applyElevatedAutoTargetLook(safe, lookY, azimuth) {
+        if (window.AutoTargetCycle?.soft?.looking?.()) return false; // Direct look-at must not fight manual pitch either.
         if (!mobileAutoCameraActive || !mobileAutoElevatedTarget || mobileAutoTrackingFrame !== gameFrameSerial
           || (mobileAutoCameraTarget !== manualAutoTarget && !player.lunging)) return false; // No stale writes after switch, release or pause; a lunge holds the old view.
         if (!mobileAutoLookInitialized) {
@@ -25569,7 +25580,7 @@
           && Math.hypot(centerX - cached.x, centerZ - cached.z) < 0.1
           && Math.abs(lookAtY - cached.y) < 0.1 && Math.abs(sideMargin - cached.sideMargin) < 0.01
           && Math.abs(requested - cached.requested) < 0.05
-          && Math.abs(dy / Math.max(0.01, requested) - cached.verticalRatio) < 0.025
+          && Math.abs(dy / Math.max(0.01, requested) - cached.verticalRatio) < 0.01 // Tighter pitch identity: a held clearance then refresh jump read as vertical skipping on sloped cave geometry.
           && now >= cached.at && now - cached.at < SHOULDER_RADIAL_REFRESH_MS) return cached;
         let nearestHit = Infinity;
         const horizontalRatio = flat / Math.max(0.01, requested);
@@ -25677,6 +25688,7 @@
         const radialShoulder = shoulderBoom && (currentArea === 'interior' || _isBuildingArea(currentArea)) && !horizontalSqueezeEnabled; // Farmhouse and authored interiors share one collision distance for EVERY yaw direction.
         if (!radialShoulder) _shoulderRadialSample = null; // Switching modes or leaving an interior must not carry a stale radial limit.
         let wallHitDistance = null; // Reported after the final floor solve for mobile diagnosis.
+        let finalShellRecheck = false; // Only a body-setback push-out or lateral shift can move the solved camera back through a shell.
         if (_occlusionCameraMode !== activeCameraMode) {
           _seatedOcclusionDistance = null;
           _seatedOcclusionUpdatedAt = 0;
@@ -25884,7 +25896,8 @@
           }
           const appliedShoulderOffsetH = liveOffsetH + (offsetEndH - liveOffsetH) * _shoulderCollisionOffsetBlend; // Signed manual offset is adjusted gradually, never beyond ±0.35.
           const shoulderOffsetFactor = Math.abs(liveOffsetH) > 1e-6 ? appliedShoulderOffsetH / liveOffsetH : 1; // Fraction of the user's manual offset remaining for diagnostics.
-          const lateralShift = liveOffsetH - appliedShoulderOffsetH; // Correction always moves toward the corresponding signed side, never to zero.
+          const lateralShift = liveOffsetH - appliedShoulderOffsetH;
+          finalShellRecheck = Math.abs(lateralShift) > 1e-6; // Body push-out stays on the radial-cleared boom; only sideways translation can enter a shell the ring never sampled. // Correction always moves toward the corresponding signed side, never to zero.
           if (Math.abs(lateralShift) > 1e-6 && requestedPlanarDistance > 1e-6) {
             // Shift the camera AND aim pivot together, preserving pitch, yaw,
             // the shared radial ring, and reticle/interaction-ray agreement.
@@ -25916,6 +25929,10 @@
             solvedPitchDeg: Math.atan2(lookAtY - resultY, Math.hypot(resultX - adjustedLookAtX, resultZ - adjustedLookAtZ)) * 180 / Math.PI, // Match the renderer's real final look target.
             directHitDistance: wallHitDistance,
             groundLimited: fraction < 1,
+            prone: typeof player !== 'undefined' && !!player.prone, downed: typeof player !== 'undefined' && !!player._downed, // Extraction harnesses run this solver without the player binding.
+            manualPitchYield: !!window.AutoTargetCycle?.soft?.looking?.(),
+            radialCacheAgeMs: _shoulderRadialSample ? Math.round(performance.now() - _shoulderRadialSample.at) : null,
+            finalShellHitDistance: null,
             floorClearance: clearance,
             targetY: lookAtY,
             floorY: cameraSurfaceYAtWorld(resultX, resultZ),
@@ -25957,7 +25974,7 @@
             resultY = Math.max(resultY, cameraSurfaceYAtWorld(resultX, resultZ) + 0.01); // An authored target buried in cover still cannot leave the camera beneath it.
           }
         }
-        const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles
+        const shell = (currentArea === 'map_i_dev_random_ruin' || (_isBuildingArea(currentArea) && finalShellRecheck)) ? obstacles // Cave/mine/den shells get the same final recheck as ruin masonry.
           : [window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean);
         if (currentArea !== 'map_i_dev_random_ruin') {
           window.BattleBarricades?.addCameraObstacles(currentArea, shell);
@@ -25976,7 +25993,12 @@
             );
             _cameraOcclusionRaycaster.near = 0.001;
             _cameraOcclusionRaycaster.far = length;
-            const hit = _cameraOcclusionRaycaster.intersectObjects(shell, true)[0];
+            const meshHit = _cameraOcclusionRaycaster.intersectObjects(shell, true)[0];
+            const tileHitDistance = _isBuildingArea(currentArea)
+              ? cameraTileCollisionDistance(originX, lookAtY, originZ, resultX, resultY, resultZ, true) : null; // Structural cave walls may lack meshes.
+            const hitDistance = Math.min(meshHit?.distance ?? Infinity, tileHitDistance ?? Infinity);
+            const hit = Number.isFinite(hitDistance) ? { distance: hitDistance } : null;
+            if (_cameraBoomDebug) _cameraBoomDebug.finalShellHitDistance = hit ? hit.distance : null;
             if (hit) {
               const clearance = Math.min(INTERIOR_CAMERA_WALL_CLEARANCE, hit.distance * 0.5); // Keep room for the near plane in tight corners.
               const fraction = (hit.distance - clearance) / length;
