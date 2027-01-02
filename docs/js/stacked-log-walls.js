@@ -496,6 +496,7 @@
     normalizeOptions,
     horizontalSpanAtY,
     buildGroup,
+    materialForColor: (THREE, color, options) => sharedMaterial(THREE, normalizeOptions({ ...options, barkColor: color })), // Swap shared atlases without regenerating wall geometry.
     latestChange: 'Stacked logs regenerate at exact spans on upright, gabled, and horizontal wall-tagged faces; flat faces use side-by-side in-plane rows.',
   });
 })(typeof window !== 'undefined' ? window : globalThis);

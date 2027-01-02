@@ -17794,7 +17794,8 @@
               wallHeight: authoredWallHeight,
               ceiling: mapData.ceiling,
               wallStyle: mapData.wallStyle,
-              logWall: mapData.logWall || {}, // Authored generated-log settings, same as the editor preview.
+              logWall: farmNaturalColors ? { ...mapData.logWall, barkColor: farmNaturalColors.log, overhang: 0 } : mapData.logWall || {}, // Barn gables share the selected bark finish.
+              farmNaturalColors,
               texturesBasePath: 'assets/',
               roofStyle: mapId.startsWith('map_i_barn_') ? 'farm' : 'town', // A carved ceiling defaults to its building's exterior roof colour.
               wallBuilder: houseWallBuilder, // Gable ends get the same bricks as the walls below.
