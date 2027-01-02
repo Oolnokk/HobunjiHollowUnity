@@ -476,6 +476,10 @@
         const logs = root.StackedLogWalls.buildGroup(THREE, gableLogPanels(data.gables, data.wallHeight), logOptions); // Exact-length source logs shorten automatically toward every gable apex and physically stop at openings.
         logs.name = 'InteriorGableLogs';
         logs.userData.interiorGableLogs = true;
+        if (options.farmNaturalColors) {
+          logs.traverse(mesh => { if (mesh.userData?.stackedLogWall) mesh.userData.farmMaterialRole = 'log'; }); // Live farm recoloring includes gables.
+          root.FarmWorldSettings?.tintInterior(logs, options.farmNaturalColors);
+        }
         group.add(logs);
       } catch (error) {
         console.warn('InteriorCeilings: generated log gable build failed, keeping backing gable ends:', error);
