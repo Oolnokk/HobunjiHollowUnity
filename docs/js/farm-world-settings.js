@@ -28,6 +28,10 @@
     } catch { return { meta: null, world: null }; }
   }
   function current() { return normalize(read().world?.farmSettings); }
+  function barnExteriorOptions() {
+    const colors = current(); // Shared barn, nursery and incubator exterior finish contract.
+    return { wallStyle: 'logs', logWall: { barkColor: colors.log }, farmNaturalColors: { ...colors, preserveLogBark: true } };
+  }
   function init(injectedDeps) { deps = injectedDeps; }
   function refreshStructures() { // Also called when a co-op host changed the colors (js/coop-farm-objects.js).
     window.FarmBuildings?.refreshColors?.();
@@ -110,5 +114,5 @@
     }
     container.append(section);
   }
-  window.FarmWorldSettings = { init, randomName, normalize, initializeWorld, current, read, saveColors, refreshStructures, colorSelect, renderOwnerControls, tintStructure, tintMaterial, tintInterior };
+  window.FarmWorldSettings = { barnExteriorOptions, init, randomName, normalize, initializeWorld, current, read, saveColors, refreshStructures, colorSelect, renderOwnerControls, tintStructure, tintMaterial, tintInterior };
 })();
