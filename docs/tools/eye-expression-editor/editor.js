@@ -50,7 +50,7 @@
 
   let geometry, shipped, limits;
   const images = new Map(), stripes = new Map(), looks = new Map();
-  let current = SPECIES[0], animation = 0, renderToken = 0, handles = [], layers = null;
+  let current = SPECIES[0], animation = 0, renderToken = 0, handles = [], layers = null, activeField = null; // Editor-only selected guide.
 
   function load(url) {
     if (!images.has(url)) images.set(url, new Promise((resolve, reject) => {
@@ -87,8 +87,8 @@
     return looks.get(current.key);
   }
   function clampSide(side) {
-    fields(side).forEach((field, i) => {
-      const [a, b] = effectiveLimit(field, i, side);
+    fields(side).forEach(field => {
+      const [a, b] = effectiveLimit(field, side);
       field.set(Math.max(a, Math.min(b, field.get())));
     });
   }
@@ -102,31 +102,31 @@
   // Every adjustable number: its value accessor and its [min,max] limit array.
   function fields(side = editSide()) {
     const value = look()[side], range = speciesLimits(), out = [];
-    const add = (group, name, limit, target, prop, rest = 0, step = 0.25) => out.push({ group, name, limit, rest, step, get: () => target[prop], set: v => { target[prop] = v; } });
+    const add = (id, group, name, limit, target, prop, rest = 0, step = 0.25) => out.push({ id, group, name, limit, rest, step, get: () => target[prop], set: v => { target[prop] = v; } });
     if (current.kind === 'mask') {
       for (const which of ['upper', 'lower']) for (const prop of Object.keys(range[which])) {
-        const label = { x: 'x', y: 'y (down +)', rot: 'rotation', curve: 'convex (+)' }[prop];
-        add(`${which === 'upper' ? 'Upper' : 'Lower'} lid`, label, range[which][prop], value[which], prop);
+        const label = { x: 'x (right +)', y: 'height (up +)', rot: 'rotation', curve: 'convex (+)' }[prop];
+        add(`${which}.${prop}`, `${which === 'upper' ? 'Upper' : 'Lower'} lid`, label, range[which][prop], value[which], prop);
       }
       return out;
     }
     const names = current.kind === 'stripe' ? ['Root (fixed to disk edge)', 'Middle point', 'Tip'] : ['Outer point', 'Middle point', 'Inner point'];
     range.points.forEach((point, i) => {
       if (point) { // A stripe's root cannot move, but it can still bend.
-        add(names[i], 'x', point.x, value.points[i], 0);
-        add(names[i], 'y (down +)', point.y, value.points[i], 1);
+        add(`points.${i}.x`, names[i], 'x (right +)', point.x, value.points[i], 0);
+        add(`points.${i}.y`, names[i], 'height (up +)', point.y, value.points[i], 1);
       }
-      if (i === 1 && range.bend) add(names[i], 'bend (− arch, + peak)', range.bend, value, 'bend', 0, 0.05);
+      if (i === 1 && range.bend) add('bend', names[i], 'bend (− arch, + peak)', range.bend, value, 'bend', 0, 0.05);
     });
     if (current.kind === 'stripe') {
-      add('Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
-      add('Thickness', 'tip % of middle', range.tip, value, 'tip', 100, 1);
+      add('thickness', 'Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
+      add('tip', 'Thickness', 'tip % of middle', range.tip, value, 'tip', 100, 1);
     } else if (range.thickness) {
-      add('Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
+      add('thickness', 'Thickness', 'middle ×', range.thickness, value, 'thickness', 1, 0.05);
       ['outer', 'inner'].forEach((end, i) => {
         // Unset means "as drawn", which differs between the two eyes, so keep it unset at rest.
         const drawn = Math.round(Eyes.drawnEnd(entry().eyes[side].radii, i));
-        out.push({ group: 'Thickness', name: `${end} % of middle`, limit: range.ends[i], rest: drawn, step: 1,
+        out.push({ id: `ends.${i}`, group: 'Thickness', name: `${end} % of middle`, limit: range.ends[i], rest: drawn, step: 1,
           get: () => value.ends[i] ?? drawn, set: v => { value.ends[i] = v === drawn ? undefined : v; } });
       });
     }
@@ -134,14 +134,10 @@
   }
 
   // Right-eye sliders show the reflected, scaled version of the authored limit.
-  function effectiveLimit(field, index, side) {
+  function effectiveLimit(field, side) {
     if (side === 'left') return field.limit;
     const mirrored = Eyes.limitsForSide(current.kind, entry(), speciesLimits(), 'right');
-    const left = fields('left'); // Same ordering for both sides.
-    const flat = current.kind === 'mask'
-      ? ['upper', 'lower'].flatMap(w => Object.keys(speciesLimits()[w]).map(p => mirrored[w][p]))
-      : [...mirrored.points.flatMap(p => p ? [p.x, p.y] : []), ...[mirrored.bend, mirrored.thickness, mirrored.tip].filter(Boolean), ...(mirrored.ends || []).filter(Boolean)];
-    return left.length === flat.length ? flat[index] : field.limit;
+    return field.id.split('.').reduce((value, part) => value?.[part], mirrored) || field.limit;
   }
 
   function buildControls() {
@@ -149,12 +145,13 @@
     root.textContent = '';
     const side = editSide();
     let group = '';
-    fields().forEach((field, index) => {
+    fields().forEach(field => {
       if (field.group !== group) {
         group = field.group;
         root.insertAdjacentHTML('beforeend', `<h2>${group}</h2><div class="ctl head"><span></span><span>min</span><span></span><span>max</span><span>now</span></div>`);
       }
-      const limit = effectiveLimit(field, index, side);
+      const sign = Eyes.editorDirection(field.id);
+      const bounds = () => Eyes.editorRange(field.id, ...effectiveLimit(field, side));
       const row = document.createElement('div');
       row.className = 'ctl';
       row.innerHTML = '<span></span><input type="number" step="0.5"><input type="range" step="0.25"><input type="number" step="0.5"><output></output>';
@@ -164,24 +161,44 @@
       min.step = max.step = field.step === 0.25 ? 0.5 : field.step;
       const digits = field.step === 0.05 ? 2 : field.step === 1 ? 0 : 1;
       const sync = () => {
-        min.value = +limit[0].toFixed(2); max.value = +limit[1].toFixed(2);
-        range.min = limit[0]; range.max = limit[1];
-        field.set(Math.max(limit[0], Math.min(limit[1], field.get())));
-        range.value = field.get(); output.textContent = (+field.get()).toFixed(digits);
+        const [a, b] = bounds();
+        min.value = +a.toFixed(2); max.value = +b.toFixed(2);
+        range.min = a; range.max = b; range.step = Eyes.editorStep(a, b, field.step);
+        field.set(sign * Math.max(a, Math.min(b, sign * field.get())));
+        range.value = sign * field.get(); output.textContent = (sign * field.get()).toFixed(digits);
       };
       // Limits are stored for the left eye only, so the right eye shows them read-only.
       min.disabled = max.disabled = side === 'right' && !!entry().eyes.left && !covered('left');
-      range.oninput = () => { field.set(+range.value); output.textContent = field.get().toFixed(digits); render(); };
+      const activate = () => {
+        activeField = field.id;
+        drawActiveGuide();
+      };
+      for (const input of [min, range, max]) {
+        input.addEventListener('focus', activate);
+        input.addEventListener('hobunji-controller-focus', activate);
+        input.addEventListener('pointerdown', activate);
+        input.setAttribute('aria-label', field.group + ': ' + field.name);
+      }
+      range.oninput = () => { field.set(sign * +range.value); output.textContent = (sign * field.get()).toFixed(digits); activate(); render(); };
       for (const [input, end] of [[min, 0], [max, 1]]) input.onchange = () => {
         const v = Number(input.value);
         if (!Number.isFinite(v)) return sync();
-        field.limit[end] = v;
-        if (field.limit[0] > field.limit[1]) field.limit[1 - end] = v;
-        saveDraft(); sync(); render();
+        const rawEnd = sign < 0 ? 1 - end : end;
+        field.limit[rawEnd] = sign * v;
+        if (field.limit[0] > field.limit[1]) field.limit[1 - rawEnd] = sign * v;
+        saveDraft(); sync(); activate(); render();
       };
       sync();
       root.appendChild(row);
     });
+  }
+
+  function drawActiveGuide() {
+    const guide = byId('activeGuide'), field = fields().find(f => f.id === activeField);
+    guide.hidden = !field;
+    if (!field) return;
+    byId('activeGuideLabel').textContent = field.group + ': ' + field.name;
+    Eyes.drawEditorGuide(byId('guideCanvas').getContext('2d'), { kind: current.kind, entry: entry(), limits: speciesLimits() }, look(), editSide(), field.id);
   }
 
   function saveDraft() {
@@ -307,6 +324,7 @@
         v.imageSmoothingEnabled = true;
         v.drawImage(layers, -VIEW.x * VIEW.scale, -VIEW.y * VIEW.scale, 234 * VIEW.scale, 173 * VIEW.scale);
         drawGuides(v);
+        drawActiveGuide();
         const small = byId('small').getContext('2d');
         small.clearRect(0, 0, 234, 173);
         small.drawImage(layers, 0, 0);
@@ -320,6 +338,7 @@
   function selectSpecies(key) {
     stopAnimation();
     current = SPECIES.find(s => s.key === key);
+    activeField = null;
     const sides = editableSides();
     byId('mirrored').disabled = byId('side').disabled = sides.length < 2;
     byId('mirrored').checked = sides.length > 1 && look().mirrored;
@@ -352,7 +371,7 @@
       const tick = now => {
         const side = editSide();
         list.forEach((field, i) => {
-          const [a, b] = effectiveLimit(field, i, side);
+          const [a, b] = effectiveLimit(field, side);
           field.set(a + (b - a) * (0.5 + 0.5 * Math.sin((now - started) / 900 + i * 1.7)));
         });
         buildControls(); render();
@@ -363,9 +382,10 @@
     }
     stopAnimation();
     const side = editSide();
-    fields().forEach((field, i) => {
-      const [a, b] = effectiveLimit(field, i, side);
-      field.set(mode === 'min' ? a : mode === 'max' ? b : mode === 'random' ? a + Math.random() * (b - a) : Math.max(a, Math.min(b, field.rest)));
+    fields().forEach(field => {
+      const [a, b] = effectiveLimit(field, side);
+      const sign = Eyes.editorDirection(field.id);
+      field.set(mode === 'min' ? (sign < 0 ? b : a) : mode === 'max' ? (sign < 0 ? a : b) : mode === 'random' ? a + Math.random() * (b - a) : Math.max(a, Math.min(b, field.rest)));
     });
     buildControls();
     render();

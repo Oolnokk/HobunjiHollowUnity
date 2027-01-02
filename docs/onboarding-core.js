@@ -1992,6 +1992,8 @@
     }));
 
     window.HobunjiCustomEyesControls?.mount(_el.querySelector('#ob-eyes'), {
+      flipped: window.PNGPlaneAvatar?.getPortraitsFlipped?.() ?? true,
+      focusPreview: () => window.hobunjiOnboardingCharacterCreationRedesign?.focusEyePreview?.(),
       speciesId: _state.appearance.speciesId, gender: _state.appearance.gender,
       getLook: () => _state.appearance.eyeLook,
       setLook: look => { if (look) _state.appearance.eyeLook = look; else delete _state.appearance.eyeLook; schedulePreviewRender(); },
