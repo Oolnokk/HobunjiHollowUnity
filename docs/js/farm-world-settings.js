@@ -30,7 +30,7 @@
   function current() { return normalize(read().world?.farmSettings); }
   function barnExteriorOptions() {
     const colors = current(); // Shared barn, nursery and incubator exterior finish contract.
-    return { wallStyle: 'logs', logWall: { barkColor: colors.log }, farmNaturalColors: { ...colors, preserveLogBark: true } };
+    return { wallStyle: 'logs', logWall: { barkColor: colors.log, overhang: 0 }, farmNaturalColors: { ...colors, preserveLogBark: true } };
   }
   function init(injectedDeps) { deps = injectedDeps; }
   function refreshStructures() { // Also called when a co-op host changed the colors (js/coop-farm-objects.js).
@@ -70,6 +70,11 @@
       if (!mesh.isMesh || !mesh.material) return;
       const role = mesh.userData?.farmMaterialRole; // Only tagged wall/floor meshes receive farm colors; furniture remains authored.
       if (!colors[role]) return;
+      if (mesh.userData.stackedLogWall && role === 'log') {
+        const atlas = window.StackedLogWalls?.materialForColor?.(window.THREE, colors.log, mesh.parent?.userData?.logWall); // Reuse the immutable bark atlas; never tint or clone it.
+        if (atlas) mesh.material = atlas;
+        return;
+      }
       const tint = material => { // Floor materials are created privately; brick template materials must first be isolated.
         if (!material.userData?.farmInteriorTintOwned) {
           if (!copies.has(material)) {
