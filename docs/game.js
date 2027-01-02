@@ -34114,7 +34114,13 @@
           }
         }
         if (heldShift && !heldWorldArchStick) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
-        // The right stick never switches targets: under a lock it aims within it (AutoTargetCycle.soft.lead). Swap Target switches.
+        // Under a lock the right stick aims within it (AutoTargetCycle.soft.lead); only an abrupt flick switches target.
+        const flickAllowed = !gamepadState.primeButtonsOnResume && rightStickOwner === 'camera' && !menuOpen && !farmEditMode
+          && window._desktopSelectionArc?.isOpen?.() !== true && window.SocialActionWheel?.isOpen?.() !== true
+          && window.FurniturePlacer?.isOpen?.() !== true
+          && !['RightStickLeft', 'RightStickRight', 'RightStickUp', 'RightStickDown'].some(button => down.has(button) && router.ownsPhysicalWorldInput('controller:' + button));
+        const targetFlick = window.AutoTargetCycle.flick(rx, ry, performance.now(), flickAllowed);
+        if (targetFlick && mobileAutoTargetEnabled() && findAutoTarget()) cycleAutoTarget(targetFlick.x, targetFlick.y);
         if (gamepadState.primeButtonsOnResume) {
           // A menu-closing B/View press must not become a fresh gameplay
           // Dodge/action press on the very next frame. Seed edge state from

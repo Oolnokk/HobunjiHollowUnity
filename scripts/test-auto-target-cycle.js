@@ -76,7 +76,17 @@ assert.equal(focus(first, -9),null,'outside retention cone clears');
 assert.equal(focus(first, 2, c=>c!==first),null,'invalid previous target clears');
 assert.equal(focus(first, 2, all, c=>c!==first),null,'occluded previous target clears');
 assert.equal(manualHudTarget([ground],null,rayAt(),all,point,all),null,'behind-camera enemy cannot acquire manual HUD');
-assert.ok(!game.includes('cycleAutoTarget(rx, ry)'), 'the look stick never switches targets');
+assert.ok(game.includes('cycleAutoTarget(targetFlick.x, targetFlick.y)'), 'controller forwards both flick axes');
+{
+  const { flick } = win.AutoTargetCycle;
+  const run = (samples, allowed = true) => samples.map(([x, ms]) => flick(x, 0, ms, allowed)).filter(Boolean);
+  flick(0, 0, 0, true);
+  assert.equal(JSON.stringify(run([[0.6, 10], [1, 40], [0.5, 90], [0, 130]])), '[{"x":1,"y":0}]', 'a quick snap out and back switches once');
+  assert.deepEqual(run([[1, 200], [1, 600], [0, 640]]), [], 'a held stick is aiming');
+  assert.deepEqual(run([[0.3, 700], [0.6, 800], [0.9, 950], [0, 1000]]), [], 'a slow push is aiming');
+  assert.deepEqual(run([[0.7, 1100], [0, 1150]]), [], 'a small tap is aiming');
+  assert.deepEqual(run([[1, 1200], [0, 1240]], false), [], 'a menu-owned stick never switches');
+}
 assert.ok(game.includes('window.AutoTargetCycle.manualHudTarget('), 'manual HUD uses independent focus helper');
 // Actual hitbox edges count even when the combat-center bearing misses the cone.
 const big = {x:0.8,y:0,z:-2};

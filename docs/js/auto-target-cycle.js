@@ -136,6 +136,23 @@
     seconds: KILL_PAUSE_S,
   };
 
+  // The look stick aims within a lock, so only an abrupt flick switches: out to nearly full tilt and back to rest quickly.
+  // Anything slower or held is aiming. Returns the flick's direction on the frame the stick comes back to rest.
+  const FLICK = Object.freeze({ restMag: 0.25, peakMag: 0.85, maxMs: 220 });
+  let flickStartMs = null, flickPeak = 0, flickX = 0, flickY = 0, flickSpoiled = false;
+  function flick(x, y, nowMs, allowed) {
+    const magnitude = Math.hypot(x, y);
+    if (magnitude < FLICK.restMag) {
+      const hit = allowed && !flickSpoiled && flickStartMs !== null && flickPeak >= FLICK.peakMag && nowMs - flickStartMs <= FLICK.maxMs;
+      flickStartMs = null; flickPeak = 0; flickSpoiled = false;
+      return hit ? { x: flickX, y: flickY } : null;
+    }
+    if (flickStartMs === null) flickStartMs = nowMs;
+    if (!allowed) flickSpoiled = true; // A menu or remapped action owned part of this gesture.
+    if (magnitude > flickPeak) { flickPeak = magnitude; flickX = x; flickY = y; }
+    return null;
+  }
+
   // Soft assist: the selection drifts to a clearly better opening and the camera only nudges. game.js gathers the
   // facts (distance, bearing, visibility) and applies the result; everything here is arithmetic on those.
   const SOFT = Object.freeze({
@@ -232,5 +249,5 @@
     },
   };
 
-  root.AutoTargetCycle = { soft, killPause, next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
+  root.AutoTargetCycle = { flick, soft, killPause, next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
 })(typeof window !== 'undefined' ? window : globalThis);
