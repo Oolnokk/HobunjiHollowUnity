@@ -4795,3 +4795,22 @@ passes that draw them one by one. Frozen frames, software GPU, 360x203, camera a
 
 Caught on the way: unbatched stones are transparent and depth-sorted, so one engraving mesh drew before some of them and was
 painted over (6,451 pixels). The merged mesh is used only while the prop batcher draws every stone of that pillar.
+
+### 2 Jan 2027 — Western Slope: snow sheets, and three merges that did not pay
+
+Settled main pass near 100,90: 435 draws. The largest same-material family was the 16-tile snow sheets (47 draws, one
+material). Wilderness snow is now cut into 32-tile sheets (`environment-surface-micro-plateau.js`,
+`WILDERNESS_SNOW_CHUNK_TILES`). Sheets in the camera frustum, summed over four fixed headings: 219 -> 79 and 211 -> 75 at
+two spots (about 35 fewer draws per view) for ~25% more snow triangles. Same triangles and UVs, so nothing looks different.
+Slush keeps 16 tiles (distance limit, wet footprints) and so does farm snow (trench edits rebuild a sheet). One wilderness edit
+that changes cover rebuilds in 3-20 ms headless. No device timing.
+
+Measured and not kept:
+
+- Path ground cells of 48 tiles: 90 -> 39 draws over four views but 54% more triangles; 36 tiles: 58 draws, 37% more.
+- Prop batch cells of 16 tiles (8 now), with 48 for berry bushes: about 5 fewer draws per view, a third more prop triangles.
+- Log benches and stump chairs (4-5 draws each, shared materials) carry a different seam-ID colour per part; merging them as
+  they are would remove the lines between parts.
+
+Ridge rocks are left alone: `distant-scenery-view-cull.js` hides them one by one. Nelks and bandits near that spot drew 76 of
+the card draws in two passes, half of them facing away; that is the existing, off-by-default `portrait-backface-skip`.
