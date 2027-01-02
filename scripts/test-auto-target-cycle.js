@@ -76,7 +76,17 @@ assert.equal(focus(first, -9),null,'outside retention cone clears');
 assert.equal(focus(first, 2, c=>c!==first),null,'invalid previous target clears');
 assert.equal(focus(first, 2, all, c=>c!==first),null,'occluded previous target clears');
 assert.equal(manualHudTarget([ground],null,rayAt(),all,point,all),null,'behind-camera enemy cannot acquire manual HUD');
-assert.ok(game.includes('cycleAutoTarget(rx, ry)'), 'controller forwards both stick axes');
+assert.ok(game.includes('cycleAutoTarget(targetFlick.x, targetFlick.y)'), 'controller forwards both flick axes');
+{
+  const { flick } = win.AutoTargetCycle;
+  const run = (samples, allowed = true) => samples.map(([x, ms]) => flick(x, 0, ms, allowed)).filter(Boolean);
+  flick(0, 0, 0, true);
+  assert.equal(JSON.stringify(run([[0.6, 10], [1, 40], [0.5, 90], [0, 130]])), '[{"x":1,"y":0}]', 'a quick snap out and back switches once');
+  assert.deepEqual(run([[1, 200], [1, 600], [0, 640]]), [], 'a held stick is aiming');
+  assert.deepEqual(run([[0.3, 700], [0.6, 800], [0.9, 950], [0, 1000]]), [], 'a slow push is aiming');
+  assert.deepEqual(run([[0.7, 1100], [0, 1150]]), [], 'a small tap is aiming');
+  assert.deepEqual(run([[1, 1200], [0, 1240]], false), [], 'a menu-owned stick never switches');
+}
 assert.ok(game.includes('window.AutoTargetCycle.manualHudTarget('), 'manual HUD uses independent focus helper');
 // Actual hitbox edges count even when the combat-center bearing misses the cone.
 const big = {x:0.8,y:0,z:-2};
@@ -138,7 +148,7 @@ assert.ok(game.indexOf('updateEnemyVitalsAimHud(paused);') > game.indexOf('updat
   const sandbox = { window: {} };
   require('node:vm').runInNewContext(require('node:fs').readFileSync('docs/js/auto-target-cycle.js', 'utf8'), sandbox);
   const soft = sandbox.window.AutoTargetCycle.soft;
-  const s = (distance01, bearingRad = 0, extra = {}) => ({ distance01, bearingRad, visible: true, opening: false, threat: true, ...extra });
+  const s = (distance01, bearingRad = 0, extra = {}) => ({ distance01, bearingRad, visible: true, onScreen: true, opening: false, threat: true, ...extra });
   const pick = (current, others) => soft.choose(current, [current, ...others], c => c);
   const held = s(0.8);
   soft.reset();
@@ -179,8 +189,22 @@ assert.ok(game.indexOf('updateEnemyVitalsAimHud(paused);') > game.indexOf('updat
   soft.watchLook(0, 20, 0.016);
   assert.equal(soft.looking(), true, 'manual pitch alone suspends pitch assist so the target can be centered');
   assert.ok(soft.CONFIG.pitchDeadZoneRad <= 2 * Math.PI / 180, 'pitch dead zone cannot strand the target far off center');
+  soft.reset();
+  const bird = {};
+  soft.watchLook(0, 0, 0.016); soft.lead(bird); soft.noteAssist(0, 0); soft.watchLook(0.1, -0.2, 0.016);
+  const lead = soft.lead(bird);
+  assert.ok(lead.held && lead.yaw > 0 && lead.pitch < 0, 'slow fine aim is held as an offset from the target');
+  soft.noteAssist(0.1, -0.2); soft.watchLook(0.1, -0.2, 2);
+  assert.equal(soft.lead(bird).yaw, lead.yaw, 'the lead stays after input stops');
+  assert.equal(soft.lead({}).yaw, 0, 'a new target starts centred');
+  soft.lead(bird); soft.noteAssist(0, 0); soft.watchLook(90, 0, 0.016);
+  assert.equal(soft.lead(bird).yaw, soft.CONFIG.leadMaxRad, 'a big look is clamped, never a switch or release');
+  soft.reset();
   assert.equal(soft.deadZone(0.1, 0.17), 0);
-  assert.equal(soft.limitYaw(2, [-0.3], 0.6), 0.6 - 0.3, 'turn stops before an on-screen enemy leaves view');
+  assert.equal(soft.limitYaw(0.5, [-0.3], 0.6), 0.6 - 0.3, 'turn stops before an on-screen enemy leaves view');
+  assert.equal(soft.limitYaw(2, [-0.3], 0.6), 2, 'never parks between enemies with the target left off screen');
+  soft.reset();
+  assert.equal(pick(held, [s(0.1, 2.5, { cueTier: 2, onScreen: false })]), held, 'an off-screen reticle target never takes over');
   assert.equal(soft.limitYaw(2, [2.5], 0.6), 2, 'already off-screen enemies do not constrain');
 }
 console.log('Auto-target cycle and manual vitals focus tests passed');

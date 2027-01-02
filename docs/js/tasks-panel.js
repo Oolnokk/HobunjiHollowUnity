@@ -291,15 +291,9 @@
     list.appendChild(row);
   }
 
-  function _renderQuestLog() {
-    const list = document.getElementById('tasksList'); // Used as the accepted-quest container; this renders independently of board/bounty refreshes.
-    if (!list) return;
-    list.innerHTML = '';
-
-    window.DelversGuild?.syncQuest?.(); // Refreshes three-key possession before the existing quest list renders.
-    const progress = _questProgressSnapshot(); // Used to ensure this pass reads one consistent live quest-state object.
-    const summary = _questStateSummary(progress); // Used by both filtering and mobile diagnostics.
-    const active = summary.entries
+  // The log and HUD share exactly the same accepted-quest classification.
+  function listActiveQuests(progress = _questProgressSnapshot()) {
+    return Object.entries(progress)
       .filter(([, state]) => {
         const kind = state?.progress?.kind;
         if (state?.progress?.hidden) return false;
@@ -310,8 +304,70 @@
       .concat(window.BurdenDeliveries?.listed?.() || []) // Deliveries saved with the farm (trade barrels).
       .sort((a, b) => {
         const order = kind => kind === 'story' ? 0 : kind === 'delivery' ? 0.5 : kind === 'request' ? 1 : kind === 'favor' ? 2 : 3;
-        return order(a.kind) - order(b.kind);
+        return Number(b.provider === 'farmTutorial') - Number(a.provider === 'farmTutorial') || order(a.kind) - order(b.kind);
       }); // Used as the exact set of accepted quests shown to the player.
+  }
+
+  const TRACKING_ID = '__trackedQuests'; // Member-scoped preference, not a quest.
+  const TRACK_LIMIT = 3; // Maximum number of simultaneously displayed quest objectives.
+  function trackedIds(tasks = listActiveQuests()) {
+    const ids = new Set(tasks.map(task => task.id));
+    const record = window.QuestProgressStore?.getState(TRACKING_ID);
+    const saved = record?.progress?.ids;
+    if (Array.isArray(saved)) return [...new Set(saved)].filter(id => ids.has(id)).slice(0, TRACK_LIMIT);
+    return tasks.map(task => task.id).slice(0, TRACK_LIMIT);
+  }
+  function setTracked(id, on, tasks = listActiveQuests()) {
+    const ids = trackedIds(tasks);
+    if (on && !ids.includes(id)) {
+      if (ids.length >= TRACK_LIMIT || !tasks.some(task => task.id === id)) return false;
+      ids.push(id);
+    } else if (!on) {
+      const index = ids.indexOf(id);
+      if (index >= 0) ids.splice(index, 1);
+    }
+    return window.QuestProgressStore?.setStatus(TRACKING_ID, 'preference', { hidden: true, ids }) === true;
+  }
+  function storyStatus(task) {
+    return task.provider === 'banubu' ? window.BanubuQuestline?.menuStatus?.()
+      : task.provider === 'feyArmament' ? window.FeyArmamentQuest?.menuStatus?.()
+      : task.provider === 'blossomHunt' ? window.FestivalBlossomHunt?.menuStatus?.()
+      : task.provider === 'farmTutorial' ? window.FarmTutorial?.menuStatus?.() : null;
+  }
+  function objectiveFor(task) {
+    if (task.kind === 'story') {
+      const live = storyStatus(task);
+      return { title: task.title || 'Quest', objective: live?.objective || task.objective || 'Continue the quest.' };
+    }
+    if (task.kind === 'bounty') return { title: 'Bounty: ' + task.captainName, objective: 'Find and defeat the captain in ' + (deps?.WMAP_ZONE_LABELS?.[task.zoneId] || task.zoneId || 'the wilderness') + '.' };
+    if (task.kind === 'delivery') return { title: task.title || 'Delivery', objective: 'Deliver to ' + (window.BurdenDeliveries?.directions?.(task.pointId) || 'the marked roadside circle') + (task.need > 1 ? ' (' + (task.done || 0) + '/' + task.need + ')' : '') + '.' };
+    const giver = task.npcName || 'the requester';
+    if (task.commission) return { title: giver + "'s commission", objective: window.NpcCraftingCommissionDelivery?.isReady?.(task) ? 'Return the crafted piece to ' + giver + '.' : window.NpcCraftingCommissionDelivery?.requirementText?.(task) || 'Craft the requested piece.' };
+    const requested = Array.isArray(task.items) ? task.items.filter(it => it && typeof it.itemKey === 'string') : [];
+    const items = requested.map(it => (deps?.ITEM_DEFS?.[it.itemKey]?.label || it.itemKey) + ' ' + Math.min(it.qty, deps?.inventory?.[it.itemKey] || 0) + '/' + it.qty);
+    const ready = requested.length && requested.every(it => (deps?.inventory?.[it.itemKey] || 0) >= it.qty);
+    return { title: giver + (task.kind === 'favor' ? "'s favor" : "'s request"), objective: ready ? 'Turn in to ' + giver + '.' : 'Gather ' + (items.join(', ') || 'the requested items') + '.' };
+  }
+  function trackedObjectives() {
+    const tasks = listActiveQuests();
+    const ids = trackedIds(tasks);
+    return ids.flatMap(id => {
+      const task = tasks.find(candidate => candidate.id === id);
+      if (!task) return [];
+      try { return [{ id, ...objectiveFor(task) }]; }
+      catch (_) { return [{ id, title: task.title || 'Quest', objective: 'See Quest Log for details.' }]; }
+    });
+  }
+
+  function _renderQuestLog() {
+    const list = document.getElementById('tasksList'); // Used as the accepted-quest container; this renders independently of board/bounty refreshes.
+    if (!list) return;
+    list.innerHTML = '';
+
+    window.DelversGuild?.syncQuest?.(); // Refreshes three-key possession before the existing quest list renders.
+    const progress = _questProgressSnapshot(); // Used to ensure this pass reads one consistent live quest-state object.
+    const summary = _questStateSummary(progress); // Used by both filtering and mobile diagnostics.
+    const active = listActiveQuests(progress);
 
     lastRenderDebug.savedCount = summary.entries.length;
     lastRenderDebug.activeCount = active.length;
@@ -344,9 +400,7 @@
             </div>
           `;
         } else if (task.kind === 'story') {
-          const live = task.provider === 'banubu' ? window.BanubuQuestline?.menuStatus?.()
-            : task.provider === 'feyArmament' ? window.FeyArmamentQuest?.menuStatus?.()
-            : task.provider === 'blossomHunt' ? window.FestivalBlossomHunt?.menuStatus?.() : null; // Story quest owners supply live readiness without changing saved stage data.
+          const live = storyStatus(task);
           const ready = live?.active ? !!live.ready : !!task.ready;
           const giver = task.npcName || 'Quest giver';
           row.innerHTML = `
@@ -354,7 +408,7 @@
             <div class="sh-info">
               <div class="sh-name">${deps.esc(task.title || 'Quest')}</div>
               <div class="sh-desc">${deps.esc(live?.objective || task.objective || 'Continue the quest.')}</div>
-              ${task.detail ? `<div class="sh-desc" style="margin-top:2px;${task.provider === 'blossomHunt' ? 'white-space:pre-line;' : ''}">${deps.esc(live?.detail || task.detail)}</div>` : ''}
+              ${(live?.detail || task.detail) ? `<div class="sh-desc" style="margin-top:2px;${task.provider === 'blossomHunt' ? 'white-space:pre-line;' : ''}">${deps.esc(live?.detail || task.detail)}</div>` : ''}
               <div class="sh-desc" style="margin-top:2px;color:${ready ? 'var(--accent)' : 'inherit'};">${live?.statusText ? deps.esc(live.statusText) : task.provider === 'blossomHunt' ? 'Follow the verse to the next tree.' : ready ? `Ready — return to ${deps.esc(giver)}.` : `In progress — return to ${deps.esc(giver)} when the objective is complete.`}</div>
             </div>
           `;
@@ -403,6 +457,29 @@
             </div>
           `;
         }
+        const track = document.createElement('button'); // Native focusable control works with the existing controller navigator.
+        track.className = 'settings-small-btn quest-track-btn';
+        track.type = 'button';
+        const ids = trackedIds(active);
+        const isTracked = ids.includes(task.id);
+        track.textContent = isTracked ? 'Untrack' : 'Track';
+        track.setAttribute('aria-pressed', String(isTracked));
+        track.disabled = !isTracked && ids.length >= TRACK_LIMIT;
+        track.title = track.disabled ? 'Untrack another quest first (3 maximum).' : 'Show or hide this quest in the objective HUD.';
+        track.addEventListener('click', () => { if (setTracked(task.id, !isTracked, active)) _renderQuestLog(); });
+        const trackingControls = document.createElement('div'); // Keep the tutorial's controls compact on narrow mobile menus.
+        trackingControls.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end;flex-shrink:0;max-width:42%;';
+        trackingControls.appendChild(track);
+        if (task.provider === 'farmTutorial') {
+          const guide = document.createElement('button'); // Keep a recovery path for established saves and free exploration.
+          guide.type = 'button';
+          guide.className = 'settings-small-btn';
+          const paused = window.FarmTutorial?.isPaused?.();
+          guide.textContent = paused ? 'Resume guidance' : 'Pause guidance';
+          guide.addEventListener('click', () => { window.FarmTutorial?.setPaused?.(!paused); _renderQuestLog(); });
+          trackingControls.appendChild(guide);
+        }
+        row.appendChild(trackingControls);
         list.appendChild(row);
       } catch (error) {
         _recordRenderError(`quest-row:${task.id}`, error);
@@ -507,5 +584,5 @@
     };
   }
 
-  window.TasksPanel = { init, render: renderTasksPanel, getDebug };
+  window.TasksPanel = { init, render: renderTasksPanel, getDebug, listActiveQuests, trackedObjectives, trackedIds, setTracked };
 })();

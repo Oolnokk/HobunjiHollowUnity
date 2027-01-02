@@ -514,6 +514,15 @@ assert(roomy.every(f => f.state.damage < damage.WHOLE) && roomy[0].state.damage 
   assert.deepEqual(JSON.parse(JSON.stringify(banners.wedge(-0.1, 1, 2, 100, 200))), [[100, 10], [0, 0], [100, 0]]);
   const edge = banners.ragEdge(Math.random, 100, 400);
   assert(edge.every(([x, y]) => x >= -5 && x <= 105 && y > 200 && y <= 400), 'only the foot is torn');
+  // The cloth turns after frustum culling looked, so its sphere sits on the rod and holds it at every angle.
+  const T = { Vector3: class { constructor() { this.x = this.y = this.z = 0; } }, Sphere: class { constructor(center, radius) { Object.assign(this, { center, radius }); } } };
+  const corners = [[-0.5, 0.1], [0.5, 0.1], [-0.5, -2], [0.5, -2]];
+  const at = axis => i => axis < 2 ? corners[i][axis] : 0;
+  const sphere = banners.turningSphere(T, { attributes: { position: { count: 4, getX: at(0), getY: at(1), getZ: at(2) } } });
+  for (let angle = -1.5; angle <= 1.5; angle += 0.1) for (const [x, y] of corners) {
+    assert(Math.hypot(x - sphere.center.x, y * Math.cos(angle) - sphere.center.y, y * Math.sin(angle) - sphere.center.z) <= sphere.radius + 1e-9);
+  }
+  assert(sphere.radius < 2.1, 'and no wider than the cloth reaches');
 }
 console.log('ruined forts OK');
 

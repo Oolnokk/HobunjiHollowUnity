@@ -247,14 +247,15 @@ pass and returns a restore function; restores run in reverse order in `finally`.
 |---|---|---|---|
 | 100 | `farm-tile-batches` | farm-tile-render-batches.js | farm ground tiles → 8×8 merged batches; outside wilderness zones also children tagged `hobunjiStaticBatchable` of scene-level groups tagged `hobunjiStaticBatchGroup` (town NPC farm plots, authored house faces) → merged per 8×8 cell + render state, as render proxies with no terrain tags |
 | 120 | `rain-sheet-merge` | rain-planes.js | visible rain/sleet sheets (up to 17, one texture, consecutive in draw order) → one mesh, back to front, sheet opacity as vertex alpha; blizzard sheets are not merged |
-| 200 | `zone-prop-batches` | zone-prop-render-batches.js | still wilderness props (tents, camp furniture, berries, herbs, totems, nests, ore-rock stones) → merged per 8×8 cell + material |
-| 250 | `wilderness-tree-instancing` | wilderness-tree-instancer.js | drawn, non-fading procedural trees/bushes on the main camera → one `BatchedMesh` per material and draw state, whatever their shape or place; fading or partly inked trees draw themselves |
+| 200 | `zone-prop-batches` | zone-prop-render-batches.js | still wilderness props (tents, camp furniture, berries, herbs, totems, nests, ore-rock stones and grass rims, Koma roadside hedges, fort banner rods) → merged per 8×8 cell + material. An engraved part is merged too: its layers are cleared instead of `visible`, so its engraving child keeps drawing |
+| 250 | `wilderness-tree-instancing` | wilderness-tree-instancer.js | drawn procedural trees/bushes on the main camera → one `BatchedMesh` per material and draw state, whatever their shape or place. Fading trees get their own batches, opacity per instance, one per 6-tile slice of view depth so they stay back to front (`setFadingEnabled`). Partly inked trees draw themselves, colour and outline |
 | 270 | `dense-forest-wall-batches` | dense-forest-wall-batches.js | Cloud Forest dense wall: opaque, on-camera chunk parts → one InstancedMesh per part across chunks (background scenery, never in a replay); trees ≥ 12 tiles from the camera draw their roots, branches and vines with `FoliageGenerator.liteTreeGeometry` twins (same spines, fewer rings/sides; a fading part is never merged: swapped in place when all its trees are far) |
 | 300 | `npc-view-cull` | npc-view-frustum-cull.js | off-camera NPC walkers hidden |
 | 400 | `grass-chunks` | grass-billboard-render-chunks.js | farm/town grass → spatial chunks |
 | 450 | `instanced-brick-lod` | instanced-brick-lod.js | WallBuilder default-brick (`Roughbrick1.glb`) meshes whose nearest brick is ≥ 14 tiles away swap to a 12-triangle octant hull of the brick (same bounds, flat-shaded, uv copied), restored after the frame |
 | 500 | `instanced-view-cull` | instanced-mesh-view-cull.js | off-camera instanced walls/grass hidden |
 | 600 | `wilderness-distance-cull` | wilderness-distance-cull.js | far static wilderness geometry hidden |
+| 620 | `engraving-batches` | engraving-render-batches.js | finished engravings on the stones of a tracked root (marked broken pillars) → one mesh with one packed atlas (`FurniturePatternSurfaces.mergeEngravings`); owners call `track(root)` / `release(root)` |
 | 650 | `slush-distance-limit` | slush-distance-limit.js | Cloud Forest slush chunks beyond the Settings distance (default 28 tiles from player and camera) hidden; snow and other zones untouched |
 | 700 | `portrait-backface-skip` | portrait-backface-skip.js | **off by default** pending device A/B. Arms the frame only; a `'frame'` render hook of the same id (order 7000, after every presentation hook) hides each single-sided portrait/body card that faces away from the camera on the drawn pose: rigid cards by their plane, skinned cards by skinning every drawn vertex on the CPU. Cards with draw-time hooks (Omgurku lower cards, shoulder pets, bipedal monsters) and shoulder-split overlays are never touched; hidden cards carry `hobunjiDrawProxyHidden` for Perception Mode |
 
@@ -278,8 +279,9 @@ are built in world space under an identity transform. Batch meshes carry
 `userData.hobunjiRenderProxy`, set before they are added: add-time surface
 passes (natural-surface stretch runtime and runtime fixes) skip them, because
 re-unwrapping a merged copy would replace its geometry. Ore-rock grass rims
-are not merged: each has its own jigsaw material clone (a chunk texture lease)
-and the furniture-ID `onBeforeRender` hook.
+each have their own jigsaw material clone (a chunk texture lease), so they merge by
+equal material state instead of `material.id`; the batch owns one clone and stamps the
+rims' edge-ID colour. Any other `onBeforeRender` hook still blocks merging.
 
 ## 6. Character visuals (player, NPCs, enemies, pets — one system)
 
@@ -335,7 +337,7 @@ Rules:
 | Pose/offset something only while drawing | `RenderHooks.register({ scope: 'frame', … })` |
 | Hide or merge things only while drawing | `WorldRenderPipeline.registerRenderScope(...)` |
 | Add a pass | Add it in `renderOutlinedPasses`/`renderDirectPasses` with a `pass('name')` label and a PerfProfiler bucket; add a layer to the registry; update §1 |
-| Change wilderness tree culling/fade | `js/zone-vegetation-cull.js` (corridor), `js/zone-tree-fade.js` (animation). A tree whose corridor-edge fade has settled at opacity 0 (`ZoneTreeFade.isFadedOut`) is left undrawn until its target rises (A/B `ZoneVegetationCull.setHideFadedOut(false)`); the corridor hysteresis still counts it as in view. `js/wilderness-tree-instancer.js` draws opaque on-camera trees as one batch per material (on by default; benchmark variant `treeInstancingOff`) |
+| Change wilderness tree culling/fade | `js/zone-vegetation-cull.js` (corridor), `js/zone-tree-fade.js` (animation). A tree whose corridor-edge fade has settled at opacity 0 (`ZoneTreeFade.isFadedOut`) is left undrawn until its target rises (A/B `ZoneVegetationCull.setHideFadedOut(false)`); the corridor hysteresis still counts it as in view. `js/wilderness-tree-instancer.js` draws opaque on-camera trees as one batch per material (on by default; benchmark variant `treeInstancingOff`) and fading ones as one batch per material and 6-tile depth slice (`setFadingEnabled`) |
 | Draw held items in front of grass/water | `js/held-object-render-order.js` + `js/xray-hierarchy.js` rules |
 | Give NPCs/enemies a visual the player has | §6: enumerate with `CharacterVisuals`, take the character as a parameter, update `CAPABILITIES` |
 | Change how a weapon looks in an enemy's hand | its holder: `weaponMasteryLevel` / `weaponMetalOptions` on the bandit definition |

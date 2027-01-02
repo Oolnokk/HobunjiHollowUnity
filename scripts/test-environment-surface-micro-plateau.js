@@ -12,6 +12,7 @@ assert.match(source, /return LAND_TYPES\.has\(type\) && !WATER_TYPES\.has\(type\
 assert.doesNotMatch(source, /!tile\?\.skipFloor/, 'skipFloor must never suppress plateau/ramp coverage');
 assert.doesNotMatch(source, /sourceCandidates|prepareSource|sampleTriangle|processScanSlice|SCAN_BUDGET_MS|SCAN_TRIANGLES_PER_SLICE/, 'must not scan rendered terrain mesh triangles at all — height comes directly from grid data');
 assert.match(source, /CHUNK_TILES = 16/, 'output must still be partitioned into chunk meshes for frustum culling');
+assert.match(source, /chunkTiles: mode === 'snow' && activeArea\?\.startsWith\('map_'\) \? WILDERNESS_SNOW_CHUNK_TILES : CHUNK_TILES/, 'only wilderness snow uses the larger sheets');
 assert.doesNotMatch(source, /BUILD_CHUNKS_PER_FRAME/, 'the whole zone must build in one synchronous pass, not spread across frames');
 assert.match(source, /function buildZoneSurface\(/, 'must build the whole zone synchronously on entry');
 assert.doesNotMatch(source, /setLegacyVisibility/, 'the micro renderer must never traverse the whole scene each frame to hide legacy snow');

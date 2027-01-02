@@ -398,6 +398,7 @@
         if (res.ok) { render(); deps.buildInventoryGrid(); deps.refreshActionBar(); }
       });
       const buttons = row.querySelectorAll('button');
+      buttons.forEach(button => { button.dataset.farmGuideItem = key; });
       buttons[1].disabled = !compatible.includes(key);
       buttons[1].onclick = () => finish(window.FarmAnimals.depositFeedToTrough(barnId, troughIndex, key, cap));
       bagList.appendChild(row);
