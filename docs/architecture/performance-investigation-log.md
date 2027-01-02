@@ -4759,6 +4759,22 @@ with 63 rims on camera by 0. The saving depends on the view. **No frame time on 
 Measurement traps: stubbing `queue.submit` to settle batches faster loses real uploads and blanks the canvas; the game
 loop outruns a software GPU and blocks the page, so make `requestAnimationFrame` wait for `onSubmittedWorkDone`.
 
-Still open: partly faded trees are the largest group left (17-74 draws by view, one material clone each). One batch per
-material would need per-tree opacity and would change the blend order where faded trees overlap. Broken-pillar landmarks
+Still open: partly faded trees were the largest group left (17-74 draws by view; see the next entry). Broken-pillar landmarks
 draw each part and its engraving separately (~54 draws beside them).
+
+### 2 Jan 2027 — Partly faded wilderness trees
+
+`js/wilderness-tree-instancer.js` now batches fading trees too. Each part is an instance with its own opacity (the alpha
+of `BatchedMesh.setColorAt`), sorted back to front; a batch covers one 6-tile slice of view depth and is placed mid-slice
+among the other transparent objects. Order can differ from separate draws only inside a slice. three.js builds a shader
+per `BatchedMesh` (its cache key holds the matrices texture), so a slice coming into use takes over an idle slice's mesh.
+
+Frozen-frame comparison, software GPU, 360×203, spot (60,40): 293 → 219 main-pass draws (88 faded parts in 14 batches).
+2,572 of 73,080 pixels differ, 28 of them by more than 8/255, maximum 20; repeat of the old frame 0; faded trees hidden
+12,373. The scope costs about 0.2 ms more per frame there. 1,800 frames of wide camera sweeps built 12 meshes and reused
+30. No device timing yet. Switch: Settings "Batch fading trees too" / `WildernessTreeInstancer.setFadingEnabled(false)`.
+
+Rejected: also batching the colour of partly *inked* trees and leaving only the outline to the source mesh. Main-pass
+draws at a camp fell from 571 to 503, but the near trunk showed dashed streaks up to 60/255, which went away when those
+trees drew themselves whole again. Likely cause: the two vertex paths round differently and their depths fight. The faded
+trees in the dense view carried no outline, so little is lost.
