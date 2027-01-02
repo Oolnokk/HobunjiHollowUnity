@@ -130,6 +130,10 @@
       #mpInventory .inv-item-box.unlearned-lesson .iib-icon {
         filter:drop-shadow(0 0 1px #8aff91) drop-shadow(0 0 3px #35ef59);
       }
+      /* Blue identifies a permanent farm-wide lesson; green remains character-specific. */
+      #mpInventory .inv-item-box.unlearned-farm-lesson .iib-icon {
+        filter:drop-shadow(0 0 1px #a6defe) drop-shadow(0 0 3px #399eff);
+      }
       #mpInventory .inventory-clothing-reserved-empty { display:none !important; }
       #mpInventory .pack-clothing-tile { padding:0; }
       #mpInventory .pack-clothing-tile .ipc-sprite { width:68%; height:68%; object-fit:contain; image-rendering:pixelated; }
@@ -672,8 +676,10 @@
     document.querySelectorAll('#mpInventory .inv-item-box').forEach((slot) => {
       const empty = slot.classList.contains('empty'); // Empty Pack slots remain decorative rather than fake controls.
       const key = !empty && !slot.classList.contains('pack-clothing-tile') ? slot.dataset.key : null; // Only canonical item stacks can represent readable lessons.
-      if (key && !lessonByKey.has(key)) lessonByKey.set(key, window.InventoryHeldOverride?.hasUnlearnedLesson?.(key) === true);
-      slot.classList.toggle('unlearned-lesson', !!key && lessonByKey.get(key) === true);
+      if (key && !lessonByKey.has(key)) lessonByKey.set(key, window.InventoryHeldOverride?.unlearnedLessonScope?.(key));
+      const scope = key && lessonByKey.get(key); // Shared lessons are blue; personal lessons remain green.
+      slot.classList.toggle('unlearned-lesson', scope === 'character' || scope === 'farm');
+      slot.classList.toggle('unlearned-farm-lesson', scope === 'farm');
       slot.setAttribute('aria-selected', String(slot.classList.contains('selected')));
       if (empty) {
         slot.removeAttribute('role'); slot.removeAttribute('tabindex'); slot.setAttribute('aria-hidden', 'true');
@@ -1187,6 +1193,7 @@
       deferredDecorates, decoratePending, // Observer passes skipped while the inventory was not on screen.
       stackIcons: window.InventoryStacks?.getDebug?.() || null,
       packItems: document.querySelectorAll('#invGrid .inv-item-box:not(.empty)').length,
+      unlearnedFarmLessonKeys: [...new Set([...document.querySelectorAll('#invGrid .unlearned-farm-lesson')].map(slot => slot.dataset.key))], // Blue lessons in the live Pack.
       unlearnedLessonKeys: [...new Set([...document.querySelectorAll('#invGrid .unlearned-lesson')].map(slot => slot.dataset.key))], // Mobile diagnostic: currently glowing Pack lessons.
       clothingNests: window.EquipmentPanel?.getClothingNestDebug?.(),
       integratedPackClothing: document.querySelectorAll('#invGrid .pack-clothing-tile').length,
@@ -1199,7 +1206,7 @@
       infoHasDescription: !!document.getElementById('iiDesc')?.textContent?.trim(),
       lastControllerPackPreview, // Reports the most recently highlighted Pack stack/clothing for in-game diagnostics.
       recentPack: window.PackRecent?.snapshot?.() || [], // In-menu diagnostic for acquisition ordering and persistence.
-      latestChange: 'Half-size Pack tiles, uniform square owned Gear tiles and tighter section containers.',
+      latestChange: 'Compact Pack/Gear tiles; blue glow and direct Read for unlearned farm-wide wagon blueprints.',
       categoryScroll: (() => {
         const rows = [...document.querySelectorAll('#mpInventory .inv-cats')]; // Explicit diagnostics only; verify both bars and active filters.
         return rows.map(strip => ({ id: strip.id, left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length, clippedLabels: [...strip.children].filter(tab => tab.getClientRects().length && (tab.scrollWidth > tab.clientWidth + 1 || tab.scrollHeight > tab.clientHeight + 1)).map(tab => tab.getAttribute('aria-label')), active: strip.querySelector('.active')?.dataset || null }));

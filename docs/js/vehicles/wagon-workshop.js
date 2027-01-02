@@ -224,10 +224,10 @@
           value: applied.has(entry.id) ? 'Installed' : known.has(entry.id) ? costText : 'Blueprint not learned',
           help: applied.has(entry.id) ? `${desc} Already installed on this wagon.`
             : known.has(entry.id) ? `${desc} Install for ${costText} (gold rises +100% of the original price per other tier ${entry.tier + 1} upgrade already on this wagon; materials fixed).`
-            : `${desc} Blueprint not learned yet — carry it here and choose this row to read it. Installing would cost ${costText}.`,
+            : `${desc} Blueprint not learned on this farm yet — read it from your Pack or choose this row while carrying it. Installing would cost ${costText}.`,
           apply: () => applied.has(entry.id) ? { ok: false, message: 'Already installed.' }
             : known.has(entry.id) ? garage().applyUpgrade(wagonId, entry.id)
-            : garage().learnBlueprint(entry.id) ? { ok: true, message: `${entry.label} blueprint learned.` } : { ok: false, message: 'You do not carry that blueprint.' } };
+            : garage().readBlueprint(U.blueprintKey(entry.id)) };
       }) };
     }
     if (kind === 'wagons') {

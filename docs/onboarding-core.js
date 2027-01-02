@@ -807,6 +807,7 @@
       storage:           { growthTonic: 4, needlegrainSeeds: 6, heftrootSeeds: 4, garlinkSeeds: 4,
         ongyumsSeeds: 4, blackMustardSeed: 3, greenMustardSeed: 3, uumkaoiiCrate: 1 }, // Original starter stacks now teach withdrawal; specialization grants are additive.
       keyItems:          [],
+      wagonBlueprints:   [],   // Permanent upgrade knowledge belongs to the farm, not its current player.
       lastDay:           1,
       lastSeason:        'Stormtide',
       createdAt:         Date.now(),
@@ -2266,6 +2267,16 @@
       if (!w.livestock) w.livestock = [];
       if (!w.breedingPairs) w.breedingPairs = [];
       if (!w.storage)   w.storage   = {};
+      if (!Array.isArray(w.wagonBlueprints)) {
+        // Preserve legacy lessons from the farm's existing owner/residents and upgrades already installed.
+        // New farms start with an empty ledger; a later visitor/farmhand cannot import character knowledge.
+        const residents = new Set([w.ownerCharacterId, ...w.farmhands.map(grant => grant.characterId)]);
+        const legacy = (meta.characters || []).filter(char => residents.has(char.id))
+          .flatMap(char => Array.isArray(char.wagonBlueprints) ? char.wagonBlueprints : []);
+        const installed = (Array.isArray(w.wagons) ? w.wagons : [])
+          .flatMap(wagon => Array.isArray(wagon?.upgrades) ? wagon.upgrades : []);
+        w.wagonBlueprints = [...new Set([...legacy, ...installed].filter(id => typeof id === 'string'))];
+      }
       w.farmhands.forEach(f => { f.permissions = { ...makeDefaultFarmhandPermissions(), ...f.permissions }; });
       w.livestock.forEach(entry => {
         if (!entry.name) entry.name = defaultLivestockName(entry.kind);

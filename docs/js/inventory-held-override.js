@@ -190,6 +190,8 @@
   function hasUnlearnedLesson(key) {
     const def = canonicalDef(key); // Canonical inventory metadata, including dynamically registered lessons.
     if (!def) return false;
+    const wagon = window.WagonUpgrades?.blueprintForItem?.(key); // Shared farm lesson, not a character mastery.
+    if (wagon) return window.WagonGarage?.knownBlueprints?.().has(wagon.id) === false;
     const blueprint = window.CraftingPanel?.blueprintForItem?.(key); // Plans use the crafting owner's permanent knowledge.
     if (blueprint) return window.CraftingPanel.ownsBlueprint?.(blueprint) === false && !blueprint.moteOnly && !blueprint.masteryUnlockId;
     if (def.masteryUnlock) {
@@ -205,12 +207,24 @@
     return !!recipe && window.AlchemySystem?.isRecipeKnown?.(recipe) === false;
   }
 
+  function unlearnedLessonScope(key) {
+    if (!hasUnlearnedLesson(key)) return null;
+    return window.WagonUpgrades?.blueprintForItem?.(key) ? 'farm' : 'character';
+  }
+
   function inventoryUseAction(key) {
     const inventory = itemDeps?.inventory || equipmentDeps?.inventory;
     if (!key || !(Number(inventory?.[key]) > 0)) return null;
     const def = canonicalDef(key);
     if (!def) return null;
 
+    const wagon = window.WagonUpgrades?.blueprintForItem?.(key); // Wagon lessons use the same Read control as character lessons.
+    if (wagon) {
+      const known = window.WagonGarage?.knownBlueprints?.().has(wagon.id);
+      const canRead = window.WagonGarage?.canLearnBlueprint?.() === true;
+      return { key, kind: 'wagonBlueprint', verb: known ? 'Already learned' : canRead ? 'Read' : 'Host reads', icon: def.icon || '📜',
+        itemLabel: def.label || key, allowed: known === false && canRead };
+    }
     const blueprint = window.CraftingPanel?.blueprintForItem?.(key); // Furniture recipe items share the bag's existing permanent-unlock Read action.
     if (blueprint) {
       const learned = !!window.CraftingPanel.ownsBlueprint(blueprint); // Leaves duplicate lessons intact for storage or sale.
@@ -272,15 +286,17 @@
     }
   }
 
-  function refreshAfterInventoryUse(key) {
+  function refreshAfterInventoryUse(key, alreadySaved = false) {
     const refreshDeps = itemDeps || equipmentDeps; // Used to share the same bag/HUD/save side effects as held-item actions.
     refreshDeps?.refreshItemScroll?.();
     refreshDeps?.buildInventoryGrid?.();
     refreshDeps?.refreshActionBar?.();
-    refreshDeps?.saveMemberWorldData?.();
+    if (!alreadySaved) refreshDeps?.saveMemberWorldData?.(); // Wagon lessons commit the inventory and farm ledger together.
     const remaining = Math.max(0, Number((refreshDeps?.inventory || equipmentDeps?.inventory)?.[key]) || 0); // Remaining stack count used to synchronize the selected blueprint detail after reading.
-    if (!remaining) equipmentDeps?.clearInventoryDetail?.();
-    else if (window.CraftingPanel?.blueprintForItem?.(key)) {
+    if (!remaining) {
+      equipmentDeps?.clearInventoryDetail?.();
+      clearExhaustedBagHold(key);
+    } else if (window.CraftingPanel?.blueprintForItem?.(key) || window.WagonUpgrades?.blueprintForItem?.(key)) {
       const detailName = document.getElementById('iiName'); // Live Pack detail currently selected when a blueprint is read.
       const itemLabel = canonicalDef(key)?.label; // Canonical name without the displayed quantity suffix.
       if (detailName && itemLabel && normalizeDetailLabel(detailName.textContent).replace(/\s+×\s*\d+$/, '') === normalizeDetailLabel(itemLabel)) {
@@ -299,7 +315,9 @@
 
     let result = null; // Used to normalize the various existing item-owner return shapes into one Inventory action result.
     let ownerHandlesFeedback = false; // TechniqueScrolls already owns its read toast/refresh path, so do not duplicate it here.
-    if (action.kind === 'furnitureBlueprint') {
+    if (action.kind === 'wagonBlueprint') {
+      result = window.WagonGarage?.readBlueprint?.(key, { refresh: false });
+    } else if (action.kind === 'furnitureBlueprint') {
       result = window.CraftingPanel?.readBlueprint?.(key);
     } else if (action.kind === 'masteryUnlock') {
       ownerHandlesFeedback = true;
@@ -331,7 +349,7 @@
 
     const ok = !!result?.ok;
     if (!ownerHandlesFeedback) itemDeps?.showToast?.(result?.message || (ok ? `${action.verb} ${action.itemLabel}.` : `Could not ${action.verb.toLowerCase()} that item.`), ok);
-    if (ok && !ownerHandlesFeedback) refreshAfterInventoryUse(key);
+    if (ok && !ownerHandlesFeedback) refreshAfterInventoryUse(key, action.kind === 'wagonBlueprint');
     else {
       if (ok && !(Number((itemDeps?.inventory || equipmentDeps?.inventory)?.[key]) > 0)) {
         equipmentDeps?.clearInventoryDetail?.(); // An exhausted manuscript/scroll must not leave its old detail panel selected.
@@ -613,7 +631,7 @@
     releaseForNormalSelection,
     clearExhaustedBagHold,
     getInventoryUseAction: inventoryUseAction,
-    hasUnlearnedLesson,
+    hasUnlearnedLesson, unlearnedLessonScope,
     useInventoryItem,
     refreshInventoryUseButton: scheduleDirectUseUi,
     getDebug() {

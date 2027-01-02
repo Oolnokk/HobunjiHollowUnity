@@ -193,27 +193,37 @@
   // ── Upgrades + health (js/vehicles/wagon-upgrades.js owns the rules) ──
   const upgrades = () => window.WagonUpgrades;
   function knownBlueprints() {
-    try {
-      const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
-      const id = window.__hobunjiPlayerProfile?.characterId;
-      const character = (meta?.characters || []).find(entry => entry.id === id);
-      return new Set(Array.isArray(character?.wagonBlueprints) ? character.wagonBlueprints : []);
-    } catch { return new Set(); }
+    const worldId = window.__hobunjiPlayerProfile?.worldId; // Always read the active farm's canonical ledger.
+    const ids = window.WorldMetaStore?.readField?.(worldId, 'wagonBlueprints');
+    return new Set(Array.isArray(ids) ? ids.filter(id => Object.hasOwn(upgrades()?.BY_ID || {}, id)) : []);
   }
-  function learnBlueprint(id) {
-    if (!upgrades()?.BY_ID[id]) return false;
-    const known = knownBlueprints();
-    if (known.has(id)) return false;
-    const key = upgrades().blueprintKey(id);
-    if (!(Number(deps?.inventory?.[key]) > 0)) return false; // Must carry the physical blueprint.
-    known.add(id);
-    if (!window.CharacterMetaSave?.update?.(character => { character.wagonBlueprints = [...known]; })) return false; // Item spent only once the unlock is saved.
-    deps.inventory[key] -= 1; deps.clampInventoryStack?.(key);
-    deps.buildInventoryGrid?.(); deps.saveMemberWorldData?.();
-    return true;
+  function canLearnBlueprint() {
+    // Co-op guests have a replica, not the authoritative farm save. Never spend a copy on that replica.
+    return !!deps && !!window.__hobunjiPlayerProfile?.worldId && !window.CoopWorld?.isGuest?.();
   }
-  // Blueprint from a chest: prefer unowned/unread of the tier; grant the physical blueprint
-  // item (read in the workshop to learn; duplicates are tradable/sellable).
+  function readBlueprint(key, { refresh = true } = {}) {
+    const entry = upgrades()?.blueprintForItem(key); // Validated exact catalog item.
+    if (!entry) return fail('Unknown wagon blueprint.');
+    if (!canLearnBlueprint()) return fail('Only the host can read wagon blueprints during live co-op.');
+    if (knownBlueprints().has(entry.id)) return fail('This farm already knows that blueprint.');
+    const count = Number(deps.inventory[key]); // Original count is restored if the atomic member/world save fails.
+    if (!Number.isSafeInteger(count) || count < 1) return fail('You do not carry that blueprint.');
+    deps.inventory[key] = count - 1;
+    deps.clampInventoryStack?.(key);
+    const committed = deps.saveMemberWorldData?.(false, false, null, world => {
+      const current = Array.isArray(world?.wagonBlueprints) ? world.wagonBlueprints : [];
+      if (!world || current.includes(entry.id)) throw new Error('Farm blueprint knowledge changed before saving.');
+      world.wagonBlueprints = [...current, entry.id];
+    });
+    if (committed !== true) {
+      deps.inventory[key] = count;
+      return fail('The blueprint could not be saved. Your copy was kept.');
+    }
+    if (refresh) deps.buildInventoryGrid?.();
+    return { ok: true, message: `${entry.label} blueprint learned for this farm!` };
+  }
+  function learnBlueprint(id) { return readBlueprint(upgrades()?.blueprintKey(id)).ok; }
+  // Chest loot prefers unknown/unowned blueprints; physical duplicates remain tradable.
   function rollBlueprintItem(tier, random) {
     const entry = upgrades()?.rollBlueprint(tier, knownBlueprints(), deps?.inventory || {}, random);
     return entry ? { [upgrades().blueprintKey(entry.id)]: 1 } : null;
@@ -256,7 +266,7 @@
   window.WagonGarage = {
     init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
     setFinish, setDecal, applyLivery, preview, dye, summon, isHitched,
-    canSummon: () => !!deps?.canSummon(), knownBlueprints, learnBlueprint, rollBlueprintItem, rollJumpBlueprintItem, applyUpgrade, setHealth,
+    canSummon: () => !!deps?.canSummon(), knownBlueprints, canLearnBlueprint, readBlueprint, learnBlueprint, rollBlueprintItem, rollJumpBlueprintItem, applyUpgrade, setHealth,
     canManage: () => !!deps?.canManage(),
   };
 })();

@@ -94,7 +94,7 @@
     ['js/crop-ready-presentation.js?v=20261119h72d3ebf', () => !!window.HobunjiCropReadyPresentation],
     ['js/mastery-policy.js?v=20261124babyFollowRebase1', () => !!window.HobunjiMasteryPolicy],
     ['js/inventory-action-metadata-bridge.js?v=20270101h4362581', () => !!window.HobunjiInventoryActionMetadataBridge],
-    ['js/inventory-held-override.js?v=20261222h0dc0d48', () => !!window.InventoryHeldOverride],
+    ['js/inventory-held-override.js?v=20270102h4fb9eb4', () => !!window.InventoryHeldOverride],
     ['js/clothing-weaving-system.js?v=20270102h269affc', () => Number(window.ClothingWeavingSystem?.version) >= 1],
     ['js/fur-hood-leatherworking.js?v=20261213coatInversion3', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],

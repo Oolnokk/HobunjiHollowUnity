@@ -359,4 +359,70 @@ assert.equal(windowStub.CraftingPanel.ownsBlueprint(furnitureBlueprint), false, 
 windowStub.CraftingPanel.restoreBlueprints(savedBlueprints);
 assert.equal(windowStub.CraftingPanel.ownsBlueprint(furnitureBlueprint), true, 'returning to the original member restores the lesson');
 
+// Use the real wagon catalog, garage and world store through the existing Pack button.
+for (const file of ['vehicles/wagon-upgrades', 'world-meta-store', 'vehicles/wagon-garage']) {
+  vm.runInContext(fs.readFileSync('docs/js/' + file + '.js', 'utf8'), context);
+}
+const blueprintMeta = { characters: [], worlds: [
+  { id: 'farmA', wagonBlueprints: [], members: { owner: {}, hand: {} } },
+  { id: 'farmB', wagonBlueprints: [], members: { owner: {} } },
+] };
+let rawMeta = JSON.stringify(blueprintMeta); // Canonical save bytes shared by both resident profiles.
+context.localStorage = { getItem: () => rawMeta, setItem: (key, value) => { rawMeta = value; } };
+windowStub.__hobunjiPlayerProfile = { worldId: 'farmA', characterId: 'owner' };
+let saveFails = false;
+let wagonTransactions = 0;
+windowStub.WagonGarage.init({
+  inventory, clampInventoryStack: itemDeps.clampInventoryStack, buildInventoryGrid: itemDeps.buildInventoryGrid,
+  saveMemberWorldData(clock, gear, transfer, mutateWorld) {
+    if (saveFails) return false;
+    const meta = JSON.parse(rawMeta);
+    const profile = windowStub.__hobunjiPlayerProfile;
+    const world = meta.worlds.find(w => w.id === profile.worldId);
+    world.members[profile.characterId].nonGearInventory = { ...inventory };
+    mutateWorld(world, profile.characterId);
+    rawMeta = JSON.stringify(meta); wagonTransactions++;
+    return true;
+  },
+});
+const wagonKey = windowStub.WagonUpgrades.blueprintKey('cargo-racks');
+inventory[wagonKey] = 2;
+ITEM_DEFS[wagonKey] = { label: 'Cargo Racks Blueprint', icon: '📜', cat: 'blueprint' };
+assert.equal(api.unlearnedLessonScope(wagonKey), 'farm');
+assert.equal(api.unlearnedLessonScope('chairBlueprint'), null);
+assert.equal(api.getInventoryUseAction(wagonKey).verb, 'Read');
+elementMap.get('iiName').textContent = 'Cargo Racks Blueprint ×2';
+api.refreshInventoryUseButton();
+assert.equal(elementMap.get('inventoryDirectUseBtn').dataset.itemKey, wagonKey);
+saveFails = true;
+assert.equal(elementMap.get('inventoryDirectUseBtn').onclick(), false, 'failed save does not learn or spend');
+assert.equal(inventory[wagonKey], 2);
+assert.equal(api.unlearnedLessonScope(wagonKey), 'farm');
+saveFails = false;
+const beforeWagonSave = worldSaves;
+assert.equal(elementMap.get('inventoryDirectUseBtn').onclick(), true);
+assert.equal(wagonTransactions, 1, 'the unlock and consumed inventory share one save');
+assert.equal(worldSaves, beforeWagonSave, 'no redundant member save follows the atomic read');
+assert.equal(inventory[wagonKey], 1);
+assert.equal(JSON.parse(rawMeta).worlds[0].members.owner.nonGearInventory[wagonKey], 1);
+assert.equal(elementMap.get('iiName').textContent, 'Cargo Racks Blueprint ×1');
+assert.equal(api.unlearnedLessonScope(wagonKey), null);
+assert.equal(api.getInventoryUseAction(wagonKey).allowed, false);
+assert.equal(api.useInventoryItem(wagonKey), false);
+assert.equal(inventory[wagonKey], 1);
+windowStub.__hobunjiPlayerProfile.characterId = 'hand';
+assert.equal(windowStub.WagonGarage.knownBlueprints().has('cargo-racks'), true, 'another resident shares the lesson');
+windowStub.__hobunjiPlayerProfile.worldId = 'farmB';
+windowStub.__hobunjiPlayerProfile.characterId = 'owner';
+assert.equal(api.unlearnedLessonScope(wagonKey), 'farm', 'the same character on a different farm has separate knowledge');
+windowStub.CoopWorld = { isGuest: () => true };
+assert.equal(api.getInventoryUseAction(wagonKey).allowed, false);
+assert.equal(windowStub.WagonGarage.readBlueprint(wagonKey).ok, false);
+assert.equal(inventory[wagonKey], 1, 'a connected guest cannot consume a blueprint on a replica');
+windowStub.CoopWorld = { isGuest: () => false };
+assert.equal(windowStub.WagonGarage.readBlueprint('wagonBlueprint_constructor').ok, false, 'not a catalog item');
+assert.equal(windowStub.WagonGarage.learnBlueprint('cargo-racks'), true, 'workshop uses the same knowledge and consume path');
+assert.equal(inventory[wagonKey], 0);
+assert.equal(api.hasUnlearnedLesson(wagonKey), false);
+
 console.log('Inventory direct item-use regression checks passed.');

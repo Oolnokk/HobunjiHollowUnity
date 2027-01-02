@@ -163,7 +163,7 @@
 
   // ── Farm storage and other records of the world ───────────────────────
   // true: numbers are counts, so what each side added is summed. Otherwise the newest value wins.
-  const SHARED_FIELDS = Object.freeze({ storage: true, craftingMastery: true, artifactCollection: false, discoveredLocales: false, keyItems: false });
+  const SHARED_FIELDS = Object.freeze({ storage: true, craftingMastery: true, artifactCollection: false, discoveredLocales: false, keyItems: false, wagonBlueprints: false });
   const isMap = value => !!value && typeof value === 'object' && !Array.isArray(value);
   const readShared = name => (name === 'storage' ? deps.loadStorage() : field(name)) ?? undefined;
   function saveShared(name, value) {
@@ -199,6 +199,7 @@
     if (!force && revision !== undefined && revision === sharedRevision) return;
     sharedRevision = revision;
     for (const name of Object.keys(SHARED_FIELDS)) {
+      if (name === 'wagonBlueprints' && !isHost()) continue; // Only the authoritative farm publishes learned wagon upgrades.
       const value = readShared(name), change = diff(sharedShadow[name], value, SHARED_FIELDS[name]);
       if (!change) continue;
       sharedShadow[name] = clone(value); stats.shared++;
@@ -207,6 +208,7 @@
   }
   function onShared(author, { name, change }) {
     if (!Object.hasOwn(SHARED_FIELDS, name) || !isMap(change)) return;
+    if (name === 'wagonBlueprints' && (isHost() || author !== link.hostId)) return; // Never accept a guest replica as farm knowledge.
     pollShared(true); // Ours first.
     if (isHost() && name === 'storage') { // Anyone may add; only a farmhand with the grant may take.
       const taking = !isMap(change.o) || Object.entries(change.o).some(([k, one]) => !k.startsWith('__') && !(one?.d > 0));
@@ -219,7 +221,13 @@
     setShared(name, patch(readShared(name), change));
   }
   function setShared(name, value) {
-    if (diff(readShared(name), value, SHARED_FIELDS[name]) && saveShared(name, value) === false) deps.debugLog?.(`Co-op: ${name} could not be saved.`, 'error');
+    if (diff(readShared(name), value, SHARED_FIELDS[name])) {
+      if (saveShared(name, value) === false) deps.debugLog?.(`Co-op: ${name} could not be saved.`, 'error');
+      else if (name === 'wagonBlueprints') {
+        window.InventoryUI?.refreshPackClothing?.(); // Reconcile blue lesson indicators on a guest's Pack.
+        window.InventoryHeldOverride?.refreshInventoryUseButton?.();
+      }
+    }
     sharedShadow[name] = clone(readShared(name)); sharedRevision = metaRevision(); stats.shared++;
   }
   function setAllShared(values) { if (isMap(values)) for (const name of Object.keys(SHARED_FIELDS)) setShared(name, values[name]); }
