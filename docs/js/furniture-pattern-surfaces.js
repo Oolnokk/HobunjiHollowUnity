@@ -705,10 +705,19 @@
     return true;
   }
 
+  function overlayMaterial(record, side) {
+    const THREE = window.THREE, png = window.HobunjiSpritePngSurface; // Reuses the canonical unlit surface factory.
+    const decal = record.mode === 'engraving' || record.mode === 'paint';
+    const options = { side, transparent:decal || record.opacity < 1, depthWrite:!decal && record.opacity >= 1, opacity:record.mode === 'engraving' ? 1 : record.opacity, alphaTest:decal ? .001 : png?.alphaTest?.() };
+    const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', options) || new THREE.MeshBasicMaterial(options);
+    material.polygonOffset = true; material.polygonOffsetFactor = -1; material.polygonOffsetUnits = -1;
+    return material;
+  }
+
   function applyPart(mesh, part) {
     const records = Array.isArray(part?.patternSurfaces) ? part.patternSurfaces : []; // Unknown metadata survives the base editor's part normalization.
     if (!records.length || !mesh) return mesh;
-    const THREE = window.THREE, png = window.HobunjiSpritePngSurface; // Reuses the canonical canvas texture and unlit surface factories.
+    const THREE = window.THREE;
     const pieceScale = Number(part.patternScale) > 0 ? Number(part.patternScale) : null; // Furniture Author per-piece override for every pattern on this part.
     for (const raw of records) {
       const record = normalize({...raw, scale: Number(raw.scaleOverride) > 0 ? raw.scaleOverride : pieceScale ?? raw.scale}); // Copy per-instance settings; authored recipes remain immutable. Dev rule > piece override > slot scale.
@@ -716,8 +725,7 @@
       if (!complete) continue;
       for(const {geometry,index:materialIndex} of splitSurfaceMaterials(complete)) {
       const side=mesh.userData?.ruinCeilingPattern?THREE.FrontSide:THREE.DoubleSide; // Preserve the roof's overhead-camera backface culling.
-      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side, transparent: record.mode === 'engraving' || record.mode === 'paint' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.mode !== 'paint' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' || record.mode === 'paint' ? .001 : png?.alphaTest?.() })
-        || new THREE.MeshBasicMaterial({ side, transparent: record.mode === 'engraving' || record.mode === 'paint' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.mode !== 'paint' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' || record.mode === 'paint' ? .001 : png?.alphaTest?.() });
+      const material = overlayMaterial(record, side);
       const overlay = new THREE.Mesh(geometry, material); // Surface child inherits furniture transforms and existing disposal lifecycle.
       overlay.name = `pattern:${record.slot}`;
       if (record.layer) overlay.renderOrder = record.layer; // Stacked paint on one face: higher layers draw over lower ones.
@@ -725,7 +733,6 @@
       overlay.userData.furniturePattern = { slot: record.slot, mode: record.mode, patternId: record.patternId || 'custom', palette: record.palette, scale: record.scale, status: 'loading' };
       overlay.userData.devRuinFootprintIgnore = true;
       overlay.raycast = () => {}; // Visual decoration does not claim interactions, collision or Pixel Probe hits.
-      material.polygonOffset = true; material.polygonOffsetFactor = -1; material.polygonOffsetUnits = -1;
       if (part.kind === 'banner') installBannerWind(overlay, part);
       retainPatternScale(overlay, record);
       installBlackTextureMask(overlay,mesh,materialIndex,record.mode==='cloth'&&!record.backdrop); // A backed cloth already carries its own weave shading.
@@ -771,6 +778,69 @@
       }
     }
     return mesh;
+  }
+
+  // One render-only mesh for several finished engravings below `root`, in root's space: their atlases copied side by side
+  // into one, the same material and backing mask. Null when they cannot be drawn together exactly.
+  const MERGE_GUTTER_PX = 2, MERGE_MAX_PX = 2048; // Linear filtering without mipmaps reads at most one texel past an edge.
+  function mergeEngravings(root, overlays) {
+    const THREE = window.THREE, first = overlays[0], backing = first?.parent?.material;
+    const plain = overlay => {
+      const material = overlay.material, image = material.map?.image;
+      return overlay.userData.furniturePattern?.mode === 'engraving' && overlay.userData.furniturePattern.status === 'ready'
+        && !overlay.children.length && !!image?.width && !!image.height && material.map.flipY
+        && material.side === first.material.side && material.opacity === first.material.opacity && material.alphaTest === first.material.alphaTest
+        && material.color.equals(first.material.color) && overlay.renderOrder === first.renderOrder && overlay.layers.mask === first.layers.mask
+        && overlay.matrixWorld.determinant() > 0
+        && !Array.isArray(overlay.parent.material) && overlay.parent.material.map === backing.map; // The mask reads one covered texture.
+    };
+    if (overlays.length < 2 || Array.isArray(backing) || !overlays.every(plain)) return null;
+    const places = new Map(); // Atlas image -> its place, stacked top to bottom; repeated atlases share one.
+    let width = 0, height = 0, vertices = 0;
+    for (const overlay of overlays) {
+      const image = overlay.material.map.image;
+      vertices += overlay.geometry.attributes.position.count;
+      if (places.has(image)) continue;
+      places.set(image, { x:MERGE_GUTTER_PX, y:height + MERGE_GUTTER_PX });
+      width = Math.max(width, image.width + 2 * MERGE_GUTTER_PX); height += image.height + 2 * MERGE_GUTTER_PX;
+    }
+    if (width > MERGE_MAX_PX || height > MERGE_MAX_PX) return null;
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d'); ctx.imageSmoothingEnabled = false;
+    for (const [image, { x, y }] of places) {
+      const w = image.width, h = image.height;
+      for (const [sx, sw, dx, dw] of [[0, 1, x - MERGE_GUTTER_PX, MERGE_GUTTER_PX], [0, w, x, w], [w - 1, 1, x + w, MERGE_GUTTER_PX]])
+        for (const [sy, sh, dy, dh] of [[0, 1, y - MERGE_GUTTER_PX, MERGE_GUTTER_PX], [0, h, y, h], [h - 1, 1, y + h, MERGE_GUTTER_PX]])
+          ctx.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh); // Edges repeat into the gutter, like the source's clamped wrapping.
+    }
+    const arrays = { position:new Float32Array(vertices * 3), normal:new Float32Array(vertices * 3), uv:new Float32Array(vertices * 2), patternBaseSurfaceUv:new Float32Array(vertices * 2) };
+    const toRoot = new THREE.Matrix4(), inverse = root.matrixWorld.clone().invert(), normalMatrix = new THREE.Matrix3(), point = new THREE.Vector3();
+    let v = 0;
+    for (const overlay of overlays) {
+      const { position, normal, uv, patternBaseSurfaceUv } = overlay.geometry.attributes, image = overlay.material.map.image, place = places.get(image);
+      normalMatrix.getNormalMatrix(toRoot.multiplyMatrices(inverse, overlay.matrixWorld));
+      for (let i = 0; i < position.count; i++, v++) {
+        point.fromBufferAttribute(position, i).applyMatrix4(toRoot).toArray(arrays.position, v * 3);
+        point.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize().toArray(arrays.normal, v * 3);
+        arrays.uv[v * 2] = (place.x + uv.getX(i) * image.width) / width;
+        arrays.uv[v * 2 + 1] = 1 - (place.y + (1 - uv.getY(i)) * image.height) / height; // flipY: v runs up from the image's bottom row.
+        arrays.patternBaseSurfaceUv[v * 2] = patternBaseSurfaceUv.getX(i); arrays.patternBaseSurfaceUv[v * 2 + 1] = patternBaseSurfaceUv.getY(i);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, array] of Object.entries(arrays)) geometry.setAttribute(name, new THREE.BufferAttribute(array, array.length / vertices));
+    const material = overlayMaterial({ mode:'engraving', opacity:first.material.opacity }, first.material.side);
+    material.color.copy(first.material.color);
+    const texture = window.HobunjiSpritePngSurface?.makeCanvasTexture?.(THREE, canvas, 'furniture-pattern') || new THREE.CanvasTexture(canvas);
+    material.map = texture;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'pattern:merged-engravings';
+    mesh.renderOrder = first.renderOrder; mesh.layers.mask = first.layers.mask;
+    mesh.raycast = () => {};
+    mesh.matrixAutoUpdate = false;
+    Object.assign(mesh.userData, { furniturePattern:{ slot:'merged', mode:'engraving', status:'merged' }, devRuinFootprintIgnore:true, hobunjiRenderProxy:true, geometryAutoLODExclude:true });
+    installBlackTextureMask(mesh, first.parent, 0);
+    return { mesh, dispose() { mesh.parent?.remove(mesh); mesh.dispatchEvent({ type:'dispose' }); geometry.dispose(); material.dispose(); texture.dispose(); } };
   }
 
   function syncGlass(mesh) {
@@ -1028,5 +1098,5 @@
     return records;
   }
 
-  window.FurniturePatternSurfaces = { surfaceCategory, regionKey, normalize, resolvePattern, editablePattern, placedPatterns, placementControls, renderTile, surfaceGeometry, applyPart, attachStoneSignal, createStoneSignalBatch, setRuinAwardTarget, setGlowState, decorateRuin, unlockRuin, applyOverrides, editInstance, debug, hash };
+  window.FurniturePatternSurfaces = { surfaceCategory, regionKey, normalize, resolvePattern, editablePattern, placedPatterns, placementControls, renderTile, surfaceGeometry, applyPart, mergeEngravings, attachStoneSignal, createStoneSignalBatch, setRuinAwardTarget, setGlowState, decorateRuin, unlockRuin, applyOverrides, editInstance, debug, hash };
 })();

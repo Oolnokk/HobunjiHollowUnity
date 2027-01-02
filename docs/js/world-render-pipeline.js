@@ -564,6 +564,10 @@
   // GPU-visible deep into the fog: far world geometry is hidden.
   registerRenderScope({ id: 'wilderness-distance-cull', owner: 'wilderness-distance-cull.js', order: 600,
     suspend: ctx => window.WildernessDistanceCull?.suspendForRender?.(ctx.scene, ctx.camera, ctx.playerTile, { isZone: ctx.isZone }) });
+  // The engravings of each marked wilderness pillar draw as one mesh. After the
+  // distance cull: a carving goes with its hidden stone.
+  registerRenderScope({ id: 'engraving-batches', owner: 'engraving-render-batches.js', order: 620,
+    suspend: ctx => window.EngravingRenderBatches?.suspendForRender?.(ctx.scene) });
   // Cloud Forest Coldmuck slush chunks beyond the draw distance (in the mist)
   // are hidden from every world pass, replays and outlines included.
   registerRenderScope({ id: 'slush-distance-limit', owner: 'slush-distance-limit.js', order: 650,

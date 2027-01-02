@@ -19,7 +19,7 @@
   // yet.
   const scriptUrls = [
     "js/rain-planes.js?v=20261230h6101a88",
-    "js/environment-surface-micro-plateau.js?v=20261224ha1e53a4",
+    "js/environment-surface-micro-plateau.js?v=20270102h5bb2f03",
     "js/brick-top-coat.js?v=1",
     "js/environment-surface-pixel-probe.js?v=20261204sleet1"
   ]; // Versioned game modules owned by this group.

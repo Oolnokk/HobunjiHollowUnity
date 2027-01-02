@@ -3,6 +3,7 @@
 
   const activeTrees = new Set(); // Only trees whose opacity is still changing.
   const fadeByTree = new WeakMap(); // Reuses fade materials while a tree stays loaded.
+  const originalByFaded = new WeakMap(); // Fade clone -> the shared tree material it was made from.
   let lerpPerSec = 6; // Opacity units per second.
 
   // Outline ink strength (Cloud Forest corridor): each tree's ink ramps over
@@ -68,6 +69,7 @@
       if (!original?.clone) continue;
       const faded = original.clone();
       faded.transparent = true;
+      originalByFaded.set(faded, original);
       materials.push({ child, original, faded });
     }
     if (!materials.length) return null;
@@ -180,13 +182,17 @@
   }
 
   // True while the tree draws with its own transparent fade clones
-  // (WildernessTreeInstancer leaves such trees out of its shared batches).
+  // (WildernessTreeInstancer batches such trees by depth, apart from the opaque ones).
   function hasFade(tree) {
     return fadeByTree.get(tree)?.applied === true;
   }
 
+  // The shared material a fade clone stands for, or undefined for any other material.
+  // Clones of one original differ only in opacity and depthWrite.
+  const originalOf = material => originalByFaded.get(material);
+
   window.ZoneTreeFade = {
-    init, setTarget, reset, forget, updateAnimation, setOutline, hideOutline, clearOutline, hasPartialInk, isBetweenCameraAndPlayer2D, isFadedOut, hasFade,
+    init, setTarget, reset, forget, updateAnimation, setOutline, hideOutline, clearOutline, hasPartialInk, isBetweenCameraAndPlayer2D, isFadedOut, hasFade, originalOf,
     snapshot: () => ({ animating: activeTrees.size }),
   };
 })();
