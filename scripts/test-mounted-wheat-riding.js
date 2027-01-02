@@ -295,7 +295,7 @@ for (let i = 0; i < 24; i++) {
 }
 input.x = 0; input.y = 0;
 function refillWheat() { // Cruise until every charge regrows and the earned surge has coasted off.
-  for (let i = 0; i < 1860; i++) { now += 1000 / 60; mount.x = player.x = 12 * T; win.Mounts.updateMountedMovement(1 / 60); }
+  for (let i = 0; i < 2040; i++) { now += 1000 / 60; mount.x = player.x = 12 * T; win.Mounts.updateMountedMovement(1 / 60); }
   assert.equal(win.Mounts.ridingDebug.wheatRemaining, 6);
 }
 refillWheat();
@@ -313,7 +313,7 @@ assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debou
 mountedEdge('dodge','release');
 for(let i=0;i<3;i++){ now+=300; mountedEdge('dodge','press'); mountedEdge('dodge','release'); }
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
-assert(Math.abs(win.Mounts.ridingDebug.speedPxS - (win.Mounts.mountedMinimumSpeedPxS() + (win.Mounts.mountedWheatPeakSpeedPxS() - win.Mounts.mountedMinimumSpeedPxS()) * 4/6)) < 1e-6, 'four quick wheat presses grant four exact speed steps');
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS - win.Mounts.mountedWheatPeakSpeedPxS()) < 1e-6, 'four quick wheat presses reach the common ceiling');
 for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert(win.Mounts.cameraFovKickDeg > 2, 'the surge visibly widens the camera');
 assert(win.Mounts.ridingDebug.gaitRateMul > 1.2, 'the legs quicken with the surge');
@@ -487,83 +487,81 @@ for (const sample of [coast30fps, coast120fps]) {
   assert(sample.coasted < sample.accelerated, 'unpowered mount coasting never adds speed');
 }
 
-// Six quick presses reach the old peak, with recovery and decay operating independently.
+// Ground and vault presses feed a single scalar momentum pool.
 win.__resetRiding();
 mount.x = 22*T; mount.y = 9*T;
 const crawlSpeed = win.Mounts.mountedMinimumSpeedPxS();
 const wheatPeak = win.Mounts.mountedWheatPeakSpeedPxS();
+const groundGain = win.Mounts.mountedTopSpeedPxS()*0.95; // Full ground increment before the ceiling.
 const wheatFrame = (fps = 60) => {
   mount.x = 22*T; mount.y = 9*T; now += 1000/fps;
   win.Mounts.updateMountedMovement(1/fps);
 };
 for (let i = 1; i <= 6; i++) {
   assert(win.Mounts.accelerateMount());
-  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - (crawlSpeed + (wheatPeak-crawlSpeed)*i/6)) < 1e-6);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - Math.min(wheatPeak,crawlSpeed+groundGain*i)) < 1e-6);
 }
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, 0);
-assert.equal(win.Mounts.accelerateMount(), false);
-for (let i=0;i<120;i++) wheatFrame();
-assert(Math.abs(win.Mounts.ridingDebug.speedPxS-wheatPeak)<1e-6, 'full strength is held for the first few seconds');
-for (let i=0;i<84;i++) wheatFrame();
-assert.equal(win.Mounts.ridingDebug.wheatRemaining,1,'wheat recovers before its boost expires');
-assert(win.Mounts.ridingDebug.wheatBoostStrength<6,'boost gradually fades even while recharge advances');
-assert(win.Mounts.accelerateMount(),'recovered wheat can overlap six previous boosts');
-assert.equal(win.Mounts.ridingDebug.wheatBoostStacks,7);
-assert(win.Mounts.ridingDebug.speedPxS>wheatPeak,'a seventh boost can exceed the former six-stack peak');
-assert(Math.abs(win.Mounts.ridingDebug.speedPxS - (crawlSpeed+(wheatPeak-crawlSpeed)*win.Mounts.ridingDebug.wheatBoostStrength/6))<1e-6,'overflow adds the same linear speed per strength unit');
-const overflowSpeed = win.Mounts.ridingDebug.speedPxS; // The subsequent decay starts above the old gallop cap.
-for (let i=0;i<240;i++) wheatFrame();
-assert(win.Mounts.ridingDebug.speedPxS<overflowSpeed && win.Mounts.ridingDebug.speedPxS>crawlSpeed,'gradual slowdown toward precision speed');
-for (let i=0;i<1620;i++) wheatFrame();
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,0);
+assert.equal(win.Mounts.accelerateMount(),false);
+for(let i=0;i<120;i++) wheatFrame();
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS-wheatPeak)<1e-6,'speed held after press');
+for(let i=0;i<84;i++) wheatFrame();
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,1,'wheat recovers during global decay');
+assert(win.Mounts.ridingDebug.wheatBoostStrength<1,'global decay starts during recharge');
+assert(win.Mounts.accelerateMount(),'recovered wheat replenishes the pool');
+assert.equal(win.Mounts.ridingDebug.wheatBoostHoldSeconds,3);
+assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,1);
+for(let i=0;i<120;i++) wheatFrame();
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS-wheatPeak)<1e-6,'new press pauses all decay');
+for(let i=0;i<1920;i++) wheatFrame();
 assert.equal(win.Mounts.ridingDebug.boostSeconds,0);
 assert.equal(win.Mounts.ridingDebug.wheatRemaining,6);
-assert(Math.abs(win.Mounts.ridingDebug.speedPxS-crawlSpeed)<1e-6,'expiry converges to the global minimum');
-const previousTraining = win.StableAnimalProgression;
-win.StableAnimalProgression = {mountRidingModifiers:()=>({baseSpeed:1.2})};
-assert.equal(win.Mounts.mountedMinimumSpeedPxS(),crawlSpeed,'training cannot alter the precision crawl');
-assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS()-wheatPeak*1.2)<1e-6,'training still raises the six-wheat peak');
-win.StableAnimalProgression = previousTraining;
-
-// Recover and spend every wheat until the twelve-timer cap is reached.
-win.__resetRiding();
-for (let i=0;i<6;i++) assert(win.Mounts.accelerateMount());
-for (let i=0;i<7;i++) {
-  for (let frame=0;frame<198;frame++) wheatFrame();
-  const before = win.Mounts.ridingDebug;
-  assert.equal(before.wheatRemaining,1);
-  assert(win.Mounts.accelerateMount());
-  const after = win.Mounts.ridingDebug;
-  assert.equal(after.wheatBoostStacks,Math.min(12,7+i),'recovered wheat never creates a thirteenth timer');
-  assert.equal(after.boostSeconds,30);
-  const delta = after.wheatBoostStrength-before.wheatBoostStrength; // Fresh stack, or oldest faded stack replaced at capacity.
-  if (i<6) assert(Math.abs(delta-1)<1e-9,'every added stack grants one full strength');
-  else assert(delta>0 && delta<1,'at capacity the new timer replaces the oldest faded boost');
-  assert(Math.abs(after.wheatTargetPxS-(crawlSpeed+(wheatPeak-crawlSpeed)*after.wheatBoostStrength/6))<1e-6);
-}
-for(let i=0;i<1860;i++) wheatFrame();
-assert.equal(win.Mounts.ridingDebug.wheatBoostStacks,0,'all twelve timers eventually expire');
 assert(Math.abs(win.Mounts.ridingDebug.speedPxS-crawlSpeed)<1e-6);
+const previousTraining = win.StableAnimalProgression;
+win.StableAnimalProgression = {mountRidingModifiers:()=>({baseSpeed:1.2,vaultForwardSpeed:1.5})};
+assert.equal(win.Mounts.mountedMinimumSpeedPxS(),crawlSpeed);
+assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS()-wheatPeak*1.2)<1e-6);
+win.__resetRiding();
+assert(win.Mounts.accelerateMount());
+const trainedGroundSpeed = win.Mounts.ridingDebug.wheatTargetPxS;
+win.__resetRiding();
+assert(win.Mounts.jumpMount());
+const trainedVaultSpeed = win.Mounts.ridingDebug.wheatTargetPxS;
+assert(trainedVaultSpeed<trainedGroundSpeed,'a fully trained vault sacrifices acceleration');
+assert.equal(win.Mounts.ridingDebug.wheatBoostHoldSeconds,3);
+for(let i=0;i<180 && win.Mounts.ridingDebug.jumping;i++) wheatFrame();
+assert(!win.Mounts.ridingDebug.jumping);
+assert(Math.abs(win.Mounts.ridingDebug.speedPxS-trainedVaultSpeed)<1e-6,'vault shares grace through landing');
+win.StableAnimalProgression = previousTraining;
+win.__resetRiding();
+for(let i=0;i<4;i++) assert(win.Mounts.accelerateMount());
+assert(win.Mounts.jumpMount());
+assert(Math.abs(win.Mounts.ridingDebug.lastVault.releaseForwardTilesS*T-wheatPeak)<1e-6,'vault cannot exceed the shared cap');
+assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,1);
+for(let i=0;i<180 && win.Mounts.ridingDebug.jumping;i++) wheatFrame();
+assert(!win.Mounts.ridingDebug.jumping);
+assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,1);
 
-// The complete decay is continuous and rate-independent even with recovered wheat unused.
-for (const fps of [30,60,120]) {
+// Global decay is rate-independent, even with recovered wheat unused.
+for(const fps of [30,60,120]) {
   win.__resetRiding();
-  for(let i=0;i<6;i++) assert(win.Mounts.accelerateMount());
+  for(let i=0;i<4;i++) assert(win.Mounts.accelerateMount());
   for(let i=0;i<3*fps;i++) wheatFrame(fps);
-  assert(Math.abs(win.Mounts.ridingDebug.wheatBoostStrength-6)<1e-6);
+  assert(Math.abs(win.Mounts.ridingDebug.wheatBoostStrength-1)<1e-6);
   assert(Math.abs(win.Mounts.ridingDebug.speedPxS-wheatPeak)<1e-6);
   let lastSpeed = wheatPeak;
-  for(let i=0;i<9*fps;i++) {
+  for(let i=0;i<10*fps;i++) {
     wheatFrame(fps);
     const speed = win.Mounts.ridingDebug.speedPxS;
-    assert(speed<=lastSpeed+1e-6, 'decaying boosts never reaccelerate on clear ground');
+    assert(speed<=lastSpeed+1e-6,'decay cannot reaccelerate on clear ground');
     lastSpeed = speed;
   }
-  assert(Math.abs(win.Mounts.ridingDebug.wheatBoostStrength-4)<1e-6);
-  assert(Math.abs(lastSpeed-(crawlSpeed+(wheatPeak-crawlSpeed)*4/6))<3);
-  for(let i=0;i<19*fps;i++) wheatFrame(fps);
-  assert.equal(win.Mounts.ridingDebug.wheatBoostStacks,0);
+  assert(Math.abs(win.Mounts.ridingDebug.wheatBoostStrength-2/3)<1e-6);
+  assert(Math.abs(lastSpeed-(crawlSpeed+(wheatPeak-crawlSpeed)*2/3))<3);
+  for(let i=0;i<21*fps;i++) wheatFrame(fps);
+  assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,0);
   assert(Math.abs(win.Mounts.ridingDebug.speedPxS-crawlSpeed)<1e-6);
-  assert(win.Mounts.ridingDebug.gaitRateMul<0.5,'precision crawl uses a correspondingly slower gait');
+  assert(win.Mounts.ridingDebug.gaitRateMul<0.5);
 }
 
 mount.x = 18.5 * T; mount.y = 6.5 * T; // Same collision-tested tall boulder as the earlier riding regression.
@@ -713,12 +711,12 @@ refillWheat();
   advance(480);
   const ordinaryCap = win.Mounts.mountedTopSpeedPxS();
   assert(Math.abs(ordinaryCap - deps.MOVE_SPEED*1.1) < 1e-6);
-  assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*1.85) < 1e-6);
+  assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*3.5) < 1e-6);
   win.__resetRiding();
   for(let i=0;i<5;i++) assert(win.Mounts.accelerateMount()); // Leave one wheat for the vault.
   advance(120);
   const unbuffedPeak = win.Mounts.ridingDebug.speedPxS;
-  assert(Math.abs(unbuffedPeak - (win.Mounts.mountedMinimumSpeedPxS() + (ordinaryCap*1.85-win.Mounts.mountedMinimumSpeedPxS())*5/6)) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
+  assert(Math.abs(unbuffedPeak - win.Mounts.mountedWheatPeakSpeedPxS()) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
   mount.x = player.x = 32*T; mount.y = player.y = 10*T;
   assert(win.Mounts.jumpMount());
   const unbuffedVault = win.Mounts.ridingDebug.lastVault;
@@ -784,7 +782,7 @@ refillWheat();
   input.x=1; input.y=0;
   advance(100);
   cooking=alchemy=rested=1;
-  advance(1860);
+  advance(2040);
   assert(Math.abs(win.Mounts.ridingDebug.speedPxS - win.Mounts.mountedMinimumSpeedPxS()) < 1e-6, 'expiry restores precision cap after coasting');
   win.CompanionMovementSpeed.dispose();
   delete win.CompanionMovementSpeed; delete win.CookingSystem; delete win.AlchemySystem;
@@ -876,7 +874,7 @@ refillWheat();
   win.Mounts.updateMountedMovement(1/60);
   win.Mounts.updateMountRide(1/60);
   assert(Math.abs(nativeX-mount.x/T)<1e-9 && Math.abs(nativeYaw-Math.PI/2)<1e-9, 'native rig sees vault XZ and yaw before its own update');
-  assert(Math.abs(win.Mounts.mountedMeleeDamageMultiplier() - (1 + 0.6 * 0.65)) < 1e-6, 'a standing vault carries exactly the momentum its wheat paid for');
+  assert(Math.abs(win.Mounts.mountedMeleeDamageMultiplier() - (1 + (0.6+win.Mounts.mountedMinimumSpeedPxS()/win.Mounts.mountedTopSpeedPxS()) * 0.65)) < 1e-6, 'a standing vault carries exactly the momentum its wheat paid for');
   assert.equal(mount.groundShadow.position.y, 0, 'airborne mount shadow stays on support');
   assert.equal(mount._ringHud.position.y, 0, 'airborne mount resource rings stay on support');
   assert(group.quaternion.angle > 0, 'animal root is actually pitched upward');
