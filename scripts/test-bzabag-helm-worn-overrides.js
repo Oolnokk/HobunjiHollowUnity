@@ -46,9 +46,24 @@ const cases = [
       if (view === 'front' && worn.hood?.layers.length) {
         const hoodAt = draws.findIndex(url => /hood|facewrap/.test(url)), guardAt = draws.findIndex(url => url.includes('faceguard'));
         assert(hoodAt >= 0, `${name}: the hood draws`);
-        assert.equal(guardAt < hoodAt, name !== 'facewrap', `${name}: only a real hood covers the faceguard`);
+        assert(guardAt < hoodAt, `${name}: covers the faceguard`);
       }
       if (view === 'behind' && cloth) assert(draws.some(url => url.includes('helm-cap_m_behind')), 'rear view uses the bent cap');
+    }
+  }
+  // Oliphanti hoods redraw the trunk over the cloth; the tang repeats above that trunk, and in no other case.
+  const circlet = option('tangedcirclet', 'clothes/hat/tangedcirclet.json');
+  vm.runInContext("LAST_SPECIES_DATA_BY_ID = { mammakhbuur: { parentSpecies: 'mashtzarr' } };", context); // Mammakhbuur inherit Mashtzarr hoods and circlets, as the loaded species files make them.
+  for (const speciesId of ['mashtzarr', 'mammakhbuur', 'mao-ao']) for (const gender of ['male', 'female']) for (const hat of [helm, circlet]) {
+    for (const [name, hood] of [['none', null], ['fine_hood', option('fine_hood', 'fine_hood.json')], ['facewrap', option('facewrap', 'facewrap.json')]]) {
+      for (const view of ['front', 'behind']) {
+        draws.length = 0;
+        await context.renderProfile(canvas, { fighter: { speciesId, gender }, hairFront: null, hat, hood }, { portraitView: view, forceEyesOpen: true });
+        const label = `${speciesId} ${gender} ${hat.id} ${name} ${view}`;
+        const tang = draws.findIndex(url => url.includes('-tang_')), trunk = draws.findIndex(url => url.includes('exposed_trunk'));
+        assert.equal(tang >= 0, speciesId !== 'mao-ao' && name === 'fine_hood' && view === 'front', `${label}: tang layer`);
+        if (tang >= 0) assert(trunk >= 0 && tang > trunk, `${label}: tang over the trunk`);
+      }
     }
   }
   console.log("Bzabag helm rear art and worn-clothing overrides passed.");

@@ -490,6 +490,29 @@
               "behindImage": {
                 "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m_behind_metal.png"
               }
+            },
+            "front_tang": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/mashtz_tangedcirclet-tang_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "behindImage": {
+                "hidden": true
+              },
+              "overHoodAnatomy": true
             }
           }
         }
@@ -520,6 +543,29 @@
               "behindImage": {
                 "url": "./assets/cosmetics/clothes/hat/mashtz_headband_m_behind_metal.png"
               }
+            },
+            "front_tang": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/mashtz_tangedcirclet-tang_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base",
+              "behindImage": {
+                "hidden": true
+              },
+              "overHoodAnatomy": true
             }
           }
         }
