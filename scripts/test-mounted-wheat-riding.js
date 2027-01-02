@@ -396,6 +396,7 @@ for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) { // Release mom
 }
 assert(mount.x < 20 * T, 'a manual hop cannot leap through the tall boulder');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'collision-limited jump still lands cleanly');
+assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,0,'a blocked vault cancels the shared horizontal momentum');
 
 // Mounted melee uses measured carrier velocity rather than target speed or a player lunge.
 // Move once on the ground after the collision-limited vault so the fixture below tests actual gallop velocity rather than the touchdown frame.
@@ -541,6 +542,55 @@ assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,1);
 for(let i=0;i<180 && win.Mounts.ridingDebug.jumping;i++) wheatFrame();
 assert(!win.Mounts.ridingDebug.jumping);
 assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,1);
+
+// Mixed presses below the ceiling must add to the same existing speed, not a fresh vault-only target.
+win.__resetRiding();
+const originalSpeedService = win.CompanionMovementSpeed; // Temporarily simulate complete immobility.
+win.CompanionMovementSpeed = {playerRunningSpeed:()=>0};
+assert.equal(win.Mounts.accelerateMount(),false,'immobility cannot waste a charge on zero acceleration');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,6);
+assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,0);
+if (originalSpeedService) win.CompanionMovementSpeed = originalSpeedService;
+else delete win.CompanionMovementSpeed;
+assert(win.Mounts.accelerateMount());
+const onePressLifetime = 3+30*groundGain/(wheatPeak-crawlSpeed); // Global decay speed, not an independent full-duration buff.
+assert(Math.abs(win.Mounts.ridingDebug.boostSeconds-onePressLifetime)<1e-6);
+for(let i=0;i<240;i++) wheatFrame();
+const fadedGroundTarget = win.Mounts.ridingDebug.wheatTargetPxS; // A vault replenishes an already-decaying pool.
+assert(fadedGroundTarget<crawlSpeed+groundGain);
+const expectedMixedTarget = fadedGroundTarget+win.Mounts.mountedTopSpeedPxS()*0.6;
+assert(win.Mounts.jumpMount());
+assert(Math.abs(win.Mounts.ridingDebug.wheatTargetPxS-expectedMixedTarget)<1e-6);
+assert(Math.abs(win.Mounts.ridingDebug.lastVault.releaseForwardTilesS*T-expectedMixedTarget)<1e-6);
+assert.equal(win.Mounts.ridingDebug.wheatBoostHoldSeconds,3);
+const airborneCharges = win.Mounts.ridingDebug.wheatRemaining;
+assert.equal(win.Mounts.jumpMount(),false,'repeat vaults cannot grant speed during an existing flight');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,airborneCharges);
+for(let i=0;i<180 && win.Mounts.ridingDebug.jumping;i++) wheatFrame();
+assert(!win.Mounts.ridingDebug.jumping);
+assert(win.Mounts.accelerateMount());
+assert(Math.abs(win.Mounts.ridingDebug.wheatTargetPxS-(expectedMixedTarget+groundGain))<1e-6,'ground press adds to the earned vault momentum');
+assert.equal(win.Mounts.ridingDebug.wheatBoostHoldSeconds,3);
+input.x=0; input.y=1;
+wheatFrame();
+assert.equal(win.Mounts.ridingDebug.wheatBoostStrength,0,'brake cancels mixed momentum');
+assert.equal(win.Mounts.ridingDebug.wheatBoostHoldSeconds,0,'brake cancels grace too');
+input.y=0;input.x=1;
+
+// Combat bursts may carry into a committed flight but must not be banked as long-lived wheat speed.
+win.__resetRiding();
+assert(win.Mounts.accelerateMount());
+assert(win.Mounts.setMountedCombatWindupBoost('momentumTest',3.5,1));
+for(let i=0;i<90;i++) wheatFrame();
+const combatSpeed = win.Mounts.ridingDebug.speedPxS;
+const preVaultTarget = win.Mounts.ridingDebug.wheatTargetPxS;
+assert(combatSpeed>preVaultTarget+win.Mounts.mountedTopSpeedPxS()*0.6);
+assert(win.Mounts.jumpMount());
+assert(Math.abs(win.Mounts.ridingDebug.lastVault.releaseForwardTilesS*T-combatSpeed)<1e-6,'vault preserves but cannot amplify higher combat momentum');
+assert(Math.abs(win.Mounts.ridingDebug.wheatTargetPxS-(preVaultTarget+win.Mounts.mountedTopSpeedPxS()*0.6))<1e-6,'combat speed is not banked into wheat momentum');
+assert(win.Mounts.clearMountedCombatWindupBoost('momentumTest'));
+for(let i=0;i<180 && win.Mounts.ridingDebug.jumping;i++) wheatFrame();
+assert(!win.Mounts.ridingDebug.jumping);
 
 // Global decay is rate-independent, even with recovered wheat unused.
 for(const fps of [30,60,120]) {

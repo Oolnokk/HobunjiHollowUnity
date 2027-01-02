@@ -242,9 +242,10 @@
 
   function accelerateMount() {
     if (mountRideState !== 'mounted' || !mountRideEntity || mountRideEntity._cliffWall || wheatRemaining <= 0) return false;
-    spendWheat();
     const untrained = mountedUntrainedRunningSpeedPxS(); // Sample rider and carrier speed once for the wheat press.
     const top = mountedTopSpeedPxS(untrained), minimum = mountedMinimumSpeedPxS(untrained);
+    if (!(top > 0)) return false; // An immobilized mount cannot gain speed; do not waste a wheat charge.
+    spendWheat();
     commitWheatBoost(wheatStrengthAfterGain(top * WHEAT_GROUND_GAIN_RATIO, top, minimum));
     const target = mountedWheatTargetSpeedPxS(top, minimum); // Add directly to the shared powered speed.
     mountCurrentSpeedPxS = Math.max(mountCurrentSpeedPxS, target);
