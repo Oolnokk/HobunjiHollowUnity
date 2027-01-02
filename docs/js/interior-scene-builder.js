@@ -664,7 +664,7 @@
     const finishWalls = group => { // Uses the same semantic farm material role as the selected wall construction.
       markInteriorWallSurfaceGroup(group);
       if (farmColors) {
-        const farmRole = generatedLogStyle ? 'wood' : 'stone'; // Log cabins inherit the farm's natural wood finish; brick walls retain natural stone.
+        const farmRole = generatedLogStyle ? 'log' : 'stone'; // Log cabins inherit the farm's natural wood finish; brick walls retain natural stone.
         group.traverse(mesh => { if (mesh.isMesh) mesh.userData.farmMaterialRole = farmRole; });
         root.FarmWorldSettings?.tintInterior?.(group, farmColors);
       }
@@ -674,7 +674,7 @@
     if (wallStyle === 'mine') return markInteriorWallSurfaceGroup(buildCavernWalls(THREE, renderPanels, { textureUrl: buildOptions.mineTextureUrl || 'assets/textures/carved_smooth.png', color: 0x8a8d91, textureRepeat: .42 }));
     if (wallStyle === 'canvas') return markInteriorWallSurfaceGroup(buildCanvasWalls(THREE, renderPanels));
     if (generatedLogStyle && root.StackedLogWalls?.buildGroup) {
-      try { return finishWalls(root.StackedLogWalls.buildGroup(THREE, wallPanels, Object.assign({}, logWall, { excludeQuads: logOpeningQuads }))); }
+      try { return finishWalls(root.StackedLogWalls.buildGroup(THREE, wallPanels, Object.assign({}, logWall, farmColors?.log ? { barkColor: farmColors.log, overhang: 0 } : {}, { excludeQuads: logOpeningQuads }))); }
       catch (e) { console.warn('InteriorSceneBuilder.buildWallGroup: generated log build failed, using fallback boxes: ' + e.message); }
     }
     if (wallBuilder && !generatedLogStyle) {
