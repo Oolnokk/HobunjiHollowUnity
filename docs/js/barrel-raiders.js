@@ -38,16 +38,17 @@
   // The barrel the player has with them: { burden, record, how: 'held' | 'back' | 'wagon' } or null.
   function carriedBarrel() {
     const here = player();
+    let personal = null, nearbyWagon = null; // Select actual riding cargo before a personal load only when aboard.
     for (const record of burdens()?.list?.() || []) {
       if (record.kind !== KIND) continue;
       const burden = burdens().live(record);
       if (!burden) continue;
-      if (window.Shattercasks.isPlayerCarried(burden)) return { burden, record, how: 'carried' };
+      if (window.Shattercasks.isPlayerCarried(burden)) { personal ||= { burden, record, how: 'carried' }; continue; }
       if (burden.plinthSurfaceId !== 'wagon-bed') continue;
       const entry = wagon()?.cargoEntries?.().find(item => item.burden === burden);
-      if (entry && tileDistance(entry, here) <= RAID.wagonNearTiles) return { burden, record, how: 'wagon' };
+      if (entry && tileDistance(entry, here) <= RAID.wagonNearTiles) nearbyWagon ||= { burden, record, how: 'wagon' };
     }
-    return null;
+    return (wagon()?.location?.aboard && nearbyWagon) || personal || nearbyWagon;
   }
   const playerMounted = () => (window.Mounts?.rideState || 'none') !== 'none' || !!wagon()?.location?.aboard;
 
@@ -87,7 +88,9 @@
       const here = player(), camp = burdens().nearestCamp(zoneId, here.x, here.z);
       const danger = Math.max(0, Math.min(7, Math.floor(tier ?? camp?.tier ?? 0)));
       const around = mounted ? [RAID.mountSpawnTiles, 1.7] : [RAID.footSpawnTiles, 1]; // How far off, and how loose a bunch.
-      const size = count || 3 + (danger >= 3 ? 1 : 0) + (danger >= 6 ? 1 : 0);
+      const wagonSize = 3 + (danger >= 3 ? 1 : 0) + (danger >= 6 ? 1 : 0); // Existing full raid sizes.
+      const portable = carriedBarrel()?.how === 'carried'; // Same encounter checks; smaller crew for a personal load.
+      const size = count || (portable ? Math.ceil(wagonSize / 2) : wagonSize);
       const spots = spawnSpots(size, ...around);
       if (!spots.length) { debug.lastSkip = 'no open ground'; return null; }
       const base = camp?.cfg || await window.BanditCombat.loadGangConfig();
@@ -274,7 +277,14 @@
     if (raid.members.length && !raid.members.some(alive)) { if (!starting) finish(); return; }
     // Knocked flat, the player loses hold of it.
     const mine = carriedBarrel();
-    if (mine?.how === 'carried' && (deps.player.prone || window.PlayerDowned?.isDowned?.())) { const here = player(); window.Shattercasks.setDownAt(mine.burden, here.x, here.z); }
+    if (deps.player.prone || window.PlayerDowned?.isDowned?.()) {
+      const here = player();
+      for (const record of burdens().list()) {
+        if (record.kind !== KIND) continue;
+        const burden = burdens().live(record);
+        if (window.Shattercasks.isPlayerCarried(burden)) window.Shattercasks.setDownAt(burden, here.x, here.z);
+      }
+    }
     const { thief } = raid;
     if (thief) {
       const here = at(thief), camp = burdens().nearestCamp(zoneId, here.x, here.z);

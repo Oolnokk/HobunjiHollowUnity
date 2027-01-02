@@ -95,7 +95,8 @@
       * playerFootingMultiplier(player)
       * multiplier(() => window.RangedWeapons?.movementSpeedMultiplier?.(player), 1)
       * multiplier(() => window.FestivalSystem?.blessingMultiplier?.('speed'), 1)
-      * multiplier(() => window.PerceptionMode?.speedMultiplier?.(), 1);
+      * multiplier(() => window.PerceptionMode?.speedMultiplier?.(), 1)
+      * (window.Shattercasks?.tradeCargoSpeedMultiplier?.() ?? 1); // Mounted target speed inherits the rider's personal cargo load.
   }
 
   function playerMovementSpeed(player) {

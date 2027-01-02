@@ -1823,6 +1823,11 @@
   const isCarriedGroup=group=>!!records.get(group?.userData?.shattercaskMap)?.vases.get(group.userData.shattercaskId)?.carried;
   const isPlayerCarried=burden=>!!burden&&(burden===held||burden===backCarried);
   function refreshBurdenBounds(burden) { refreshMeshBounds(burden); } // For systems that move a burden each frame (a swinging rope).
+  // Only the two personal slots count; a wagon's cargo is not a carried load.
+  function tradeCargoSpeedMultiplier() {
+    return (held?.kind === 'tradeBarrel' && !held.exploded ? 0.5 : 1)
+      * (backCarried?.kind === 'tradeBarrel' && !backCarried.exploded ? 0.5 : 1);
+  }
   function heldBurdenInfo() {
     return held && !held.exploded ? { id:held.id, kind:held.kind, displayName:held.displayName, payloadId:held.payloadId } : null;
   }
@@ -3428,7 +3433,7 @@
     stowOnBack,takeFromBack,restorePlayerCarry,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,isRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
     claimFromPlayer,handToCarrier,setDownAt,isPlayerCarried,isCarriedGroup,
-    heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
+    tradeCargoSpeedMultiplier,heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
     prepareWagonBurden,commitWagonBurden,snapshotWagonBurden,restoreWagonBurden,suspendWagonBurden,rehomeWagonBurden,
     // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.
     // The actor-depth sorter ranks these WITH the carrier so their renderOrder stays meaningful
@@ -3448,7 +3453,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Held children use physical depth, with rear-portrait priority for their carrier.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,heldBabyDepth:{active:held?.kind==='familyBaby',rearView:lastHeldBabyRearView,limbs:heldBabyLimbs.size,renderOrder:held?.kind==='familyBaby'?CARRIED_VESSEL_RENDER_ORDER:null},heldBabyMount:held?.kind==='familyBaby'?{carrierPosteriorY:window.PlayerBodyTransformComposer?.getPosteriorY?.(),bodyHeight:carryDeps()?.playerMesh?.userData?.portraitModelHeight,position:held.group?.position?.toArray?.()||null,anchor:held.data?.carryable?.billboardAnchor}:null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Personal trade cargo halves movement per occupied slot.',tradeCargoSpeedMultiplier:tradeCargoSpeedMultiplier(),backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,heldBabyDepth:{active:held?.kind==='familyBaby',rearView:lastHeldBabyRearView,limbs:heldBabyLimbs.size,renderOrder:held?.kind==='familyBaby'?CARRIED_VESSEL_RENDER_ORDER:null},heldBabyMount:held?.kind==='familyBaby'?{carrierPosteriorY:window.PlayerBodyTransformComposer?.getPosteriorY?.(),bodyHeight:carryDeps()?.playerMesh?.userData?.portraitModelHeight,position:held.group?.position?.toArray?.()||null,anchor:held.data?.carryable?.billboardAnchor}:null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null,flameBubbleColors:v.flameBubbleColors||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),

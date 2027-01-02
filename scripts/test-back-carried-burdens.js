@@ -535,6 +535,20 @@ async function testRuntime() {
 
   // Unlike furniture, an infant must be attached to the carrier's body frame:
   // back x-ray is a DRAW ORDER, not a reason to inherit the portrait's free yaw.
+  // Real physical slot accessors, including both trade container types (same persistent kind).
+  assert.equal(window.Shattercasks.tradeCargoSpeedMultiplier(),1);
+  const tradeA=window.Shattercasks.registerBurden({mapId:currentArea,scene,group:new Group(),id:'trade-speed-barrel',kind:'tradeBarrel',hanging:false,travels:true});
+  const tradeB=window.Shattercasks.registerBurden({mapId:currentArea,scene,group:new Group(),id:'trade-speed-crate',kind:'tradeBarrel',hanging:false,travels:true});
+  assert(window.Shattercasks.pickUp(tradeA));
+  assert.equal(window.Shattercasks.tradeCargoSpeedMultiplier(),0.5);
+  assert(window.Shattercasks.stowOnBack());
+  assert.equal(window.Shattercasks.tradeCargoSpeedMultiplier(),0.5);
+  assert(window.Shattercasks.pickUp(tradeB));
+  assert.equal(window.Shattercasks.tradeCargoSpeedMultiplier(),0.25);
+  assert(window.Shattercasks.discardBurden(tradeB));
+  assert.equal(window.Shattercasks.tradeCargoSpeedMultiplier(),0.5);
+  assert(window.Shattercasks.discardBurden(tradeA));
+  assert.equal(window.Shattercasks.tradeCargoSpeedMultiplier(),1);
   const baby=window.Shattercasks.registerBurden({mapId:currentArea,scene,group:new Group(),
     id:'test-baby-torso-stow',kind:'familyBaby',hanging:false,invulnerable:true,
     data:{carryable:{backCarry:{

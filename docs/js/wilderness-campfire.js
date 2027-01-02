@@ -93,6 +93,7 @@
 
   function returnToCampfire() {
     if (!isHere()) return { ok: false, message: 'No campfire here to return to.' };
+    if (!returnPending && window.PersistentBurdens?.dropTradeCargoForTravel?.() === false) return { ok: false, message: 'Could not leave your trade cargo safely.' };
     const player = deps.getPlayer();
     player.x = state.x * deps.TILE;
     player.y = state.z * deps.TILE;
