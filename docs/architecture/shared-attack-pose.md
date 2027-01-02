@@ -127,3 +127,13 @@ XYZ keyframes use the older melee envelope: the mirrored Pick-Shovel holders
 for lateral travel, Pick-Shovel and Counter Shield for forward reach, and the
 Bronze Hoe for height. These are authored offsets before shared spacing,
 body clearance, or held-item transforms, not a new per-frame clamp.
+
+## Hip-anchored crossbow and scatterbow poses
+
+Crossbow and scatterbow load/fire poses are authored with `posteriorRelative: true`.
+For a ranged grip, `species-pose-scaling.js` (`posteriorGripFrame`) then reads
+`x` as world units sideways from the gripping hand's shoulder (negative is away
+from the body), `y` as a fraction of the hip-to-shoulder height, and `z` as world
+units in front of the shoulder. The arm-reach limit still applies. Aim still
+comes from the reticle: the player's bow pitches about the trigger grip, so the
+hand stays at the hip. Player, bandits and the Attack Animation Editor share this.

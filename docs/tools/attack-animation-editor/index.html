@@ -399,7 +399,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/portrait-head-resize.js?v=20261227h49bd862"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261227hf4efa6b"></script>
-<script src="../../js/species-pose-scaling.js?v=20261225h8d0a908"></script>
+<script src="../../js/species-pose-scaling.js?v=20270102h186cade"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -422,7 +422,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/shoulder-pet-attachment-runtime.js?v=20261230h3068fa7"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261217h15aa353"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20270102h8de3773"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/combat/combo-maneuvers.js?v=20261227banditManuals1"></script>
@@ -2469,13 +2469,13 @@ const TOOL_PRESETS = [
     ...sharedAttackPoses('fishingmace_swing'), // Shared with the game: js/combat/attack-pose-templates.js
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'crossbow_load', label: 'Crossbow — Load', name: 'Crossbow Load', style: 'ranged', sequence: 'attack', toolKey: 'crossbow', still: false,
-    neutral: { ...defaultPose(0.23, 0.08, 0.2341559706179058, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
+    neutral: { ...defaultPose(-0.05, 0.55, 0.19, 16, 65, -52, 50), scale: 1.77, posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(-0.06, 0.1, 0.1, 77, 0, -10, 0), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(-0.14, 0.5, 0.08, -11, 0, 7, 0), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
   { id: 'crossbow_fire', label: 'Crossbow — Fire', name: 'Crossbow Fire', style: 'ranged', sequence: 'attack', toolKey: 'crossbowLoaded', still: false,
-    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0.34, 0.14, 0.23675161136369383, -9, 86, -76, 12), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0.33, 0.11, 0.21415597061790578, -9, 84, -109, 9), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
+    neutral: { ...defaultPose(-0.14, 0.45, 0.08, -8, 0, 0, 0), scale: 1.77, posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(-0.06, 0.5, 0.2, -9, 86, -76, 60), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(-0.06, 0.5, 0.2, -9, 84, -109, 60), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
   { id: 'scatterbow_load', label: 'Scatterbow — Load', name: 'Scatterbow Load', style: 'ranged', sequence: 'attack', toolKey: 'scatterbow', still: false,
-    neutral: { ...defaultPose(0.23, 0.08, 0.2341559706179058, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
+    neutral: { ...defaultPose(-0.05, 0.55, 0.19, 16, 65, -52, 50), scale: 1.77, posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(-0.06, 0.1, 0.1, 77, 0, -10, 0), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(-0.14, 0.5, 0.08, -11, 0, 7, 0), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
   { id: 'scatterbow_fire', label: 'Scatterbow — Fire', name: 'Scatterbow Fire', style: 'ranged', sequence: 'attack', toolKey: 'scatterbowLoaded', still: false,
-    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0.34, 0.14, 0.23675161136369383, -9, 86, -76, 12), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0.33, 0.11, 0.21415597061790578, -9, 84, -109, 9), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
+    neutral: { ...defaultPose(-0.14, 0.45, 0.08, -8, 0, 0, 0), scale: 1.77, posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(-0.06, 0.5, 0.2, -9, 86, -76, 60), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(-0.06, 0.5, 0.2, -9, 84, -109, 60), posteriorRelative: true, shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
 ];
 // TOOL_PRESETS are internal animation templates now. The user selects a real
 // gameplay Action; the action registry below chooses the appropriate template.
@@ -3680,7 +3680,8 @@ function editorGripOrbitOptions(pose, sink=appliedWorldSink) {
     speciesId:currentSpeciesId,gender:currentGender,modelHeight:currentAvatarModelHeight,
     armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
     gripAvatar:avatarModel, // Both normal and ground-reference samples use the built actor's anatomical anchors.
-    gripPose:pose,gripToolKey:currentToolKey,gripContext:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
+    gripPose:anim.posteriorRelative&&pose&&!pose.posteriorRelative?{...pose,posteriorRelative:true}:pose, // Timeline samples drop the action's origin.
+    gripToolKey:currentToolKey,gripContext:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
     gripMirrorBlend:toolMirrored?-1:1,gripOffhand:offhandAuthoringBase};
 }
 function syncGripPercentControls() {

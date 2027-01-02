@@ -117,8 +117,8 @@ vm.runInContext(rangedSource.replace(/\}\)\(\);\s*$/, 'window.__testPoseAtAction
 const api = rangedContext.RangedWeapons;
 const channels = ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'];
 const values = p => channels.map(k => p[k]);
-const ready = [0, .12, .18, -8, 0, 0, 0];
-const empty = [.23, .08, .14 + (0.21415597061790578 - .12), 16, 65, -52, 11]; // Unloaded rest inherits the fire Strike translation delta.
+const ready = [-.14, .45, .08, -8, 0, 0, 0]; // Posterior-relative: hip-held, stock outside the shoulder.
+const empty = [-.05, .55, .19, 16, 65, -52, 50]; // Canted so the limbs clear the bladed torso.
 const same = (actual, expected, message) => {
   assert.equal(actual.length, expected.length, message);
   actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-8, message + ': ' + channels[i]));
@@ -139,10 +139,10 @@ for (const key of ['crossbow', 'scatterbow']) {
     assert.ok(preset, key + ' ' + kind + ' editor preset exists');
     same(preset[1].split(',').map(Number), start, key + ' ' + kind + ' editor neutral matches runtime');
   }
-  same(values(def.firePose.windup), [.34, .14, 0.23675161136369383, -9, 86, -76, 12], key + ' exported fire windup');
-  same(values(def.firePose.strike), [.33, .11, 0.21415597061790578, -9, 84, -109, 9], key + ' exported fire strike');
-  same(values(def.loadPose.windup), [0, -.17, .09, 77, 0, -10, 0], key + ' unchanged reload windup');
-  same(values(def.loadPose.strike), [0, .18, .08, -11, 0, 7, 0], key + ' unchanged reload strike');
+  same(values(def.firePose.windup), [-.06, .5, .2, -9, 86, -76, 60], key + ' exported fire windup');
+  same(values(def.firePose.strike), [-.06, .5, .2, -9, 84, -109, 60], key + ' exported fire strike');
+  same(values(def.loadPose.windup), [-.06, .1, .1, 77, 0, -10, 0], key + ' reload windup');
+  same(values(def.loadPose.strike), [-.14, .5, .08, -11, 0, 7, 0], key + ' reload strike');
   for (const kind of ['load', 'fire']) {
     const header = editorSource.split('\n').findIndex(line => line.includes("{ id: '" + key + "_" + kind + "', label:"));
     assert.ok(header >= 0);
@@ -152,6 +152,9 @@ for (const key of ['crossbow', 'scatterbow']) {
       assert.ok(args, key + ' ' + kind + ' editor ' + phase);
       same(args[1].split(',').map(Number), values(def[kind + 'Pose'][phase]), key + ' ' + kind + ' ' + phase + ' editor/runtime parity');
     }
+  }
+  for (const kind of ['load', 'fire']) for (const t of [0, .03, .07, .3, .6, .9, 1]) {
+    assert.equal(rangedContext.__testPoseAtAction(def, kind, t).posteriorRelative, true, key + ' ' + kind + ' stays hip-anchored at ' + t);
   }
   assert.equal(def.firePose.windup.yaw, 86, 'fire windup preserved');
   assert.equal(def.firePose.strike.yaw, 84, 'fire strike preserved');
