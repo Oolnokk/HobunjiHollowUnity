@@ -11,9 +11,10 @@ const chassis = JSON.parse(read('docs/config/vehicles/wagon-chassis.json'));
 
 let nowMs = 1000, serial = 0;
 const channels = new Set();
+let deliver = (to, act) => act(); // `to`: the window's name.
 class FakeChannel {
   constructor(name) { this.name = name; channels.add(this); }
-  postMessage(data) { for (const c of Array.from(channels)) if (c !== this && c.name === this.name) { const copy = structuredClone(data); queueMicrotask(() => c.onmessage?.({ data: copy })); } } // Later, as a real one.
+  postMessage(data) { for (const c of Array.from(channels)) if (c !== this && c.name === this.name) { const copy = structuredClone(data); queueMicrotask(() => deliver(c.window, () => c.onmessage?.({ data: copy }))); } } // Later, as a real one.
   close() { channels.delete(this); }
 }
 const clone = value => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
@@ -22,7 +23,7 @@ const near = (a, b, by, why) => assert.ok(Math.abs(a - b) <= by, `${why}: ${a} v
 function makeWindow(name, guest, saved) {
   const clockSkew = guest ? -700 : 0; // Two windows never opened at the same moment.
   const timers = [], frames = new Map(), toasts = [], errors = [];
-  const w = vm.createContext({ console: { ...console, warn: (...a) => errors.push(a.join(' ')), error: (...a) => errors.push(a.join(' ')) }, performance: { now: () => nowMs + clockSkew }, structuredClone, BroadcastChannel: FakeChannel, URLSearchParams,
+  const w = vm.createContext({ console: { ...console, warn: (...a) => errors.push(a.join(' ')), error: (...a) => errors.push(a.join(' ')) }, performance: { now: () => nowMs + clockSkew }, structuredClone, BroadcastChannel: class extends FakeChannel { constructor(id) { super(id); this.window = name; } }, URLSearchParams,
     setInterval: fn => { timers.push(fn); return timers.length; }, clearInterval() {}, setTimeout, clearTimeout, fetch: () => new Promise(() => {}) });
   w.window = w;
   w.document = { hidden: false, getElementById: () => null, addEventListener() {} };
@@ -48,7 +49,7 @@ function makeWindow(name, guest, saved) {
     placeHeldBurdenOnSurface: anchor => { const b = held; if (!b) return null; held = null; anchor.add(b.group); return b; },
     prepareWagonBurden: b => ({ snapshot: { id: b.id, kind: b.kind }, source: null }), commitWagonBurden() {}, snapshotWagonBurden: b => ({ id: b.id, kind: b.kind }),
     retrievePlacedBurden: (b, anchor, before) => { if (held || b.group.parent !== anchor || (before && !before())) return false; anchor.remove(b.group); held = b; return true; },
-    restoreWagonBurden: async (snapshot, anchor, current) => (current() ? burden(snapshot, anchor) : null), suspendWagonBurden: b => b.group.parent?.remove(b.group), refreshBurdenBounds() {}, rehomeWagonBurden() {},
+    restoreWagonBurden: async (snapshot, anchor, current) => (current() ? burden(snapshot, anchor) : null), suspendWagonBurden: b => b?.group.parent?.remove(b.group), refreshBurdenBounds() {}, rehomeWagonBurden() {},
   };
   const grid = Array.from({ length: 90 }, () => Array.from({ length: 90 }, () => ({ type: 'grass' })));
   const me = { x: 30, y: 30, angle: 0, vx: 0, vy: 0, health: 90, maxHealth: 100, stamina: 40, maxStamina: 100, physicalFeetY: 0 };
@@ -65,7 +66,7 @@ function makeWindow(name, guest, saved) {
   w.WagonPrototype.init({ ...shared, player: me, surfaceY: () => 0, getActiveScene: () => t.scene, getActiveGrid: () => grid, worldId: () => 'w1', isOutdoorArea: () => true, isRoadTile: () => false, isDeepTile: () => false, tileSpeedAt: () => 1, creatureLabel: k => k,
     canOccupyAt: (x, z, r) => !w.AreaFootprintBlockers.blocksBox(t.area, x, z, r), makeGenotype: () => ({}), loadParked: () => clone(db.parked) || null, saveParked: p => { db.parked = clone(p); }, canSummon: () => true, showToast: text => toasts.push(text), closeMenu() {},
     hipHeight: () => 0.5, input: { x: 0, y: 0 }, getKeyboardVector: () => t.keys || { active: false, x: 0, y: 0 }, isShoulderSurfMode: () => false, cameraFacingAngleRad: () => 0, faceCameraAlong() {}, snapCamera() {}, walkIntent: () => null, inventory: { pineLog: 3 },
-    roadExits: () => [{ target: 'zone', targetMapId: 'map_b' }], travelByRoad: exit => { t.went.push(exit.targetMapId); return true; }, beginMovingSeat: () => ({ ok: true }), endMovingSeat() {}, findWalker: () => null });
+    roadExits: () => [{ target: 'zone', targetMapId: 'map_b' }], travelTo() {}, travelByRoad: exit => { t.went.push(exit.targetMapId); return true; }, beginMovingSeat: () => ({ ok: true }), endMovingSeat() {}, findWalker: () => null });
   w.WagonPrototype.setChassis(chassis);
   w.EnemyWagons.init({ ...shared, player: me, hostileObjects: t.hostiles, closeMenu() {}, showToast() {} });
   Object.assign(t, {
@@ -190,6 +191,34 @@ const beat = windows => { nowMs += 1000; windows.forEach(t => t.beat()); };
   const left = [...guest.w.WagonPrototype.coop.driven]; assert.equal(left.length, 1); assert.equal(left[0].mirror, false);
   assert.equal(guest.w.CoopWagons.follows(left[0]), false); assert.equal(guest.status().owner, null);
   for (const t of all) assert.deepEqual(t.errors, [], t.name);
+  // Building a big map holds the host's window still for longer than silence is forgiven, while the guest drives on. What
+  // the others said meanwhile is read only once the window moves again.
+  const held = new Map(); // window -> messages not read yet
+  const stall = t => held.set(t, []);
+  deliver = (to, act) => { const queue = held.get([...held.keys()].find(t => t.name === to)); if (queue) queue.push(act); else act(); };
+  const wake = t => { const queue = held.get(t); held.delete(t); t.beat(); for (const act of queue) act(); }; // The late timer goes first.
+  for (const told of [true, false]) { // With and without the guest knowing that the host is behind a loading screen.
+    channels.clear();
+    const empty = { wagons: [{ ...saved.wagons[0], cargo: [] }], parked: saved.parked };
+    const a = makeWindow('Cyd', false, empty), b = makeWindow('Dov', true, { wagons: clone(empty.wagons), parked: null }), both = [a, b];
+    a.go('farm'); await run([a], 5); a.w.CoopSession.host({}); b.w.CoopSession.start('join', {}); beat(both); beat(both); await run(both);
+    assert.equal(b.w.WagonPrototype.takeSeat(REINS).ok, true); b.keys = { active: true, x: 1, y: 0 }; await run(both, 20);
+    assert.equal(a.w.WagonPrototype.travel(), true);
+    if (told) a.w.LoadingScreenRuntime = { coversWorld: () => true };
+    await run(both, 20);
+    stall(a);
+    for (let i = 0; i < 14; i++) { await run([b], 62); b.beat(); }
+    assert.equal(b.w.CoopSession.getStatus().phase, told ? 'connected' : 'searching');
+    a.go('map_a'); a.w.LoadingScreenRuntime = null; wake(a);
+    for (let i = 0; i < 5; i++) { await run(both, 60); both.forEach(t => t.beat()); }
+    assert.equal(b.status().mine, true, 'the one at the reins still runs it'); assert.equal(a.status().owner, b.id(), 'and both know');
+    assert.equal(b.w.WagonPrototype.coop.localSpot()?.seat, REINS);
+    near(a.sim().x, b.sim().x, Math.abs(b.sim().speed) * 0.25 + 0.05, 'one wagon, in one place');
+    const dov = a.remote('Dov'), bed = a.wagon().parts.wagon.position;
+    assert.equal(dov.areaId, 'map_a'); near(dov.x, bed.x + host.w.VehicleDefs.wagon.seats[REINS].fwd, 0.02, 'with its driver on it');
+    assert.ok(Math.hypot(a.me.x - a.sim().x, a.me.y - a.sim().z) < 60 && a.me.x > 45, `put down beside the wagon as it is now, not where it was parked (${a.me.x})`);
+    b.keys = null;
+  }
   console.log('coop wagons: ok');
   process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });

@@ -23,10 +23,12 @@
   const CLOCK_INTERVAL_MS = 250;  // Host clock updates: a quarter of a game minute.
   const PROFILE_INTERVAL_MS = 2000; // How often the local look is compared with what was last sent.
   const BEAT_MS = 1000;           // Keep-alive, and how often a guest looks for a host.
+  const STALL_MS = 3000;          // A beat this late means that this window was held up itself.
   const HELD_POSE_MS = 1000;      // The world is drawn less often than we send (an open menu): say the last pose again for this long.
   const INTERPOLATION_MS = 120;   // Remote players are drawn this far in the past, so there is a next position to move to.
   const TIMEOUT_MS = 10000;       // Silence after which a visible window counts as gone...
   const HIDDEN_TIMEOUT_MS = 150000; // ...and a hidden one, whose timers browsers slow to one a minute.
+  const BUSY_TIMEOUT_MS = 90000; // ...and one behind a loading screen: building a map can hold a window still for longer than TIMEOUT_MS.
   const SNAP_PX = 165;            // Three tiles. Longer jumps (teleport, door) are not glided across.
   const MAX_SAMPLES = 40;
   const MAX_CHAT = 300;
@@ -38,7 +40,7 @@
   let phase = 'off';              // 'off' | 'loading' | 'hosting' | 'searching' | 'connected' | 'refused'
   let note = '';                  // Why a guest is not connected, in words for the player.
   let selfId = null, hostId = null, hostHeardAt = 0, startedAt = 0;
-  let transport = null, beatTimer = 0;
+  let transport = null, beatTimer = 0, beatAt = -Infinity, wasStalled = false;
   let lastStateAt = -Infinity, lastClockAt = -Infinity, lastProfileAt = -Infinity, sentProfileJson = '', selfProfile = null;
   let drawn = { pose: null, at: -Infinity, area: null }; // The last pose this window drew of its own player.
   let detachers = [];
@@ -51,6 +53,8 @@
   const ready = () => window.__hobunjiGameStarted === true && !!localPlayer() && !!window.__hobunjiPlayerProfile;
   const isAway = () => window.CoopBackground?.running?.() === true; // Hidden, but still running.
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true && !isAway(); // Hidden and therefore paused.
+  const isLoading = () => window.LoadingScreenRuntime?.coversWorld?.() === true;
+  const patience = peer => (peer?.hidden ? HIDDEN_TIMEOUT_MS : peer?.busy ? BUSY_TIMEOUT_MS : TIMEOUT_MS); // How long it may say nothing.
   const toast = (text, ok = true) => { try { window.ToastNotifications?.showToast?.(text, ok); } catch (_) {} };
   const finite = value => typeof value === 'number' && Number.isFinite(value);
 
@@ -66,7 +70,7 @@
   const ownArea = area => { const cut = typeof area === 'string' ? area.indexOf('#') : -1; return cut > 0 && netArea(area.slice(0, cut)) === area ? area.slice(0, cut) : area; };
 
   function send(type, body, options) {
-    transport?.send({ v: PROTOCOL, type, from: selfId, role, hidden: isHidden(), ...body }, options);
+    transport?.send({ v: PROTOCOL, type, from: selfId, role, hidden: isHidden(), ...(isLoading() ? { busy: true } : {}), ...body }, options);
   }
 
   // ── What this window says about its own player ────────────────────────
@@ -107,13 +111,14 @@
   // ── Remote players ────────────────────────────────────────────────────
   function touch(peer, message) {
     peer.heardAt = performance.now();
+    peer.busy = message.busy === true;
     const hidden = message.hidden === true;
     if (peer.hidden !== hidden) { peer.hidden = hidden; changed(); }
   }
 
   function addPeer(id) {
     let peer = peers.get(id);
-    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, away: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
+    if (!peer) { peer = { id, name: 'Player', profile: null, profileJson: '', lookJson: '', samples: [], pose: {}, intervalMs: SEND_INTERVAL_MS, offset: null, hidden: false, busy: false, away: false, heardAt: performance.now(), entity: null }; peers.set(id, peer); }
     return peer;
   }
 
@@ -387,7 +392,10 @@
   // Runs from a timer, not the frame loop, so a window that is paused (hidden, in a browser without background workers) still says "I am here".
   function beat() {
     const now = performance.now();
-    const silentFor = peer => now - peer.heardAt > (peer.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS);
+    // This window itself stood still (it built a map): what the others said meanwhile is still waiting to be read, so judge them next time.
+    const stalled = now - beatAt > STALL_MS && !wasStalled;
+    beatAt = now; wasStalled = stalled;
+    const silentFor = peer => !stalled && now - peer.heardAt > patience(peer);
     if (role === 'host') {
       setPhase(ready() ? 'hosting' : 'loading');
       send('beat', { startedAt });
@@ -397,7 +405,7 @@
     if (!ready()) { setPhase('loading'); return; }
     if (hostId) {
       const host = peers.get(hostId);
-      if (now - hostHeardAt > (host?.hidden ? HIDDEN_TIMEOUT_MS : TIMEOUT_MS)) loseHost('Lost the host. Trying again…');
+      if (!stalled && now - hostHeardAt > patience(host)) loseHost('Lost the host. Trying again…');
       else { send('beat', {}); return; }
     }
     if (phase === 'loading' || (phase === 'refused' && now - hostHeardAt > TIMEOUT_MS)) setPhase('searching', window.HobunjiCoopGuest.online ? 'Waiting for the host…' : 'Looking for a window that is hosting…');

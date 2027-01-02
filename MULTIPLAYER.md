@@ -422,6 +422,13 @@ others perform it with their copy as the caster. A new boss spell needs a line i
 - **Enemy wagons follow the creatures** (`js/coop-creatures.js`): whoever runs those drives them, the others show a
   `mirror`. When the creatures change hands, the mirror becomes the real wagon where it stands, crew and riders aboard,
   and the former runner's becomes a mirror. Crews chase, board and leap at any player.
+- **Arriving at a moving wagon.** `parkedWagon` is up to four seconds old while it rolls, so fast travel waits (at most
+  five seconds) for the owner's word of where it is now before it puts you beside it (`CoopWagons.placed`).
+- **After a break in the connection** a guest asks again how things stand (`g:ask`, answered with `g:sync`). If it is at
+  the reins and nobody took them meanwhile, it keeps the wagon, where it has it.
+- **Building a map can hold a window still for over ten seconds.** That is no lost connection: messages from behind a
+  loading screen carry `busy` and buy 90 s of patience, and a window that was held up itself reads its waiting messages
+  before it gives up on anybody (`beat` in `js/coop-session.js`).
 - **A hidden window** holds its player but keeps a followed wagon rolling. If the player at the reins hides their window,
   the wagon stops, and somebody else can only take the reins once that seat is free.
 

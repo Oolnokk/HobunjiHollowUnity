@@ -13,7 +13,7 @@
 (() => {
   'use strict';
   const SEND_MS = 50, FULL_MS = 1000, DELAY_MS = 120; // The same delay as players and creatures: a rider and the wagon must agree.
-  const GARAGE_MS = 500, LOOK_MS = 300, AWAY_MS = 1200, CROSS_MS = 25000, RIDE_MS = 25000, MIRROR_LOST_MS = 2500;
+  const GARAGE_MS = 500, LOOK_MS = 300, AWAY_MS = 1200, CROSS_MS = 25000, RIDE_MS = 25000, MIRROR_LOST_MS = 2500, ASK_MS = 1500;
   const EASE_S = 0.4, SNAP_TILES = 5, FIELDS = 15, SLOTS = 7;
   const FLAG = Object.freeze({ AIR: 1, ROAD: 2, CRUISING: 4, DRIFTING: 8, SLIDING: 16 });
   const FARM = 'farm';
@@ -25,7 +25,7 @@
   let ride = null;                // Our place aboard, to take again once the wagon has reached the next map: { seat, u, w, until }.
   let look = null, lookJson = '';
   let sentAt = -Infinity, sentJson = '', drivenAt = -Infinity, drivenFullAt = -Infinity, drivenSent = false, lookAt = -Infinity, garageAt = -Infinity, garageRevision, garageJson = '';
-  let opNum = 0, framedAt = 0;
+  let opNum = 0, framedAt = 0, askedAt = -Infinity, restedAt = -Infinity, sampledArea = null;
   const greeted = new Set();      // Host: guests that have the garage.
   const openOps = new Map();      // Guest: cargo edits the host has not answered.
   const mirrors = new Map();      // key -> { key, author, track, spec, w, seenAt, failedAt }
@@ -95,6 +95,7 @@
   function applyTo(w, dt) {
     const mirror = w.driven ? mirrors.get(w.coopKey) : null, track = mirror ? mirror.track : farm, sim = w.sim;
     if (!track?.samples.length) { sim.speed = 0; sim.cruising = false; return; }
+    track.shown = true;
     const { samples, at, off } = track, t = now() - (link.offsetOf(mirror ? mirror.author : owner) || 0) - DELAY_MS;
     while (samples.length > 2 && samples[1].t <= t) samples.shift();
     const a = samples[0], b = samples[1] || a;
@@ -449,20 +450,36 @@
   }
 
   // ── Session side ──────────────────────────────────────────────────────
+  // Host: is somebody other than `except` driving the farm's wagon?
+  function reinsHeld(except) {
+    if (P().atReins()) return true;
+    for (const id of link.peers()) { const at = id !== except && link.entityOf(id)?.coopSeat; if (at && at.key === FARM && window.VehicleDefs.wagon.seats[at.seat]?.drives) return true; }
+    return false;
+  }
   function greet() { // Host: a new guest gets the garage and where the wagon is.
     for (const id of link.peers()) {
       if (greeted.has(id) || !link.profileOf(id)) continue;
       greeted.add(id);
-      link.send({ k: 'g:sync', e: epoch, owner, wagons: wagons(), park: clone(P().parked()), look }, id);
+      link.send({ k: 'g:sync', e: epoch, owner, reins: reinsHeld(id), wagons: wagons(), park: clone(P().parked()), look }, id);
     }
     for (const id of greeted) if (!isPeer(id)) greeted.delete(id);
   }
   function onSync(message) { // Guest.
     if (typeof message.owner !== 'string' || !validPark(message.park ?? null)) return;
+    const theirs = Number(message.e) || 0, driving = P().atReins();
+    if (owner !== null && theirs < epoch) return; // An answer from before we took it.
     openOps.clear();
     onGarage(message.wagons);
-    setOwner(message.owner, Number(message.e) || 0);
-    P().applyPark(message.park ?? null);
+    if (farmRig() && (message.owner === link.selfId || (driving && !message.reins))) { // Back after a break in the connection, and it is us who drive: the wagon is where we have it.
+      const known = message.owner === link.selfId;
+      setOwner(link.selfId, known ? theirs : theirs + 1);
+      if (!known) { stats.claims++; link.send({ k: 'g:own', e: epoch }); }
+      notePark(P().parked()); P().restHere();
+    } else {
+      setOwner(message.owner, theirs);
+      if (driving) P().lostReins();
+      P().applyPark(message.park ?? null);
+    }
     look = message.look || null; lookJson = look ? JSON.stringify({ draft: look.draft || null, livery: look.livery || null }) : '';
   }
 
@@ -482,7 +499,8 @@
       case 'g:blast': onBlast(message); return;
     }
     if (isHost()) {
-      if (message.k === 'g:cargo') onCargo(author, message);
+      if (message.k === 'g:ask') greeted.delete(author);
+      else if (message.k === 'g:cargo') onCargo(author, message);
       else if (message.k === 'g:health') onHealth(message);
     } else if (author === link.hostId) {
       if (message.k === 'g:sync') onSync(message);
@@ -494,11 +512,13 @@
   function frame() {
     if (!link || !P()?.ready()) return;
     const at = now(), area = P().area();
-    if (isHost()) { owner ??= link.selfId; greet(); pollGarage(at); } else if (!link.hostId) { alone(); return; } else if (owner === null) return;
+    if (area !== sampledArea) { sampledArea = area; if (farm) farm = newTrack(); } // Where it was on another visit says nothing.
+    if (isHost()) { owner ??= link.selfId; greet(); pollGarage(at); } else if (!link.hostId) { askedAt = at; alone(); return; } else if (owner === null) { askSync(at); framedAt = at; return; }
     for (const [n, op] of openOps) if (at - op.at > 8000) openOps.delete(n);
     watchOwner(at, area);
     const rolling = P().keepUp(Math.min(0.1, (at - framedAt) / 1000));
     framedAt = at;
+    if (owner === link.selfId && !rolling && at - restedAt > FULL_MS) { restedAt = at; P().restHere(); } // Our player is held: this is where it will be found.
     publishFarm(at, area, rolling);
     publishLook(at);
     applyLook();
@@ -506,6 +526,16 @@
     tendMirrors(at, area);
     publishDriven(at, area);
   }
+
+  // A guest without an owner has (again) a host who has not said how things stand here: ask. A guest that lost the host for a
+  // moment is the same guest to the host, who would not tell it a second time.
+  function askSync(at) {
+    if (at - askedAt < ASK_MS) return;
+    askedAt = at;
+    link.send({ k: 'g:ask' }, link.hostId);
+  }
+  // Ready to be joined: it stands where it really is, and not where it was last said to be parked.
+  function placed(w) { return !follows(w) || link.areaOf(owner) !== w.area || !!farm?.shown; }
 
   function alone() { // The host has gone: whatever we followed is ours to run.
     if (owner === null) return;
@@ -515,7 +545,7 @@
     for (const mirror of Array.from(mirrors.values())) dropMirror(mirror); // Those with a crew have been taken over by now.
   }
 
-  function begin(nextLink) { end(); link = nextLink; if (isHost()) owner = link.selfId; }
+  function begin(nextLink) { end(); link = nextLink; askedAt = now(); if (isHost()) owner = link.selfId; }
   function end() {
     if (link) for (const mirror of Array.from(mirrors.values())) dropMirror(mirror);
     const w = link && owner !== link.selfId ? farmRig() : null;
@@ -526,7 +556,7 @@
   }
 
   window.CoopWagons = Object.freeze({
-    begin, end, receive, frame, follows, applyTo, claim, notePark, noteCrossing, noteBlast, noteHealth, noteCargo, seatTaken, anyoneOn, rigOf,
+    begin, end, receive, frame, follows, applyTo, placed, claim, notePark, noteCrossing, noteBlast, noteHealth, noteCargo, seatTaken, anyoneOn, rigOf,
     npcSeat: index => npcSeats[index] || null,
     localSpot, heldPose, carry, moved, spotOfCreature, placeCopy, leaveWagon, pinCopies, takeOver,
     debug: () => ({ owner, epoch, mine: !!link && owner === link.selfId, samples: farm?.samples.length || 0, mirrors: Array.from(mirrors.values(), m => ({ key: m.key, built: !!m.w })), riding: riding.size, ops: openOps.size, ...stats }),
