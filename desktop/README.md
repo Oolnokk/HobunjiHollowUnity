@@ -6,7 +6,7 @@ script dependencies the browser edition loads from CDNs.
 
 ## Build and run
 
-On Windows, install Node.js, then open a terminal in the repository root:
+On Windows, install Node.js 22.12 or newer, then open a terminal in the repository root:
 
 ```powershell
 cd desktop
@@ -26,6 +26,47 @@ The `pngjs` dependency is used only while building, not shipped with the game.
 The **Windows desktop installer** GitHub Actions workflow also builds an
 installer for this PR; download it from that workflow run's artifacts.
 No merge is needed to build or test the PR version.
+
+## Running from source on Linux
+
+There is no Linux installer, but the game can be run from source. Install Node.js
+**22.12 or newer** (`node -v` to check), then from the repository root:
+
+```bash
+cd desktop
+npm ci
+npx install-electron
+npm start
+```
+
+If it aborts with `FATAL:sandbox/linux/suid/client/setuid_sandbox_host.cc`, your
+distribution restricts the unprivileged user namespaces that Chromium's sandbox
+uses. Give Electron's sandbox helper the ownership and mode it asks for, then run
+`npm start` again:
+
+```bash
+sudo chown root:root node_modules/electron/dist/chrome-sandbox
+sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+```
+
+Repeat that after every reinstall, which replaces the file. Prefer it to
+`--no-sandbox`, which turns the protection off.
+
+## Dependency versions and `npm audit`
+
+`package-lock.json` is committed so every install gets the same versions. Use
+`npm ci` to install exactly those; commit the lockfile with any dependency change.
+
+**Do not run `npm audit fix --force` here.** It can downgrade electron-builder and
+electron-updater to older major/minor releases. Patched transitive packages are
+selected by `overrides` in `package.json` instead:
+
+- `semver` 7.8.6 (used by the shipped updater), `tar` 8 and `minimatch` 11 (build tools only).
+- The `minimatch` 3.1.5 entries keep `@electron/asar` and `dir-compare` on the
+  old API they need; removing them lets npm hand those packages version 11.
+
+Drop an override once electron-builder/electron-updater require a patched version
+themselves. After changing one, check `npm ls` and `npm audit`, and build an installer.
 
 ## Automatically updating the installed Windows game
 
