@@ -27,7 +27,12 @@ Eyes are mirrored or shaped one by one. Rakako'ans edit only the uncovered
   random and parent-blend looks, and `bake()` (look → replacement canvases).
 - `js/custom-eyes-controls.js`: the editor used by the character creator (which
   also covers the grooming station and adopted child) and the Dev Mode wardrobe.
-  A setting whose range has min = max gets no slider.
+  A setting whose range has min = max gets no slider. The host supplies its
+  preview's horizontal flip; the editor labels the actual screen side and
+  converts slider values/ranges via `HobunjiEyeShapes.editorDirection/editorRange`
+  (positive height means up). Saved looks and limits are unchanged. The selected
+  control's schematic uses the shared lid/spline math and updates on input or
+  native/controller focus, without per-frame work.
 - `tools/eye-expression-editor/`: previews every species and edits the limits.
 
 ## Data and wiring

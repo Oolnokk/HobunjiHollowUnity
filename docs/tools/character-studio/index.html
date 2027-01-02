@@ -1358,7 +1358,11 @@ function renderCosmeticControls() {
 
 // Custom resting eyes (js/custom-eyes.js), saved as appearance.eyeLook. "Original" keeps the authored art.
 function renderEyeControls() {
+  // Align the 2D preview with the optional 3D plane so both show the same edit direction.
+  const flipped = window.PNGPlaneAvatar?.getPortraitsFlipped?.() ?? true;
+  $('apCanvas').style.transform = flipped ? 'scaleX(-1)' : '';
   window.HobunjiCustomEyesControls.mount($('eyeControls'), {
+    flipped,
     speciesId: work.appearance.speciesId, gender: work.appearance.gender,
     getLook: () => work.appearance.eyeLook,
     setLook: look => { if (look) work.appearance.eyeLook = look; else delete work.appearance.eyeLook; invalidatePreview(); },
