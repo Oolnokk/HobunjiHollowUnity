@@ -206,5 +206,11 @@ player._freeJump = null;
 PD.update(0.01);
 assert.equal(player.prone, false, 'landing completes the deferred wake');
 PD.reset();
+// A ledge crossing only starts its descent when its knockback timer runs out; clearing it would strand the player in the air.
+player._knockbackLedgeAir = { originSurfaceY: 2 }; player.knockbackT = 0.2; player.knockbackVX = 50; player.health = 0;
+assert.equal(PD.tryDown('damage'), true);
+assert.equal(player.knockbackT, 0.2, 'downing mid ledge crossing keeps the motion that leads to the fall');
+player._knockbackLedgeAir = null; player.knockbackT = 0; player.knockbackVX = 0;
+PD.reset();
 
 console.log('ok: downed Dodge give-up, input ownership, HUD and cancellation');

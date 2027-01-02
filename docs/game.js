@@ -7006,7 +7006,6 @@
       }
 
       function applyElevatedAutoTargetLook(safe, lookY, azimuth) {
-        if (window.AutoTargetCycle?.soft?.looking?.()) return false; // Direct look-at must not fight manual pitch either.
         if (!mobileAutoCameraActive || !mobileAutoElevatedTarget || mobileAutoTrackingFrame !== gameFrameSerial
           || (mobileAutoCameraTarget !== manualAutoTarget && !player.lunging)) return false; // No stale writes after switch, release or pause; a lunge holds the old view.
         if (!mobileAutoLookInitialized) {
@@ -7015,7 +7014,11 @@
           mobileAutoLookFrame = -1;
         }
         if (mobileAutoLookFrame !== gameFrameSerial) {
-          mobileAutoLookWorld.lerp(mobileAutoAimWorld, mobileAutoLookBlend);
+          if (window.AutoTargetCycle?.soft?.looking?.()) { // Manual look: ease back to the ordinary orbit pivot, so yielding and resuming never snap the view.
+            mobileAutoLookWorld.x += (safe.lookAtX - mobileAutoLookWorld.x) * mobileAutoLookBlend;
+            mobileAutoLookWorld.y += (lookY - mobileAutoLookWorld.y) * mobileAutoLookBlend;
+            mobileAutoLookWorld.z += (safe.lookAtZ - mobileAutoLookWorld.z) * mobileAutoLookBlend;
+          } else mobileAutoLookWorld.lerp(mobileAutoAimWorld, mobileAutoLookBlend);
           mobileAutoLookFrame = gameFrameSerial;
         }
         let dx = mobileAutoLookWorld.x - safe.x, dz = mobileAutoLookWorld.z - safe.z;
@@ -25688,7 +25691,7 @@
         const radialShoulder = shoulderBoom && (currentArea === 'interior' || _isBuildingArea(currentArea)) && !horizontalSqueezeEnabled; // Farmhouse and authored interiors share one collision distance for EVERY yaw direction.
         if (!radialShoulder) _shoulderRadialSample = null; // Switching modes or leaving an interior must not carry a stale radial limit.
         let wallHitDistance = null; // Reported after the final floor solve for mobile diagnosis.
-        let finalShellRecheck = false; // Only a body-setback push-out or lateral shift can move the solved camera back through a shell.
+        let finalShellRecheck = false; // Building areas only: a lateral shoulder shift can move the solved camera back through a shell.
         if (_occlusionCameraMode !== activeCameraMode) {
           _seatedOcclusionDistance = null;
           _seatedOcclusionUpdatedAt = 0;
@@ -25896,8 +25899,8 @@
           }
           const appliedShoulderOffsetH = liveOffsetH + (offsetEndH - liveOffsetH) * _shoulderCollisionOffsetBlend; // Signed manual offset is adjusted gradually, never beyond ±0.35.
           const shoulderOffsetFactor = Math.abs(liveOffsetH) > 1e-6 ? appliedShoulderOffsetH / liveOffsetH : 1; // Fraction of the user's manual offset remaining for diagnostics.
-          const lateralShift = liveOffsetH - appliedShoulderOffsetH;
-          finalShellRecheck = Math.abs(lateralShift) > 1e-6; // Body push-out stays on the radial-cleared boom; only sideways translation can enter a shell the ring never sampled. // Correction always moves toward the corresponding signed side, never to zero.
+          const lateralShift = liveOffsetH - appliedShoulderOffsetH; // Correction always moves toward the corresponding signed side, never to zero.
+          finalShellRecheck = _isBuildingArea(currentArea) && Math.abs(lateralShift) > 1e-6; // Body push-out stays on the radial-cleared boom; only sideways translation can enter a shell the ring never sampled.
           if (Math.abs(lateralShift) > 1e-6 && requestedPlanarDistance > 1e-6) {
             // Shift the camera AND aim pivot together, preserving pitch, yaw,
             // the shared radial ring, and reticle/interaction-ray agreement.
@@ -25974,13 +25977,14 @@
             resultY = Math.max(resultY, cameraSurfaceYAtWorld(resultX, resultZ) + 0.01); // An authored target buried in cover still cannot leave the camera beneath it.
           }
         }
-        const shell = (currentArea === 'map_i_dev_random_ruin' || (_isBuildingArea(currentArea) && finalShellRecheck)) ? obstacles // Cave/mine/den shells get the same final recheck as ruin masonry.
+        const reuseObstacles = currentArea === 'map_i_dev_random_ruin' || finalShellRecheck; // That list already holds barricades and wagon boards.
+        const shell = reuseObstacles ? obstacles // Cave/mine/den shells get the same final recheck as ruin masonry.
           : [window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean);
-        if (currentArea !== 'map_i_dev_random_ruin') {
+        if (!reuseObstacles) {
           window.BattleBarricades?.addCameraObstacles(currentArea, shell);
           if (shoulderBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, shell); // Only where the shoulder setback could push back across the boards; the follow boom stays outside them by design.
         }
-        if (shell.length) { // Recheck the final camera against ruin/fort masonry and the wagon boards: the framing
+        if (shell.length || finalShellRecheck) { // Recheck the final camera against ruin/fort masonry and the wagon boards: the framing
           // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
           const originZ = shoulderBoom && Number.isFinite(camTargetZ) ? camTargetZ : lookAtZ;
@@ -25994,7 +25998,7 @@
             _cameraOcclusionRaycaster.near = 0.001;
             _cameraOcclusionRaycaster.far = length;
             const meshHit = _cameraOcclusionRaycaster.intersectObjects(shell, true)[0];
-            const tileHitDistance = _isBuildingArea(currentArea)
+            const tileHitDistance = finalShellRecheck
               ? cameraTileCollisionDistance(originX, lookAtY, originZ, resultX, resultY, resultZ, true) : null; // Structural cave walls may lack meshes.
             const hitDistance = Math.min(meshHit?.distance ?? Infinity, tileHitDistance ?? Infinity);
             const hit = Number.isFinite(hitDistance) ? { distance: hitDistance } : null;

@@ -67,6 +67,7 @@
   function wakeFromProne(player) {
     if (!player) return false;
     const airborne = player._freeJump?.phase === 'air' || player._freeJump?.phase === 'rope'
+      || !!player._knockbackLedgeAir // Mid ledge crossing: its knockback/throw timer is what starts the descent.
       || !!player._knockbackLedgeFall || (player.climbing && player._climbFall);
     if (airborne) return false;
     const wasProne = !!player.prone;
