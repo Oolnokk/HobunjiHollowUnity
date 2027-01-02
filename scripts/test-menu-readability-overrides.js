@@ -33,7 +33,9 @@ class TestElement {
     if (parent) parent.children.push(this);
   }
   closest(selector) {
-    return selector === '#menuPanel, #houseLayoutModal' ? root : null;
+    if (selector === '#menuPanel, #houseLayoutModal') return root;
+    if (selector.includes('.inv-mode-gear') && wrapper.className === 'gear-tile') return wrapper;
+    return null;
   }
   querySelector(selector) { return null; }
   querySelectorAll(selector) {
@@ -95,4 +97,12 @@ window.InventoryUI.enforceMenuReadability([wrapper]);
 assert.equal(label.style.getPropertyValue('font-size'), '20px', 'external inline changes win over a stale readability snapshot');
 assert.equal(label.dataset.menuFontFloor, undefined);
 assert.equal(label.style.getPropertyValue('color'), 'rgb(138,173,143)', 'unrelated color floor can remain active');
-console.log('menu readability ancestor invalidation and inline restoration passed');
+label.style.setProperty('font-size', 'var(--text-size)', 'important');
+wrapper.className = 'gear-tile';
+window.InventoryUI.enforceMenuReadability([wrapper]);
+assert.equal(computedCss(label).fontSize, '8px', 'compact Gear labels and mastery are exempt from the floor');
+assert.equal(label.dataset.menuFontFloor, undefined);
+wrapper.className = 'compact';
+window.InventoryUI.enforceMenuReadability([wrapper]);
+assert.equal(computedCss(label).fontSize, '11px', 'regular menu labels still receive the font floor');
+console.log('menu readability ancestor invalidation, tile exceptions and inline restoration passed');

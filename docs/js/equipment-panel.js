@@ -21,7 +21,7 @@
   const clothingIconTintUrlCache = new Map(); // Used to reuse SpriteRecolor output instead of re-encoding the same dyed icon every panel rebuild.
 
   const toolIconFrames = new Map(); // Reuses one opaque-pixel scan and square thumbnail per resolved metal/pattern source.
-  const toolIconDebug = { ready: 0, failed: 0, lastFrame: null, lastTrimMs: 0, slowestTrimMs: 0, latestChange: 'Tool icons trim transparent margins and square from the bottom edge.' }; // Readable through EquipmentPanel on mobile.
+  const toolIconDebug = { ready: 0, failed: 0, lastFrame: null, lastTrimMs: 0, slowestTrimMs: 0, latestChange: 'Weapon icons fit their full opaque silhouette at a 45° counterclockwise angle; other tool crops remain unchanged.' }; // Readable through EquipmentPanel on mobile.
 
   function squareToolIcon(source, options = {}) {
     // This function is also extracted standalone by framing tests and tools;
@@ -46,6 +46,7 @@
     context.drawImage(image, 0, 0);
     const pixels = context.getImageData(0, 0, width, height).data; // Alpha bytes identify the visible frame.
     let left = width, right = -1, top = height, bottom = -1; // Inclusive bounds of all nontransparent pixels.
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity; // Rotated opaque pixel extents for the full weapon frame.
     for (let y = 0; y < height; y++) {
       let rowLeft = width, rowRight = -1; // Track bounds once per occupied row, not with four Math.min/max calls per opaque pixel.
       const alphaStart = y * width * 4 + 3; // Alpha-byte offset into this row of the existing 4-channel image buffer.
@@ -59,6 +60,14 @@
       if (rowRight > right) right = rowRight;
       if (y < top) top = y;
       bottom = y;
+      if (options.weapon) {
+        // At -45°, u=x+y and v=y-x, up to a common scale. Row endpoints
+        // bound the actual rotated ink, including each pixel's full area.
+        minU = Math.min(minU, rowLeft + y);
+        maxU = Math.max(maxU, rowRight + y + 2);
+        minV = Math.min(minV, y - rowRight - 1);
+        maxV = Math.max(maxV, y + 1 - rowLeft);
+      }
     }
     if (right < left) throw new Error('Tool sprite contains no opaque pixels');
     const side = right - left + 1; // Opaque width determines the square; tall sprites crop above its bottom edge.
@@ -66,6 +75,14 @@
     const output = document.createElement('canvas'); // A small square limits retained thumbnail memory.
     output.width = output.height = 128;
     const outputContext = output.getContext('2d'); // Draws an undistorted crop anchored to the opaque bottom edge.
+    if (options.weapon) {
+      const scale = 124 / Math.max(maxU - minU, maxV - minV); // Uniform -45° rotation and scale, with a two-pixel sampling guard.
+      outputContext.setTransform(scale, -scale, scale, scale,
+        64 - scale * (minU + maxU) / 2, 64 - scale * (minV + maxV) / 2);
+      outputContext.drawImage(canvas, left, top, side, bottom - top + 1, left, top, side, bottom - top + 1);
+      toolIconDebug.lastFrame = { left, top, right, bottom, side, rotationDegrees: -45, rotatedBounds: {minU,maxU,minV,maxV} };
+      return finishToolIcon(output);
+    }
     if (options.flute) {
       const inkWidth = right - left + 1, inkHeight = bottom - top + 1; // Keep the entire slender flute, unlike a bottom-cropped melee-weapon thumbnail.
       const scale = 112 / Math.max(inkWidth, inkHeight); // Leave eight transparent pixels around the long instrument on every side.
@@ -79,28 +96,52 @@
     return finishToolIcon(output);
   }
 
-  function renderToolIcon(parent, def) {
+  function isGearWeapon(def) {
+    return !!def?.slots?.some(slot => slot === 'weapon' || slot === 'ranged');
+  }
+
+  function orderGearWeapons(keys, gear) {
+    const weapons = keys.filter(key => isGearWeapon(deps.TOOL_ITEM_DEFS[key])); // Sort weapon entries without moving unrelated farming tools.
+    const xp = key => Math.max(0, Number(gear?.toolMastery?.[key]?.xp) || 0); // Same character-owned XP used by the mastery detail panel.
+    weapons.sort((a, b) => deps.toolMasteryLevel(b) - deps.toolMasteryLevel(a) || xp(b) - xp(a));
+    let index = 0; // Reinsert ranked weapons into weapon positions, preserving stable ties and nonweapon order.
+    return keys.map(key => isGearWeapon(deps.TOOL_ITEM_DEFS[key]) ? weapons[index++] : key);
+  }
+
+  function renderToolIcon(parent, def, itemKey) {
     const isFlute = def?.sprite === 'assets/toolsprites/flute.png'; // Routes only this slender, matte-backed PNG through the special full-height icon renderer.
     // A modular weapon's `sprite` is a texture key, not a file: show its emoji until the tinted art is built (the panel then rebuilds).
     const source = isFlute ? def.sprite : (deps.metalToolImgSrc?.(def) || (def?.modular ? '' : def?.sprite)); // Metal tools keep their authored finish.
+    const weapon = isGearWeapon(def); // Hybrids and ranged weapons use the same whole-art frame.
+    const assembly = def.weaponAssembly || window.WEAPON_SPRITE_ASSEMBLY_CONFIG?.weapons?.[def.shapeKey]; // Layered flails need more than the base haft sprite.
+    const fullVisual = weapon && assembly?.flail && window.SmithyItemPreview?.thumbnail
+      ? window.MetalCraftShop?.toolPreview?.(itemKey) : null; // Reuse the smithy's full rest-pose art and saved finish.
     const image = document.createElement('img'); // Preserves existing inventory sizing and accessibility.
     image.className = 'ies-sprite'; image.alt = def.label;
     image.crossOrigin = 'anonymous';
     parent.appendChild(image);
-    if (!source) { image.replaceWith(document.createTextNode(def.icon || '🔧')); return; }
-    let pending = toolIconFrames.get(source); // Shares in-flight work across equipped and owned-tool cells.
+    if (!source && !fullVisual) { image.replaceWith(document.createTextNode(def.icon || '🔧')); return; }
+    const cacheKey = fullVisual ? 'assembly:' + JSON.stringify([fullVisual.sprite, fullVisual.options, fullVisual.assembly])
+      : (weapon ? 'weapon:' : isFlute ? 'flute:' : 'tool:') + source; // Distinguish complete assemblies, different finishes and framing modes.
+    let pending = toolIconFrames.get(cacheKey); // Shares in-flight work across equipped and owned-tool cells.
     if (!pending) {
-      pending = new Promise(resolve => {
+      const loadFrame = url => new Promise(resolve => {
+        if (!url) { resolve(null); return; }
         const loader = new Image(); // Separate loader prevents thumbnail src updates from retriggering the scan.
         loader.crossOrigin = 'anonymous';
         loader.onload = () => {
-          try { const url = squareToolIcon(loader,{flute:isFlute}); toolIconDebug.ready++; resolve(url); }
-          catch (error) { toolIconDebug.failed++; window.__farmLog?.(`[inventory-icon] ${def.label}: ${error.message}`, 'warn'); resolve(source); }
+          try { const url = squareToolIcon(loader,{flute:isFlute,weapon}); toolIconDebug.ready++; resolve(url); }
+          catch (error) { toolIconDebug.failed++; window.__farmLog?.(`[inventory-icon] ${def.label}: ${error.message}`, 'warn'); resolve(url); }
         };
         loader.onerror = () => { toolIconDebug.failed++; resolve(null); };
-        loader.src = source;
+        loader.src = url;
       });
-      toolIconFrames.set(source, pending);
+      pending = fullVisual ? window.SmithyItemPreview.thumbnail(fullVisual).then(url => {
+        if (url) return loadFrame(url);
+        toolIconFrames.delete(cacheKey); // Retry the full assembly on the next rebuild if its preview temporarily failed.
+        return loadFrame(source);
+      }, () => { toolIconFrames.delete(cacheKey); return loadFrame(source); }) : loadFrame(source);
+      toolIconFrames.set(cacheKey, pending);
       if (toolIconFrames.size > 128) toolIconFrames.delete(toolIconFrames.keys().next().value);
     }
     pending.then(url => {
@@ -222,7 +263,7 @@
     inventoryUiLoadStarted = true;
     // Versioned source is loaded here so Pack presentation can be decoupled without editing game.js or index.html.
     const script = document.createElement('script');
-    script.src = 'js/inventory-ui.js?v=20270102h14d571f';
+    script.src = 'js/inventory-ui.js?v=20270102h6a5d791';
     script.async = false;
     script.onload = () => window.InventoryUI?.init?.(inventoryUiDeps());
     script.onerror = () => {
@@ -1680,7 +1721,7 @@
       cell.tabIndex = 0;
       cell.setAttribute('data-key', slot); // Restores the same tool slot after its card rebuilds.
       if (def) {
-        renderToolIcon(cell, def);
+        renderToolIcon(cell, def, itemKey);
         const name = document.createElement('span'); // Same compact name row as worn clothing, separate from slot type.
         name.className = 'ies-cloth-name';
         name.textContent = def.label;
@@ -1716,7 +1757,7 @@
     const renderOwnedToolRow = (keys, archived) => {
       const gearRow = document.createElement('div'); // Reused by the available and archived tool lists.
       gearRow.className = 'inv-equip-row';
-      for (const key of keys) {
+      for (const key of orderGearWeapons(keys, gearInventory)) {
         const def = deps.TOOL_ITEM_DEFS[key];
         const cell = document.createElement('div');
         cell.className = 'inv-equip-slot gear-archiveable-cell';
@@ -1725,11 +1766,15 @@
         cell.setAttribute('data-ctrl-detail', 'invInfo');
         cell.tabIndex = 0;
         cell.setAttribute('data-item-key', key);
-        renderToolIcon(cell, def);
+        renderToolIcon(cell, def, key);
         const lbl = document.createElement('span');
-        lbl.className = 'ies-label';
-        lbl.textContent = def.label.split(' ')[0] + ' Lv' + deps.toolMasteryLevel(key);
+        lbl.className = 'ies-label gear-item-name';
+        lbl.textContent = def.label;
         cell.appendChild(lbl);
+        const mastery = document.createElement('span'); // Separate smaller line preserves the complete name, including in the archive.
+        mastery.className = 'ies-mastery';
+        mastery.textContent = `Mastery ${deps.toolMasteryLevel(key)}/5`;
+        cell.appendChild(mastery);
         const stowBtn = document.createElement('button'); // Direct mobile/controller storage action in addition to item details.
         stowBtn.className = 'settings-small-btn gear-archive-action';
         stowBtn.textContent = archived ? 'Take Out' : 'Stow';
@@ -1825,12 +1870,6 @@
         const nameEl = document.createElement('span');
         nameEl.className = 'gear-owned-clothing-name';
         nameEl.textContent = articleLabel;
-        nameEl.style.fontSize = 'var(--inv-font-xs, 11px)';
-        nameEl.style.lineHeight = '1.08';
-        nameEl.style.maxWidth = 'calc(100% - 4px)';
-        nameEl.style.overflow = 'hidden';
-        nameEl.style.textOverflow = 'ellipsis';
-        nameEl.style.whiteSpace = 'nowrap';
         cell.appendChild(nameEl);
         const lbl = document.createElement('span');
         lbl.className = 'ies-label';

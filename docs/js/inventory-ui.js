@@ -15,7 +15,7 @@
 
   const STYLE_ID = 'inventoryUiPolishStyles'; // Prevents duplicate injected styles across repeated init calls.
   const DEBUG_BUTTON_ID = 'inventoryUiDebugButton'; // Stable id for the in-menu layout-debug control.
-  const MENU_MIN_FONT_PX = 11; // Matches Farm > Buildings > Edit Layout (.settings-small-btn); no menu text may render smaller.
+  const MENU_MIN_FONT_PX = 11; // Matches Farm > Buildings > Edit Layout (.settings-small-btn); except deliberately compact Gear tile text and measured Gear details.
   const MENU_READABILITY_ROOTS = '#menuPanel, #houseLayoutModal'; // Main menu plus its full-screen House Layout editor.
   const TOOL_MASTERY_XP_THRESHOLDS = Object.freeze([40, 90, 150, 220, 300]); // Mirrors the canonical per-tool XP thresholds; UI-only fallback if the runtime does not expose them.
 
@@ -139,10 +139,10 @@
       #mpInventory .pack-clothing-tile .ipc-sprite { width:68%; height:68%; object-fit:contain; image-rendering:pixelated; }
       #mpInventory .pack-clothing-tile .ipc-name { display:none; }
       #mpInventory .clothing-nest { min-width:0; }
-      /* Halve the original seven-across tile edge; preserve a small-screen floor for item counters.
+      /* Use 75% of the original seven-across tile edge; preserve a small-screen floor for item counters.
          Extra width adds columns instead of enlarging the tiles. */
       #mpInventory #invGrid {
-        --pack-cell:max(28px,calc(.5 * min(max(1px,calc(33 * var(--inv-col) - 2 * var(--inv-pad) - 16px)),max(36px,calc((33 * var(--col) / 2 - 8 * var(--inv-gap) - 2 * var(--inv-pad)) / 7)))));
+        --pack-cell:max(28px,calc(.75 * min(max(1px,calc(33 * var(--inv-col) - 2 * var(--inv-pad) - 16px)),max(36px,calc((33 * var(--col) / 2 - 8 * var(--inv-gap) - 2 * var(--inv-pad)) / 7)))));
         --pack-tile-gap:max(2px,calc(.5 * var(--inv-gap)));
         --clothing-cell:var(--pack-cell);
         grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell)));
@@ -407,7 +407,8 @@
         const computed = getComputedStyle(element);
         const overrides = {}; // Holds authored declarations for corrections made during this pass only.
         const fontPx = Number.parseFloat(computed.fontSize);
-        if (Number.isFinite(fontPx) && fontPx < MENU_MIN_FONT_PX - 0.01) {
+        const compactGearTile = element.closest?.('#mpInventory.inv-mode-gear .inv-equip-slot:not(.trinket-inventory-row)'); // Allow the tile's explicitly sized text, not unrelated menu labels.
+        if (!compactGearTile && Number.isFinite(fontPx) && fontPx < MENU_MIN_FONT_PX - 0.01) {
           applyMenuReadabilityOverride(element, overrides, 'font-size', `${MENU_MIN_FONT_PX}px`);
           element.dataset.menuFontFloor = '1';
         }
@@ -952,11 +953,11 @@
   }
 
   function decorateOwnedGearName(slot, title) {
-    const toolMatch = title.match(/^(.*?) \(Mastery (\d+)\/5\) — click to assign/); // Splits tool name from mastery for legibility.
+    const toolMatch = title.match(/^(.*?) \(Mastery (\d+)\/5\) — (?:click to assign|stored)$/); // Splits tool name from mastery for legibility.
     const label = slot.querySelector('.ies-label');
     if (toolMatch && label) {
       if (label.textContent !== toolMatch[1]) label.textContent = toolMatch[1];
-      label.classList.add('gear-item-name');
+      if (!label.classList.contains?.('gear-item-name')) label.classList.add('gear-item-name');
       let mastery = slot.querySelector('.ies-mastery');
       if (!mastery) { mastery = document.createElement('span'); mastery.className = 'ies-mastery'; label.insertAdjacentElement('afterend', mastery); }
       const masteryText = `Mastery ${toolMatch[2]}/5`; // Compared before writing to avoid retriggering the inventory observer.

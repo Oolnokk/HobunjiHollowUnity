@@ -31,8 +31,8 @@
     style.textContent = `
       /* Gear gets three horizontal regions: scrollable summary, roomy owned inventory, compact non-scrolling item detail. */
       #mpInventory.inv-mode-gear .inv-equip-section {
-        /* One edge for equipped slots and all owned item tiles; enough room for compact labels and archive actions. */
-        --gear-cell:min(clamp(64px,calc(3 * var(--inv-row)),76px),max(28px,calc(13 * var(--inv-col) - 15px)));
+        /* One edge for equipped and owned tiles, at 95% of the previous compact size. */
+        --gear-cell:calc(.95 * min(clamp(64px,calc(3 * var(--inv-row)),76px),max(28px,calc(13 * var(--inv-col) - 15px))));
         --gear-tile-gap:max(2px,calc(.5 * var(--inv-gap)));
         left:calc(1 * var(--inv-col)) !important;
         top:calc(4 * var(--inv-row)) !important;
@@ -96,24 +96,33 @@
         justify-content:center;
       }
       #mpInventory.inv-mode-gear .gear-slot-pair :is(.ies-sprite,.ies-cloth-sprite) {
-        width:55%; height:55%; min-height:0; flex:0 1 auto;
+        width:55%; height:55%; min-height:0; flex:0 1 auto; object-fit:contain;
       }
-      #mpInventory.inv-mode-gear .gear-slot-pair .ies-cloth-name {
+      /* Names can use two lines; the sprite flexes to leave room for the text. */
+      #mpInventory.inv-mode-gear :is(.gear-slot-pair,.gear-middle-inventory) .inv-equip-slot:not(.trinket-inventory-row) :is(.ies-cloth-name,.gear-item-name,.gear-owned-clothing-name,.clothing-stack-name) {
         flex:0 0 auto;
+        box-sizing:border-box;
+        width:100%;
         max-width:100%;
-        font-size:var(--inv-font-xs);
-        line-height:1;
+        padding:0 1px;
+        font-size:clamp(7px,calc(.14 * var(--gear-cell)),10px);
+        line-height:1.05;
+        text-align:center;
         display:-webkit-box;
         -webkit-box-orient:vertical;
         -webkit-line-clamp:2;
         overflow-wrap:anywhere;
         white-space:normal;
         overflow:hidden;
+        text-transform:none;
+        letter-spacing:normal;
       }
-      #mpInventory.inv-mode-gear .gear-slot-pair .ies-label {
+      #mpInventory.inv-mode-gear :is(.gear-slot-pair,.gear-middle-inventory) .inv-equip-slot:not(.trinket-inventory-row) :is(.ies-label:not(.gear-item-name),.ies-mastery) {
         flex:0 0 auto;
         min-width:0;
         max-width:100%;
+        font-size:clamp(6px,calc(.105 * var(--gear-cell)),8px);
+        line-height:1;
         text-align:center;
         white-space:nowrap;
         overflow:hidden;
@@ -269,18 +278,11 @@
         flex:1 1 0;
         object-fit:contain;
       }
-      #mpInventory.inv-mode-gear .gear-middle-inventory .gear-archiveable-cell :is(.ies-label,.ies-mastery,.gear-owned-clothing-name) {
-        flex:0 0 auto;
-        max-width:100%;
-        line-height:1;
-        white-space:nowrap;
-        overflow:hidden;
-        text-overflow:ellipsis;
-      }
       #mpInventory.inv-mode-gear .gear-middle-inventory .gear-archive-action {
         min-height:0 !important;
         padding:1px 2px;
         max-width:100%;
+        font-size:clamp(7px,calc(.13 * var(--gear-cell)),9px);
       }
 
       /* The space reclaimed from the inventory widens the existing item-detail panel. */

@@ -17,12 +17,14 @@ const document = {
   createElement(tag) {
     assert.equal(tag, 'canvas');
     const drawCalls = [];
+    const transforms = []; // Captures the thumbnail affine transform for corner containment checks.
     const canvas = {
-      width: 0, height: 0, drawCalls,
+      width: 0, height: 0, drawCalls, transforms,
       getContext(type) {
         assert.equal(type, '2d');
         return {
           drawImage: (...args) => drawCalls.push(args),
+          setTransform: (...args) => transforms.push(args),
           getImageData: () => ({ data: rgba }),
         };
       },
@@ -51,4 +53,17 @@ tool.squareToolIcon(image, { flute: true });
 assert.deepEqual(canvases[3].drawCalls[0].slice(1), [1, 2, 3, 7, 40, 8, 48, 112],
   'flute thumbnails keep their full authored height and original scale');
 assert.equal(tool.getIconDebug().slowestTrimMs, 1);
-console.log('tool icon crop parity and mobile timing diagnostics passed');
+tool.squareToolIcon(image, { weapon:true });
+assert.deepEqual(canvases[5].drawCalls[0].slice(1), [1, 2, 3, 7, 1, 2, 3, 7], 'weapon frame draws the entire source ink, including the previously cropped handle');
+const [a,b,c,d,e,f] = canvases[5].transforms[0]; // Verify every occupied pixel corner, not just the source rectangle.
+assert(a > 0 && b === -a && c === a && d === a, 'diagonal is exactly 45 degrees counterclockwise, without distortion');
+const corners = [[1,2],[3,8]].flatMap(([x,y]) => [[x,y],[x+1,y],[x,y+1],[x+1,y+1]]);
+const transformed = corners.map(([x,y]) => [a*x+c*y+e,b*x+d*y+f]);
+for (const axis of [0,1]) {
+  const lo = Math.min(...transformed.map(point => point[axis])), hi = Math.max(...transformed.map(point => point[axis]));
+  assert(lo >= 2-1e-8 && hi <= 126+1e-8, 'every opaque corner stays inside the frame');
+  assert(Math.abs(lo+hi-128)<1e-8, 'actual visible pixels are centered after rotation');
+}
+assert(Math.abs(Math.max(...transformed.map(point=>point[0]))-126)<1e-8, 'longest rotated opaque extent fits tightly');
+assert.equal(tool.getIconDebug().lastFrame.rotationDegrees,-45);
+console.log('tool icon crop parity, complete rotated weapon and mobile timing diagnostics passed');

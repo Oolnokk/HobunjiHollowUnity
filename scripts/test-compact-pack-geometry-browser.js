@@ -123,7 +123,7 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
       const gap = Math.max(2, Math.min(5, .10 * size.row)); // Original Pack grid gap.
       const pad = Math.max(3, Math.min(8, .12 * size.row));
       const oldEdge = Math.min(Math.max(1, 33 * wide.pane.width / 54 - 2 * pad - 16), Math.max(36, (33 * size.col / 2 - 8 * gap - 2 * pad) / 7));
-      close(wide.ordinary.width, Math.max(28, .5 * oldEdge), 'Pack edge is halved with a mobile floor');
+      close(wide.ordinary.width, Math.max(28, .75 * oldEdge), 'Pack edge is 75% of the original with a mobile floor');
       close(wide.menu.width, Math.min(36*size.col,size.width-24), 'Fluid width wins in either stylesheet order');
       close(wide.backdrop.width,size.width,'Backdrop covers entire window width');
       close(wide.backdrop.height,size.height,'Backdrop covers entire window height');
@@ -187,7 +187,7 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
       for (const id of ['invPackBroadTabs','invPackFilterTabs']) assert.equal(await page.locator('#'+id).evaluate(el=>getComputedStyle(el).display),'none','Gear hides both Pack category bars');
       // Existing Gear nodes retain their types: equipped and owned squares, nested stacks,
       // archive actions and non-square trinket rows. Test both stylesheet orders.
-      const gearTile = '<div class="inv-equip-slot gear-archiveable-cell"><span class="ies-label">Copper Axe</span><span class="ies-mastery">Mastery 2/5</span><button class="settings-small-btn gear-archive-action">Stow</button></div>';
+      const gearTile = '<div class="inv-equip-slot gear-archiveable-cell"><span class="ies-label gear-item-name">Bronze Fishing Spear</span><span class="ies-mastery">Mastery 2/5</span><button class="settings-small-btn gear-archive-action">Stow</button></div>';
       const gearNest = '<div class="clothing-nest clothing-nest-gear clothing-nest-open"><button class="inv-equip-slot clothing-nest-toggle">Coats</button><div class="clothing-nest-body">' + gearTile + '</div></div>';
       await page.evaluate(({tile,nest}) => {
         const section=document.getElementById('invEquipSection');
@@ -198,6 +198,8 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         const owned=document.querySelector('.gear-middle-inventory');
         return {slots:[...document.querySelectorAll('#invEquipSection .inv-equip-slot:not(.trinket-inventory-row)')].map(rect),
           owned:rect(owned), detail:rect(document.querySelector('#invInfo')), workspace:rect(document.querySelector('#invEquipSection')),
+          nameFont:parseFloat(getComputedStyle(owned.querySelector('.gear-item-name')).fontSize), masteryFont:parseFloat(getComputedStyle(owned.querySelector('.ies-mastery')).fontSize),
+          nameLineClamp:getComputedStyle(owned.querySelector('.gear-item-name')).webkitLineClamp, nameWrap:getComputedStyle(owned.querySelector('.gear-item-name')).whiteSpace,
           trinket:rect(owned.querySelector('.trinket-inventory-row')), horizontalOverflow:owned.scrollWidth-owned.clientWidth};
       });
       assert(gear.slots.length >= 5 && gear.slots[0].width > 0,'Equipped and owned Gear tiles are visible');
@@ -205,7 +207,9 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         close(slot.width,slot.height,'Every Gear item block is square');
         close(slot.width,gear.slots[0].width,'Equipped, nested and archived tiles share one edge');
       }
-      assert(gear.slots[0].width > narrow.ordinary.width,'Gear tiles are larger than Pack tiles');
+      const previousGearEdge = Math.min(Math.max(64, Math.min(76, 3 * (16 - 1.18) * size.row / 28)), Math.max(28, 13 * narrow.pane.width / 54 - 15)); // Previous compact Gear edge at the same viewport and pane width.
+      close(gear.slots[0].width, .95 * previousGearEdge, 'Gear edge is 95% of the previous compact size');
+      assert(gear.masteryFont < gear.nameFont && gear.nameLineClamp === '2' && gear.nameWrap === 'normal','Gear names wrap to two lines with smaller mastery text');
       assert(gear.workspace.right <= gear.detail.left+1,'Narrow Gear workspace does not overlap expanded item details');
       assert(gear.horizontalOverflow <= 1,'Gear collection fits without sideways scrolling');
       assert(gear.trinket.width > gear.trinket.height, 'Trinket actions remain text rows rather than square tiles');

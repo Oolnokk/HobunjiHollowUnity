@@ -372,7 +372,7 @@
 
   // Uses the same recolorer, source sprite and oxidation cadence as the metal icon/editor.
   function toolPreview(itemKey, choice, fresh = false) {
-    const def = deps.TOOL_ITEM_DEFS[itemKey]; // Literal modular or ordinary equipment definition.
+    const def = deps?.TOOL_ITEM_DEFS[itemKey]; // Literal modular or ordinary equipment definition.
     if (!def) return null;
     const base = deps.METAL_DEFS[def.metalKey]; // The weapon's actual underlying alloy.
     if (!base) return null;
@@ -642,6 +642,7 @@
     init,
     render: renderMetalCraftShopPage,
     refreshAllMetalToolWorldTextures,
+    toolPreview, // Gear thumbnails reuse the same complete, finished assembly preview.
     __test: Object.freeze({ gearEntries, craftMetalTool, resolvedForEditing, updateToolPatternPlacement, cosmeticFinishUnlocks, unlockCosmeticFinish, applyMetalToolPlating, COSMETIC_FINISH_MOTE_COST }),
   };
 })();
