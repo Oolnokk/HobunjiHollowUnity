@@ -437,7 +437,8 @@ others perform it with their copy as the caster. A new boss spell needs a line i
 The same session over a direct WebRTC connection between two computers. There is no game server and no lobby service.
 
 1. Host: Settings → **Play online with a friend** → *Invite*, and sends the link (`coop.html#<code>`) to one friend.
-2. Friend: opens it, gets a reply code, sends that back.
+2. Friend: opens it, gets a reply code, sends that back. Or, from inside the game: **Join a friend** (Settings, and the first
+   save screen), and pastes the link.
 3. Host pastes the code. The friend's page gets the world, starts the game and they pick or make a farmer.
 
 | Module | Owns |
@@ -445,6 +446,8 @@ The same session over a direct WebRTC connection between two computers. There is
 | `js/coop-webrtc.js` (`CoopRtc`) | the connection, invite/reply codes, cutting up big messages, `clean()` |
 | `js/coop-online.js` (`CoopOnline`) | host: invites, the hub that adds connected computers to the two-window channel, `packWorld` |
 | `coop.html` + `js/coop-join-page.js` (`HobunjiOnlineJoin`) | guest: holds the connection and **frames** `index.html?coop=join`, so the game may reload without losing it |
+| `js/coop-join-button.js` (`CoopJoinButton`) | **Join a friend**: saves as Quit does, then opens `coop.html`. In the joined game: *Back to my own farm* (`HobunjiOnlineJoin.leave()`) |
+| `js/coop-kept-farmers.js` (`CoopKeptFarmers`) | puts a visiting farmer back after a Primary Save Folder loads |
 | `CoopTransport.create(role)` | picks: two windows, the framed game's link to its page, or the host's hub |
 
 - **The guest's copy of the world.** `packWorld` sends the world record, every stored value that belongs to this world id and
@@ -452,6 +455,13 @@ The same session over a direct WebRTC connection between two computers. There is
   their own worlds. New per-world storage travels by itself if its key contains the world id or it is an object keyed by it.
 - **Saving.** The host saves the guest's farmer as in two-window co-op. The join page also writes the farmer (not the world)
   into the guest's own saves, so it can be used elsewhere. Online the guest saves at least once a minute.
+- **Save folders.** The guest's folder is not written while they visit, and at the next start it replaces the browser's saves.
+  `CoopKeptFarmers` therefore remembers the farmer as they were before the visit and now, and every folder load puts the new one
+  back if the folder still has the old one. A farmer who changed in the folder meanwhile is left alone.
+- **Desktop app.** Its pages are `hobunji://game/…`, so its invite links lead to the public web copy of the game
+  (`joinAddress` in `js/coop-online.js`), and it joins with **Join a friend**. App and browser can play together when both have
+  the same co-op version. Electron never shows a "leave this page?" question; `desktop/main.cjs` lets the page go, because
+  closing saves first (`desktop/close-save.cjs`, also for the join page).
 - **Identity.** A farmer's `playerId` is its secret: it is never sent to other players, a stored member record is only given to
   a computer that knows it, and a save for a known farmer is refused without it. The hub ties one connection to one player id.
 - **Everything received goes through `CoopRtc.clean()`**: plain data, finite numbers, no markup characters, no web addresses
@@ -493,7 +503,7 @@ frame order. Single-player still pauses when hidden.
 - Phones that switch app and sleeping computers stop the page entirely; the others then lose the connection.
 - Testing: Playwright pages never become hidden. Use Chrome's new headless mode over plain CDP and bring another tab to the front.
 
-Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-coop-indoors.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-shoulder-pets.js`, `scripts/test-coop-guest-sandbox.js`.
+Tests: `scripts/test-coop-session.js`, `scripts/test-coop-creatures.js`, `scripts/test-coop-indoors.js`, `scripts/test-player-pose-stream.js`, `scripts/test-coop-shoulder-pets.js`, `scripts/test-coop-guest-sandbox.js`, `scripts/test-coop-join-button.js`.
 
 ### Still singleton-bound (next up)
 
@@ -798,10 +808,15 @@ the current spouse resolver, child home and meal service all still point to
 the one farmhouse. Stage 2 below adds the physical starter cabin but does not yet make the family runtime household-scoped.
 
 **Stage 2 (implemented; draft):** Owner selects an accepted farmhand's
-"Place Cabin" action and chooses an empty 2×2 farm footprint in Farm Layout.
-The starter is a 4×4 authored Highland room rendered by the existing house
-generator, with x/z scale 0.5 and y unchanged, retaining an 8×8 interior
-floor (the ordinary 2× indoor resolution). A south-facing entrance reserves
+"Place Cabin" action and chooses an empty 3×2 farm footprint in Farm Layout.
+The starter is a 6×4 authored Highland room rendered by the existing house
+generator, with x/z scale 0.5 and y unchanged, retaining a 12×8 interior
+floor (the ordinary 2× indoor resolution). Only the door is not compressed: it keeps the
+farmhouse door's size and fills the middle cell of the south wall.
+Cabins placed before they were 3×2 load at their saved 2×2 and grow one cell east after the
+farm has loaded (`FarmEditor.widenOldCabins`, on the farm's own computer, never in a
+guest's copy). They stay 2×2 if that ground is taken, if the home has extra rooms, or if a window or
+ornament is fixed to a wall that would move. A south-facing entrance reserves
 a separate approach tile. Cabins never join farmhouse roofs or interior
 corridors. The world-scoped layout serializes the stable home ID, cabin
 slot, exterior position, and furnishings. The fixed indoor slot is unchanged

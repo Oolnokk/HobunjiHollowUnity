@@ -471,7 +471,7 @@
   <script src="js/ruin-interaction-audio.js?v=20261224hc82b516"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
   <script src="js/interior-door-tiles.js?v=20261225hd5f06c4"></script>
-<script src="js/farmhouse-room-planner.js?v=20261231heeb3a02"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
+<script src="js/farmhouse-room-planner.js?v=20270102hf5bcbd4"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
@@ -533,6 +533,8 @@
        own ?v= token there); it is fetched fresh on every load, like the
        classic-script group manifests, so bumping a save module never has to
        touch this shared page. -->
+  <script src="js/coop-kept-farmers.js?v=1"></script> <!-- Farmers played in a friend's world, put back after a save folder loads. -->
+  <script src="js/coop-join-button.js?v=1"></script> <!-- "Join a friend" in Settings and on the save screens. -->
   <script>document.write('<script src="js/local-save-folder.js?load=' + Date.now() + '"><\/script>');</script>
   <!-- Onboarding overlay -->
   <link rel="stylesheet" href="onboarding.css?v=20261005h64e87e5">
@@ -540,7 +542,7 @@
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20270101h0854005"></script>
   <script src="js/farm-membership.js?v=20261231h2e8dd97"></script>
-  <script src="onboarding.js?v=20270101h1cfbd2b"></script>
+  <script src="onboarding.js?v=20270102hf620ae6"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20270101h8adeb16"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -559,7 +561,7 @@
   <script src="js/coop-background.js?v=1"></script> <!-- Keeps a co-op window going while it is hidden. Inert without a co-op session. -->
   <script src="js/coop-webrtc.js?v=1"></script> <!-- Direct connection to another computer, invite/reply codes, and cleaning of what it sends. Inert until used. -->
   <script src="js/coop-relay.js?v=1"></script> <!-- Co-op through the server program on the host's own computer. -->
-  <script src="js/coop-online.js?v=1"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
+  <script src="js/coop-online.js?v=20270102hf63b139"></script> <!-- Host side of online co-op: invites, and the world for who joins. -->
   <script src="js/coop-transport.js?v=1"></script> <!-- How co-op messages travel (two windows of one browser for now). -->
   <script src="js/coop-indoors.js?v=1"></script> <!-- Caves, mines, forts and ruins shared by the co-op windows in them: which build of a floor, rocks, holes, puzzles, levers. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-creatures.js?v=1"></script> <!-- One set of creatures for every co-op window in an area: who runs them, copies, hits both ways. Initialised by game.js; driven by coop-session.js. -->
@@ -700,7 +702,7 @@
        window.FarmAnimals.init(...) during its own setup. -->
   <script src="js/farm-production.js?v=20270101hb3b964e"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261231h6374fdb"></script>
+  <script src="js/farm-layout-editor.js?v=20270102hfa43e06"></script>
   <script src="js/world-meta-store.js?v=20270101h4c94a9b"></script>
   <script src="js/farm-animals.js?v=20270101h4351541"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
@@ -2270,9 +2272,10 @@
           <div class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Play online with a friend</div>
-              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open; it may be in the background.</div>
+              <div class="settings-desc">Invite someone into this world from their own computer. Your game hosts, so keep it open; it may be in the background. Or join a friend with the invite link they sent you; your game is saved first.</div>
             </div>
             <button type="button" id="coopInviteBtn" class="settings-small-btn">Invite</button>
+            <button type="button" id="coopJoinBtn" class="settings-small-btn">Join a friend</button>
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">

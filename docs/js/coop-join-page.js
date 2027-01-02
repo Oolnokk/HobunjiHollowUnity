@@ -7,9 +7,10 @@
 // The guest's farmer is written back to this browser's own saves here, and only the farmer: the world stays the host's.
 (() => {
   'use strict';
-  const META_KEY = 'hobunjiSaveMeta', CONNECT_HELP_MS = 45000, ASK_AGAIN_MS = 3000;
+  const META_KEY = 'hobunjiSaveMeta', CONNECT_HELP_MS = 45000, ASK_AGAIN_MS = 3000, LAST_SAVE_MS = 500;
   const $ = id => document.getElementById(id);
   const own = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch (_) { return {}; } })();
+  const arrived = new Map((own.characters || []).map(character => [character.id, character])); // As they were when this page opened.
   let link = null, toGame = null, pack = null, helpTimer = 0, lastFromHost = null, leaving = false, atServer = false, askTimer = 0;
 
   function show(step, note = '') {
@@ -104,15 +105,31 @@
       meta.characters ||= [];
       const index = meta.characters.findIndex(entry => entry.id === character.id);
       if (index < 0) meta.characters.push(character); else meta.characters[index] = character;
+      window.CoopKeptFarmers.keep(character, arrived.get(character.id)); // First: a save folder would bring the earlier farmer back.
       localStorage.setItem(META_KEY, JSON.stringify(meta));
       const at = (own.characters ||= []).findIndex(entry => entry.id === character.id); // So a reloaded game starts from here.
       if (at < 0) own.characters.push(character); else own.characters[at] = character;
     } catch (error) { console.warn('[coop] could not keep the farmer in this browser', error); }
   }
 
-  window.HobunjiOnlineJoin = Object.freeze({ install, connect, debug: () => ({ state: link?.state || 'none', hasWorld: !!pack, ...link?.stats() }) });
+  // To the player's own farm. The farmer's last save goes out first, to the host and into this browser.
+  function sendLastSave() { try { $('joinGame')?.contentWindow?.CoopWorld?.leaving?.(); } catch (_) {} }
+  function leave() {
+    if (leaving) return;
+    sendLastSave();
+    leaving = true;
+    setTimeout(() => {
+      try { $('joinGame')?.contentWindow?.HobunjiBrowserSafety?.allowNextUnload?.(); } catch (_) {}
+      location.href = 'index.html' + location.search;
+    }, pack ? LAST_SAVE_MS : 0);
+  }
+  // The desktop app, before it closes or restarts this window (desktop/close-save.cjs).
+  async function saveBeforeClose() { if (!pack) return; sendLastSave(); await new Promise(done => setTimeout(done, LAST_SAVE_MS)); }
+
+  window.HobunjiOnlineJoin = Object.freeze({ install, connect, leave, saveBeforeClose, debug: () => ({ state: link?.state || 'none', hasWorld: !!pack, ...link?.stats() }) });
 
   window.addEventListener('DOMContentLoaded', () => {
+    $('joinBack').addEventListener('click', leave);
     $('joinStart').addEventListener('click', () => start($('joinInvite').value));
     $('joinCopy').addEventListener('click', async () => {
       clearTimeout(helpTimer);
@@ -122,8 +139,8 @@
     if (location.hash.length > 1) { $('joinInvite').value = location.href; start(location.hash); } else show('invite');
   });
   window.addEventListener('beforeunload', event => { // Asking first also gives the last save time to get out.
-    if (!pack || link?.state !== 'open') return;
-    try { $('joinGame')?.contentWindow?.CoopWorld?.leaving?.(); } catch (_) {}
+    if (leaving || !pack || link?.state !== 'open') return;
+    sendLastSave();
     event.preventDefault(); event.returnValue = '';
   });
   window.addEventListener('pagehide', () => { leaving = true; });

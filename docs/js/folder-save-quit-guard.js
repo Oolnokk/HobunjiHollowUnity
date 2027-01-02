@@ -250,7 +250,7 @@
     return { ok: true, fallbackOnly: false };
   }
 
-  async function guardedQuit(button, { beforeReload } = {}) {
+  async function guardedQuit(button, { beforeReload, go } = {}) {
     if (busy) return;
     busy = true;
     quitAttempts++;
@@ -258,7 +258,8 @@
     setBusy(button, true);
 
     try {
-      const folderReady = await ensurePrimaryFolderReady(button);
+      // Visiting a friend is no reason to ask for a first save folder: this player comes back to the same browser save.
+      const folderReady = go && !localSave()?.getStatus?.().folderName ? { ok: true, fallbackOnly: true } : await ensurePrimaryFolderReady(button);
       if (!folderReady.ok) {
         if (folderReady.error) alert('Could not prepare the Primary Save Folder, so the game was not quit:\n' + folderReady.error);
         return;
@@ -288,8 +289,8 @@
 
       // Optional caller action runs only after the canonical browser/folder save succeeds.
       if (beforeReload) beforeReload();
-      setBusy(button, true, 'Opening Saves…');
-      location.reload();
+      setBusy(button, true, go ? 'Opening…' : 'Opening Saves…');
+      if (go) go(); else location.reload(); // go: another page instead of the save screen (js/coop-join-button.js).
     } catch (error) {
       lastError = String(error?.message || error);
       alert('Could not safely quit:\n' + lastError);
