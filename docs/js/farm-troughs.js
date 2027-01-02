@@ -79,7 +79,7 @@
       // placed against instead of sticking out into the room.
       furniture.push({ id: 'f_barn_trough_' + i, itemKey: 'troughFurniture', col: pos.col, row: pos.row, rotY: (450 - rot * 90) % 360, barnId, troughIndex: i, postX: 0, postY: 0, postZ: 0, postSX: 1, postSY: 1, postSZ: 1 });
     });
-    return { schema: 'hobunji_building_interior.v1', id: mapId, name: (BARN_TIERS[barn.tier]?.label || 'Barn') + ' Interior', cols, rows, exits, colliders: [], vendorZones: [], floor, furniture, npcStations: [] };
+    return { schema: 'hobunji_building_interior.v1', id: mapId, wallStyle: 'logs', name: (BARN_TIERS[barn.tier]?.label || 'Barn') + ' Interior', cols, rows, exits, colliders: [], vendorZones: [], floor, furniture, npcStations: [] };
   }
 
   function synthesizeConnectedBarnInteriorMapData(mapId) {
@@ -448,8 +448,8 @@
 (() => {
   'use strict';
   if (window.LivestockNursery) return;
-  const nurserySrc = 'js/livestock-nursery.js?v=20270101hc721ed2';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20270102h43b506b';
+  const nurserySrc = 'js/livestock-nursery.js?v=20270102barnLogs2';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20270102h180be2d';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);

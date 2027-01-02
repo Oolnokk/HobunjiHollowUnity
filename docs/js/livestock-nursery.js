@@ -786,6 +786,7 @@
       schema: 'hobunji_building_interior.v1',
       id: NURSERY_MAP_ID,
       name: 'Nursery Interior',
+      wallStyle: 'logs', // Match the exterior barn construction.
       cols, rows,
       exits: [{ id: 'exit_nursery_front', label: 'Nursery Door', tiles: doorTiles, direction: rot ? window.FarmBuildings.rotateSide('north', rot) : 'north', targetMap: '', spawnCol: 0, spawnRow: 0 }],
       colliders: [], vendorZones: [], floor, furniture: [], npcStations: [],

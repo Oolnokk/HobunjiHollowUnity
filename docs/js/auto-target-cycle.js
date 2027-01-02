@@ -144,28 +144,35 @@
     pinS: 2.5, // A flicked/cycled/dragged pick is left alone this long.
     lookYieldS: 0.6, // Camera assist stays off this long after the player turns the camera.
     lookThresholdDeg: 0.3, // Per-frame camera change that counts as the player's own.
-    yawDeadZoneRad: 10 * Math.PI / 180, pitchDeadZoneRad: 6 * Math.PI / 180,
+    yawDeadZoneRad: 10 * Math.PI / 180, pitchDeadZoneRad: 2 * Math.PI / 180,
     bearingWeight: 0.6, // Score per 90 degrees away from camera forward; distance costs 1.0 per full range.
     openingBonus: 0.35, // A floored enemy is worth switching to.
   });
-  let clockS = 0, pinnedUntilS = 0, switchAfterS = 0, lookUntilS = 0, assistYawDeg = null;
+  let clockS = 0, pinnedUntilS = 0, switchAfterS = 0, lookUntilS = 0, assistYawDeg = null, assistPitchDeg = null;
   const soft = {
     CONFIG: SOFT,
     // assistedYawDeg is what the assist itself left last frame; any other movement is the player looking around.
-    watchLook(yawDeg, dt) {
+    // Manual pitch counts as looking too: yaw-only yield meant vertical
+    // centering input was immediately counteracted by pitch assist, leaving
+    // the target stuck above or below center at the dead-zone edge.
+    watchLook(yawDeg, pitchDeg, dt) {
+      if (dt === undefined) { dt = pitchDeg; pitchDeg = null; } // Legacy two-argument callers.
       clockS += Math.max(0, Math.min(0.1, Number(dt) || 0));
-      if (assistYawDeg !== null && Math.abs(((yawDeg - assistYawDeg + 540) % 360) - 180) > SOFT.lookThresholdDeg) {
+      const yawMoved = assistYawDeg !== null && Math.abs(((yawDeg - assistYawDeg + 540) % 360) - 180) > SOFT.lookThresholdDeg;
+      const pitchMoved = pitchDeg !== null && assistPitchDeg !== null && Math.abs(pitchDeg - assistPitchDeg) > SOFT.lookThresholdDeg;
+      if (yawMoved || pitchMoved) {
         lookUntilS = clockS + SOFT.lookYieldS;
         pinnedUntilS = 0; // Looking away overrides an earlier pick.
       }
       assistYawDeg = yawDeg;
+      if (pitchDeg !== null) assistPitchDeg = pitchDeg;
     },
-    noteAssist(yawDeg) { assistYawDeg = yawDeg; },
+    noteAssist(yawDeg, pitchDeg) { assistYawDeg = yawDeg; if (pitchDeg !== undefined) assistPitchDeg = pitchDeg; },
     looking: () => clockS < lookUntilS,
     pin() { pinnedUntilS = clockS + SOFT.pinS; },
     // Attacking a held pick keeps it held: the countdown restarts once the swing ends.
     extendPin() { if (clockS < pinnedUntilS) pinnedUntilS = clockS + SOFT.pinS; },
-    reset() { pinnedUntilS = switchAfterS = lookUntilS = 0; assistYawDeg = null; },
+    reset() { pinnedUntilS = switchAfterS = lookUntilS = 0; assistYawDeg = assistPitchDeg = null; },
     // sample(c) returns { distance01, bearingRad, visible, opening, threat, cueTier } or null when c is not a candidate.
     // cueTier (Quick Attack reticle: 0 none, 1 floating, 2 spinning) outranks every other consideration.
     choose(current, candidates, sample) {

@@ -78,3 +78,30 @@ const cavern=builder.buildFloorMaterial(THREE,'cavern','assets/',null,initial);
 assert.equal(cavern.userData.farmMaterialRole,undefined);assert.equal(textureRequests.length,beforeRequests);
 allowed=false;assert.equal(settings.saveColors(initial).ok,false);assert.equal(refreshed,1);
 console.log('Farm interior stone/wood color parity, shader isolation, delayed textures, cached scene refresh, and unrelated interiors passed.');
+
+// Independent log finish: old saves default to natural bark, partial saves keep the chosen log color, and logs swap a shared atlas.
+allowed = true;
+assert.equal(settings.normalize(initial).log, palettes.log[0][1], 'saves from before log colors use natural bark');
+assert.equal(settings.normalize({ log: '#ff00ff' }).log, palettes.log[0][1], 'arbitrary log colors are rejected');
+const logColor = palettes.log[2][1];
+assert.equal(settings.saveColors({ ...changed, log: logColor }).ok, true);
+assert.equal(settings.saveColors(initial).ok, true);
+assert.equal(settings.current().log, logColor, 'saving only stone and wood keeps the log color');
+const exteriorOptions = settings.barnExteriorOptions();
+assert.equal(exteriorOptions.wallStyle, 'logs');
+assert.equal(exteriorOptions.logWall.barkColor, logColor);
+load('docs/js/stacked-log-walls.js');
+const atlases = []; // Every atlas the real per-color cache asks for.
+context.WoodCutSurfaces = { makeLogAtlasMaterial(_THREE, color) { atlases.push(color); return new Material({ color }); } };
+const bark = color => context.StackedLogWalls.materialForColor(THREE, color, {});
+const logGroup = new Group(); logGroup.userData.logWall = {};
+const logMesh = mesh(bark(palettes.log[0][1]), 'log'); logMesh.userData.stackedLogWall = true; logGroup.add(logMesh);
+const naturalBark = logMesh.material;
+settings.tintInterior(logGroup);
+assert.equal(logMesh.material, bark(logColor), 'recolored interior logs use the shared atlas for the selected color');
+assert.equal(naturalBark.color.value, palettes.log[0][1], 'the previous shared atlas is never tinted');
+assert.deepEqual(atlases, [palettes.log[0][1], logColor], 'one atlas per color');
+logMesh.userData.farmMaterialRole = 'wood'; // Role assigned by the exterior builder.
+settings.tintStructure(logGroup, exteriorOptions.farmNaturalColors);
+assert.equal(logMesh.material, bark(logColor), 'barn exterior logs skip the shingle wood tint');
+console.log('Farm log color defaults, persistence, and shared bark atlases passed.');

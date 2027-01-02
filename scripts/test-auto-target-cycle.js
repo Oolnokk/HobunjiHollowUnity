@@ -173,6 +173,12 @@ assert.ok(game.indexOf('updateEnemyVitalsAimHud(paused);') > game.indexOf('updat
   assert.equal(soft.looking(), false, 'the assist\'s own camera movement is not the player');
   soft.watchLook(20, 0.016);
   assert.equal(soft.looking(), true, 'player camera movement suspends the assist');
+  soft.reset();
+  soft.watchLook(0, 10, 0.016); soft.noteAssist(0, 12); soft.watchLook(0, 12, 0.016);
+  assert.equal(soft.looking(), false, "the assist's own pitch movement is not the player");
+  soft.watchLook(0, 20, 0.016);
+  assert.equal(soft.looking(), true, 'manual pitch alone suspends pitch assist so the target can be centered');
+  assert.ok(soft.CONFIG.pitchDeadZoneRad <= 2 * Math.PI / 180, 'pitch dead zone cannot strand the target far off center');
   assert.equal(soft.deadZone(0.1, 0.17), 0);
   assert.equal(soft.limitYaw(2, [-0.3], 0.6), 0.6 - 0.3, 'turn stops before an on-screen enemy leaves view');
   assert.equal(soft.limitYaw(2, [2.5], 0.6), 2, 'already off-screen enemies do not constrain');
