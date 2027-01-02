@@ -1464,6 +1464,12 @@
 
       // Used by inventoryHud and planting/harvesting actions.
       // Only real starting stacks are listed; generic empty boxes are drawn by buildInventoryGrid().
+      // A farm reset does not refill shared storage or replay the tutorial, so it
+      // returns the original starter stacks straight to the bag.
+      const FARM_RESET_STOCK = {
+        needlegrainSeeds: 6, heftrootSeeds: 4, garlinkSeeds: 4, ongyumsSeeds: 4,
+        blackMustardSeed: 3, greenMustardSeed: 3, uumkaoiiCrate: 1, barnPlanSmall: 1,
+      };
       const STARTING_INVENTORY = {
         // The new farm's seed and Uumkao'ii starting stacks live in shared
         // storage (onboarding-core.js) so the tutorial teaches withdrawal.
@@ -32754,7 +32760,7 @@
         if (farmExpansion.active) saveMemberWorldData(true);
         else _saveWorldCalendar();
         Object.keys(inventory).forEach(key => { delete inventory[key]; });
-        Object.assign(inventory, { ...STARTING_INVENTORY });
+        Object.assign(inventory, { ...STARTING_INVENTORY, ...FARM_RESET_STOCK });
         clearPlacedProcessingFurniture();
         clearInteriorFurniture();
         window.FarmBuildings.clearAll(); // re-added from layout below, same as furniture/decor — the house/farm structures survive a reset, only day/weather/inventory/livestock do not
