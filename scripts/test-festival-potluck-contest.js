@@ -173,10 +173,10 @@ const cosmetic = JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/hat/r
 const catalog = JSON.parse(fs.readFileSync('docs/config/cosmetics/index.json','utf8'));
 assert(catalog.entries.some(entry=>entry.id===rules.HELM_ID));
 assert(cosmetic.onlyExactSpeciesVariant && Object.keys(cosmetic.parts).length===0,'unlisted species cannot borrow helm art');
-for (const [art, speciesList] of [['faceguard_m',['mao-ao','tletingan','nuhongan','longoran','engh-sho']],['faceguard_kenkari_m',['kenkari','rakakoan']],['faceguard_mashtz_m',['mashtzarr','mammakhbuur']]])
+for (const [art, speciesList] of [['faceguard_m',['mao-ao','nuhongan','longoran','engh-sho']],['faceguard_tletingan',['tletingan']],['faceguard_kenkari_m',['kenkari','rakakoan']],['faceguard_mashtz_m',['mashtzarr','mammakhbuur']]])
   for (const species of speciesList) for (const gender of ['male','female']) {
     const url = cosmetic.speciesVariants[`${species}_${gender}`]?.parts.head.layers.front.image.url;
-    assert.equal(url, `./assets/cosmetics/clothes/hat/replica_bzabag's_helm-${art}.png`, `${species} ${gender} wears ${art}`);
+    assert.equal(url, `./assets/cosmetics/clothes/hat/replica_bzabag's_helm-${art}${species === 'tletingan' ? `_${gender[0]}` : ''}.png`, `${species} ${gender} wears ${art}`);
     assert(fs.existsSync('docs/'+url.slice(2)), 'helm art exists: '+url);
   }
 assert.equal(cosmetic.material,'mixed');

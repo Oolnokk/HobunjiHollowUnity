@@ -9,6 +9,7 @@
   "specialHeadwearRules": false,
   "maskOnTop": true,
   "wornOverrides": [
+    { "slot": "hood", "hoodLayering": "under" },
     { "slot": "hood", "excludeIdIncludes": ["facewrap"], "hideMaterialKind": "cloth" },
     { "slot": "mask", "hideMaterialKind": "metal" },
     { "idIncludes": ["headband", "circlet", "crown"], "hideMaterialKind": "metal" }
@@ -162,7 +163,7 @@
             },
             "front": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_tletingan_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -216,7 +217,7 @@
             },
             "front": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_m.png"
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-faceguard_tletingan_f.png"
               },
               "spriteStyle": {
                 "base": {
@@ -614,6 +615,30 @@
               "behindImage": {
                 "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
+            },
+            "front_tang": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-tang_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "hidden": true
+              },
+              "overHoodAnatomy": true
             }
           }
         }
@@ -668,6 +693,30 @@
               "behindImage": {
                 "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
+            },
+            "front_tang": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-tang_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "hidden": true
+              },
+              "overHoodAnatomy": true
             }
           }
         }
@@ -938,6 +987,30 @@
               "behindImage": {
                 "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
+            },
+            "front_tang": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-tang_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "hidden": true
+              },
+              "overHoodAnatomy": true
             }
           }
         }
@@ -992,6 +1065,30 @@
               "behindImage": {
                 "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-band_mashtz_m_behind.png"
               }
+            },
+            "front_tang": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/hat/replica_bzabag's_helm-tang_mashtz_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim",
+              "materialKind": "metal",
+              "behindImage": {
+                "hidden": true
+              },
+              "overHoodAnatomy": true
             }
           }
         }

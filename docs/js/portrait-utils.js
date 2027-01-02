@@ -1383,9 +1383,10 @@ function hasPortraitTag(option, tag) {
   return Array.isArray(option.tags) && option.tags.includes(tag);
 }
 
-function hatLayersUnderHood(hat) {
+function hatLayersUnderHood(hat, hood) {
   const { hatUnderHoodTag } = getPortraitLayeringConfig();
-  return hat?.hoodLayering === 'under' || hasPortraitTag(hat, hatUnderHoodTag);
+  return hat?.hoodLayering === 'under' || hasPortraitTag(hat, hatUnderHoodTag)
+    || _triggeredWornOverrides(hat, { hood }).some(rule => rule.hoodLayering === 'under'); // Only tucked in while that hood is worn.
 }
 
 // Face-covering hoods (e.g. a facewrap) hide facial hair entirely rather than
@@ -1408,8 +1409,14 @@ function hatHidesFrontHair(hat, fighter) {
   return !preservesFrontHair && resolveOptionLayers(hat, fighter).length > 0;
 }
 
-function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat) {
-  if (!hatLayersUnderHood(hat)) return false;
+// Oliphanti hoods redraw the wearer's trunk over the hood cloth, which would also cover a tang tucked under the hood.
+// Headwear layers marked overHoodAnatomy repeat just that tang on top of the redrawn trunk; they draw in no other case.
+function hoodRedrawsAnatomy(hood, fighter) {
+  return resolveOptionLayers(hood, fighter).some(layer => layer?.layerRole === 'exposedSkin');
+}
+
+function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat, hood) {
+  if (!hatLayersUnderHood(hat, hood)) return false;
   const { eyeAccessoryAboveUnderHoodHatTag } = getPortraitLayeringConfig();
   return hasPortraitTag(eyes, eyeAccessoryAboveUnderHoodHatTag);
 }
@@ -1457,12 +1464,13 @@ function getProfileSpriteXforms(profile) {
     ...extra,
   });
   const records = [];
-  const hatIsUnderHood = hatLayersUnderHood(hat);
-  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat);
+  const hatIsUnderHood = hatLayersUnderHood(hat, hood);
+  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat, hood);
   const pushGroupRecords = (group, layerFilter = null) => {
     if (!group) return;
     const groupLayers = resolveOptionLayers(group, resolvedFighter);
     for (const layer of groupLayers) {
+      if (layer.overHoodAnatomy && !layerFilter) continue; // Recorded after the hood below.
       if (layerFilter && !layerFilter(layer)) continue;
       records.push(toRecord('cosmetic', layer, { group: group.id || null, hairSlot: group.hairSlot || null, pos: layer.pos || 'front' }));
     }
@@ -1516,6 +1524,7 @@ function getProfileSpriteXforms(profile) {
       for(const entry of window.FurHoodLeatherworking?.orderLayersForView?.(stack,'front')||stack)
         records.push(toRecord('cosmetic',entry.layer,{group:hood?.id||null,pos:'front'}));
     }else for(const layer of hoodFront)records.push(toRecord('cosmetic',layer,{group:hood?.id||null,pos:'front'}));
+    if (hoodRedrawsAnatomy(hood, resolvedFighter)) pushGroupRecords(hat, layer => layer.overHoodAnatomy);
     pushGroupRecords(pauldron);
     if (!hatIsUnderHood) pushGroupRecords(hat);
   } else {
@@ -1668,21 +1677,21 @@ function _behindFlippedLayer(layer) {
   return { ...layer, xformPreset: null, ..._behindPortraitXform(preset) };
 }
 
-// Layer materialKinds of `article` that the other worn pieces cover. Each wornOverrides rule names the slot and/or
-// id fragments that trigger it (minus excludeIdIncludes) and the materialKind it hides, e.g. Bzabag's helm under a hood.
+// The `article`'s wornOverrides rules set off by the other worn pieces. Each rule names the slot and/or id fragments
+// that trigger it (minus excludeIdIncludes) and what changes: hideMaterialKind drops the article's layers of that
+// material, hoodLayering:'under' tucks the rest beneath the hood, e.g. Bzabag's helm under a hood.
+function _triggeredWornOverrides(article, wornBySlot) {
+  return (article?.wornOverrides || []).filter(rule => Object.entries(wornBySlot).some(([slot, piece]) => {
+    const ids = [piece?.id, piece?.originalId].filter(Boolean).join(' ');
+    if (!piece || piece === article || !ids || piece.id === 'none') return false;
+    if (rule.slot && rule.slot !== slot) return false;
+    if (rule.idIncludes && !_textMatchesAny(ids, rule.idIncludes)) return false;
+    return !_textMatchesAny(ids, rule.excludeIdIncludes);
+  }));
+}
+
 function _hiddenMaterialKinds(article, wornBySlot) {
-  const hidden = new Set();
-  for (const rule of article?.wornOverrides || []) {
-    const triggered = Object.entries(wornBySlot).some(([slot, piece]) => {
-      const ids = [piece?.id, piece?.originalId].filter(Boolean).join(' ');
-      if (!piece || piece === article || !ids || piece.id === 'none') return false;
-      if (rule.slot && rule.slot !== slot) return false;
-      if (rule.idIncludes && !_textMatchesAny(ids, rule.idIncludes)) return false;
-      return !_textMatchesAny(ids, rule.excludeIdIncludes);
-    });
-    if (triggered) hidden.add(rule.hideMaterialKind);
-  }
-  return hidden;
+  return new Set(_triggeredWornOverrides(article, wornBySlot).map(rule => rule.hideMaterialKind).filter(Boolean));
 }
 
 function _isFurLinedHood(hood) {
@@ -1843,8 +1852,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
 
   // Support both three-slot (hairBack/hairSide/hairFront) and legacy single-slot (hair).
-  const hatIsUnderHood = hatLayersUnderHood(hat);
-  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat);
+  const hatIsUnderHood = hatLayersUnderHood(hat, hood);
+  const eyesLayerAboveUnderHoodHat = eyeAccessoryLayersAboveUnderHoodHat(eyes, hat, hood);
   const hoodHideFrontAndSideHair = Boolean(resolveOptionLayers(hood, resolvedFighter).length);
   const { hoodShowsFrontHairTag } = getPortraitLayeringConfig();
   const hoodShowsFrontHair = hasPortraitTag(hood, hoodShowsFrontHairTag);
@@ -1869,6 +1878,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const pauldronLayers = []; // pauldron — static draw order
   const hatOverLayers    = [];  // hat front when hoodLayering=over (default)
 
+  const tangLayers = []; // headwear tangs repeated over the trunk a hood redraws (see hoodRedrawsAnatomy)
+  const drawTangs = !renderBehindView && hoodRedrawsAnatomy(hood, resolvedFighter);
+
   const pushToTarget = (group, target) => {
     if (!group || hiddenCosmeticGroups?.has(group)) return;
     const groupLayers = resolveOptionLayers(group, resolvedFighter);
@@ -1878,7 +1890,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const layer of groupLayers) {
       const key = layer.paletteColorKey;
       const layerTintSlot = resolveLayerTintSlot(key, group.tintSlot);
-      target.push({ layer, tint: tintFor(layerTintSlot), group, metalState });
+      if (layer.overHoodAnatomy && !drawTangs) continue;
+      (layer.overHoodAnatomy ? tangLayers : target).push({ layer, tint: tintFor(layerTintSlot), group, metalState });
     }
   };
 
@@ -1908,7 +1921,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         if (layer.pos !== 'back') {
           const key = layer.paletteColorKey;
           const layerTintSlot = resolveLayerTintSlot(key, hat.tintSlot);
-          (hatIsUnderHood ? hatUnderLayers : hatOverLayers).push({ layer, tint: tintFor(layerTintSlot), group: hat, metalState: metalStateForGroup(hat) });
+          if (layer.overHoodAnatomy && !drawTangs) continue;
+          (layer.overHoodAnatomy ? tangLayers : hatIsUnderHood ? hatUnderLayers : hatOverLayers).push({ layer, tint: tintFor(layerTintSlot), group: hat, metalState: metalStateForGroup(hat) });
         }
       }
     }
@@ -1967,7 +1981,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   const hiddenHatKinds = _hiddenMaterialKinds(hat, { hat, hood, mask, upperFace });
   if (hiddenHatKinds.size) {
-    for (const list of [preBackLayers, frontHairLayers, hatUnderLayers, hatOverLayers]) {
+    for (const list of [preBackLayers, frontHairLayers, hatUnderLayers, tangLayers, hatOverLayers]) {
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].group === hat && hiddenHatKinds.has(list[i].layer.materialKind)) list.splice(i, 1);
       }
@@ -2017,7 +2031,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       preBackLayers, torsoClothingLayers, overwearLayers, sideLeftLayers,
       rightSideHairLayers, facialHairLayers, frontHairLayers, eyesLayers,
       elevatedEyeAccessoryLayers, upperFaceLayers, maskLayers, hoodBackLayers, hoodLayers, pauldronLayers,
-      hatUnderLayers, hatOverLayers,
+      hatUnderLayers, tangLayers, hatOverLayers,
     ];
     for (const layerList of cosmeticLayerLists) {
       for (const entry of layerList) {
@@ -2058,6 +2072,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ...maskLayers.map(({ layer }) => layer.url),
     ...hoodBackLayers.map(({ layer }) => layer.url),
     ...hoodLayers.map(({ layer }) => layer.url),
+    ...tangLayers.map(({ layer }) => layer.url),
     ...pauldronLayers.map(({ layer }) => layer.url),
     ...hatOverLayers.map(({ layer }) => layer.url),
     ...((renderBehindView || forceEyesOpen || onlyHeadSprite) ? [] : blinkOverlayUrlsByBase.values()),
@@ -2689,6 +2704,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   } else {
     drawBreathingLayers(hoodLayers);
   }
+  drawEmoteLayers(tangLayers); // Same warp as the band they continue, which sits under the hood.
   if (!hat?.maskOnTop) drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
   part('body', pauldronLayers.length);
   if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
@@ -2755,6 +2771,7 @@ function _extractLayersFromParts(partsJson, paletteLayerMap, allowNonPortraitAss
             layerRole, // Lets layered renderers (fur-hood stack) keep exposed wearer anatomy in its authored place.
             pixelDye: layer.pixelDye || null,
             materialKind: layer.materialKind || null, // Per-layer hybrid material survives cosmetic portrait layer extraction.
+            ...(layer.overHoodAnatomy === true ? { overHoodAnatomy: true } : {}), // See hoodRedrawsAnatomy.
             xformPreset: 'B',
           });
         }

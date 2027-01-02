@@ -74,7 +74,8 @@ vm.runInContext(read('docs/config/scratchbones-config.js'), portraitContext);
 vm.runInContext(read('docs/js/portrait-utils.js'), portraitContext);
 const circletOption = portraitContext.portraitOptionFromJson({ id: 'tangedcirclet' }, tangedCirclet); // Actual runtime option, with no extra rear layer.
 for (const [variant, filename] of Object.entries(expectedTangedBack)) {
-  const layers = circletOption.variantLayers[variant]; // One front sprite remains in front; its matching behindImage supplies the metal rear.
+  const layers = circletOption.variantLayers[variant].filter(layer => !layer.overHoodAnatomy); // Oliphanti also repeat the tang over a hood's trunk (test-bzabag-helm-worn-overrides.js).
+  // One front sprite remains in front; its matching behindImage supplies the metal rear.
   assert.equal(layers.length, 1, variant + ' has no additive headband layer');
   assert.equal(layers[0].pos, 'front');
   assert.equal(layers[0].paletteColorKey, 'A', 'rear replacement retains metal material routing');
