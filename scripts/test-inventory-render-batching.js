@@ -138,21 +138,23 @@ function makeTile(key, classes = []) {
     setAttribute() {}, removeAttribute() {},
   };
 }
-const lessonTiles = [makeTile('manual'), makeTile('manual'), makeTile('apple', ['unlearned-lesson']), makeTile('manual', ['empty', 'unlearned-lesson']), makeTile('manual', ['pack-clothing-tile', 'unlearned-lesson'])];
+const lessonTiles = [makeTile('manual'), makeTile('manual'), makeTile('apple', ['unlearned-lesson', 'unlearned-farm-lesson']), makeTile('manual', ['empty', 'unlearned-lesson']), makeTile('manual', ['pack-clothing-tile', 'unlearned-lesson']), makeTile('wagon')];
 let lessonKnown = false; // Change live knowledge without replacing the DOM.
 const knowledgeQueries = [];
 const decoratePack = new Function('document', 'window', 'makeKeyboardClickable', uiSource.slice(packStart, packEnd) + '\nreturn decoratePackSlots;')(
   { querySelectorAll: () => lessonTiles },
-  { InventoryHeldOverride: { hasUnlearnedLesson(key) { knowledgeQueries.push(key); return key === 'manual' && !lessonKnown; } } },
+  { InventoryHeldOverride: { unlearnedLessonScope(key) { knowledgeQueries.push(key); return lessonKnown ? null : key === 'manual' ? 'character' : key === 'wagon' ? 'farm' : null; } } },
   () => {},
 );
 const glowing = () => lessonTiles.map(tile => tile.classList.contains('unlearned-lesson'));
 decoratePack();
-assert.deepEqual(glowing(), [true, true, false, false, false], 'only unread lesson stacks glow');
-assert.deepEqual(knowledgeQueries, ['manual', 'apple'], 'split stacks query knowledge once per key');
+assert.deepEqual(glowing(), [true, true, false, false, false, true], 'only unread lesson stacks glow');
+assert.deepEqual(knowledgeQueries, ['manual', 'apple', 'wagon'], 'split stacks query knowledge once per key');
+assert.deepEqual(lessonTiles.map(tile => tile.classList.contains('unlearned-farm-lesson')), [false, false, false, false, false, true], 'only farm lessons have blue glow');
 lessonKnown = true;
 decoratePack();
-assert.deepEqual(glowing(), [false, false, false, false, false], 'learning removes the glow from every duplicate');
+assert.deepEqual(glowing(), [false, false, false, false, false, false], 'learning removes the glow from every duplicate');
+assert(lessonTiles.every(tile => !tile.classList.contains('unlearned-farm-lesson')), 'blue glow clears when learned');
 assert.match(uiSource, /\.unlearned-lesson \.iib-icon\s*\{\s*filter:drop-shadow\(/, 'glow is applied to alpha-bearing icon, not its tile');
 
 console.log('PASS inventory: batched Pack DOM, badges, stack identity, icon hooks, filter, hidden gate, scoped readability and lesson glow');

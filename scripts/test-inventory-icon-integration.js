@@ -24,7 +24,7 @@ const context = {
     getElementById: id => elements.get(id) || null,
     createTextNode: text => Object.assign(new Element('span'), { textContent: text }),
     createElement: tag => tag !== 'canvas' ? new Element(tag) : {
-      getContext: () => ({ drawImage() {}, getImageData() { scans++; return { data: new Uint8ClampedArray(4 * 8 * 4).fill(255) }; } }),
+      getContext: () => ({ drawImage() {}, setTransform() {}, getImageData() { scans++; return { data: new Uint8ClampedArray(4 * 8 * 4).fill(255) }; } }),
       toDataURL: () => 'data:image/png;framed',
     },
   },
@@ -37,10 +37,12 @@ const context = {
 vm.runInNewContext(fs.readFileSync('docs/js/equipment-panel.js', 'utf8'), context);
 const panel = context.window.EquipmentPanel; // Uses the same build function called by inventory and metal recolor completion.
 const gear = { tools: { blade: true }, clothing: {}, clothingItems: [], starterPantsGranted: true }; // Avoids unrelated wardrobe migrations.
+const toolDefs = { blade: { label: 'Long Copper Blade', icon: '🗡️', slots: ['weapon'] } }; // Mutable registry lets the same real panel exercise newly acquired tools.
+const ranks = { blade:1 }; // The supplied mastery API remains the rank authority.
 let source = 'blade-base.png'; // Changes to simulate a resolved plating/verdigris source.
 panel.init({
-  TOOL_ITEM_DEFS: { blade: { label: 'Blade', icon: '🗡️', slots: ['weapon'] } }, equipmentSlots: { weapon: 'blade' },
-  getGearInventory: () => gear, getActiveTool: () => 'weapon', toolMasteryLevel: () => 1,
+  TOOL_ITEM_DEFS: toolDefs, equipmentSlots: { weapon: 'blade' },
+  getGearInventory: () => gear, getActiveTool: () => 'weapon', toolMasteryLevel: key => ranks[key] || 0,
   metalToolImgSrc: () => source, saveGearInventory() {},
 });
 function images(root) { return root.children.flatMap(child => child.tagName === 'IMG' ? [child] : images(child)); }
@@ -58,6 +60,31 @@ async function checkPanels() {
   requests[1].onerror(); await Promise.resolve();
   assert.equal(images(elements.get('invEquipSection')).length, 0, 'failed requests leave readable placeholders, not broken image icons');
   assert.equal(panel.getIconDebug().failed, 1);
+
+  Object.assign(toolDefs, { hoe:{label:'Hoe',slots:['hoe']}, spear:{label:'Bronze Fishing Spear',slots:['harpoon','weapon']}, bow:{label:'Crossbow',slots:['ranged']}, axe:{label:'Hatchet',slots:['axe','weapon']} });
+  Object.assign(gear.tools, { hoe:true, spear:true, bow:true, axe:true });
+  Object.assign(ranks, { spear:3, bow:3, axe:2 });
+  gear.toolMastery = { blade:{xp:80}, spear:{xp:155}, bow:{xp:190}, axe:{xp:135} };
+  panel.buildEquipmentSlots();
+  const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]); // Actual Gear markup, including the owned-tool rows.
+  const owned = descendants(elements.get('invEquipSection')).filter(cell=>cell['data-item-key']);
+  assert.deepEqual(owned.map(cell=>cell['data-item-key']), ['bow','hoe','spear','axe','blade'], 'weapon positions are sorted by rank, then XP; farming tools retain their positions');
+  assert.equal(owned[2].children.find(node=>node.className==='ies-label gear-item-name').textContent,'Bronze Fishing Spear');
+  assert.equal(owned[2].children.find(node=>node.className==='ies-mastery').textContent,'Mastery 3/5');
+
+  // A flail must use the existing full assembly renderer instead of cropping its isolated haft.
+  const fullVisual = {sprite:'haft.png', options:{targetHex:'#aabbcc'}, assembly:{flail:{}}};
+  toolDefs.flail = {label:'Grapple-Flail', slots:['weapon'], weaponAssembly:fullVisual.assembly};
+  gear.tools.flail = true;
+  context.window.MetalCraftShop = {toolPreview: key => { assert.equal(key,'flail'); return fullVisual; }};
+  let assemblyRequests = 0; // Tracks the shared smithy preview call, not the haft load.
+  context.window.SmithyItemPreview = {thumbnail: visual => { assert.equal(visual,fullVisual); assemblyRequests++; return Promise.resolve('data:image/png;whole-flail'); }};
+  panel.buildEquipmentSlots(); await Promise.resolve();
+  assert.equal(assemblyRequests,1);
+  assert.equal(requests.at(-1).url,'data:image/png;whole-flail');
+  requests.at(-1).onload(); await Promise.resolve(); await Promise.resolve();
+  panel.buildEquipmentSlots(); await Promise.resolve();
+  assert.equal(assemblyRequests,1,'full assembly framing remains cached across rebuilds');
 
   elements.clear();
   for (const id of ['mpShipping', 'shipLeftGrid', 'shipRightGrid', 'shipPreviewIcon', 'shipDetailIcon']) elements.set(id, new Element());

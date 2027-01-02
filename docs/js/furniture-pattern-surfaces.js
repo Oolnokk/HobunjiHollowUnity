@@ -98,7 +98,7 @@
     return [...(window.PatternLibrary?.getCatalog?.() || []), ...(window.PatternLibrary?.listAvailable?.() || []), ...(window.RepoPatternLibrary?.listCached?.() || [])];
   }
 
-  function placementControls(host, baseInput, dyeInput, overpassInput = null, getPrimaryId = null) {
+  function placementControls(host, baseInput, dyeInput, overpassInput = null, getPrimaryId = null, playerMode = false) {
     const controls = document.createElement('div'); // The same controls author defaults and per-instance furniture/window overrides.
     controls.innerHTML = '<label>Game base dye <select data-dye-base></select></label><label>Game pattern dye <select data-dye-ink></select></label><label>Game overpass dye <select data-dye-overpass></select></label>' +
       '<div class="furniture-pattern-simple"><button type="button" data-random-frame-0>Randomize framing — primary pattern</button><output data-random-status-0 aria-live="polite"></output><label>Overpass pattern <select data-overpass></select></label><button type="button" data-random-frame-1>Randomize framing — overpass</button><output data-random-status-1 aria-live="polite"></output></div>' +
@@ -174,7 +174,9 @@
       };
     }
     field('overpass')?.addEventListener?.('change', () => { frameDrafts[1] = null; rerollers[1] = null; refreshFrameButton(1); });
-    const dyes = () => (window.DyeSystem?.getCatalog?.() || window.ScratchbonesAccount?.getDyeCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(dye => (dye.group || 'cloth') === 'cloth');
+    const catalogDyes = () => (window.DyeSystem?.getCatalog?.() || window.ScratchbonesAccount?.getDyeCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(dye => (dye.group || 'cloth') === 'cloth');
+    const dyes = () => { if(playerMode) window.DyeSystem?.ensureCollection?.(); return playerMode ? catalogDyes().filter(dye=>window.DyeSystem?.owns?.(dye.id)) : catalogDyes(); };
+    const patternChoices = () => playerMode ? (window.PatternLibrary?.listAvailable?.() || []) : patternCatalog();
     const populate = (select, entries, first, selected) => {
       select.replaceChildren(); select.add(new Option(first,''));
       const seen = new Set();
@@ -184,16 +186,21 @@
     for (const [name,input] of [['base',baseInput],['ink',dyeInput], ...(overpassInput ? [['overpass',overpassInput]] : [])]) {
       field(`dye-${name}`).onchange = () => { const dye=dyes().find(entry=>entry.id===field(`dye-${name}`).value); if(dye?.hex)input.value=dye.hex; };
       input.addEventListener?.('input', () => { field(`dye-${name}`).value=dyes().find(entry=>entry.hex?.toLowerCase()===input.value.toLowerCase())?.id || ''; });
+      if (playerMode) {
+        input.closest('label')?.classList.add('game-choice-native'); // Raw arbitrary colors remain a developer-authoring feature only.
+        window.GameChoicePalette?.bindDye(field(`dye-${name}`),{title:(name==='ink'?'Pattern':name==='base'?'Base':'Overpass')+' dye',currentHex:()=>input.value});
+      }
     }
+    if (playerMode) window.GameChoicePalette?.bindPattern(field('overpass'),{title:'Overpass pattern',getPattern:id=>selectedPattern(1,id)});
     return {
       addArrows, // The surrounding furniture/rug modal also has a separate tile-size slider.
       refresh(record = {}) {
         currentRecord = record;
         frameDrafts = [null, null];
         rerollers = [null, null];
-        for (const [name,input] of [['base',baseInput],['ink',dyeInput], ...(overpassInput ? [['overpass',overpassInput]] : [])]) populate(field(`dye-${name}`),dyes(),'Custom color',dyes().find(entry=>entry.hex?.toLowerCase()===input.value.toLowerCase())?.id);
+        for (const [name,input] of [['base',baseInput],['ink',dyeInput], ...(overpassInput ? [['overpass',overpassInput]] : [])]) populate(field(`dye-${name}`),dyes(),playerMode?'Current color':'Custom color',dyes().find(entry=>entry.hex?.toLowerCase()===input.value.toLowerCase())?.id);
         if (!overpassInput) field('dye-overpass').disabled = true;
-        const entries=patternCatalog();
+        const entries=[...patternChoices()];
         if(record.patterns?.[1] && !entries.some(entry=>entry.id===record.overpassPatternId))entries.unshift({id:record.overpassPatternId || '__custom',label:'Current overpass'});
         populate(field('overpass'),entries,'None',record.patterns?.[1] ? record.overpassPatternId || '__custom' : '');
         for(let index=0;index<2;index++) {
@@ -1055,7 +1062,7 @@
     panel.setAttribute('data-ctrl-panel', ''); // Lets controller navigation reach the surface dropdown and buttons.
     panel.style.cssText = 'position:fixed;inset:5% 3%;z-index:9400;background:#172126;color:white;padding:18px;overflow:auto;border:2px solid #b7a185;border-radius:12px;box-shadow:0 12px 40px #000b;display:flex;flex-direction:column;gap:12px;max-height:90dvh';
     panel.innerHTML = '<h2 style="margin:0">Furniture pattern</h2><p style="margin:0;color:#c6d0d2">Choose a surface, motif and dyes. Sliders are directly focusable with a controller.</p><section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px"><label>Surface <select data-part data-ctrl-default></select></label><label>Pattern <select data-pattern></select></label><label>Pattern tile size <input data-scale-range type="range" min="0.05" max="20" step="0.05" aria-label="Pattern tile size"></label><output data-scale-value aria-live="polite"></output><label>Base dye <input data-base type="color"></label><label>Pattern dye <input data-dye type="color"></label><label>Overpass dye <input data-overpass-ink type="color"></label><label><input data-solid type="checkbox">Solid color (no motif)</label></section><h3 style="margin:4px 0 0">Pattern placement</h3><p style="margin:0;color:#c6d0d2">Adjust each layer independently. Repeat controls whether the motif tiles or appears once.</p><button data-edit>Choose / draw pattern</button><button data-apply>Apply settings</button><button data-close data-ctrl-cancel>Close</button><details><summary>Pattern diagnostics</summary><pre data-debug style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre></details>';
-    const placement = placementControls(panel,panel.querySelector('[data-base]'),panel.querySelector('[data-dye]'),panel.querySelector('[data-overpass-ink]'), () => panel.querySelector('[data-pattern]').value);
+    const placement = placementControls(panel,panel.querySelector('[data-base]'),panel.querySelector('[data-dye]'),panel.querySelector('[data-overpass-ink]'), () => panel.querySelector('[data-pattern]').value === '__custom' ? '' : panel.querySelector('[data-pattern]').value, true);
     placement.addArrows(panel); // Wrap tile-size too, while respecting already-stepped pattern sliders.
     const find = name => panel.querySelector(`[data-${name}]`); // Dialog-scoped lookup avoids collisions with the furniture editor.
     candidates.forEach(({part}, index) => { const option = document.createElement('option'); option.value = index; option.textContent = part.name || part.id; find('part').appendChild(option); });
@@ -1065,9 +1072,11 @@
       return normalize(object.patternOverrides?.[part.id]?.[0] || part.patternSurfaces?.[0] || {slot:'stained-glass',mode:'glass',selector:'all',normal:[0,0,1],patternId:'diamond-ring',solid:true});
     };
     const refresh = () => { const record = current(); find('scale-range').value = record.scale; find('scale-value').textContent = `Tile size: ${record.scale.toFixed(2)}×`; find('base').value = record.palette[0]; find('dye').value = record.palette[1]; find('overpass-ink').value = record.palette[2] || record.palette[1]; find('solid').checked=!!record.solid;
-      const catalog=patternCatalog(); // Every authored/saved motif is selectable without redrawing it.
-      find('pattern').replaceChildren();const ids=new Set();for(const entry of [{id:record.patternId,name:record.patternId},...catalog])if(entry.id&&!ids.has(entry.id)){ids.add(entry.id);find('pattern').add(new Option(entry.name||entry.label||entry.id,entry.id));}
-      find('pattern').value=record.patternId||'';placement.refresh(record);find('debug').textContent = JSON.stringify(debug(object.mesh), null, 2); };
+      const catalog=window.PatternLibrary?.listAvailable?.() || []; // The placed instance retains its current authored pattern; new selections must be available to the player.
+      const currentId=record.patternId || ((record.pattern || record.patterns?.[0])?'__custom':'');
+      const currentEntry={id:currentId,name:catalog.find(entry=>entry.id===currentId)?.label || (currentId==='__custom'?'Custom pattern':'Current pattern')};
+      find('pattern').replaceChildren();const ids=new Set();for(const entry of [currentEntry,...catalog])if(entry.id&&!ids.has(entry.id)){ids.add(entry.id);find('pattern').add(new Option(entry.name||entry.label||entry.id,entry.id));}
+      find('pattern').value=currentId;placement.refresh(record);find('debug').textContent = JSON.stringify(debug(object.mesh), null, 2); };
     const settings = () => {
       const record=placement.read(current());
       return normalize({...record,solid:find('solid').checked,scale:find('scale-range').value,palette:[find('base').value,find('dye').value,find('overpass-ink').value]});
@@ -1078,6 +1087,7 @@
       applyOverrides(object.mesh, overrides); persist?.(overrides); refresh();
     };
     panel.querySelector('[data-overpass]').onchange = () => { if(panel.querySelector('[data-overpass]').value)find('solid').checked=false; }; // Adding an overpass enables patterned glass.
+    window.GameChoicePalette?.bindPattern(find('pattern'),{title:'Furniture pattern',getPattern:id=>id==='__custom'||id===current().patternId?current().patterns?.[0]||resolvePattern(current()):window.PatternLibrary?.getById?.(id)});
     find('pattern').onchange = () => { find('solid').checked=false; placement.primaryChanged(); }; // Choosing a motif switches plain glass back to patterned glass.
     find('part').onchange = refresh; find('scale-range').addEventListener('input', () => { find('scale-value').textContent = `Tile size: ${Number(find('scale-range').value).toFixed(2)}×`; }); find('close').onclick = () => panel.remove();
     find('apply').onclick = () => save(settings());

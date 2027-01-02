@@ -15,7 +15,7 @@
 
   const STYLE_ID = 'inventoryUiPolishStyles'; // Prevents duplicate injected styles across repeated init calls.
   const DEBUG_BUTTON_ID = 'inventoryUiDebugButton'; // Stable id for the in-menu layout-debug control.
-  const MENU_MIN_FONT_PX = 11; // Matches Farm > Buildings > Edit Layout (.settings-small-btn); no menu text may render smaller.
+  const MENU_MIN_FONT_PX = 11; // Matches Farm > Buildings > Edit Layout (.settings-small-btn); except deliberately compact Gear tile text and measured Gear details.
   const MENU_READABILITY_ROOTS = '#menuPanel, #houseLayoutModal'; // Main menu plus its full-screen House Layout editor.
   const TOOL_MASTERY_XP_THRESHOLDS = Object.freeze([40, 90, 150, 220, 300]); // Mirrors the canonical per-tool XP thresholds; UI-only fallback if the runtime does not expose them.
 
@@ -91,7 +91,7 @@
       #mpInventory .inv-sub-tab.active { color:#1a211b; border-color:var(--inv-ui-accent); background:linear-gradient(#ffefa4fa,#e7cb63f0); box-shadow:0 2px 8px #0004,inset 0 1px #fff8; }
 
       /* Two original-width category bars share the same left edge; search stays alongside them. */
-      #mpInventory { --pack-cat-gap:2px; --pack-cat-row:max(30px,calc(1.85 * var(--inv-row))); --pack-cat-top:calc(3 * var(--inv-row)); --pack-cat-bottom:calc(var(--pack-cat-top) + 2 * var(--pack-cat-row) + 2 * var(--pack-cat-gap)); }
+      #mpInventory { --pack-key-height:max(48px,calc(4 * var(--inv-row))); --pack-cat-gap:2px; --pack-cat-row:max(30px,calc(1.85 * var(--inv-row))); --pack-cat-top:calc(3 * var(--inv-row)); --pack-cat-bottom:calc(var(--pack-cat-top) + 2 * var(--pack-cat-row) + 2 * var(--pack-cat-gap)); }
       #menuPanel #mpInventory.inv-mode-pack .inv-cats { display:flex; gap:var(--pack-cat-gap); width:calc(26 * var(--inv-col)); height:var(--pack-cat-row); padding:0; box-sizing:border-box; align-items:stretch; overflow:hidden; }
       #menuPanel #mpInventory.inv-mode-pack .inv-cats-broad { top:var(--pack-cat-top); }
       #menuPanel #mpInventory.inv-mode-pack .inv-cats-specific { top:calc(var(--pack-cat-top) + var(--pack-cat-row) + var(--pack-cat-gap)); }
@@ -109,8 +109,8 @@
       #menuPanel #mpInventory.inv-mode-pack #invGridArea,
       #menuPanel #mpInventory.inv-mode-pack #invPgScroll { top:var(--pack-cat-bottom); bottom:0; height:auto; max-height:none; }
       /* The non-controller Pack also contains Key Items above the grid; keep both independent and reachable. */
-      #menuPanel #mpInventory.inv-mode-pack:not(.ctrl-nav-subtabs) #invKeySection { top:var(--pack-cat-bottom); }
-      #menuPanel #mpInventory.inv-mode-pack:not(.ctrl-nav-subtabs) :is(#invGridArea,#invPgScroll) { top:calc(var(--pack-cat-bottom) + 7 * var(--inv-row)); }
+      #menuPanel #mpInventory.inv-mode-pack:not(.ctrl-nav-subtabs) #invKeySection { top:var(--pack-cat-bottom); height:var(--pack-key-height); padding:2px 3px; gap:2px; }
+      #menuPanel #mpInventory.inv-mode-pack:not(.ctrl-nav-subtabs) :is(#invGridArea,#invPgScroll) { top:calc(var(--pack-cat-bottom) + var(--pack-key-height)); }
       #menuPanel #mpInventory.inv-mode-pack .inv-cats-broad [data-pack-group="equipment"]:not(.active),
       #menuPanel #mpInventory.inv-mode-pack .inv-cats-broad [data-pack-group="recent"]:not(.active) { border-color:#f9e28a77; color:var(--text); font-weight:700; }
       #menuPanel #mpInventory.inv-mode-pack .inv-cats :is(.inv-cat,.inv-cat-group):hover { color:var(--text); background:#ffffff13; }
@@ -130,22 +130,31 @@
       #mpInventory .inv-item-box.unlearned-lesson .iib-icon {
         filter:drop-shadow(0 0 1px #8aff91) drop-shadow(0 0 3px #35ef59);
       }
+      /* Blue identifies a permanent farm-wide lesson; green remains character-specific. */
+      #mpInventory .inv-item-box.unlearned-farm-lesson .iib-icon {
+        filter:drop-shadow(0 0 1px #a6defe) drop-shadow(0 0 3px #399eff);
+      }
       #mpInventory .inventory-clothing-reserved-empty { display:none !important; }
       #mpInventory .pack-clothing-tile { padding:0; }
       #mpInventory .pack-clothing-tile .ipc-sprite { width:68%; height:68%; object-fit:contain; image-rendering:pixelated; }
       #mpInventory .pack-clothing-tile .ipc-name { display:none; }
       #mpInventory .clothing-nest { min-width:0; }
-      /* Keep the original seven-across 27-column menu tile size as the cap.
-         Extra width adds columns, rather than inflating ordinary or clothing tiles.
-         The lower bound keeps badges readable and touch targets usable; narrower panes use fewer columns. */
+      /* Use 75% of the original seven-across tile edge; preserve a small-screen floor for item counters.
+         Extra width adds columns instead of enlarging the tiles. */
       #mpInventory #invGrid {
-        --pack-cell:min(max(1px,calc(33 * var(--inv-col) - 2 * var(--inv-pad) - 16px)),max(36px,calc((33 * var(--col) / 2 - 8 * var(--inv-gap) - 2 * var(--inv-pad)) / 7)));
+        --pack-cell:max(28px,calc(.75 * min(max(1px,calc(33 * var(--inv-col) - 2 * var(--inv-pad) - 16px)),max(36px,calc((33 * var(--col) / 2 - 8 * var(--inv-gap) - 2 * var(--inv-pad)) / 7)))));
+        --pack-tile-gap:max(2px,calc(.5 * var(--inv-gap)));
         --clothing-cell:var(--pack-cell);
         grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell)));
         grid-auto-rows:var(--pack-cell);
+        gap:var(--pack-tile-gap); padding:var(--pack-tile-gap);
       }
       #mpInventory #invGrid:has(> .clothing-nest-open) { grid-auto-rows:minmax(var(--pack-cell),auto); }
-      #mpInventory #invGrid .inv-item-box { height:var(--pack-cell); }
+      #mpInventory #invGrid .inv-item-box { height:var(--pack-cell); box-sizing:border-box; border-radius:calc(.5 * var(--inv-radius)); }
+      #menuPanel.inv-pane-active #mpInventory #invGrid .iib-icon { font-size:clamp(12px,calc(.65 * var(--pack-cell)),24px); }
+      #mpInventory #invGrid .iib-count { right:0; bottom:0; min-height:0; min-width:0; max-width:100%; box-sizing:border-box; padding:0 1px; border:0; border-radius:3px; display:block; text-align:right; overflow-wrap:anywhere; }
+      #mpInventory #invGrid .iib-equip-badge { top:0; left:0; padding:0 1px; }
+      #mpInventory #invGrid .pack-clothing-tile::after { content:none; }
       #mpInventory .clothing-nest-pack { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; }
       #mpInventory .clothing-nest-pack.clothing-nest-open { grid-column:1 / -1; }
       #mpInventory .clothing-nest-toggle { position:relative; min-width:0; overflow:hidden; }
@@ -153,7 +162,7 @@
       #mpInventory .clothing-nest-pack .clothing-nest-body > .inv-item-box { height:var(--clothing-cell); }
       #mpInventory .clothing-nest-pack.clothing-nest-open > .clothing-nest-toggle { width:var(--clothing-cell); max-width:100%; }
       #mpInventory .clothing-nest-body { display:grid; grid-template-columns:repeat(auto-fill,minmax(calc(4 * var(--inv-col)),1fr)); gap:var(--inv-gap); padding:var(--inv-gap); border-left:1px solid #f9e28a66; min-width:0; }
-      #mpInventory #invGrid .clothing-nest-body { grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell))); }
+      #mpInventory #invGrid .clothing-nest-body { grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell))); gap:var(--pack-tile-gap); padding:var(--pack-tile-gap); }
       #mpInventory #invGrid .clothing-nest-body > .clothing-nest-open { grid-column:1 / -1; }
       #mpInventory .clothing-nest-body[hidden] { display:none !important; }
       #mpInventory .clothing-stack-art { position:relative; display:block; width:90%; height:68%; min-height:0; pointer-events:none; }
@@ -161,6 +170,7 @@
       #mpInventory .clothing-stack-name { font-size:var(--inv-font-xs,11px); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; width:100%; text-align:center; }
       #mpInventory .pack-clothing-tile.clothing-nest-toggle::after { content:none; }
       #mpInventory .clothing-nest-toggle .ipc-stack-count { top:3px; bottom:auto; }
+      #mpInventory #invGrid .clothing-nest-toggle .ipc-stack-count { top:0; bottom:auto; }
       #mpInventory .clothing-nest-gear { flex:0 0 calc((100% - 3 * var(--inv-gap)) / 4); min-width:0; }
       #mpInventory .clothing-nest-gear.clothing-nest-open { flex-basis:100%; grid-column:1 / -1; }
       #mpInventory .clothing-nest-gear > .clothing-nest-toggle { width:100%; height:calc(3.2 * var(--inv-row)); min-height:calc(3.2 * var(--inv-row)); display:flex; flex-direction:column; align-items:center; justify-content:center; }
@@ -397,7 +407,8 @@
         const computed = getComputedStyle(element);
         const overrides = {}; // Holds authored declarations for corrections made during this pass only.
         const fontPx = Number.parseFloat(computed.fontSize);
-        if (Number.isFinite(fontPx) && fontPx < MENU_MIN_FONT_PX - 0.01) {
+        const compactGearTile = element.closest?.('#mpInventory.inv-mode-gear .inv-equip-slot:not(.trinket-inventory-row)'); // Allow the tile's explicitly sized text, not unrelated menu labels.
+        if (!compactGearTile && Number.isFinite(fontPx) && fontPx < MENU_MIN_FONT_PX - 0.01) {
           applyMenuReadabilityOverride(element, overrides, 'font-size', `${MENU_MIN_FONT_PX}px`);
           element.dataset.menuFontFloor = '1';
         }
@@ -666,8 +677,10 @@
     document.querySelectorAll('#mpInventory .inv-item-box').forEach((slot) => {
       const empty = slot.classList.contains('empty'); // Empty Pack slots remain decorative rather than fake controls.
       const key = !empty && !slot.classList.contains('pack-clothing-tile') ? slot.dataset.key : null; // Only canonical item stacks can represent readable lessons.
-      if (key && !lessonByKey.has(key)) lessonByKey.set(key, window.InventoryHeldOverride?.hasUnlearnedLesson?.(key) === true);
-      slot.classList.toggle('unlearned-lesson', !!key && lessonByKey.get(key) === true);
+      if (key && !lessonByKey.has(key)) lessonByKey.set(key, window.InventoryHeldOverride?.unlearnedLessonScope?.(key));
+      const scope = key && lessonByKey.get(key); // Shared lessons are blue; personal lessons remain green.
+      slot.classList.toggle('unlearned-lesson', scope === 'character' || scope === 'farm');
+      slot.classList.toggle('unlearned-farm-lesson', scope === 'farm');
       slot.setAttribute('aria-selected', String(slot.classList.contains('selected')));
       if (empty) {
         slot.removeAttribute('role'); slot.removeAttribute('tabindex'); slot.setAttribute('aria-hidden', 'true');
@@ -940,11 +953,11 @@
   }
 
   function decorateOwnedGearName(slot, title) {
-    const toolMatch = title.match(/^(.*?) \(Mastery (\d+)\/5\) — click to assign/); // Splits tool name from mastery for legibility.
+    const toolMatch = title.match(/^(.*?) \(Mastery (\d+)\/5\) — (?:click to assign|stored)$/); // Splits tool name from mastery for legibility.
     const label = slot.querySelector('.ies-label');
     if (toolMatch && label) {
       if (label.textContent !== toolMatch[1]) label.textContent = toolMatch[1];
-      label.classList.add('gear-item-name');
+      if (!label.classList.contains?.('gear-item-name')) label.classList.add('gear-item-name');
       let mastery = slot.querySelector('.ies-mastery');
       if (!mastery) { mastery = document.createElement('span'); mastery.className = 'ies-mastery'; label.insertAdjacentElement('afterend', mastery); }
       const masteryText = `Mastery ${toolMatch[2]}/5`; // Compared before writing to avoid retriggering the inventory observer.
@@ -1181,6 +1194,7 @@
       deferredDecorates, decoratePending, // Observer passes skipped while the inventory was not on screen.
       stackIcons: window.InventoryStacks?.getDebug?.() || null,
       packItems: document.querySelectorAll('#invGrid .inv-item-box:not(.empty)').length,
+      unlearnedFarmLessonKeys: [...new Set([...document.querySelectorAll('#invGrid .unlearned-farm-lesson')].map(slot => slot.dataset.key))], // Blue lessons in the live Pack.
       unlearnedLessonKeys: [...new Set([...document.querySelectorAll('#invGrid .unlearned-lesson')].map(slot => slot.dataset.key))], // Mobile diagnostic: currently glowing Pack lessons.
       clothingNests: window.EquipmentPanel?.getClothingNestDebug?.(),
       integratedPackClothing: document.querySelectorAll('#invGrid .pack-clothing-tile').length,
@@ -1193,7 +1207,7 @@
       infoHasDescription: !!document.getElementById('iiDesc')?.textContent?.trim(),
       lastControllerPackPreview, // Reports the most recently highlighted Pack stack/clothing for in-game diagnostics.
       recentPack: window.PackRecent?.snapshot?.() || [], // In-menu diagnostic for acquisition ordering and persistence.
-      latestChange: 'Two original-width Pack filter bars; broad group controls visible subcategories.',
+      latestChange: 'Compact Pack/Gear tiles; blue glow and direct Read for unlearned farm-wide wagon blueprints.',
       categoryScroll: (() => {
         const rows = [...document.querySelectorAll('#mpInventory .inv-cats')]; // Explicit diagnostics only; verify both bars and active filters.
         return rows.map(strip => ({ id: strip.id, left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length, clippedLabels: [...strip.children].filter(tab => tab.getClientRects().length && (tab.scrollWidth > tab.clientWidth + 1 || tab.scrollHeight > tab.clientHeight + 1)).map(tab => tab.getAttribute('aria-label')), active: strip.querySelector('.active')?.dataset || null }));
@@ -1214,7 +1228,7 @@
           const rect = element?.getBoundingClientRect?.(); // Reports the effective geometry, including desktop scaling.
           return rect ? { x: Math.round(rect.x), width: Math.round(rect.width), height: Math.round(rect.height) } : null;
         };
-        return { menu: box(document.getElementById('menuPanel')), backdrop: box(document.getElementById('menuBackdrop')), pane: box(pane), grid: box(grid), tile: box(tile), clothing: box(clothing), info: box(info) };
+        return { keyItems: box(document.getElementById('invKeySection')), menu: box(document.getElementById('menuPanel')), backdrop: box(document.getElementById('menuBackdrop')), pane: box(pane), grid: box(grid), tile: box(tile), clothing: box(clothing), info: box(info) };
       })(),
       menuMinFontPx: MENU_MIN_FONT_PX,
       menuReadability: { ...menuReadabilityStats, pendingScopes: menuReadabilityScopes.size, fullScanQueued: menuReadabilityFullScan }, // Performance profile available inside the Inventory debug overlay on mobile.

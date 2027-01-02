@@ -81,6 +81,7 @@
   }
 
   function ownedDyes() {
+    window.DyeSystem?.ensureCollection?.();
     const catalog = window.DyeSystem?.getCatalog?.() || [];
     return catalog.filter(dye => (dye.group || 'cloth') === 'cloth' && window.DyeSystem?.owns?.(dye.id));
   }
@@ -428,6 +429,11 @@
 
     holder.querySelectorAll('.cp-region').forEach(row => {
       const regionId = row.dataset.region;
+      for (const field of ['dye','overpass-dye']) window.GameChoicePalette?.bindDye(row.querySelector('[data-field="' + field + '"]'),{title:field==='dye'?'Paint dye':'Overpass ink'});
+      for (const field of ['pattern','overpass','add-fused']) window.GameChoicePalette?.bindPattern(row.querySelector('[data-field="' + field + '"]'),{
+        title:field==='pattern'?'Paint pattern':field==='overpass'?'Overpass pattern':'Fused motif',
+        getPattern:id=>{const paint=paintDescriptor(regionId);return (field==='pattern' && id===paint?.patternLibraryId ? paintPatternStack(paint)[0] : field==='overpass' && id===paint?.overpassPatternLibraryId ? paintPatternStack(paint)[1] : null) || window.PatternLibrary?.getById?.(id);}
+      });
       row.querySelector('[data-field="dye"]')?.addEventListener('change', event => {
         setDye(regionId, event.target.value);
         drawPreview();

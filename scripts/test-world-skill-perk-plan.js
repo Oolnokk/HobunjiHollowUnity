@@ -129,7 +129,19 @@ function testWorldProgression(read, check) {
   const ensureMember = (w,id) => ((w.members ||= {})[id] ||= { skillLevels: {}, skillExperience: {} }); // Match the actual new-member defaults.
   new Function('window', read('docs/js/farm-membership.js'))(window);
   const migrate = new Function('window', 'makeDefaultMemberState', 'ensureWorldMember', 'makeDefaultFarmhandPermissions', onboarding.slice(migrationStart, migrationEnd) + ';return migrateSaveMeta;')(window, () => ({ skillLevels: {}, skillExperience: {} }), ensureMember, () => ({}));
+  legacy.wagonBlueprints = ['cargo-racks', 'cargo-racks']; // Existing character-scoped wagon knowledge.
+  secondChar.wagonBlueprints = ['jump-springs-3'];
+  oldOwner.wagons = [{ upgrades: ['reinforced-bed'] }];
+  other.wagonBlueprints = ['plating']; // Already migrated; never overwrite.
   migrate(legacyMeta);
+  check(oldOwner.wagonBlueprints.join(',') === 'cargo-racks,reinforced-bed', 'legacy owner and installed upgrades migrate without duplicates');
+  check(oldFarmhand.wagonBlueprints.join(',') === 'cargo-racks', 'existing farmhand lessons migrate to the farm');
+  check(secondWorld.wagonBlueprints.join(',') === 'jump-springs-3', 'another farm keeps only its own residents’ knowledge');
+  check(existing.wagonBlueprints.length === 0, 'a mere member/visitor does not transfer character knowledge');
+  check(other.wagonBlueprints.join(',') === 'plating', 'already migrated farm knowledge is authoritative');
+  oldFarmhand.farmhands.push({ characterId: 'second' });
+  migrate(legacyMeta);
+  check(oldFarmhand.wagonBlueprints.join(',') === 'cargo-racks', 'later residents do not import old character lessons');
   check(oldOwner.members.legacy.skillExperience.combat === 123, 'old owner without a member record retains XP during startup');
   check(oldFarmhand.members.legacy.skillExperience.combat === 123, 'old farmhand grant without a member record retains XP');
   check(secondWorld.members.second.skillExperience.fishing === 88, 'all legacy characters migrate before joining any new world');

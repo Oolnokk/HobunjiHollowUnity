@@ -445,6 +445,7 @@
     select.onchange = refresh;
     kindSelect.onchange = refresh;
     dyeSelect.onchange = refresh;
+    window.GameChoicePalette?.bindDye(dyeSelect,{title:'Hood fabric dye'});
     overlay.querySelector('[data-action="close"]').onclick = closePanel;
     closeKeyHandler = event => { // Keyboard Escape and the ControllerUI fallback both close this modal before gameplay can use the same press.
       if (event.key !== 'Escape' || activePanel !== overlay) return;

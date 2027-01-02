@@ -19,7 +19,7 @@ const same = (a, b, note) => assert.equal(JSON.stringify(a), JSON.stringify(b), 
 const TileType = { GRASS: 'grass', DIRT: 'dirt', TILLED: 'tilled', TRENCH: 'trench', WEEDS: 'weeds', SHRUB: 'shrub', ROCK: 'rock', STUMP: 'stump' };
 const meta = extra => JSON.stringify({ characters: [{ id: 'Ana', gold: 5 }, ...(extra || [])], worlds: [{ id: 'w1', ownerCharacterId: 'Ana', storage: { wood: 10 },
   farmhands: [{ characterId: 'Bo', permissions: { plant: true, harvest: true, storage: true, alterFarm: true } }],
-  members: { Ana: { note: 'host' }, Bo: { visiting: true } }, ruinProgress: { version: 1, cycle: 3, sites: { den: { openedChests: ['c1'] } }, authored: { hronal: { siteId: 's1', completed: true, progress: { a: 1 } } } } }] });
+  members: { Ana: { note: 'host' }, Bo: { visiting: true } }, wagonBlueprints: extra?.length ? [] : ['cargo-racks'], ruinProgress: { version: 1, cycle: 3, sites: { den: { openedChests: ['c1'] } }, authored: { hronal: { siteId: 's1', completed: true, progress: { a: 1 } } } } }] });
 
 function makeWindow(name, { guest = false, area = 'farm' } = {}) {
   const timers = [], frames = new Map(), store = new Map([['hobunjiSaveMeta', meta(guest ? [{ id: name, gold: 1 }] : [])]]);
@@ -88,6 +88,17 @@ const beat = windows => { nowMs += 1000; windows.forEach(t => t.beat()); };
   for (const action of ['plant', 'harvest', 'storage', 'alterSoil']) { assert.equal(bo.w.FarmAccess.hasFarmPermission(action), true, action); assert.equal(cy.w.FarmAccess.hasFarmPermission(action), false, action); }
   for (const action of ['alterFarm', 'placeFurniture', 'livestock']) assert.equal(bo.w.FarmAccess.hasFarmPermission(action), false, action);
   assert.equal(host.w.FarmAccess.hasFarmPermission('alterSoil'), true);
+
+  // Wagon knowledge replicates from the authoritative farm only.
+  for (const t of all) same(t.world().wagonBlueprints, ['cargo-racks']);
+  host.w.WorldMetaStore.saveField('w1', 'wagonBlueprints', ['cargo-racks', 'jump-springs-3']);
+  await run(all);
+  for (const t of all) same(t.world().wagonBlueprints, ['cargo-racks', 'jump-springs-3']);
+  bo.w.WorldMetaStore.saveField('w1', 'wagonBlueprints', ['forged']);
+  await run(all);
+  same(host.world().wagonBlueprints, ['cargo-racks', 'jump-springs-3'], 'a replica cannot publish its own knowledge');
+  same(cy.world().wagonBlueprints, ['cargo-racks', 'jump-springs-3']);
+  bo.w.WorldMetaStore.saveField('w1', 'wagonBlueprints', host.world().wagonBlueprints);
 
   // Given a cabin while playing: they know it is theirs, and may furnish it.
   const housed = JSON.parse(host.store.get('hobunjiSaveMeta')); housed.worlds[0].members.Bo.residence = { id: 'home:Bo', kind: 'cabin' };

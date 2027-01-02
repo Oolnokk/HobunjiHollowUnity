@@ -48,6 +48,12 @@
   ].map(entry => Object.freeze(entry));
   const BY_ID = Object.freeze(Object.fromEntries(CATALOG.map(e => [e.id, e])));
   const blueprintKey = id => 'wagonBlueprint_' + id;
+  function blueprintForItem(key) {
+    const prefix = 'wagonBlueprint_'; // Only catalog-backed physical items are readable.
+    if (typeof key !== 'string' || !key.startsWith(prefix)) return null;
+    const id = key.slice(prefix.length);
+    return Object.hasOwn(BY_ID, id) ? BY_ID[id] : null;
+  }
   const clampTier = tier => Math.max(0, Math.min(7, Math.floor(Number(tier) || 0)));
 
   // Prefer a blueprint the character doesn't know and isn't carrying unread; if the whole
@@ -146,7 +152,7 @@
     const done = wood >= REPAIR_WOOD;
     return { repairWood: done ? 0 : wood, health: done ? deriveStats(record).maxHealth : 0, done, wood };
   }
-  const api = Object.freeze({ CATALOG, BY_ID, TIER_COSTS, REPAIR_WOOD, blueprintKey, clampTier,
+  const api = Object.freeze({ CATALOG, BY_ID, TIER_COSTS, REPAIR_WOOD, blueprintKey, blueprintForItem, clampTier,
     rollBlueprint, rollJumpBlueprint, JUMP_CHANCE, appliedIds, costFor, deriveStats, describeUpgrade, healthOf, broken, applyBlast, repairStage });
   root.WagonUpgrades = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

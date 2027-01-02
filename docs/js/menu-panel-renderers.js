@@ -25,10 +25,12 @@
       return false;
     }
   }
+  // Render count doubles as a panel-entry generation; feature-owned redraws do not increment it.
+  function renderEpoch(id) { return renderCounts.get(String(id)) || 0; }
   function debugSnapshot() {
     return { registered: [...renderers.keys()], lastPanel, lastError,
       renderCounts: Object.fromEntries(renderCounts) };
   }
-  window.MenuPanelRenderers = Object.freeze({ init, register, render, debugSnapshot });
+  window.MenuPanelRenderers = Object.freeze({ init, register, render, renderEpoch, debugSnapshot });
   window.DevCompanion?.registerStateProvider?.('menuPanelRenderers', debugSnapshot);
 })();

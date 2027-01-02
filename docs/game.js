@@ -20567,7 +20567,7 @@
         }
       });
 
-      // Wagon upgrade blueprints — physical, tradable/sellable; read in the workshop to learn.
+      // Wagon upgrade blueprints — physical, tradable/sellable; read in the Pack or workshop for the whole farm.
       (window.WagonUpgrades?.CATALOG || []).forEach(entry => {
         const key = window.WagonUpgrades.blueprintKey(entry.id);
         if (!inventoryItems.some(item => item.key === key)) {
@@ -20578,7 +20578,7 @@
             icon: '📜', label: entry.label + ' Blueprint', cat: 'blueprint',
             sellPrice: Math.round(window.WagonUpgrades.TIER_COSTS[entry.tier].gold / 10),
             tags: ['Blueprint', 'Wagon'],
-            desc: `Wagon upgrade blueprint (tier ${entry.tier + 1}). Read it in the wagon workshop Upgrades page to learn ${entry.label} for this character.`,
+            desc: `Wagon upgrade blueprint (tier ${entry.tier + 1}). Read from your Pack or the wagon workshop to permanently learn ${entry.label} for this farm. Install separately on each wagon.`,
           };
         }
       });

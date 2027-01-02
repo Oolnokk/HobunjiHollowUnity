@@ -352,9 +352,9 @@
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20270102heabf869"></script>
+  <script src="js/pixel-work-yield.js?v=20270102h8c8c581"></script>
   <script src="js/tool-metal-recolor.js?v=20261227h5ef416d"></script>
-  <script src="js/metal-armor-system.js?v=20270102h61ceff1"></script>
+  <script src="js/metal-armor-system.js?v=20270102he21f7c0"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
   <link rel="stylesheet" href="style.css?v=20270101ordersDetails">
@@ -487,7 +487,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20270102h654642e"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20270102h2f24228"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -542,7 +542,7 @@
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20270102barnLogs2"></script>
   <script src="js/farm-membership.js?v=20261231h2e8dd97"></script>
-  <script src="onboarding.js?v=20270102h04ef4d9"></script>
+  <script src="onboarding.js?v=20270102h790fc66"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20270101h8adeb16"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -568,7 +568,7 @@
   <script src="js/coop-farm-objects.js?v=20270101h7cc90d7"></script> <!-- Live co-op furniture, buildings and animals. Initialised by game.js; driven by coop-world.js. -->
   <script src="js/coop-farm-animals.js?v=20270101hf888df4"></script> <!-- A co-op guest tending the host's animals. Initialised by game.js; asked by farm-animals.js, answered through coop-farm-objects.js. -->
   <script src="js/coop-farm-buildings.js?v=1"></script> <!-- A co-op guest working the larger farm buildings. Initialised by game.js; asked by farm-production.js, answered through coop-farm-objects.js. -->
-  <script src="js/coop-world.js?v=1"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
+  <script src="js/coop-world.js?v=20270102h781ed18"></script> <!-- The shared co-op farm, storage, wilderness ground, townspeople and guest saves. Initialised by game.js; driven by coop-session.js. -->
   <script src="js/coop-session.js?v=20270101hf8a1f1e"></script> <!-- Two-window co-op: presence, movement, look, host clock, sleep votes. Inert without ?coop= or Settings > Co-op. -->
   <script src="js/coop-ui.js?v=1"></script> <!-- Co-op badge + Settings buttons; starts ?coop=host / ?coop=join. -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
@@ -675,6 +675,7 @@
        load before game.js, which calls window.DyeSystem.init(...) during
        its own setup. -->
   <script src="js/dye-system.js?v=20261213materialAudit4"></script>
+  <script src="js/choice-palette.js?v=1"></script> <!-- Shared owned dye and framed pattern picker windows. -->
   <!-- Uumkao'ii dew piles + livestock-to-vat assignment (window.DewVats) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -750,11 +751,11 @@
   <script src="js/jubmir-shop.js?v=20261213houndEggs3"></script>
   <!-- Bound Harlyao relic weapons + Garanki Gabu's unbinding/enchanting panel. -->
   <script src="js/artifact-collection.js?v=20261207knotChoice2"></script>
-  <script src="js/menu-panel-renderers.js?v=20261116decouple1"></script> <!-- One tab renderer per panel; no duplicate menu dispatch in game.js. -->
+  <script src="js/menu-panel-renderers.js?v=20270102ha0423f1"></script> <!-- One tab renderer per panel; no duplicate menu dispatch in game.js. -->
   <script src="js/npc-dialogue-entry-router.js?v=20261213requestRecovery2"></script> <!-- Contextual turn-ins, story priority, favors and merchant entry. -->
   <script src="js/quest-progress-store.js?v=20261116decouple1"></script> <!-- Per-member active quest state; canonical game save still serializes. -->
   <script src="js/gear-member-transaction.js?v=20261116decouple1"></script> <!-- Atomic Garanki gear/inventory write via CharacterMetaSave. -->
-  <script src="js/harlyao-relics.js?v=20261225h980b770"></script>
+  <script src="js/harlyao-relics.js?v=20270102h7a55ed8"></script>
   <script src="js/fey-armament-quest.js?v=20261225hc2473b5"></script> <!-- Garanki/Jubmir Fey-knot investigation; member-scoped story quest. -->
   <!-- Smithy / General Store / Carpenter shop-counter buttons (window.NpcShopButtons),
        initialized by game.js. -->
@@ -900,7 +901,7 @@
        definition; used today by metal-craft-shop.js's authored
        verdigris-removal pattern service, meant to be reused later by a
        weaving/dye system. No deps injection, so load order doesn't matter. -->
-  <script src="js/wood-engraving.js?v=20261227engraving5"></script>
+  <script src="js/wood-engraving.js?v=20270102h0eb4b06"></script>
   <script src="js/pattern-authoring.js?v=20261213h9617047"></script>
   <!-- Character-saved pattern library (window.PatternLibrary) — the
        player's own saved motifs plus a small unlockable premade catalog,
@@ -918,7 +919,7 @@
   <!-- Banubu Color Pools: max-level Stable animal paint UI + cave pool visuals.
        Uses PatternAuthoring/PatternLibrary now; the shared weaving compositor
        is resolved at interaction/render time after combat-config-loader loads it. -->
-  <script src="js/color-pools-system.js?v=20270101h087645f"></script>
+  <script src="js/color-pools-system.js?v=20270102h08c8741"></script>
   <!-- Sloomi/Kzubug's smithing counter (window.MetalCraftShop) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -930,14 +931,14 @@
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20270101hee9ae6f"></script>
   <script src="js/mail-delivery.js?v=20270101hca54886"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
-  <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
+  <script src="js/smithy-menu-ui.js?v=20270102h735c711"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
   <script src="js/foundry-shop.js?v=20261213he7d0134"></script>
   <script src="js/metal-reinforcement.js?v=20261230haed9d4c"></script>
   <script src="js/metal-rarity.js?v=20261202rarity1"></script>
   <script src="js/tool-reinforcement.js?v=20261223hf6e7ab4"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
   <script src="js/smithy-item-preview.js?v=20261213heea0997"></script>
-  <script src="js/metal-craft-shop.js?v=20261230h6c229b5"></script>
+  <script src="js/metal-craft-shop.js?v=20270102h2b6a3ac"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -995,15 +996,15 @@
   <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
-  <script src="js/vehicles/wagon-upgrades.js?v=20261231h6be73b6"></script> <!-- Upgrade catalog, blast health, repair rules. -->
+  <script src="js/vehicles/wagon-upgrades.js?v=20270102h568236f"></script> <!-- Upgrade catalog, blast health, repair rules. -->
   <script src="js/combat/coop-combat.js?v=1"></script> <!-- Co-op: traps, barricades, flasks, ground fire and blasts in every window of an area. Driven by coop-session.js. -->
   <script src="js/vehicles/coop-wagons.js?v=20270101hf086268"></script> <!-- Co-op: who runs each wagon, riders, cargo and enemy wagons between windows. Driven by coop-session.js. -->
   <script src="js/vehicles/wagon-prototype.js?v=20270102haf3f1b9"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/enemy-wagons.js?v=20270101h23fe500"></script> <!-- Bandit crews that hunt on wagons. -->
-  <script src="js/vehicles/wagon-garage.js?v=20270101h63ec09b"></script>
+  <script src="js/vehicles/wagon-garage.js?v=20270102he50b4ee"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
-  <script src="js/vehicles/wagon-workshop.js?v=20270101hb58e5c4"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
+  <script src="js/vehicles/wagon-workshop.js?v=20270102hc458595"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
@@ -1103,7 +1104,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20270102h350bcbc"></script>
+  <script src="js/equipment-panel.js?v=20270102h4f6da0f"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -3577,7 +3578,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20270102hf8923c8"></script>
+  <script src="game.js?v=20270102h22618b1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20270102h468e7f4"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
