@@ -226,6 +226,10 @@
       return { ok: false, message: 'Could not save trough refill.' };
     }
     deps.refreshTroughVisual?.(barnId, troughIndex);
+    if (source === 'bag') {
+      const assigned = deps.loadWorldLivestock().find(entry => entry.barnId === barnId && entry.troughIndex === troughIndex);
+      window.HobunjiActivityEvents?.emit('farm_trough_filled', { itemKey, amount: moved, livestockId: assigned?.id });
+    }
     return { ok: true, moved, message: `Added ${moved} ${deps.ITEM_DEFS[itemKey]?.label || itemKey} to the trough (${troughTotal(trough)}/${TROUGH_CAPACITY}).` };
   }
 

@@ -4,7 +4,7 @@
   const scriptUrls = [
     "js/wilderness-landmark-scenery.js?v=20270102hf60c199",
     "js/wilderness-map.js?v=20270102h2c21a68",
-    "js/navigation-compass.js?v=20270102h9812b07"
+    "js/navigation-compass.js?v=20270102he3ee950"
   ]; // Version tokens for these modules are owned in their feature manifest.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

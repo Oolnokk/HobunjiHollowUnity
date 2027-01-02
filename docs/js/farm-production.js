@@ -716,7 +716,13 @@
     const entry = buildings.find(candidate => candidate.id === id); // Resolves the live output buffer.
     if (!entry) return { ok: false, message: 'Building not found.' };
     if (coopGuest()) return coopGuest().collect(id, destination, entry.ready);
-    if (entry.sharedDelivery || destination === 'storage' || entry.ready.some(result => result.familyOwned)) return collectShared(entry, destination === 'storage');
+    if (entry.sharedDelivery || destination === 'storage' || entry.ready.some(result => result.familyOwned)) {
+      const all = destination === 'storage';
+      const fodder = (entry.sharedDelivery?.goods || entry.ready.filter(result => all || result.familyOwned)).some(result => result.key === 'plantFodder');
+      const result = collectShared(entry, destination === 'storage');
+      if (result?.ok && fodder) window.HobunjiActivityEvents?.emit('farm_fodder_produced', { amount: 1 });
+      return result;
+    }
     let collected = 0; // No result disappears when the personal stack limit is reached.
     const previousReady = copy(entry.ready), transfers = []; // Exact admitted grades roll back if either save fails.
     const seeds = catalog[entry.key]?.family === 'seedMaker';
@@ -742,6 +748,8 @@
         return { ok: false, message: 'Could not save collection; goods remain at the station.' };
       }
       if (catalog[entry.key]?.family === 'seedMaker') window.CropVarieties?.refreshBrushes?.();
+      const fodder = transfers.filter(transfer => transfer.key === 'plantFodder').reduce((sum, transfer) => sum + transfer.amount, 0);
+      if (fodder) window.HobunjiActivityEvents?.emit('farm_fodder_produced', { amount: fodder });
     }
     return { ok: collected > 0, message: collected ? 'Collected ' + collected + ' goods; excess stays here.' : 'Nothing fits in your bag, or no goods are ready.' };
   }
@@ -758,7 +766,7 @@
     if (definition.family === 'seedMaker') { openSeedMaker(entry, selection); return; } // Seed and crossbreeding controls have two parent selectors. // One-slot egg/swarm house with its own panel (js/honeyfuzzle-house.js).
     document.getElementById('farmProductionModal')?.remove();
     const modal = document.createElement('div'); // Touch-friendly in-file management and diagnostics.
-    modal.id = 'farmProductionModal'; modal.style.cssText = 'position:fixed;inset:0;background:#000b;z-index:11000;display:grid;place-items:center;padding:12px';
+    modal.id = 'farmProductionModal'; modal.setAttribute('data-farm-guide-production', definition.method || ''); modal.style.cssText = 'position:fixed;inset:0;background:#000b;z-index:11000;display:grid;place-items:center;padding:12px';
     modal.setAttribute('data-ctrl-panel', '');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
@@ -797,11 +805,11 @@
       if (selection && Array.from(select.options || select.children || []).some(option => option.value === selection.value)) select.value = selection.value;
       if (selection) quantity.value = selection.quantity;
       const reopen = reopenPanel = () => open(id, { value: select.value, quantity: quantity.value });
-      button('Queue', () => { if (!select.value) return; const choice = JSON.parse(select.value); const result = enqueue(id, choice.itemKey, Number(quantity.value), choice.source); deps.showToast(result.message, result.ok); reopen(); });
-      button('Queue entire stack', () => { if (!select.value) return; const choice = JSON.parse(select.value); const stock = choice.source === 'bag' ? deps.inventory : deps.loadStorage(); const result = enqueue(id, choice.itemKey, Number(stock[choice.itemKey]), choice.source); deps.showToast(result.message, result.ok); reopen(); });
+      button('Queue', () => { if (!select.value) return; const choice = JSON.parse(select.value); const result = enqueue(id, choice.itemKey, Number(quantity.value), choice.source); deps.showToast(result.message, result.ok); reopen(); }).setAttribute('data-farm-guide-action', 'queue');
+      button('Queue entire stack', () => { if (!select.value) return; const choice = JSON.parse(select.value); const stock = choice.source === 'bag' ? deps.inventory : deps.loadStorage(); const result = enqueue(id, choice.itemKey, Number(stock[choice.itemKey]), choice.source); deps.showToast(result.message, result.ok); reopen(); }).setAttribute('data-farm-guide-action', 'queue');
       if (definition.family === 'compostBin') button('Fertilize planted crops', () => { const result = fertilize(); deps.showToast(result.message, result.ok); });
-      button(entry.sharedDelivery ? 'Retry Farm Storage delivery' : entry.ready.some(batch => batch.familyOwned) ? 'Deliver family goods to storage' : 'Collect goods to Pack', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); });
-      if (entry.ready.length && !entry.sharedDelivery && !entry.ready.some(batch => batch.familyOwned)) button('Deliver goods to Farm Storage', () => { const result = collect(id, 'storage'); deps.showToast(result.message, result.ok); reopen(); });
+      button(entry.sharedDelivery ? 'Retry Farm Storage delivery' : entry.ready.some(batch => batch.familyOwned) ? 'Deliver family goods to storage' : 'Collect goods to Pack', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); }).setAttribute('data-farm-guide-action', 'collect');
+      if (entry.ready.length && !entry.sharedDelivery && !entry.ready.some(batch => batch.familyOwned)) button('Deliver goods to Farm Storage', () => { const result = collect(id, 'storage'); deps.showToast(result.message, result.ok); reopen(); }).setAttribute('data-farm-guide-action', 'collect');
       for (const batch of entry.ready) { const line = document.createElement('div'); line.textContent = `${batch.label} · ${batch.count} · ${batch.stars}★${batch.familyOwned ? ' · Farm Storage' : ''}`; panel.append(line); }
     }
     button('Close', () => modal.remove()).setAttribute('data-ctrl-cancel', '');
@@ -1117,6 +1125,7 @@
       status.id = 'farmProductionStatus_' + entry.id;
       status.textContent = productionStatus(entry); row.append(status);
       const manage = button(row, 'Manage', () => open(entry.id)); // Read-only farm visitors may inspect status but cannot access production storage.
+      manage.setAttribute('data-farm-guide-production', catalog[entry.key].method || ''); // Semantic production type for tutorial emphasis.
       manage.disabled = !mayManage(entry);
       if (manage.disabled) manage.title = deps.hasFarmPermission('storage') ? 'Only the host can use this for now' : 'Storage permission required';
       if (deps.hasFarmPermission('alterFarm')) {

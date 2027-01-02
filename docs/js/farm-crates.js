@@ -593,7 +593,9 @@
             return true;
           });
           if (!result?.ok) return 0;
-          syncVisualTransform(occupiedLift()); return moved;
+          syncVisualTransform(occupiedLift());
+          window.HobunjiActivityEvents?.emit('farm_item_shipped', { itemKey: key, amount: moved });
+          return moved;
         }
         const before = worldObject.snapshot(), packHides = window.AnimalHides?.serialize?.(), packPotions = window.AlchemySystem?.serializePotionBatches?.(); // Exact rollback state for non-food transfers.
         const originalCount = deps.inventory[key]; // Source count must include the units being moved for legacy/untracked hide handling.
@@ -609,6 +611,7 @@
           worldObject.restore(before); return 0;
         }
         syncVisualTransform(Number(object.lidLiftWhenOccupied));
+        window.HobunjiActivityEvents?.emit('farm_item_shipped', { itemKey: key, amount: moved });
         return moved;
       },
       withdrawItem(key, qty) {

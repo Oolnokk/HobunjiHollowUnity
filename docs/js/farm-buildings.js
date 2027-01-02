@@ -540,6 +540,56 @@
     return { ok:false, message:'No clear ground for the starter barn.' };
   }
 
+  // One completed tutorial barn, with the normal footprint, fixtures and
+  // serialization. Unlike a fresh preset, this may run on a developed farm.
+  function ensureTutorialBarn() {
+    if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: 'Only the farm owner can receive the tutorial barn.' };
+    const list = deps.getFarmBuildings(); // Includes the protected Nursery, which is not adult housing.
+    const existing = list.find(entry => entry.kind === 'barn' && entry.stage === 'built' && !entry.nursery && entry.tier !== 'nursery');
+    if (existing) return { ok: true, entry: existing, created: false };
+    const def = _pieceDef('small');
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    const grid = deps.getGrid();
+    const ground = new Set([deps.TileType.GRASS, deps.TileType.WEEDS, deps.TileType.SHRUB, deps.TileType.ROCK]);
+    const check = (col, row) => {
+      if (!canPlaceAt(col, row, def.w, def.h) || deps.playerOccupiesFarmRect?.(col, row, def.w, def.h)) return false;
+      // Keep farm paths, crops, dew and other cultivated or occupied cells intact.
+      for (let r = row; r < row + def.h; r++) for (let c = col; c < col + def.w; c++) {
+        const tile = grid[r]?.[c];
+        if (!ground.has(tile?.type) || tile.dewPile) return false;
+      }
+      // Do not auto-connect an existing room and change its interior.
+      return !list.some(entry => sharedEdge({ col, row, w: def.w, h: def.h, tier: 'small', kind: 'barn', stage: 'built' }, entry));
+    };
+    // Prefer the regular starter area; fall back to purchased farm sections.
+    let spot = null;
+    for (const [startCol, startRow, endCol, endRow] of [[20, 7, deps.COLS, deps.ROWS], [minCol, 0, cols, rows]]) {
+      for (let row = startRow; !spot && row + def.h <= endRow; row++) {
+        for (let col = startCol; col + def.w <= endCol; col++) {
+          if (check(col, row)) { spot = { col, row }; break; }
+        }
+      }
+      if (spot) break;
+    }
+    if (!spot) return { ok: false, message: 'Clear an open 4×3 patch for your free Little Barn.' };
+    const entry = { id: 'starter_farm_tutorial_barn', kind: 'barn', tier: 'small', ...spot, w: def.w, h: def.h, stage: 'built' };
+    const cleared = clearFootprint(entry.col, entry.row, entry.w, entry.h);
+    list.push(entry);
+    let committed = false; // Failed saves cannot leave a phantom barn or erased vegetation.
+    try {
+      window.FarmBuildings.spawnEntry(entry);
+      committed = deps.saveFarmLayout() === true;
+    } catch (_) {}
+    if (!committed) {
+      _unregisterFootprint(entry);
+      _disposeMesh(entry._mesh);
+      list.splice(list.indexOf(entry), 1);
+      restoreFootprint(cleared);
+      return { ok: false, message: 'Could not save your free Little Barn; will retry.' };
+    }
+    return { ok: true, entry, created: true };
+  }
+
   function placePlan(tier, col, row) {
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can build here." };
     const tierDef = deps.getBarnTiers()[tier];
@@ -742,7 +792,7 @@
     label,
     spawnEntry,
     placePlan,
-    ensureStarterBarn,
+    ensureStarterBarn, ensureTutorialBarn,
     demolish,
     move,
     moveGroup,
